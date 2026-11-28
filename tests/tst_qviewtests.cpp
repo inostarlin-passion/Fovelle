@@ -486,6 +486,14 @@ private slots:
     void testConversionPresetLayout();
     void testConversionStableGeometry();
     void testConversionOpeningPlacement();
+    void testConversionEditorFocus();
+    void testHDRNavigationContinuity_data();
+    void testHDRNavigationContinuity();
+    void testHDRBrightnessOnDisplay_data();
+    void testHDRBrightnessOnDisplay();
+    void testHDRBrightnessPresentedClock();
+    void testSingleConversionOpeningFrame();
+    void testSingleConversionOpeningFallback();
     void testConversionFormatAndBatchOptions();
     void testUiCatalogsAtRuntime();
     void testConversionBatchSuffix();
@@ -16801,3 +16809,5 @@ int main(int argc, char *argv[])
 #include "comparison_acceptance.inc"
 
 #include "conversion_acceptance.inc"
+
+#include "hdr_navigation_acceptance.inc"

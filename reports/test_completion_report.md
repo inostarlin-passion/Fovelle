@@ -1,3 +1,83 @@
+# 转换编辑器焦点、HDR 切图与本机默认测试完成报告
+
+2026-11-29，在 macOS 27.0.1 arm64、Qt 6.12.0 Release 与 Cocoa/Metal 下执行。**12 项原子验收通过。** 默认 CTest 的全部 9 组连续通过两次，整条命令墙钟为 **11.49 秒和 11.07 秒**。 [Release 构建](../build-thumbnail-release/test-results/hdr-navigation/build-delivery.log) · [本机测试第一轮](../build-thumbnail-release/test-results/conversion-focus/local-delivery-1.log) · [本机测试第二轮](../build-thumbnail-release/test-results/conversion-focus/local-delivery-2.log)
+
+## 单图与批量转换焦点
+
+| 验收项 | 结果 | 实测依据 |
+| --- | --- | --- |
+| CF01 | 通过 | 静态检查确认两个编辑器入口共用面板焦点设置，鼠标由 Qt 的接收方规则处理。 |
+| CF02 | 通过 | 冷打开单图、带遗留焦点切换批量、批量关闭后重开时，Cocoa 激活后焦点均在面板本体。基线单图打开时焦点在 Save Location 输入框。 |
+| CF03 | 通过 | 两种模式内，聚焦文本框或尺寸下拉框后，在 QWindow 边距内点击空白，焦点回到面板。 |
+| CF04 | 通过 | 点击标签使原控件失焦，点击 Custom 宽度框可编辑，点击重置按钮会清空内容并使输入框失焦。 |
+| CF05 | 通过 | Tab 进入子控件，尺寸下拉框可用方向键选择，Esc 关闭面板。 |
+
+[焦点基线](../build-thumbnail-release/test-results/conversion-focus/baseline.log)
+
+## HDR 切图与亮度
+
+| 验收项 | 结果 | 实测依据 |
+| --- | --- | --- |
+| HN01 | 通过 | 静态检查覆盖已显示画面保留、首帧代次判定和几何变化。原有亮度与颜色静态检查 12 项通过。 |
+| HN02 | 通过 | 可移植 JPEG/DNG 和指定 1.JPG → 2.DNG → 1.JPG 均在同一窗口测试。切换两个方向时，旧合成面均保持不透明，直到新来源的原生帧已呈现。 |
+| HN03 | 通过 | 生产计时函数在 500 ms 模拟停顿后只增加 33.33 ms。指定 ARW 的专项记录 16 个中间帧，最大一步约 0.110。按本机实际 EDR 余量复测时记录 26 个中间帧，最大一步约 0.105，最终内容余量为 2.043。 |
+| HN04 | 通过 | HDR JPEG、3 个 DNG、NEF，以及生成的 10 位 PQ AVIF、HEIC 均经 Image I/O 和真实 Metal 呈现。每个样本均经过中间亮度并到达目标，实测中间帧为 14–25 个。指定 ARW 同步完成验证。 |
+
+ARW 基线出现约 492 ms 的呈现间隔。最终物理显示记录仍有处理停顿，亮度进度按呈现帧推进并保留中间值。实际光输出受显示器余量影响，本轮在一台显示器上验证。 [ARW 基线](../build-thumbnail-release/test-results/hdr-navigation/arw-baseline.log) · [指定原件](../build-thumbnail-release/test-results/hdr-navigation/requested-final.log) · [其他 HDR 格式](../build-thumbnail-release/test-results/hdr-navigation/formats-final.log) · [物理 EDR 记录](../build-thumbnail-release/test-results/hdr-navigation/arw-physical-final.log) · [亮度静态检查](../build-thumbnail-release/test-results/hdr-navigation/brightness-static.log)
+
+## 本机全部默认测试
+
+| 验收项 | 结果 | 实测依据 |
+| --- | --- | --- |
+| CF06 | 通过 | 默认注册 9 组。计时入口无标签执行全部注册项，覆盖静态合同、转换、应用窗口、对比、缩略图、设置、多语言、缩放、色彩、文件信息与 About。 |
+| CF07 | 通过 | 显式回归配置枚举 27 组，回归入口和三条 CI 工作流配置通过合同测试。验证后恢复默认配置。 |
+| CF08 | 通过 | 本机默认完整命令两次均低于 15 秒，计时包含测试进程启动和退出。 |
+
+本机复跑命令
+
+```bash
+python3 tests/run_local_tests.py build-thumbnail-release
+```
+
+CI 与发布全量回归的注册入口已验证，本轮验证运行使用默认套件和独立原件专项。 [回归注册清单](../build-thumbnail-release/test-results/conversion-focus/regression-inventory.log) · [回归入口检查](../build-thumbnail-release/test-results/conversion-focus/regression-contracts.log)
+
+---
+
+# 单图转换窗口首帧稳定性测试完成报告
+
+2026-11-29，在 macOS 27.0.1 arm64 和 Qt 6.12.0 Release 上执行。**7 项原子验收通过。** 本机专项只启动两个 CTest 组，包含 1 个静态检查和同一 Cocoa 进程中的 4 个动态用例。用外部计时复跑三次，墙钟用时分别为 **3.26、3.19、3.21 秒**。 [构建日志](../build-thumbnail-release/test-results/conversion-opening/build-delivery.log) · [首次通过](../build-thumbnail-release/test-results/conversion-opening/fourth-local.log) · [第二次](../build-thumbnail-release/test-results/conversion-opening/repeat-2.log) · [第三次](../build-thumbnail-release/test-results/conversion-opening/repeat-3.log)
+
+## 单图窗口
+
+| 编号 | 结果 | 实测依据 |
+| --- | --- | --- |
+| SO01 | 通过 | 静态检查确认预检使用后台任务，版本与缩略图代次先校验，两项就绪后才测量并显示。 |
+| SO02 | 通过 | 冷打开和关闭批量面板后复用均只显示一次，首个 Show、首次 Paint 与观察期末的外框一致。窗口使用 510 pt 单图宽度并以发起窗口居中。 |
+| SO03 | 通过 | 透明 PNG 与不透明 JPEG 首帧即显示对应推荐格式、Quality 状态、尺寸、输出示例和实际缩略图。可转换输入的提交按钮在首帧可用。 |
+| SO04 | 通过 | 损坏 PNG 显示预检错误与文件图标，提交禁用。显示期间外框稳定。 |
+| SO05 | 通过 | 连续发起 PNG 和 JPEG 请求，只显示后发的 JPEG，核对首帧文件名、格式、输出尺寸和代表缩略图颜色。 |
+| SO06 | 通过 | 在单图显示后移动窗口，再切换 JPEG 或编辑输出名。预检恢复可提交，Quality 和高度按内容更新，左上角保持手动位置。菜单用例还执行真实转换。 |
+
+同一交付构建的格式切换、批量选项和面板控件回归也通过，补充运行用时 8.25 秒。 [补充回归](../build-thumbnail-release/test-results/conversion-opening/adjacent-regression.log)
+
+## 本机测试时限
+
+| 编号 | 结果 | 实测依据 |
+| --- | --- | --- |
+| SO07 | 通过 | 同一 Release 构建的三次专项均在 15 秒以内。入口按整个 CTest 调用计时，超时以失败退出。 |
+
+```bash
+python3 tests/run_conversion_opening.py build-thumbnail-release
+```
+
+## 基线、诊断与边界
+
+- **基线。** 透明 PNG 首次显示的外框为 709×459 pt，稳定后为 510×390 pt，位置也随之改变。连续开图的旧流程同样出现首帧和最终外框不一致。 [变更前测试](../build-thumbnail-release/test-results/conversion-opening/baseline.log)
+- **中间验证。** 单图延后显示后，仍复现了 709 pt 的旧最小宽度，早期专项也触发了 15 秒限制。显示前显式刷新编辑器子布局后，510 pt 首帧和后续自适应均通过。 [超时记录](../build-thumbnail-release/test-results/conversion-opening/second-local.log) · [宽度核验](../build-thumbnail-release/test-results/conversion-opening/third-local.log)
+- **边界。** 计时包含本机专项的进程启动和退出。编译与全量回归各有原有入口，本轮的 15 秒结论适用于专项。动态证据来自 Cocoa 的显示、绘制和几何事件，测试使用本地文件。
+
+---
+
 # 设置换肤、双图 100% 与转换窗口定位测试完成报告
 
 2026-11-29，使用 macOS 27.0.1 arm64 和 Qt 6.12.0 Release 在一台 Retina 显示器上验证。**13 项原子验收全部通过，CTest 全量回归 22/22 组通过，耗时 161.28 秒。** QtTest 的 5 个专项用例实例和 3 个静态检查通过。 [构建日志](../build-thumbnail-release/test-results/theme-zoom-placement/build-final.log) · [专项动态日志](../build-thumbnail-release/test-results/theme-zoom-placement/targeted-retry.log) · [静态日志](../build-thumbnail-release/test-results/theme-zoom-placement/final-static-contracts.log) · [全量回归日志](../build-thumbnail-release/test-results/theme-zoom-placement/regression.log)

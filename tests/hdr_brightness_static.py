@@ -12,8 +12,9 @@ class BrightnessSourceContracts(unittest.TestCase):
         self.assertIn('const qreal delay = rapidSwitch ? 0.0 : 80.0;', SOURCE)
         self.assertIn('std::clamp(totalMilliseconds, 400.0, 800.0)', SOURCE)
         self.assertIn('FOVELLE_HDR_FADE_MS', SOURCE)
-        self.assertIn('owner->brightnessStartTime = CACurrentMediaTime()', SOURCE)
-        self.assertRegex(SOURCE, r'&&\s*nativeImage\s*&&\s*!nativeImage->isHDR\(\)')
+        self.assertIn('owner->brightnessPresentedAt = CACurrentMediaTime()', SOURCE)
+        self.assertRegex(SOURCE, r'advanceHDRBrightnessClock\(\s*frameFlow->lastPresentedTime.load\(\)')
+        self.assertIn('holdingPreviousFrame = keepMetal || keepPersistent || keepTiles', SOURCE)
     def test_BR02_bezier(self):
         body = SOURCE.split('qreal QVCocoaFunctions::easedHDRTransition')[1].split('qreal QVCocoaFunctions::hdrBrightnessProgress')[0]
         for token in ('0.42', '0.58', 'x < bounded', '48'):

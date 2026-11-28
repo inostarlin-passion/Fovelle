@@ -187,7 +187,203 @@ QDialog *visibleConversionPanel()
     }
     return nullptr;
 }
+
+struct SingleConversionFrame
+{
+    QRect frame;
+    QString format, name, summary, example, information;
+    QPixmap thumbnail;
+    bool quality = false;
+    bool canSubmit = false;
+
+    explicit SingleConversionFrame(QDialog *panel)
+        : frame(panel->frameGeometry()),
+          format(panel->findChild<QComboBox *>("conversionFormat")->currentData().toString()),
+          name(panel->findChild<QLineEdit *>("conversionName")->text()),
+          summary(panel->findChild<QLabel *>("conversionSummary")->text()),
+          information(panel->findChild<QLabel *>("conversionInlineInformation")->text()),
+          quality(panel->findChild<QSpinBox *>("conversionQuality")->isVisible()),
+          canSubmit(panel->findChild<QPushButton *>("submitConversion")->isEnabled())
+    {
+        if (const auto *label = panel->findChild<QLabel *>("conversionOutputExample"); label && label->isVisible())
+            example = label->text();
+        if (const auto *label = panel->findChild<QLabel *>("conversionSourceThumbnail"))
+            thumbnail = label->pixmap();
+    }
+};
+
+class SingleConversionOpeningProbe : public QObject
+{
+public:
+    SingleConversionOpeningProbe() { qApp->installEventFilter(this); }
+    ~SingleConversionOpeningProbe() override { qApp->removeEventFilter(this); }
+
+    std::optional<SingleConversionFrame> shown, painted;
+    QList<QRect> visibleChanges;
+    int shows = 0, hides = 0;
+
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (object->objectName() != "formatConversion")
+            return false;
+        auto *panel = qobject_cast<QDialog *>(object);
+        if (!panel)
+            return false;
+        if (event->type() == QEvent::Show) {
+            ++shows;
+            if (!shown)
+                shown.emplace(panel);
+        } else if (shown && panel->isVisible()) {
+            if (event->type() == QEvent::Paint && !painted)
+                painted.emplace(panel);
+            else if (event->type() == QEvent::Move || event->type() == QEvent::Resize)
+                visibleChanges.append(panel->frameGeometry());
+        }
+        if (event->type() == QEvent::Hide)
+            ++hides;
+        return false;
+    }
+};
 } // namespace
+
+void WindowBehaviorTests::testSingleConversionOpeningFrame()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString path = temporary.filePath("transparent.png");
+    QImage image(QSize(64, 32), QImage::Format_ARGB32);
+    image.fill(QColor(20, 90, 150, 170));
+    QVERIFY(image.save(path));
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    MainWindow owner(nullptr, { }, true);
+    owner.setAttribute(Qt::WA_DeleteOnClose, false);
+    owner.show();
+    owner.openFile(path);
+    QTRY_VERIFY(owner.canConvertImage());
+    owner.showNormal();
+    owner.resize(800, 590);
+    owner.move(owner.screen()->availableGeometry().center() - QPoint(450, 310));
+    QCoreApplication::processEvents();
+    QRect coldFrame;
+    for (const bool reuse : { false, true }) {
+        if (reuse) {
+            ConversionDialog::showBatch(&owner);
+            auto *batch = visibleConversionPanel();
+            QVERIFY(batch);
+            QTest::keyClick(batch, Qt::Key_Escape);
+            QTRY_VERIFY(!batch->isVisible());
+        }
+        SingleConversionOpeningProbe probe;
+        ActionManager::actionTriggered(qvApp->getActionManager().getAction("convertformat"), &owner);
+        QTRY_VERIFY(probe.shown && probe.painted);
+        auto *panel = visibleConversionPanel();
+        QVERIFY(panel);
+        auto *submit = panel->findChild<QPushButton *>("submitConversion");
+        QTRY_VERIFY(submit->isEnabled());
+        QTest::qWait(120);
+        QCOMPARE(probe.shows, 1);
+        QCOMPARE(probe.hides, 0);
+        QCOMPARE(panel->frameGeometry(), probe.shown->frame);
+        QCOMPARE(probe.painted->frame, probe.shown->frame);
+        QCOMPARE(panel->width(), 510);
+        for (const auto &frame : probe.visibleChanges)
+            QCOMPARE(frame, probe.shown->frame);
+        QVERIFY((probe.shown->frame.center() - owner.frameGeometry().center()).manhattanLength() <= 2);
+        if (reuse)
+            QCOMPARE(probe.shown->frame, coldFrame);
+        else
+            coldFrame = probe.shown->frame;
+        for (const auto *frame : { &*probe.shown, &*probe.painted }) {
+            QCOMPARE(frame->format, QString("png"));
+            QVERIFY(frame->summary.startsWith("Est. file size:"));
+            QVERIFY(frame->example.contains("transparent-converted.png"));
+            QVERIFY(frame->example.contains("64 × 32"));
+            QVERIFY(!frame->quality);
+            QVERIFY(frame->canSubmit);
+            QVERIFY(!frame->thumbnail.isNull());
+            const auto pixel = frame->thumbnail.toImage().pixelColor(15, 15);
+            QVERIFY(pixel.blue() > pixel.red() + 70);
+        }
+        if (reuse) {
+            const auto position = panel->frameGeometry().topLeft() + QPoint(35, 25);
+            panel->move(position);
+            auto *format = panel->findChild<QComboBox *>("conversionFormat");
+            auto *summary = panel->findChild<QLabel *>("conversionSummary");
+            auto *information = panel->findChild<QLabel *>("conversionInlineInformation");
+            const int jpeg = format->findData("jpg");
+            QVERIFY(jpeg >= 0);
+            format->setCurrentIndex(jpeg);
+            QMetaObject::invokeMethod(format, "activated", Q_ARG(int, jpeg));
+            QTRY_VERIFY2_WITH_TIMEOUT(submit->isEnabled(),
+                    qPrintable(summary->text() + " / " + information->text()), 1700);
+            auto *quality = panel->findChild<QSpinBox *>("conversionQuality");
+            QVERIFY(quality->isVisible());
+            QTRY_VERIFY2_WITH_TIMEOUT(panel->frameGeometry().height() != coldFrame.height(),
+                    qPrintable(QString("native heights %1 -> %2, preview %3")
+                            .arg(coldFrame.height()).arg(panel->frameGeometry().height())
+                            .arg(information->text())), 1200);
+            QCOMPARE(panel->frameGeometry().topLeft(), position);
+        }
+        QTest::keyClick(panel, Qt::Key_Escape);
+        QTRY_VERIFY(!panel->isVisible());
+    }
+}
+
+void WindowBehaviorTests::testSingleConversionOpeningFallback()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const auto alphaPath = temporary.filePath("obsolete.png");
+    const auto jpegPath = temporary.filePath("latest.jpg");
+    const auto corruptPath = temporary.filePath("corrupt.png");
+    QImage alpha(QSize(24, 16), QImage::Format_ARGB32);
+    alpha.fill(QColor(20, 90, 150, 130));
+    QVERIFY(alpha.save(alphaPath));
+    QImage jpeg(QSize(40, 20), QImage::Format_RGB32);
+    jpeg.fill(QColor(190, 35, 20));
+    QVERIFY(jpeg.save(jpegPath));
+    QFile corrupt(corruptPath);
+    QVERIFY(corrupt.open(QIODevice::WriteOnly));
+    QVERIFY(corrupt.write("not an image") > 0);
+    corrupt.close();
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    for (const bool broken : { false, true }) {
+        SingleConversionOpeningProbe probe;
+        if (!broken)
+            ConversionDialog::showSingle(alphaPath, { }, -1);
+        ConversionDialog::showSingle(broken ? corruptPath : jpegPath, { }, -1);
+        QTRY_VERIFY(probe.shown && probe.painted);
+        QTest::qWait(120);
+        QCOMPARE(probe.shows, 1);
+        QCOMPARE(probe.hides, 0);
+        auto *panel = visibleConversionPanel();
+        QVERIFY(panel);
+        QCOMPARE(panel->frameGeometry(), probe.shown->frame);
+        for (const auto &frame : probe.visibleChanges)
+            QCOMPARE(frame, probe.shown->frame);
+        for (const auto *frame : { &*probe.shown, &*probe.painted }) {
+            QCOMPARE(frame->name, broken ? QString("corrupt-converted") : QString("latest-converted"));
+            QVERIFY(!frame->thumbnail.isNull());
+            if (broken) {
+                QVERIFY(!frame->canSubmit);
+                QVERIFY(frame->example.isEmpty());
+                QVERIFY(frame->information.contains("cannot be converted")
+                        || frame->information.contains("dimensions cannot be read"));
+            } else {
+                QVERIFY(frame->canSubmit);
+                QCOMPARE(frame->format, QString("jpg"));
+                QVERIFY(frame->quality);
+                QVERIFY(frame->example.contains("latest-converted"));
+                QVERIFY(frame->example.contains("40 × 20"));
+                const auto pixel = frame->thumbnail.toImage().pixelColor(15, 15);
+                QVERIFY(pixel.red() > pixel.blue() + 100);
+            }
+        }
+        QTest::keyClick(panel, Qt::Key_Escape);
+        QTRY_VERIFY(!panel->isVisible());
+    }
+}
 
 void WindowBehaviorTests::testConversionOpeningPlacement()
 {
@@ -228,7 +424,7 @@ void WindowBehaviorTests::testConversionOpeningPlacement()
     QTRY_VERIFY(!panel->isVisible());
 
     ActionManager::actionTriggered(manager.getAction("convertformat"), &owner);
-    QVERIFY(panel->isVisible());
+    QTRY_VERIFY(panel->isVisible());
     QVERIFY(isCentered(panel->frameGeometry(), owner.frameGeometry().center()));
     auto *submit = panel->findChild<QPushButton *>("submitConversion");
     QVERIFY(submit);
@@ -256,14 +452,92 @@ void WindowBehaviorTests::testConversionOpeningPlacement()
     QTRY_VERIFY(!panel->isVisible());
 
     ActionManager::actionTriggered(manager.getAction("convertformat"), &owner);
-    QVERIFY(panel->isVisible());
-    QCoreApplication::processEvents();
-    QVERIFY(!submit->isEnabled());
+    QTRY_VERIFY(panel->isVisible());
     panel->move(available.center() - QPoint(280, 140));
     const auto chosen = panel->frameGeometry().topLeft();
+    auto *name = panel->findChild<QLineEdit *>("conversionName");
+    QVERIFY(name);
+    name->setText("manually-positioned");
+    QVERIFY(!submit->isEnabled());
     QTRY_VERIFY(submit->isEnabled());
     QCoreApplication::processEvents();
     QCOMPARE(panel->frameGeometry().topLeft(), chosen);
+}
+
+void WindowBehaviorTests::testConversionEditorFocus()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const auto source = temporary.filePath("focus.png");
+    QImage image(QSize(64, 32), QImage::Format_ARGB32);
+    image.fill(QColor(35, 70, 160, 180));
+    QVERIFY(image.save(source));
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    QDialog *panel = nullptr;
+    for (const bool batch : { false, true }) {
+        if (batch)
+            ConversionDialog::showBatch();
+        else
+            ConversionDialog::showSingle(source, { }, -1);
+        QTRY_VERIFY(visibleConversionPanel());
+        panel = visibleConversionPanel();
+        QTRY_VERIFY(panel->isActiveWindow());
+        QTRY_COMPARE_WITH_TIMEOUT(QApplication::focusWidget(), static_cast<QWidget *>(panel), 1000);
+        auto *name = panel->findChild<QLineEdit *>("conversionName");
+        auto *size = panel->findChild<QComboBox *>("conversionSize");
+        auto *saveLabel = panel->findChild<QLabel *>("conversionSaveToLabel");
+        auto *width = panel->findChild<QLineEdit *>("conversionWidth");
+        auto *reset = panel->findChild<QPushButton *>("conversionResetSize");
+        QVERIFY(name && size && saveLabel && width && reset);
+        const auto click = [panel](QWidget *target, const QPoint &position) {
+            QTest::mouseClick(panel->windowHandle(), Qt::LeftButton, Qt::NoModifier,
+                              target->mapTo(panel, position));
+        };
+        const QPoint blank(5, panel->height() / 2);
+        QVERIFY(!panel->childAt(blank));
+        const QList<QWidget *> fields{ name, size };
+        for (auto *field : fields) {
+            field->setFocus();
+            QTRY_COMPARE(QApplication::focusWidget(), field);
+            click(panel, blank);
+            QTRY_COMPARE_WITH_TIMEOUT(QApplication::focusWidget(), static_cast<QWidget *>(panel), 1000);
+            QVERIFY(panel->isVisible());
+
+            field->setFocus();
+            QTRY_COMPARE(QApplication::focusWidget(), field);
+            click(saveLabel, saveLabel->rect().center());
+            QTRY_COMPARE_WITH_TIMEOUT(QApplication::focusWidget(), static_cast<QWidget *>(panel), 1000);
+        }
+
+        QTest::keyClick(panel, Qt::Key_Tab);
+        QTRY_VERIFY(QApplication::focusWidget() && panel->isAncestorOf(QApplication::focusWidget()));
+        size->setCurrentIndex(size->findData("original"));
+        size->setFocus();
+        const int original = size->currentIndex();
+        QTest::keyClick(size, Qt::Key_Down);
+        QVERIFY(size->currentIndex() != original);
+        QCOMPARE(QApplication::focusWidget(), size);
+        size->setCurrentIndex(size->findData("custom"));
+        QTRY_VERIFY(width->isVisible() && reset->isVisible());
+        click(width, width->rect().center());
+        QTRY_COMPARE(QApplication::focusWidget(), width);
+        QTest::keyClicks(width, "42");
+        QCOMPARE(width->text(), QString("42"));
+        click(reset, reset->rect().center());
+        QTRY_VERIFY(!width->hasFocus() && width->text().isEmpty());
+        name->setFocus();
+        QTRY_COMPARE(QApplication::focusWidget(), name);
+        if (batch) {
+            QTest::keyClick(name, Qt::Key_Escape);
+            QTRY_VERIFY(!panel->isVisible());
+        }
+    }
+    ConversionDialog::showBatch();
+    QVERIFY(panel->isVisible());
+    QTRY_VERIFY(panel->isActiveWindow());
+    QTRY_COMPARE_WITH_TIMEOUT(QApplication::focusWidget(), static_cast<QWidget *>(panel), 1000);
+    QTest::keyClick(panel, Qt::Key_Escape);
+    QTRY_VERIFY(!panel->isVisible());
 }
 
 void WindowBehaviorTests::testConversionPanelControls()
@@ -365,8 +639,8 @@ void WindowBehaviorTests::testConversionCustomInteraction()
     QVERIFY(!request.isEmpty());
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
     ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-    QVERIFY(panel);
     auto *size = panel->findChild<QComboBox *>("conversionSize");
     auto *width = panel->findChild<QLineEdit *>("conversionWidth");
     auto *height = panel->findChild<QLineEdit *>("conversionHeight");
@@ -431,8 +705,9 @@ void WindowBehaviorTests::testConversionLatestAxis()
     QVERIFY(input.save(path));
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
     ConversionDialog::showSingle(path, { }, -1);
+    QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-    QVERIFY(panel);
+
     auto *size = panel->findChild<QComboBox *>("conversionSize");
     auto *width = panel->findChild<QLineEdit *>("conversionWidth");
     auto *height = panel->findChild<QLineEdit *>("conversionHeight");
@@ -482,8 +757,9 @@ void WindowBehaviorTests::testConversionSharedLayout()
     QVERIFY(!conversionRequest(QDir(other.path()), other.path()).isEmpty());
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
     ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-    QVERIFY(panel);
+
     auto *directory = panel->findChild<QLineEdit *>("conversionDirectory");
     auto *name = panel->findChild<QLineEdit *>("conversionName");
     auto *saveLabel = panel->findChild<QLabel *>("conversionSaveToLabel");
@@ -601,8 +877,9 @@ void WindowBehaviorTests::testConversionCustomContext()
     QVERIFY(portrait.save(root.filePath("portrait.png")));
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
     ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-    QVERIFY(panel);
+
     auto *size = panel->findChild<QComboBox *>("conversionSize");
     auto *width = panel->findChild<QLineEdit *>("conversionWidth");
     auto *height = panel->findChild<QLineEdit *>("conversionHeight");
@@ -719,8 +996,9 @@ void WindowBehaviorTests::testConversionQuality()
     QVERIFY(sample.save(source));
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
     ConversionDialog::showSingle(source, { }, -1);
+    QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-    QVERIFY(panel);
+
     auto *format = panel->findChild<QComboBox *>("conversionFormat");
     auto *slider = panel->findChild<QSlider *>();
     auto *quality = panel->findChild<QSpinBox *>("conversionQuality");
@@ -793,8 +1071,9 @@ void WindowBehaviorTests::testConversionOpenOutput()
     QVERIFY(!conversionRequest(root, root.path()).isEmpty());
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
     ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-    QVERIFY(panel);
+
     auto *convert = panel->findChild<QPushButton *>("submitConversion");
     auto *results = panel->findChild<QListWidget *>("conversionResults");
     auto *open = panel->findChild<QPushButton *>("conversionOpenOutput");
@@ -847,8 +1126,9 @@ void WindowBehaviorTests::testConversionReview()
     broken.close();
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
     ConversionDialog::showSingle(svg.fileName(), { }, -1);
+    QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-    QVERIFY(panel);
+
     auto *submit = panel->findChild<QPushButton *>("submitConversion");
     auto *information = panel->findChild<QLabel *>("conversionInlineInformation");
     QVERIFY(submit && information);
@@ -912,8 +1192,9 @@ void WindowBehaviorTests::testConversionFormatAndBatchOptions()
     QVERIFY(!conversionRequest(root, root.path()).isEmpty());
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
     ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-    QVERIFY(panel);
+
     auto *format = panel->findChild<QComboBox *>("conversionFormat");
     auto *preset = panel->findChild<QComboBox *>("conversionSize");
     auto *quality = panel->findChild<QSpinBox *>("conversionQuality");
@@ -1125,8 +1406,9 @@ void WindowBehaviorTests::testConversionPresetLayout()
     QVERIFY(!conversionRequest(root, root.path()).isEmpty());
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
     ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-    QVERIFY(panel);
+
     auto *format = panel->findChild<QComboBox *>("conversionFormat");
     auto *size = panel->findChild<QComboBox *>("conversionSize");
     auto *submit = panel->findChild<QPushButton *>("submitConversion");
@@ -1313,8 +1595,9 @@ void WindowBehaviorTests::testConversionWindowScreenshots()
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
 
     ConversionDialog::showSingle(original, { }, -1);
+    QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-    QVERIFY(panel);
+
     auto *submit = panel->findChild<QPushButton *>("submitConversion");
     auto *progress = panel->findChild<QProgressBar *>("conversionProgress");
     auto *headline = panel->findChild<QLabel *>("conversionResultTitle");

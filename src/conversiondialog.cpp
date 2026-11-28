@@ -182,6 +182,7 @@ public:
     Panel()
     {
         setObjectName("formatConversion");
+        setFocusPolicy(Qt::ClickFocus);
         setAttribute(Qt::WA_QuitOnClose, true);
         setWindowFlag(Qt::WindowContextHelpButtonHint, false);
         setWindowTitle(localized("Format Conversion"));
@@ -203,6 +204,7 @@ public:
         sourceSummary->setContentsMargins(0, 0, 0, 0);
         sourceSummary->setSpacing(12);
         singleThumbnail = new QLabel(singleSource);
+        singleThumbnail->setObjectName("conversionSourceThumbnail");
         singleThumbnail->setFixedSize(54, 54);
         singleThumbnail->setAlignment(Qt::AlignCenter);
         sourceSummary->addWidget(singleThumbnail);
@@ -401,6 +403,7 @@ public:
         outputForm->addRow(nameLabel, nameRow);
         settings->addLayout(outputForm);
         example = makeLabel(editor);
+        example->setObjectName("conversionOutputExample");
         settings->addWidget(example);
         inlineInformation = makeLabel(editor);
         inlineInformation->setObjectName("conversionInlineInformation");
@@ -536,8 +539,6 @@ public:
             if (isVisible())
                 windowFit.start(0);
         });
-        connect(target, qOverload<int>(&QComboBox::currentIndexChanged), this,
-                [this] { changed(); });
         connect(target, qOverload<int>(&QComboBox::activated), this, [this] { userTarget = true; });
         connect(target, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
             const QString format = target->currentData().toString();
@@ -546,6 +547,8 @@ public:
             const QSignalBlocker sliderBlocker(qualitySlider);
             qualitySlider->setValue(quality->value());
         });
+        connect(target, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                [this] { changed(); });
         connect(qualitySlider, &QSlider::valueChanged, quality, &QSpinBox::setValue);
         connect(quality, qOverload<int>(&QSpinBox::valueChanged), qualitySlider, &QSlider::setValue);
         connect(quality, qOverload<int>(&QSpinBox::valueChanged), this,
@@ -671,9 +674,15 @@ public:
             bringForward();
             return;
         }
+        windowFit.stop();
+        fitInitialWidth = false;
+        openingPlacement.reset();
+        singleOpening.reset();
         showingResult = false;
         fitOnPreview = true;
         single = singleMode;
+        if (single && !isVisible())
+            singleOpening = SingleOpening{ owner, owner != nullptr };
         setWindowTitle(single ? localized("Format Conversion") : localized("Batch Conversion"));
         userTarget = false;
         losslessOnly = false;
@@ -695,24 +704,17 @@ public:
             append({ path });
         else
             sourcesChanged();
-        openingPlacement.reset();
-        if (!isVisible()) {
-            auto *ownerWindow = owner ? owner->window() : nullptr;
-            const auto *display = ownerWindow ? ownerWindow->screen()
-                                             : QGuiApplication::screenAt(QCursor::pos());
-            if (!display)
-                display = QGuiApplication::primaryScreen();
-            if (display) {
-                const QRect available = display->availableGeometry();
-                const QPoint anchor = ownerWindow ? ownerWindow->frameGeometry().center()
-                                                  : available.center();
-                openingPlacement = OpeningPlacement{ available, anchor, { } };
-                // Create the native peer before showing to measure its title bar.
-                (void)winId();
-            }
+        if (singleOpening) {
+            const bool hasSource = sourceList->topLevelItemCount() > 0;
+            singleOpening->previewReady = !hasSource || invalidCustomDimensions();
+            singleOpening->thumbnailReady = !hasSource;
+            presentPreparedSingle();
+            return;
         }
+        if (!isVisible())
+            prepareOpeningPlacement(owner);
         fitWindow();
-        bringForward();
+        presentEditor();
         fitInitialWidth = true;
         windowFit.start(0);
     }
@@ -766,6 +768,7 @@ public:
 protected:
     void reject() override
     {
+        singleOpening.reset();
         openingPlacement.reset();
         if (running)
             backgroundJob = true;
@@ -790,6 +793,52 @@ protected:
     }
 
 private:
+    void presentEditor()
+    {
+        setFocus(Qt::OtherFocusReason);
+        bringForward();
+    }
+
+    void prepareOpeningPlacement(QWidget *owner)
+    {
+        auto *ownerWindow = owner ? owner->window() : nullptr;
+        const auto *display = ownerWindow ? ownerWindow->screen()
+                                         : QGuiApplication::screenAt(QCursor::pos());
+        if (!display)
+            display = QGuiApplication::primaryScreen();
+        if (!display)
+            return;
+        const QRect available = display->availableGeometry();
+        const QPoint anchor = ownerWindow ? ownerWindow->frameGeometry().center()
+                                          : available.center();
+        openingPlacement = OpeningPlacement{ available, anchor, { } };
+        // Create the native peer before showing to measure its title bar.
+        (void)winId();
+    }
+
+    void presentPreparedSingle()
+    {
+        if (!singleOpening || !singleOpening->previewReady || !singleOpening->thumbnailReady)
+            return;
+        auto *owner = singleOpening->owner.data();
+        const bool ownerClosed = singleOpening->ownerRequired && (!owner || !owner->isVisible());
+        singleOpening.reset();
+        if (ownerClosed)
+            return;
+
+        fitOnPreview = false;
+        // The editor owns a nested widget layout. Flush its cached batch
+        // dimensions while hidden, before measuring the top-level frame.
+        ensurePolished();
+        editor->layout()->invalidate();
+        editor->layout()->activate();
+        editor->updateGeometry();
+        prepareOpeningPlacement(owner);
+        fitWindow();
+        openingPlacement.reset();
+        presentEditor();
+    }
+
     static QSpinBox *spin(int minimum, int maximum, int value, const QString &label,
                           QWidget *parent)
     {
@@ -871,23 +920,33 @@ private:
     void requestThumbnail(const QString &path)
     {
         const auto generation = thumbnailGeneration;
-        const int edge = (single ? 54 : 24) * 2;
-        thumbnails.start([this, path, generation, edge] {
-            if (!QVCocoaFunctions::thumbnailMayReadContent(path))
-                return;
-            bool fallback = false;
-            bool limited = false;
-            const auto image = QVCocoaFunctions::readThumbnail(
-                    path, edge, QFileInfo(path).size(), fallback, limited);
-            if (image.isNull())
+        const bool singleMode = single;
+        const int edge = (singleMode ? 54 : 24) * 2;
+        thumbnails.start([this, path, generation, edge, singleMode] {
+            QImage image;
+            if (QVCocoaFunctions::thumbnailMayReadContent(path)) {
+                bool fallback = false;
+                bool limited = false;
+                image = QVCocoaFunctions::readThumbnail(
+                        path, edge, QFileInfo(path).size(), fallback, limited);
+            }
+            if (image.isNull() && !singleMode)
                 return;
             QMetaObject::invokeMethod(this, [this, path, generation, image] {
                 if (generation != thumbnailGeneration)
                     return;
-                auto pixmap = QPixmap::fromImage(image);
-                pixmap.setDevicePixelRatio(2);
+                QPixmap pixmap;
+                if (!image.isNull()) {
+                    pixmap = QPixmap::fromImage(image);
+                    pixmap.setDevicePixelRatio(2);
+                }
                 if (single) {
-                    singleThumbnail->setPixmap(pixmap);
+                    if (!pixmap.isNull())
+                        singleThumbnail->setPixmap(pixmap);
+                    if (singleOpening) {
+                        singleOpening->thumbnailReady = true;
+                        presentPreparedSingle();
+                    }
                     return;
                 }
                 for (int row = 0; row < sourceList->topLevelItemCount(); ++row) {
@@ -1113,7 +1172,10 @@ private:
                     : localized("Enter a positive size, or leave it blank for Auto."));
         } else if (sourceList->topLevelItemCount() && !running) {
             summary->setText(localized("Inspecting sources…"));
-            autoPreview.start();
+            if (singleOpening)
+                startPreview();
+            else
+                autoPreview.start();
         } else {
             summary->setText(localized("Choose image files to convert."));
         }
@@ -1355,7 +1417,10 @@ private:
         else
             summary->setText(localized("No files are ready to convert."));
         updateControls();
-        if ((single || fitOnPreview) && isVisible()) {
+        if (singleOpening) {
+            singleOpening->previewReady = true;
+            presentPreparedSingle();
+        } else if ((single || fitOnPreview) && isVisible()) {
             fitOnPreview = false;
             windowFit.start(0);
         }
@@ -1766,6 +1831,13 @@ private:
         QPoint position;
     };
     std::optional<OpeningPlacement> openingPlacement;
+    struct SingleOpening {
+        QPointer<QWidget> owner;
+        bool ownerRequired;
+        bool previewReady = false;
+        bool thumbnailReady = false;
+    };
+    std::optional<SingleOpening> singleOpening;
     QThreadPool pool, thumbnails;
     QFutureWatcher<QJsonObject> preview, job;
     QJsonObject plan;

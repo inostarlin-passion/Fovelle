@@ -76,6 +76,7 @@ jobs:
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DBUILD_TESTS=ON
+          -DFOVELLE_REGRESSION_TESTS=ON
           -DFOVELLE_EXTENDED_TESTS=OFF
           -DFOVELLE_ENABLE_UPDATE_INSTALL_TESTS=ON
           -DFOVELLE_REQUIRE_PORTABLE_HDR=ON

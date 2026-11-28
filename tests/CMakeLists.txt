@@ -198,6 +198,60 @@ target_link_libraries(fovelle_legacy_bt709_tests PRIVATE
 
 option(FOVELLE_REQUIRE_PORTABLE_HDR "Require real portable HDR regressions (no skips)" ON)
 option(FOVELLE_EXTENDED_TESTS "Register the full historical regression matrix (long-running)" OFF)
+option(FOVELLE_REGRESSION_TESTS "Register the CI regression suite" OFF)
+
+add_test(NAME FovelleConversionOpening COMMAND fovelle_tests
+    testConversionEditorFocus testSingleConversionOpeningFrame testSingleConversionOpeningFallback
+    testConversionOpeningPlacement testConversionMenu)
+set_tests_properties(FovelleConversionOpening PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+    LABELS "conversion-opening"
+    ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+add_test(NAME FovelleConversionOpeningStatic COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/conversion_opening_static.py)
+set_tests_properties(FovelleConversionOpeningStatic PROPERTIES TIMEOUT 0 LABELS "conversion-opening")
+
+add_test(NAME FovelleHDRNavigationStatic COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/hdr_navigation_static.py)
+set_tests_properties(FovelleHDRNavigationStatic PROPERTIES TIMEOUT 0)
+
+if(NOT FOVELLE_REGRESSION_TESTS AND NOT FOVELLE_EXTENDED_TESTS)
+    set(local_window_cases testStartupMenusReadyBeforeEvents testCompareActualSizeRepeat:portable
+        testSettingsShortcutsThemeChange testThumbnailContent:jpeg
+        testHDRNavigationContinuity:portable testHDRBrightnessPresentedClock
+        testHDRBrightnessOnDisplay:portable-jpeg)
+    if(FOVELLE_BUILD_TRANSLATIONS)
+        list(APPEND local_window_cases testUiCatalogsAtRuntime)
+    endif()
+    add_test(NAME FovelleLocalWindows COMMAND fovelle_tests ${local_window_cases})
+    add_test(NAME FovelleLocalGraphics COMMAND fovelle_tests testDefaultFitScrollBars)
+    add_test(NAME FovelleLocalImageCore COMMAND fovelle_tests testSourceColorMetadata)
+    add_test(NAME FovelleLocalFileInfo COMMAND fovelle_tests testFileInfoGroupedPresentation)
+    add_test(NAME FovelleLocalAbout COMMAND fovelle_tests testAboutDialogIdentity)
+    set_tests_properties(FovelleLocalWindows FovelleLocalGraphics FovelleLocalImageCore
+        FovelleLocalFileInfo FovelleLocalAbout PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+        ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+    set_property(TEST FovelleLocalWindows APPEND PROPERTY ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests")
+    set_property(TEST FovelleLocalGraphics APPEND PROPERTY ENVIRONMENT "FOVELLE_TEST_SUITE=GraphicsViewTests")
+    set_property(TEST FovelleLocalImageCore APPEND PROPERTY ENVIRONMENT "FOVELLE_TEST_SUITE=ImageCoreAndMovieTests")
+    set_property(TEST FovelleLocalFileInfo APPEND PROPERTY ENVIRONMENT "FOVELLE_TEST_SUITE=FeatureTests")
+    set_property(TEST FovelleLocalAbout APPEND PROPERTY ENVIRONMENT "FOVELLE_TEST_SUITE=ActionManagerTests")
+    add_test(NAME FovelleLocalContracts COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/local_test_profile.py ${CMAKE_CTEST_COMMAND} ${CMAKE_BINARY_DIR})
+    set_tests_properties(FovelleLocalContracts PROPERTIES TIMEOUT 0)
+    return()
+endif()
+
+add_test(NAME FovelleHDRNavigation COMMAND fovelle_tests
+    testHDRNavigationContinuity testHDRBrightnessPresentedClock testHDRBrightnessOnDisplay)
+set_tests_properties(FovelleHDRNavigation PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
+if(NOT FOVELLE_EXTENDED_TESTS)
+    add_test(NAME FovelleRegressionContracts COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/local_test_profile.py ${CMAKE_CTEST_COMMAND} ${CMAKE_BINARY_DIR} --regression)
+    set_tests_properties(FovelleRegressionContracts PROPERTIES TIMEOUT 0)
+endif()
+
 if(FOVELLE_EXTENDED_TESTS)
 add_test(NAME FovelleTests
     COMMAND ${Python3_EXECUTABLE}

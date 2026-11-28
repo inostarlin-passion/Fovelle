@@ -1458,6 +1458,7 @@ void QVGraphicsView::beforeLoad()
     hdrActivationCompleted = false;
     hdrPendingGeometryValid = false;
     hdrGeometryTimer->stop();
+    setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
     hdrFrameRequestTimer->stop();
     hdrInteractionClock.invalidate();
     hdrScrollInteractionClock.invalidate();

@@ -157,6 +157,7 @@ public:
         bool displayCanPresent180FPS{ false };
         bool presentationActiveRequested{ true };
         bool presentationAnimationInFlight{ false };
+        bool holdingPreviousFrame{ false };
         float contentHeadroom{ 1.0F };
         float displayCurrentHeadroom{ 1.0F };
         float displayPotentialHeadroom{ 1.0F };
@@ -172,6 +173,9 @@ public:
         int backgroundBlue{ 0 };
         quint64 backgroundUpdateCount{ 0 };
         float transitionProgress{ 0.0F };
+        float presentedBrightnessProgress{ 0.0F };
+        double maximumPresentedBrightnessStep{ 0.0 };
+        quint64 presentedIntermediateBrightnessFrames{ 0 };
         int requestedDrawableWidth{ 0 };
         int requestedDrawableHeight{ 0 };
         int actualTextureWidth{ 0 };
@@ -442,6 +446,8 @@ public:
     static qreal easedHDRTransition(qreal progress);
     static qreal hdrBrightnessProgress(qreal elapsedMilliseconds, bool rapidSwitch,
                                        bool reduceMotion, qreal totalMilliseconds = 600.0);
+    static void advanceHDRBrightnessClock(double presentedAt, double &lastPresentedAt,
+                                          double &elapsedMilliseconds);
     // Runs the production linear-light kernel on one float pixel for verification.
     static std::array<float, 4> probeHDRBrightnessPixel(const std::array<float, 4> &sdr,
                                                         const std::array<float, 4> &hdr,

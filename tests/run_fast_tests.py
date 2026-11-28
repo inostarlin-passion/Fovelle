@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One deduplicated default gate without an execution-time budget for local development and CI."""
+"""Run the deduplicated CI regression gate without an execution-time budget."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json

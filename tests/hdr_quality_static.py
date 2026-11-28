@@ -368,10 +368,9 @@ def main() -> int:
             and "fullTransitionDuration = 0.45" in renderer
         ),
         "previous_hdr_surface_can_cover_navigation": (
-            "retainPreviousPresentation" in renderer
-            and "previousMetalPresentationVisible" in renderer
-            and "previousPersistentPresentationVisible" in renderer
-            and "nativeImage && retainPreviousPresentation ? 1.0F : 0.0F" in renderer
+            "holdingPreviousFrame = keepMetal || keepPersistent || keepTiles" in renderer
+            and "discardPersistentSurface(keepPersistent)" in renderer
+            and "presentationContainerLayer.opacity = holdingPreviousFrame ? 1.0F : 0.0F" in renderer
         ),
     })
     focus_event_handler = between(

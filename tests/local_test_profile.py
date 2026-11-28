@@ -1,0 +1,54 @@
+"""Check editor focus wiring and the configured local or CI test inventory."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCAL_TESTS = {
+    "FovelleConversionOpening", "FovelleConversionOpeningStatic", "FovelleLocalWindows",
+    "FovelleLocalGraphics", "FovelleLocalImageCore", "FovelleLocalFileInfo",
+    "FovelleLocalAbout", "FovelleLocalContracts", "FovelleHDRNavigationStatic",
+}
+REGRESSION_TESTS = {
+    "FovelleFastTests", "FovelleComparison16KHDR", "FovelleThumbnailDynamic",
+    "FovelleSettingsLayout", "FovelleConversionLifecycle", "FovelleRegressionContracts",
+    "FovelleHDRNavigation", "FovelleHDRNavigationStatic",
+}
+
+
+def check_focus():
+    source = (ROOT / "src" / "conversiondialog.cpp").read_text()
+    assert "setFocusPolicy(Qt::ClickFocus)" in source, "Missing neutral panel focus"
+    present = source.split("void presentEditor()", 1)[1].split("\n    }", 1)[0]
+    assert present.index("setFocus(Qt::OtherFocusReason)") < present.index("bringForward();")
+    for opening in ("void configure(", "void presentPreparedSingle()"):
+        body = source.split(opening, 1)[1].split("\n    }", 1)[0]
+        assert "presentEditor();" in body
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ctest")
+    parser.add_argument("build_directory")
+    parser.add_argument("--regression", action="store_true")
+    args = parser.parse_args()
+    check_focus()
+    for workflow in ("build.yml", "release.yml", "release-compatibility.yml"):
+        source = (ROOT / ".github" / "workflows" / workflow).read_text()
+        assert "-DFOVELLE_REGRESSION_TESTS=ON" in source, workflow
+    listing = subprocess.check_output(
+        [args.ctest, "--test-dir", args.build_directory, "--show-only=json-v1"], text=True)
+    names = {test["name"] for test in json.loads(listing)["tests"]}
+    if args.regression:
+        assert REGRESSION_TESTS <= names, sorted(REGRESSION_TESTS - names)
+        assert "FovelleLocalWindows" not in names
+    else:
+        assert names == LOCAL_TESTS, sorted(names ^ LOCAL_TESTS)
+    print(f"Editor focus, workflow options and {len(names)} CTest registrations verified.")
+
+
+if __name__ == "__main__":
+    main()
