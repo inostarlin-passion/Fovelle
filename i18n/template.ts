@@ -342,6 +342,38 @@
         <extracomment>Open with other program for macos</extracomment>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Check for Updates</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Compare Images</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Focus Thumbnails</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Project Homepage</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show Thumbnails on Hover</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Swap Sides</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sync Pan</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sync Zoom</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -486,6 +518,18 @@ No write permission or file is read-only.</source>
 %2</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Error: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Next File</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Previous File</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>OpenWith</name>
@@ -540,7 +584,11 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle modifications © 2026 &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;Includes portions of commits from &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; by jdpurcell&lt;br&gt;&lt;br&gt;Licensed under GPLv3</source>
+        <source>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle modifications © 2026 &lt;a href="https://github.com/inostarlin-passion/Fovelle"&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;Includes portions of commits from &lt;a href="https://github.com/jdpurcell/qView"&gt;jdpurcell/qView&lt;/a&gt; by jdpurcell&lt;br&gt;&lt;br&gt;Licensed under GPLv3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>version %1</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -720,6 +768,22 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Conflicting color declarations</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 × %2 (%3 MP)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Color Management</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Image</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -1491,6 +1555,38 @@ No write permission or file is read-only.</source>
         <source>File Associations</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Daily</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Dark</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>General</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Light</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Monthly</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show small images at 1:1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>System</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Weekly</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>QVRenameDialog</name>
@@ -1781,6 +1877,22 @@ No write permission or file is read-only.</source>
         <source>Exit</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Compare Images</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Swap Sides</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sync Pan</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sync Zoom</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>UpdateChecker</name>
@@ -1819,6 +1931,14 @@ No write permission or file is read-only.</source>
     <message>
         <source>Update notifications on startup have been disabled.
 You can reenable them in the options dialog.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Unable to check for updates</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Updates are not configured. A valid HTTPS update feed and Ed25519 public key are required.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -2608,6 +2728,338 @@ You can reenable them in the options dialog.</source>
     </message>
     <message>
         <source>This conversion needs more memory than the worker can use.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>All Images Converted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion Completed with Skipped Files</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion Failed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Details (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Est. File Size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Est. file size: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Higher quality usually produces larger files.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Image Converted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open Selected Image</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Output Dimensions</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Source File</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Convert 1 Image</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The last edited dimension determines the other while locked.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>QCocoaTheme</name>
+    <message>
+        <source>Don't Save</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>QLineEdit</name>
+    <message>
+        <source>&amp;Copy</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Paste</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Redo</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Undo</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cu&amp;t</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>QPlatformTheme</name>
+    <message>
+        <source>&amp;No</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Yes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Restore Defaults</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>QVComparison</name>
+    <message>
+        <source>%1 · %2 · %3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1%</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>100% Both</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Active pane: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose comparison image</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose comparison image…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose or drop an image in this pane.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Comparison divider</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Comparison image status</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fit Both</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Left pane, %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Loading %1…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pan by the same fraction of each image.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Reference</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove from Comparison</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Replace…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Right pane, %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Swap Sides</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Swap positions while keeping the reference image.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sync Pan</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sync Zoom</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Zoom gestures apply the same factor to both images.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>QVImageLoader</name>
+    <message>
+        <source>Animated images cannot be used for comparison.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not enough memory to load this image.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The file changed while it was being read. Select it again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Unable to display this image.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Unable to read this file.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>QVThumbnailStrip</name>
+    <message>
+        <source>%1, %2 of %3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1, current image, %2 of %3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not verify the image. Try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Loading preview</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preview exceeds limits</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preview failed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preview unavailable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The image changed. Choose it again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The image is no longer available.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Thumbnails</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>QWidgetTextControl</name>
+    <message>
+        <source>&amp;Copy</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copy &amp;Link Location</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>UrlDownload</name>
+    <message>
+        <source>Cannot create download file</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot finalize download file</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download exceeds byte limit</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download idle timeout</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download total timeout</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Invalid download URL or policy</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

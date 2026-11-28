@@ -430,11 +430,11 @@
     </message>
     <message>
         <source>Focus Thumbnails</source>
-        <translation>聚焦縮圖</translation>
+        <translation>將焦點移至縮圖</translation>
     </message>
     <message>
         <source>Compare Images</source>
-        <translation>雙圖比較</translation>
+        <translation>比較影像</translation>
     </message>
     <message>
         <source>Sync Zoom</source>
@@ -446,7 +446,7 @@
     </message>
     <message>
         <source>Swap Sides</source>
-        <translation>交換左右</translation>
+        <translation>交換左右位置</translation>
     </message>
 </context>
 <context>
@@ -734,7 +734,7 @@ No write permission or file is read-only.</source>
         <location filename="../src/qvaboutdialog.cpp" line="97"/>
         <source>%1 update available</source>
         <extracomment>%1 is a version number e.g. &quot;4.0 update available&quot;</extracomment>
-        <translation>％1 可更新</translation>
+        <translation>有可用更新：%1</translation>
     </message>
     <message>
         <location filename="../src/qvaboutdialog.cpp" line="101"/>
@@ -967,6 +967,22 @@ No write permission or file is read-only.</source>
     <message>
         <source>Conflicting color declarations</source>
         <translation>色彩宣告衝突</translation>
+    </message>
+    <message>
+        <source>%1 × %2 (%3 MP)</source>
+        <translation>%1 × %2（%3 MP）</translation>
+    </message>
+    <message>
+        <source>Color Management</source>
+        <translation>色彩管理</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>檔案</translation>
+    </message>
+    <message>
+        <source>Image</source>
+        <translation>影像</translation>
     </message>
 </context>
 <context>
@@ -1223,7 +1239,7 @@ No write permission or file is read-only.</source>
     <message>
         <location filename="../src/qvoptionsdialog.ui" line="486"/>
         <source>Display P3</source>
-        <translation>顯示P3</translation>
+        <translation>Display P3</translation>
     </message>
     <message>
         <location filename="../src/qvoptionsdialog.ui" line="495"/>
@@ -1323,7 +1339,7 @@ No write permission or file is read-only.</source>
     <message>
         <location filename="../src/qvoptionsdialog.ui" line="703"/>
         <source>Detect supported files in folder even if extension isn&apos;t recognized (may be slow with larger/network folders)</source>
-        <translation>根據內容識別檔案，忽略副檔名（對於較大的/網路資料夾可能會很慢）</translation>
+        <translation>即使副檔名無法識別，也會檢查資料夾內是否有支援的檔案（大型或網路資料夾可能較慢）</translation>
     </message>
     <message>
         <location filename="../src/qvoptionsdialog.ui" line="706"/>
@@ -2116,7 +2132,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Compare Images</source>
-        <translation>雙圖比較</translation>
+        <translation>比較影像</translation>
     </message>
     <message>
         <source>Sync Zoom</source>
@@ -2128,7 +2144,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Swap Sides</source>
-        <translation>交換左右</translation>
+        <translation>交換左右位置</translation>
     </message>
 </context>
 <context>
@@ -2448,6 +2464,22 @@ You can reenable it in Preferences.</source>
         <source>The image is no longer available.</source>
         <translation>圖片已無法使用。</translation>
     </message>
+    <message>
+        <source>Loading preview</source>
+        <translation>正在載入預覽</translation>
+    </message>
+    <message>
+        <source>Preview exceeds limits</source>
+        <translation>超出預覽限制</translation>
+    </message>
+    <message>
+        <source>Preview failed</source>
+        <translation>預覽產生失敗</translation>
+    </message>
+    <message>
+        <source>Preview unavailable</source>
+        <translation>無法提供預覽</translation>
+    </message>
 </context>
 <context>
     <name>QVComparison</name>
@@ -2469,7 +2501,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Choose comparison image…</source>
-        <translation>選擇比較圖片…</translation>
+        <translation>選擇比較圖…</translation>
     </message>
     <message>
         <source>Remove</source>
@@ -2477,19 +2509,19 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Choose or drop an image in this pane.</source>
-        <translation>請選擇圖片，或將圖片拖入此欄。</translation>
+        <translation>選擇影像，或將影像拖放至此窗格。</translation>
     </message>
     <message>
         <source>Comparison image status</source>
-        <translation>比較圖片狀態</translation>
+        <translation>比較圖狀態</translation>
     </message>
     <message>
         <source>Comparison divider</source>
-        <translation>比較分隔線</translation>
+        <translation>比較窗格分隔線</translation>
     </message>
     <message>
         <source>Choose comparison image</source>
-        <translation>選擇比較圖片</translation>
+        <translation>選擇比較圖</translation>
     </message>
     <message>
         <source>Loading %1…</source>
@@ -2505,11 +2537,11 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Left pane, %1</source>
-        <translation>左欄，%1</translation>
+        <translation>左側窗格，%1</translation>
     </message>
     <message>
         <source>Right pane, %1</source>
-        <translation>右欄，%1</translation>
+        <translation>右側窗格，%1</translation>
     </message>
     <message>
         <source>Reference</source>
@@ -2523,28 +2555,76 @@ You can reenable it in Preferences.</source>
         <source>Replace…</source>
         <translation>更換…</translation>
     </message>
+    <message>
+        <source>%1%</source>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>100% Both</source>
+        <translation>兩張皆為 100%</translation>
+    </message>
+    <message>
+        <source>Active pane: %1</source>
+        <translation>作用中窗格：%1</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完成</translation>
+    </message>
+    <message>
+        <source>Fit Both</source>
+        <translation>符合兩個窗格</translation>
+    </message>
+    <message>
+        <source>Pan by the same fraction of each image.</source>
+        <translation>依各張影像尺寸的相同比例平移。</translation>
+    </message>
+    <message>
+        <source>Remove from Comparison</source>
+        <translation>從比較中移除</translation>
+    </message>
+    <message>
+        <source>Swap Sides</source>
+        <translation>交換左右位置</translation>
+    </message>
+    <message>
+        <source>Swap positions while keeping the reference image.</source>
+        <translation>交換兩張影像的位置，維持參考圖的身分。</translation>
+    </message>
+    <message>
+        <source>Sync Pan</source>
+        <translation>同步平移</translation>
+    </message>
+    <message>
+        <source>Sync Zoom</source>
+        <translation>同步縮放</translation>
+    </message>
+    <message>
+        <source>Zoom gestures apply the same factor to both images.</source>
+        <translation>縮放手勢以相同倍率改變兩張影像的目前縮放。</translation>
+    </message>
 </context>
 <context>
     <name>QVImageLoader</name>
     <message>
         <source>Unable to read this file.</source>
-        <translation>無法讀取此檔案。</translation>
+        <translation>無法讀取這個檔案。</translation>
     </message>
     <message>
         <source>Not enough memory to load this image.</source>
-        <translation>記憶體不足，無法載入此圖像。</translation>
+        <translation>記憶體不足，無法載入這張影像。</translation>
     </message>
     <message>
         <source>Animated images cannot be used for comparison.</source>
-        <translation>比較模式僅支援靜態圖像。</translation>
+        <translation>動畫影像無法用於比較。</translation>
     </message>
     <message>
         <source>The file changed while it was being read. Select it again.</source>
-        <translation>檔案在讀取時發生變化，請重新選擇。</translation>
+        <translation>檔案在讀取期間變更，請重新選擇。</translation>
     </message>
     <message>
         <source>Unable to display this image.</source>
-        <translation>無法顯示此圖像。</translation>
+        <translation>無法顯示這張影像。</translation>
     </message>
 </context>
 <context>
@@ -3136,6 +3216,142 @@ You can reenable it in Preferences.</source>
     <message>
         <source>This conversion needs more memory than the worker can use.</source>
         <translation>這次轉換所需的記憶體超出工作程序預算。</translation>
+    </message>
+    <message>
+        <source>All Images Converted</source>
+        <translation>所有影像均已轉換</translation>
+    </message>
+    <message>
+        <source>Conversion Completed with Skipped Files</source>
+        <translation>轉換完成，部分檔案已略過</translation>
+    </message>
+    <message>
+        <source>Conversion Failed</source>
+        <translation>轉換失敗</translation>
+    </message>
+    <message>
+        <source>Details (%1)</source>
+        <translation>詳細資料（%1）</translation>
+    </message>
+    <message>
+        <source>Est. File Size</source>
+        <translation>預估檔案大小</translation>
+    </message>
+    <message>
+        <source>Est. file size: %1</source>
+        <translation>預估檔案大小：%1</translation>
+    </message>
+    <message>
+        <source>Higher quality usually produces larger files.</source>
+        <translation>提高品質通常會增加檔案大小。</translation>
+    </message>
+    <message>
+        <source>Image Converted</source>
+        <translation>影像已轉換</translation>
+    </message>
+    <message>
+        <source>Open Selected Image</source>
+        <translation>開啟所選影像</translation>
+    </message>
+    <message>
+        <source>Output Dimensions</source>
+        <translation>輸出像素尺寸</translation>
+    </message>
+    <message>
+        <source>Source File</source>
+        <translation>來源檔案</translation>
+    </message>
+    <message>
+        <source>Convert 1 Image</source>
+        <translation>轉換 1 張影像</translation>
+    </message>
+    <message>
+        <source>The last edited dimension determines the other while locked.</source>
+        <translation>鎖定時，另一邊由最後編輯的尺寸計算。</translation>
+    </message>
+</context>
+<context>
+    <name>QCocoaTheme</name>
+    <message>
+        <source>Don't Save</source>
+        <translation>不儲存</translation>
+    </message>
+</context>
+<context>
+    <name>QLineEdit</name>
+    <message>
+        <source>&amp;Copy</source>
+        <translation>拷貝</translation>
+    </message>
+    <message>
+        <source>&amp;Paste</source>
+        <translation>貼上</translation>
+    </message>
+    <message>
+        <source>&amp;Redo</source>
+        <translation>重做</translation>
+    </message>
+    <message>
+        <source>&amp;Undo</source>
+        <translation>復原</translation>
+    </message>
+    <message>
+        <source>Cu&amp;t</source>
+        <translation>剪下</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>刪除</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation>全選</translation>
+    </message>
+</context>
+<context>
+    <name>QPlatformTheme</name>
+    <message>
+        <source>&amp;No</source>
+        <translation>否</translation>
+    </message>
+    <message>
+        <source>&amp;Yes</source>
+        <translation>是</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>捨棄</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>確定</translation>
+    </message>
+    <message>
+        <source>Restore Defaults</source>
+        <translation>回復預設值</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>儲存</translation>
+    </message>
+</context>
+<context>
+    <name>QWidgetTextControl</name>
+    <message>
+        <source>&amp;Copy</source>
+        <translation>拷貝</translation>
+    </message>
+    <message>
+        <source>Copy &amp;Link Location</source>
+        <translation>拷貝連結位置</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation>全選</translation>
     </message>
 </context>
 </TS>

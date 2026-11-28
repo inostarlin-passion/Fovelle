@@ -65,6 +65,8 @@ private:
     void chooseFile();
     void startPending();
     void refreshHeaders();
+    void applyCalculatedZoom(QVGraphicsView *view, Qv::CalculatedZoomMode mode);
+    void zoomBoth(Qv::CalculatedZoomMode mode);
     void setStatus(const QString &text, bool announce = false);
     void restoreLayout();
     void resetEqualWidths();
@@ -77,18 +79,29 @@ private:
         QVGraphicsView *target(QVGraphicsView *receiver, bool begin);
     };
 
+    struct PaneHeader
+    {
+        QWidget *widget;
+        QLabel *activity;
+        QLabel *role;
+        QLabel *filename;
+        QLabel *zoom;
+    };
+    PaneHeader makePaneHeader(QWidget *parent, const QString &role, const char *roleName);
+
     QVGraphicsView *const reference;
     QVGraphicsView *candidate = nullptr;
     QVGraphicsView *active;
     QWidget *referencePane;
     QWidget *candidatePane = nullptr;
     QWidget *toolbar;
-    QLabel *referenceTitle;
-    QLabel *candidateTitle = nullptr;
+    PaneHeader referenceHeader{ }, candidateHeader{ };
     QLabel *status = nullptr;
     QPushButton *choose = nullptr;
     QPushButton *remove = nullptr;
     QPushButton *swapButton;
+    QPushButton *fitBothButton;
+    QPushButton *actualSizeButton;
     QCheckBox *zoomLink;
     QCheckBox *panLink;
     QSplitter *splitter;

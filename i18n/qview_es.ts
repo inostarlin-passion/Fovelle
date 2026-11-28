@@ -360,7 +360,23 @@
     </message>
     <message>
         <source>Focus Thumbnails</source>
-        <translation>Enfocar miniaturas</translation>
+        <translation>Mover el foco a las miniaturas</translation>
+    </message>
+    <message>
+        <source>Compare Images</source>
+        <translation>Comparar imágenes</translation>
+    </message>
+    <message>
+        <source>Swap Sides</source>
+        <translation>Intercambiar lados</translation>
+    </message>
+    <message>
+        <source>Sync Pan</source>
+        <translation>Sincronizar desplazamiento</translation>
+    </message>
+    <message>
+        <source>Sync Zoom</source>
+        <translation>Sincronizar zoom</translation>
     </message>
 </context>
 <context>
@@ -577,10 +593,6 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>Versión no especificada</translation>
     </message>
     <message>
-        <source>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle modifications © 2026 &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;Includes portions of commits from &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; by jdpurcell&lt;br&gt;&lt;br&gt;Licensed under GPLv3</source>
-        <translation>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle modifications © 2026 &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;Includes portions of commits from &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; by jdpurcell&lt;br&gt;&lt;br&gt;Licensed under GPLv3</translation>
-    </message>
-    <message>
         <source>version %1</source>
         <translation>versión %1</translation>
     </message>
@@ -767,6 +779,22 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     <message>
         <source>Conflicting color declarations</source>
         <translation>Declaraciones de color contradictorias</translation>
+    </message>
+    <message>
+        <source>%1 × %2 (%3 MP)</source>
+        <translation>%1 × %2 (%3 MP)</translation>
+    </message>
+    <message>
+        <source>Color Management</source>
+        <translation>Gestión del color</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>Archivo</translation>
+    </message>
+    <message>
+        <source>Image</source>
+        <translation>Imagen</translation>
     </message>
 </context>
 <context>
@@ -972,11 +1000,11 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     </message>
     <message>
         <source>Zoom amount:</source>
-        <translation>Variación de la ampliación:</translation>
+        <translation>Incremento de zoom:</translation>
     </message>
     <message>
         <source>Zoom &amp;towards cursor</source>
-        <translation>Ampliar hacia el cursor</translation>
+        <translation>Hacer zoom hacia el puntero</translation>
     </message>
     <message>
         <source>Zoom level is relative to screen pixels</source>
@@ -1865,6 +1893,22 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <source>Exit</source>
         <translation>Salir</translation>
     </message>
+    <message>
+        <source>Compare Images</source>
+        <translation>Comparar imágenes</translation>
+    </message>
+    <message>
+        <source>Swap Sides</source>
+        <translation>Intercambiar lados</translation>
+    </message>
+    <message>
+        <source>Sync Pan</source>
+        <translation>Sincronizar desplazamiento</translation>
+    </message>
+    <message>
+        <source>Sync Zoom</source>
+        <translation>Sincronizar zoom</translation>
+    </message>
 </context>
 <context>
     <name>UpdateChecker</name>
@@ -2173,6 +2217,22 @@ Puedes volver a activarla en Configuración.</translation>
         <source>The image is no longer available.</source>
         <translation>La imagen ya no está disponible.</translation>
     </message>
+    <message>
+        <source>Loading preview</source>
+        <translation>Cargando vista previa</translation>
+    </message>
+    <message>
+        <source>Preview exceeds limits</source>
+        <translation>La vista previa supera los límites</translation>
+    </message>
+    <message>
+        <source>Preview failed</source>
+        <translation>Error al generar la vista previa</translation>
+    </message>
+    <message>
+        <source>Preview unavailable</source>
+        <translation>Vista previa no disponible</translation>
+    </message>
 </context>
 <context>
     <name>ConversionDialog</name>
@@ -2466,7 +2526,7 @@ Puedes volver a activarla en Configuración.</translation>
     </message>
     <message>
         <source>File Name Suffix</source>
-        <translation>Sufijo del nombre de archivo</translation>
+        <translation>Sufijo del nombre</translation>
     </message>
     <message>
         <source>Files ready to convert: %1</source>
@@ -2763,6 +2823,268 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>This conversion needs more memory than the worker can use.</source>
         <translation>La conversión requiere más memoria de la que puede usar el proceso.</translation>
+    </message>
+    <message>
+        <source>All Images Converted</source>
+        <translation>Todas las imágenes se convirtieron</translation>
+    </message>
+    <message>
+        <source>Conversion Completed with Skipped Files</source>
+        <translation>Conversión completada con archivos omitidos</translation>
+    </message>
+    <message>
+        <source>Conversion Failed</source>
+        <translation>No se pudo completar la conversión</translation>
+    </message>
+    <message>
+        <source>Details (%1)</source>
+        <translation>Detalles (%1)</translation>
+    </message>
+    <message>
+        <source>Est. File Size</source>
+        <translation>Tamaño estimado</translation>
+    </message>
+    <message>
+        <source>Est. file size: %1</source>
+        <translation>Tamaño estimado: %1</translation>
+    </message>
+    <message>
+        <source>Higher quality usually produces larger files.</source>
+        <translation>Una calidad más alta suele generar archivos más grandes.</translation>
+    </message>
+    <message>
+        <source>Image Converted</source>
+        <translation>Imagen convertida</translation>
+    </message>
+    <message>
+        <source>Open Selected Image</source>
+        <translation>Abrir imagen seleccionada</translation>
+    </message>
+    <message>
+        <source>Output Dimensions</source>
+        <translation>Dimensiones de salida</translation>
+    </message>
+    <message>
+        <source>Source File</source>
+        <translation>Archivo de origen</translation>
+    </message>
+    <message>
+        <source>Convert 1 Image</source>
+        <translation>Convertir 1 imagen</translation>
+    </message>
+    <message>
+        <source>The last edited dimension determines the other while locked.</source>
+        <translation>Con la proporción bloqueada, el último valor editado determina el otro.</translation>
+    </message>
+</context>
+<context>
+    <name>QCocoaTheme</name>
+    <message>
+        <source>Don't Save</source>
+        <translation>No guardar</translation>
+    </message>
+</context>
+<context>
+    <name>QLineEdit</name>
+    <message>
+        <source>&amp;Copy</source>
+        <translation>Copiar</translation>
+    </message>
+    <message>
+        <source>&amp;Paste</source>
+        <translation>Pegar</translation>
+    </message>
+    <message>
+        <source>&amp;Redo</source>
+        <translation>Rehacer</translation>
+    </message>
+    <message>
+        <source>&amp;Undo</source>
+        <translation>Deshacer</translation>
+    </message>
+    <message>
+        <source>Cu&amp;t</source>
+        <translation>Cortar</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Eliminar</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation>Seleccionar todo</translation>
+    </message>
+</context>
+<context>
+    <name>QPlatformTheme</name>
+    <message>
+        <source>&amp;No</source>
+        <translation>No</translation>
+    </message>
+    <message>
+        <source>&amp;Yes</source>
+        <translation>Sí</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>Descartar</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>Aceptar</translation>
+    </message>
+    <message>
+        <source>Restore Defaults</source>
+        <translation>Restaurar valores predeterminados</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Guardar</translation>
+    </message>
+</context>
+<context>
+    <name>QVComparison</name>
+    <message>
+        <source>%1 · %2 · %3</source>
+        <translation>%1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>%1%</source>
+        <translation>%1 %</translation>
+    </message>
+    <message>
+        <source>100% Both</source>
+        <translation>Ambas al 100 %</translation>
+    </message>
+    <message>
+        <source>Active pane: %1</source>
+        <translation>Panel activo: %1</translation>
+    </message>
+    <message>
+        <source>Choose comparison image</source>
+        <translation>Elegir imagen para comparar</translation>
+    </message>
+    <message>
+        <source>Choose comparison image…</source>
+        <translation>Elegir imagen para comparar…</translation>
+    </message>
+    <message>
+        <source>Choose or drop an image in this pane.</source>
+        <translation>Elige o arrastra una imagen a este panel.</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>Comparación</translation>
+    </message>
+    <message>
+        <source>Comparison divider</source>
+        <translation>Separador de comparación</translation>
+    </message>
+    <message>
+        <source>Comparison image status</source>
+        <translation>Estado de la imagen de comparación</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>Listo</translation>
+    </message>
+    <message>
+        <source>Fit Both</source>
+        <translation>Ajustar ambas</translation>
+    </message>
+    <message>
+        <source>Left pane, %1</source>
+        <translation>Panel izquierdo, %1</translation>
+    </message>
+    <message>
+        <source>Loading %1…</source>
+        <translation>Cargando %1…</translation>
+    </message>
+    <message>
+        <source>Pan by the same fraction of each image.</source>
+        <translation>Desplaza ambas imágenes la misma proporción de su tamaño.</translation>
+    </message>
+    <message>
+        <source>Reference</source>
+        <translation>Referencia</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Quitar</translation>
+    </message>
+    <message>
+        <source>Remove from Comparison</source>
+        <translation>Quitar de la comparación</translation>
+    </message>
+    <message>
+        <source>Replace…</source>
+        <translation>Cambiar imagen…</translation>
+    </message>
+    <message>
+        <source>Right pane, %1</source>
+        <translation>Panel derecho, %1</translation>
+    </message>
+    <message>
+        <source>Swap Sides</source>
+        <translation>Intercambiar lados</translation>
+    </message>
+    <message>
+        <source>Swap positions while keeping the reference image.</source>
+        <translation>Intercambia las posiciones sin cambiar la imagen de referencia.</translation>
+    </message>
+    <message>
+        <source>Sync Pan</source>
+        <translation>Sincronizar desplazamiento</translation>
+    </message>
+    <message>
+        <source>Sync Zoom</source>
+        <translation>Sincronizar zoom</translation>
+    </message>
+    <message>
+        <source>Zoom gestures apply the same factor to both images.</source>
+        <translation>Los gestos de zoom aplican el mismo factor a ambas imágenes.</translation>
+    </message>
+</context>
+<context>
+    <name>QVImageLoader</name>
+    <message>
+        <source>Animated images cannot be used for comparison.</source>
+        <translation>No se pueden comparar imágenes animadas.</translation>
+    </message>
+    <message>
+        <source>Not enough memory to load this image.</source>
+        <translation>No hay suficiente memoria para cargar esta imagen.</translation>
+    </message>
+    <message>
+        <source>The file changed while it was being read. Select it again.</source>
+        <translation>El archivo cambió durante la lectura. Selecciónalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>Unable to display this image.</source>
+        <translation>No se pudo mostrar esta imagen.</translation>
+    </message>
+    <message>
+        <source>Unable to read this file.</source>
+        <translation>No se pudo leer este archivo.</translation>
+    </message>
+</context>
+<context>
+    <name>QWidgetTextControl</name>
+    <message>
+        <source>&amp;Copy</source>
+        <translation>Copiar</translation>
+    </message>
+    <message>
+        <source>Copy &amp;Link Location</source>
+        <translation>Copiar dirección del enlace</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation>Seleccionar todo</translation>
     </message>
 </context>
 </TS>

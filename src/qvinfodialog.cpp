@@ -22,6 +22,43 @@ QVInfoDialog::QVInfoDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVInfo
     // default FieldsStayAtSizeHint can allocate a narrow field but one row's
     // height, clipping the second line after a translation or profile update.
     ui->formLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    ui->formLayout->setLabelAlignment(Qt::AlignLeft | Qt::AlignTop);
+    ui->formLayout->setContentsMargins(20, 16, 20, 18);
+    ui->formLayout->setHorizontalSpacing(16);
+    ui->formLayout->setVerticalSpacing(5);
+    setMinimumWidth(420);
+    for (int row = 0; row < ui->formLayout->rowCount(); ++row) {
+        if (auto *item = ui->formLayout->itemAt(row, QFormLayout::LabelRole)) {
+            auto *label = static_cast<QLabel *>(item->widget());
+            label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+            label->setForegroundRole(QPalette::PlaceholderText);
+        }
+        if (auto *item = ui->formLayout->itemAt(row, QFormLayout::FieldRole)) {
+            auto *label = static_cast<QLabel *>(item->widget());
+            label->setTextFormat(Qt::PlainText);
+            label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        }
+    }
+    for (auto *label : { ui->nameLabel, ui->locationLabel }) {
+        label->setWordWrap(true);
+        label->setMaximumWidth(420);
+    }
+    const auto insertHeading = [this](int row, QLabel *heading) {
+        QFont font = heading->font();
+        font.setWeight(QFont::DemiBold);
+        heading->setFont(font);
+        heading->setContentsMargins(0, row ? 8 : 0, 0, 3);
+        ui->formLayout->insertRow(row, heading);
+    };
+    fileSection = new QLabel(tr("File"), this);
+    fileSection->setObjectName("fileInfoFileSection");
+    imageSection = new QLabel(tr("Image"), this);
+    imageSection->setObjectName("fileInfoImageSection");
+    colorSection = new QLabel(tr("Color Management"), this);
+    colorSection->setObjectName("fileInfoColorSection");
+    insertHeading(9, colorSection);
+    insertHeading(5, imageSection);
+    insertHeading(0, fileSection);
     setWindowFlag(Qt::WindowContextHelpButtonHint, false);
     colorRefreshTimer = new QTimer(this);
     colorRefreshTimer->setInterval(100);
@@ -68,30 +105,33 @@ void QVInfoDialog::setInfo(const QFileInfo fileInfo, const QSize imageSize, cons
 
 void QVInfoDialog::updateInfo()
 {
-    const QLocale locale = QLocale::system();
+    const QLocale locale;
     const QMimeDatabase mimeDb;
     const QMimeType mime = fileInfo.filePath().isEmpty()
             ? QMimeType()
             : mimeDb.mimeTypeForFile(fileInfo.absoluteFilePath(), QMimeDatabase::MatchContent);
     const int width = imageSize.width();
     const int height = imageSize.height();
-    const qreal megapixels = (width * height) / 1000000.0;
-    const int gcd = getGcd(width, height);
+    const bool hasDimensions = width > 0 && height > 0;
+    const qreal megapixels = (qint64(width) * height) / 1000000.0;
     ui->cameraModelLabel->setText(cameraModel.isEmpty() ? tr("Unknown") : cameraModel);
     ui->nameLabel->setText(fileInfo.fileName());
-    ui->typeLabel->setText(mime.name());
+    ui->typeLabel->setText(mime.isValid() ? mime.name() : tr("Unknown"));
     ui->locationLabel->setText(fileInfo.path());
-    ui->sizeLabel->setText(
-            tr("%1 (%2 bytes)")
-                    .arg(formatBytes(fileInfo.size()), locale.toString(fileInfo.size())));
+    const qint64 bytes = fileInfo.size();
+    const QString formattedBytes = formatBytes(bytes);
+    ui->sizeLabel->setText(bytes < 1024 ? formattedBytes
+            : tr("%1 (%2 bytes)").arg(formattedBytes, locale.toString(bytes)));
     ui->modifiedLabel->setText(formatModifiedDateTime(
             fileInfo.lastModified(),
             qvApp->getSettingsManager().getString(QStringLiteral("language"))));
-    ui->dimensionsLabel->setText(tr("%1 x %2 (%3 MP)")
-                                         .arg(QString::number(width), QString::number(height),
-                                              QString::number(megapixels, 'f', 1)));
-    if (gcd != 0)
-        ui->ratioLabel->setText(QString::number(width / gcd) + ":" + QString::number(height / gcd));
+    ui->dimensionsLabel->setText(hasDimensions
+            ? tr("%1 × %2 (%3 MP)").arg(QString::number(width), QString::number(height),
+                                       QString::number(megapixels, 'f', 1))
+            : tr("Unknown"));
+    const int gcd = hasDimensions ? getGcd(width, height) : 1;
+    ui->ratioLabel->setText(hasDimensions ? QString::number(width / gcd) + ":" + QString::number(height / gcd)
+                                         : tr("Unknown"));
     if (frameCount != 0) {
         ui->framesLabel2->show();
         ui->framesLabel->show();
@@ -171,6 +211,9 @@ void QVInfoDialog::changeEvent(QEvent *event)
     QDialog::changeEvent(event);
     if (event->type() == QEvent::LanguageChange) {
         ui->retranslateUi(this);
+        fileSection->setText(tr("File"));
+        imageSection->setText(tr("Image"));
+        colorSection->setText(tr("Color Management"));
         updateInfo();
     }
 }

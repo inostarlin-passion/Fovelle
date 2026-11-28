@@ -362,6 +362,22 @@
         <source>Focus Thumbnails</source>
         <translation>サムネイルにフォーカス</translation>
     </message>
+    <message>
+        <source>Compare Images</source>
+        <translation>画像を比較</translation>
+    </message>
+    <message>
+        <source>Swap Sides</source>
+        <translation>左右を入れ替え</translation>
+    </message>
+    <message>
+        <source>Sync Pan</source>
+        <translation>パンを同期</translation>
+    </message>
+    <message>
+        <source>Sync Zoom</source>
+        <translation>ズームを同期</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -577,10 +593,6 @@ No write permission or file is read-only.</source>
         <translation>バージョン未指定</translation>
     </message>
     <message>
-        <source>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle modifications © 2026 &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;Includes portions of commits from &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; by jdpurcell&lt;br&gt;&lt;br&gt;Licensed under GPLv3</source>
-        <translation>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle modifications © 2026 &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;Includes portions of commits from &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; by jdpurcell&lt;br&gt;&lt;br&gt;Licensed under GPLv3</translation>
-    </message>
-    <message>
         <source>version %1</source>
         <translation>バージョン %1</translation>
     </message>
@@ -767,6 +779,22 @@ No write permission or file is read-only.</source>
     <message>
         <source>Conflicting color declarations</source>
         <translation>色の宣言が競合しています</translation>
+    </message>
+    <message>
+        <source>%1 × %2 (%3 MP)</source>
+        <translation>%1 × %2（%3 MP）</translation>
+    </message>
+    <message>
+        <source>Color Management</source>
+        <translation>カラーマネジメント</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>ファイル</translation>
+    </message>
+    <message>
+        <source>Image</source>
+        <translation>画像</translation>
     </message>
 </context>
 <context>
@@ -972,11 +1000,11 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Zoom amount:</source>
-        <translation>拡大量:</translation>
+        <translation>拡大・縮小量:</translation>
     </message>
     <message>
         <source>Zoom &amp;towards cursor</source>
-        <translation>カーソルに向けて拡大</translation>
+        <translation>カーソルを中心に拡大・縮小</translation>
     </message>
     <message>
         <source>Zoom level is relative to screen pixels</source>
@@ -1865,6 +1893,22 @@ No write permission or file is read-only.</source>
         <source>Exit</source>
         <translation>終了</translation>
     </message>
+    <message>
+        <source>Compare Images</source>
+        <translation>画像を比較</translation>
+    </message>
+    <message>
+        <source>Swap Sides</source>
+        <translation>左右を入れ替え</translation>
+    </message>
+    <message>
+        <source>Sync Pan</source>
+        <translation>パンを同期</translation>
+    </message>
+    <message>
+        <source>Sync Zoom</source>
+        <translation>ズームを同期</translation>
+    </message>
 </context>
 <context>
     <name>UpdateChecker</name>
@@ -2172,6 +2216,22 @@ You can reenable it in Preferences.</source>
     <message>
         <source>The image is no longer available.</source>
         <translation>画像は利用できなくなりました。</translation>
+    </message>
+    <message>
+        <source>Loading preview</source>
+        <translation>プレビューを読み込み中</translation>
+    </message>
+    <message>
+        <source>Preview exceeds limits</source>
+        <translation>プレビューの上限を超えています</translation>
+    </message>
+    <message>
+        <source>Preview failed</source>
+        <translation>プレビューの作成に失敗しました</translation>
+    </message>
+    <message>
+        <source>Preview unavailable</source>
+        <translation>プレビューは利用できません</translation>
     </message>
 </context>
 <context>
@@ -2763,6 +2823,268 @@ You can reenable it in Preferences.</source>
     <message>
         <source>This conversion needs more memory than the worker can use.</source>
         <translation>変換に必要なメモリが処理プロセスの使用可能量を超えています。</translation>
+    </message>
+    <message>
+        <source>All Images Converted</source>
+        <translation>すべての画像を変換しました</translation>
+    </message>
+    <message>
+        <source>Conversion Completed with Skipped Files</source>
+        <translation>一部のファイルをスキップして変換を完了しました</translation>
+    </message>
+    <message>
+        <source>Conversion Failed</source>
+        <translation>変換に失敗しました</translation>
+    </message>
+    <message>
+        <source>Details (%1)</source>
+        <translation>詳細（%1）</translation>
+    </message>
+    <message>
+        <source>Est. File Size</source>
+        <translation>推定ファイルサイズ</translation>
+    </message>
+    <message>
+        <source>Est. file size: %1</source>
+        <translation>推定ファイルサイズ：%1</translation>
+    </message>
+    <message>
+        <source>Higher quality usually produces larger files.</source>
+        <translation>品質を上げると通常はファイルサイズも大きくなります。</translation>
+    </message>
+    <message>
+        <source>Image Converted</source>
+        <translation>画像を変換しました</translation>
+    </message>
+    <message>
+        <source>Open Selected Image</source>
+        <translation>選択した画像を開く</translation>
+    </message>
+    <message>
+        <source>Output Dimensions</source>
+        <translation>出力画像の寸法</translation>
+    </message>
+    <message>
+        <source>Source File</source>
+        <translation>元のファイル</translation>
+    </message>
+    <message>
+        <source>Convert 1 Image</source>
+        <translation>画像1枚を変換</translation>
+    </message>
+    <message>
+        <source>The last edited dimension determines the other while locked.</source>
+        <translation>縦横比を固定すると、最後に編集した値からもう一方が決まります。</translation>
+    </message>
+</context>
+<context>
+    <name>QCocoaTheme</name>
+    <message>
+        <source>Don't Save</source>
+        <translation>保存しない</translation>
+    </message>
+</context>
+<context>
+    <name>QLineEdit</name>
+    <message>
+        <source>&amp;Copy</source>
+        <translation>コピー</translation>
+    </message>
+    <message>
+        <source>&amp;Paste</source>
+        <translation>ペースト</translation>
+    </message>
+    <message>
+        <source>&amp;Redo</source>
+        <translation>やり直す</translation>
+    </message>
+    <message>
+        <source>&amp;Undo</source>
+        <translation>取り消す</translation>
+    </message>
+    <message>
+        <source>Cu&amp;t</source>
+        <translation>切り取り</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>削除</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation>すべて選択</translation>
+    </message>
+</context>
+<context>
+    <name>QPlatformTheme</name>
+    <message>
+        <source>&amp;No</source>
+        <translation>いいえ</translation>
+    </message>
+    <message>
+        <source>&amp;Yes</source>
+        <translation>はい</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>破棄</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>OK</translation>
+    </message>
+    <message>
+        <source>Restore Defaults</source>
+        <translation>初期設定に戻す</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+</context>
+<context>
+    <name>QVComparison</name>
+    <message>
+        <source>%1 · %2 · %3</source>
+        <translation>%1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>%1%</source>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>100% Both</source>
+        <translation>両方を100%表示</translation>
+    </message>
+    <message>
+        <source>Active pane: %1</source>
+        <translation>アクティブなペイン：%1</translation>
+    </message>
+    <message>
+        <source>Choose comparison image</source>
+        <translation>比較する画像を選択</translation>
+    </message>
+    <message>
+        <source>Choose comparison image…</source>
+        <translation>比較する画像を選択…</translation>
+    </message>
+    <message>
+        <source>Choose or drop an image in this pane.</source>
+        <translation>画像を選ぶか、このペインにドロップしてください。</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>比較画像</translation>
+    </message>
+    <message>
+        <source>Comparison divider</source>
+        <translation>比較ペインの区切り</translation>
+    </message>
+    <message>
+        <source>Comparison image status</source>
+        <translation>比較画像の状態</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完了</translation>
+    </message>
+    <message>
+        <source>Fit Both</source>
+        <translation>両方を全体表示</translation>
+    </message>
+    <message>
+        <source>Left pane, %1</source>
+        <translation>左ペイン、%1</translation>
+    </message>
+    <message>
+        <source>Loading %1…</source>
+        <translation>%1 を読み込み中…</translation>
+    </message>
+    <message>
+        <source>Pan by the same fraction of each image.</source>
+        <translation>両方の画像をそれぞれの大きさに対して同じ割合だけ移動します。</translation>
+    </message>
+    <message>
+        <source>Reference</source>
+        <translation>基準画像</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>取り除く</translation>
+    </message>
+    <message>
+        <source>Remove from Comparison</source>
+        <translation>比較から取り除く</translation>
+    </message>
+    <message>
+        <source>Replace…</source>
+        <translation>差し替え…</translation>
+    </message>
+    <message>
+        <source>Right pane, %1</source>
+        <translation>右ペイン、%1</translation>
+    </message>
+    <message>
+        <source>Swap Sides</source>
+        <translation>左右を入れ替え</translation>
+    </message>
+    <message>
+        <source>Swap positions while keeping the reference image.</source>
+        <translation>基準画像はそのままに、左右の位置を入れ替えます。</translation>
+    </message>
+    <message>
+        <source>Sync Pan</source>
+        <translation>パンを同期</translation>
+    </message>
+    <message>
+        <source>Sync Zoom</source>
+        <translation>ズームを同期</translation>
+    </message>
+    <message>
+        <source>Zoom gestures apply the same factor to both images.</source>
+        <translation>ズーム操作で両方の画像に同じ倍率の変化を適用します。</translation>
+    </message>
+</context>
+<context>
+    <name>QVImageLoader</name>
+    <message>
+        <source>Animated images cannot be used for comparison.</source>
+        <translation>アニメーション画像は比較できません。</translation>
+    </message>
+    <message>
+        <source>Not enough memory to load this image.</source>
+        <translation>この画像を読み込むためのメモリが不足しています。</translation>
+    </message>
+    <message>
+        <source>The file changed while it was being read. Select it again.</source>
+        <translation>読み込み中にファイルが変更されました。選び直してください。</translation>
+    </message>
+    <message>
+        <source>Unable to display this image.</source>
+        <translation>この画像を表示できません。</translation>
+    </message>
+    <message>
+        <source>Unable to read this file.</source>
+        <translation>このファイルを読み込めません。</translation>
+    </message>
+</context>
+<context>
+    <name>QWidgetTextControl</name>
+    <message>
+        <source>&amp;Copy</source>
+        <translation>コピー</translation>
+    </message>
+    <message>
+        <source>Copy &amp;Link Location</source>
+        <translation>リンク先をコピー</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation>すべて選択</translation>
     </message>
 </context>
 </TS>

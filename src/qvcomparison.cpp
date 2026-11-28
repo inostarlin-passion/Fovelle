@@ -15,6 +15,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
@@ -145,7 +146,7 @@ bool hasImage(const QVGraphicsView *view)
 
 QString zoomLabel(qreal factor)
 {
-    return QString::number(100 * factor, 'g', 4) + QLatin1Char('%');
+    return QVComparison::tr("%1%").arg(QLocale().toString(100 * factor, 'f', 1));
 }
 } // namespace
 
@@ -154,20 +155,31 @@ QVComparison::QVComparison(QVGraphicsView *view, QWidget *parent)
 {
     auto *layout = paneLayout(this);
     toolbar = new QWidget(this);
+    toolbar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto *controls = new QHBoxLayout(toolbar);
-    controls->setContentsMargins(4, 2, 4, 2);
-    zoomLink = new QCheckBox(tr("Sync zoom"), toolbar);
+    controls->setContentsMargins(14, 4, 14, 4);
+    controls->setSpacing(12);
+    zoomLink = new QCheckBox(tr("Sync Zoom"), toolbar);
     zoomLink->setObjectName(QStringLiteral("comparisonSyncZoom"));
-    panLink = new QCheckBox(tr("Sync pan"), toolbar);
+    zoomLink->setToolTip(tr("Zoom gestures apply the same factor to both images."));
+    panLink = new QCheckBox(tr("Sync Pan"), toolbar);
     panLink->setObjectName(QStringLiteral("comparisonSyncPan"));
-    swapButton = new QPushButton(tr("Swap sides"), toolbar);
-    auto *exitButton = new QPushButton(tr("Exit compare"), toolbar);
+    panLink->setToolTip(tr("Pan by the same fraction of each image."));
+    swapButton = new QPushButton(tr("Swap Sides"), toolbar);
+    swapButton->setToolTip(tr("Swap positions while keeping the reference image."));
+    fitBothButton = new QPushButton(tr("Fit Both"), toolbar);
+    fitBothButton->setObjectName("comparisonFitBoth");
+    actualSizeButton = new QPushButton(tr("100% Both"), toolbar);
+    actualSizeButton->setObjectName("comparisonActualSizeBoth");
+    auto *exitButton = new QPushButton(tr("Done"), toolbar);
     auto *linkControls = new QHBoxLayout;
     linkControls->addWidget(zoomLink);
     linkControls->addWidget(panLink);
     linkControls->addStretch();
     auto *commandControls = new QHBoxLayout;
     commandControls->addStretch();
+    commandControls->addWidget(fitBothButton);
+    commandControls->addWidget(actualSizeButton);
     commandControls->addWidget(swapButton);
     commandControls->addWidget(exitButton);
     controls->addLayout(linkControls, 1);
@@ -184,12 +196,9 @@ QVComparison::QVComparison(QVGraphicsView *view, QWidget *parent)
 
     referencePane = new QWidget(splitter);
     auto *pane = paneLayout(referencePane);
-    referenceTitle = new QLabel(referencePane);
-    referenceTitle->setTextFormat(Qt::PlainText);
-    referenceTitle->setIndent(6);
-    referenceTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    referenceTitle->hide();
-    pane->addWidget(referenceTitle);
+    referenceHeader = makePaneHeader(referencePane, tr("Reference"), "comparisonReferenceRole");
+    referenceHeader.widget->hide();
+    pane->addWidget(referenceHeader.widget);
     pane->addWidget(reference, 1);
     splitter->addWidget(referencePane);
 
@@ -199,12 +208,47 @@ QVComparison::QVComparison(QVGraphicsView *view, QWidget *parent)
     connect(splitter, &QSplitter::splitterMoved, this, [this] { restoreLayout(); });
     connect(zoomLink, &QCheckBox::toggled, this, &QVComparison::stateChanged);
     connect(panLink, &QCheckBox::toggled, this, &QVComparison::stateChanged);
+    connect(fitBothButton, &QPushButton::clicked, this,
+            [this] { zoomBoth(Qv::CalculatedZoomMode::ZoomToFit); });
+    connect(actualSizeButton, &QPushButton::clicked, this,
+            [this] { zoomBoth(Qv::CalculatedZoomMode::OriginalSize); });
     connect(swapButton, &QPushButton::clicked, this, &QVComparison::swap);
     connect(exitButton, &QPushButton::clicked, this, &QVComparison::exitRequested);
     connect(reference, &QVGraphicsView::zoomLevelChanged, this, &QVComparison::refreshHeaders);
     reference->viewport()->installEventFilter(this);
     connect(&reference->thumbnailImageCore(), &QVImageCore::imageRequestStarted, this,
             &QVComparison::stateChanged);
+}
+
+QVComparison::PaneHeader QVComparison::makePaneHeader(QWidget *parent, const QString &role,
+                                                       const char *roleName)
+{
+    auto *header = new QWidget(parent);
+    auto *column = new QVBoxLayout(header);
+    column->setContentsMargins(14, 2, 14, 3);
+    column->setSpacing(4);
+    auto *identity = new QHBoxLayout;
+    identity->setSpacing(8);
+    column->addLayout(identity);
+    auto *activity = new QLabel(header);
+    activity->setForegroundRole(QPalette::Link);
+    activity->setFixedWidth(activity->fontMetrics().horizontalAdvance(QStringLiteral("●")));
+    auto *roleLabel = new QLabel(role, header);
+    roleLabel->setObjectName(QString::fromLatin1(roleName));
+    QFont font = roleLabel->font();
+    font.setWeight(QFont::DemiBold);
+    roleLabel->setFont(font);
+    auto *filename = new QLabel(header);
+    filename->setTextFormat(Qt::PlainText);
+    filename->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto *zoom = new QLabel(header);
+    zoom->setForegroundRole(QPalette::PlaceholderText);
+    identity->addWidget(activity);
+    identity->addWidget(roleLabel);
+    identity->addWidget(filename, 1);
+    identity->addWidget(zoom);
+    column->addStretch();
+    return { header, activity, roleLabel, filename, zoom };
 }
 
 QVComparison::~QVComparison()
@@ -256,27 +300,29 @@ void QVComparison::enter()
     candidateCenter = { 0.5, 0.5 };
     candidatePane = new QWidget(splitter);
     auto *column = paneLayout(candidatePane);
-    auto *header = new QWidget(candidatePane);
-    auto *row = new QHBoxLayout(header);
-    row->setContentsMargins(6, 0, 4, 0);
-    candidateTitle = new QLabel(header);
-    candidateTitle->setTextFormat(Qt::PlainText);
-    candidateTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    candidateHeader = makePaneHeader(candidatePane, tr("Comparison"), "comparisonCandidateRole");
+    auto *header = candidateHeader.widget;
+    auto *row = new QHBoxLayout;
+    static_cast<QVBoxLayout *>(header->layout())->addLayout(row);
     choose = new QPushButton(tr("Choose comparison image…"), header);
     choose->setObjectName(QStringLiteral("comparisonChoose"));
     remove = new QPushButton(tr("Remove"), header);
     remove->setObjectName(QStringLiteral("comparisonRemove"));
-    row->addWidget(candidateTitle, 1);
-    row->addWidget(choose);
-    row->addWidget(remove);
-    column->addWidget(header);
-    status = new QLabel(tr("Choose or drop an image in this pane."), candidatePane);
+    remove->setAccessibleName(tr("Remove from Comparison"));
+    remove->setToolTip(remove->accessibleName());
+    remove->hide();
+    status = new QLabel(header);
     status->setAccessibleName(tr("Comparison image status"));
     status->setObjectName(QStringLiteral("comparisonStatus"));
     status->setTextFormat(Qt::PlainText);
-    status->setIndent(6);
     status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    column->addWidget(status);
+    status->setWordWrap(true);
+    status->hide();
+    row->addStretch();
+    row->addWidget(choose);
+    row->addWidget(remove);
+    static_cast<QVBoxLayout *>(header->layout())->addWidget(status);
+    column->addWidget(header);
     candidate = new QVGraphicsView(candidatePane);
     candidate->setObjectName(QStringLiteral("comparisonView"));
     candidate->setMinimumWidth(240);
@@ -288,9 +334,7 @@ void QVComparison::enter()
     reference->setMinimumWidth(240);
     reference->setComparison(this);
     reference->thumbnailImageCore().setComparisonPreloadsSuspended(true);
-    referenceTitle->setFixedHeight(header->sizeHint().height() + status->sizeHint().height());
-    referenceTitle->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    referenceTitle->show();
+    referenceHeader.widget->show();
     toolbar->show();
     zoomLink->setChecked(true);
     panLink->setChecked(true);
@@ -344,7 +388,7 @@ void QVComparison::leave()
     reference->setMinimumWidth(0);
     referencePane->setMinimumWidth(0);
     reference->setAccessibleName(QString());
-    referenceTitle->hide();
+    referenceHeader.widget->hide();
     toolbar->hide();
     layout()->setContentsMargins(0, 0, 0, 0);
     layout()->activate();
@@ -465,12 +509,14 @@ void QVComparison::setStatus(const QString &message, bool announce)
     if (status->text() == message)
         return;
     status->setText(message);
+    status->setVisible(!message.isEmpty());
     status->setToolTip(message);
     status->setAccessibleName(message.isEmpty() ? tr("Comparison image status") : message);
     if (announce && status->isVisible()) {
         QAccessibleEvent event(status, QAccessible::Alert);
         QAccessible::updateAccessibility(&event);
     }
+    scheduleLayout();
 }
 
 void QVComparison::refreshHeaders()
@@ -478,24 +524,35 @@ void QVComparison::refreshHeaders()
     if (!isActive())
         return;
     const bool referenceOnLeft = splitter->indexOf(referencePane) == 0;
-    const auto updateTitle = [this](QVGraphicsView *view, QLabel *label, QString role, bool left) {
+    const auto updateTitle = [this](QVGraphicsView *view, const PaneHeader &header, bool left) {
         const auto &file = view->getCurrentFileDetails().fileInfo;
-        const QString text = hasImage(view)
-                ? tr("%1 · %2 · %3").arg(role, file.fileName(), zoomLabel(view->getZoomLevel()))
-                : role;
-        const QString visible = view == active ? tr("● %1").arg(text) : text;
-        label->setText(label->fontMetrics().elidedText(visible, Qt::ElideMiddle,
-                                                       qMax(0, label->width() - 12)));
-        label->setToolTip(file.absoluteFilePath());
-        view->setAccessibleName(left ? tr("Left pane, %1").arg(text)
-                                     : tr("Right pane, %1").arg(text));
+        const bool loaded = hasImage(view);
+        const QString filename = loaded ? file.fileName() : QString();
+        const QString zoom = loaded ? zoomLabel(view->getZoomLevel()) : QString();
+        header.zoom->setText(zoom);
+        header.widget->layout()->activate();
+        header.activity->setText(view == active ? QStringLiteral("●") : QString());
+        header.filename->setText(header.filename->fontMetrics().elidedText(
+                filename, Qt::ElideMiddle, header.filename->width()));
+        header.filename->setToolTip(loaded ? file.absoluteFilePath().toHtmlEscaped() : QString());
+        const QString identity = loaded ? tr("%1 · %2 · %3").arg(header.role->text(), filename, zoom)
+                                        : header.role->text();
+        QString pane = left ? tr("Left pane, %1").arg(identity) : tr("Right pane, %1").arg(identity);
+        if (view == active)
+            pane = tr("Active pane: %1").arg(pane);
+        view->setAccessibleName(pane);
     };
-    updateTitle(reference, referenceTitle, tr("Reference"), referenceOnLeft);
-    updateTitle(candidate, candidateTitle, tr("Comparison"), !referenceOnLeft);
+    updateTitle(reference, referenceHeader, referenceOnLeft);
+    updateTitle(candidate, candidateHeader, !referenceOnLeft);
     const bool ready = hasImage(candidate);
     choose->setText(ready ? tr("Replace…") : tr("Choose comparison image…"));
-    remove->setEnabled(ready || !selectedPath.isEmpty());
+    remove->setVisible(ready || !selectedPath.isEmpty());
     swapButton->setEnabled(ready);
+    fitBothButton->setEnabled(ready);
+    actualSizeButton->setEnabled(ready);
+    const auto *header = candidateHeader.widget;
+    const int wrappedHeight = header->layout()->totalHeightForWidth(header->width());
+    referenceHeader.widget->setFixedHeight(qMax(header->sizeHint().height(), wrappedHeight));
 }
 
 void QVComparison::activate(QVGraphicsView *view)
@@ -600,15 +657,31 @@ void QVComparison::calculatedZoom(QVGraphicsView *source, Qv::CalculatedZoomMode
         absoluteZoom(source, 1.0);
         return;
     }
-    const auto apply = [this, mode](QVGraphicsView *view) {
-        view->setCalculatedZoomMode(mode, true, Qv::CalculateViewportCenterPos);
-        if (mode == Qv::CalculatedZoomMode::ZoomToFit)
-            view->centerImage();
-        rememberCenter(view);
-    };
-    apply(source);
+    applyCalculatedZoom(source, mode);
     if (auto *peer = linkedView(source, syncZoom()))
-        apply(peer);
+        applyCalculatedZoom(peer, mode);
+}
+
+void QVComparison::applyCalculatedZoom(QVGraphicsView *view, Qv::CalculatedZoomMode mode)
+{
+    view->setCalculatedZoomMode(mode, true, Qv::CalculateViewportCenterPos);
+    if (mode == Qv::CalculatedZoomMode::ZoomToFit)
+        view->centerImage();
+    rememberCenter(view);
+}
+
+void QVComparison::zoomBoth(Qv::CalculatedZoomMode mode)
+{
+    if (!canSwap())
+        return;
+    for (auto *view : { reference, candidate }) {
+        if (mode == Qv::CalculatedZoomMode::OriginalSize) {
+            view->zoomAbsolute(1.0, Qv::CalculateViewportCenterPos);
+            rememberCenter(view);
+        } else {
+            applyCalculatedZoom(view, mode);
+        }
+    }
 }
 
 QVGraphicsView *QVComparison::InputSequence::target(QVGraphicsView *receiver, bool begin)
@@ -671,8 +744,10 @@ void QVComparison::restoreLayout()
     if (!isActive())
         return;
     auto *controls = static_cast<QHBoxLayout *>(toolbar->layout());
+    const auto margins = controls->contentsMargins();
     const int controlsWidth = controls->itemAt(0)->layout()->sizeHint().width()
-            + controls->itemAt(1)->layout()->sizeHint().width() + 16;
+            + controls->itemAt(1)->layout()->sizeHint().width()
+            + controls->spacing() + margins.left() + margins.right();
     controls->setDirection(width() < controlsWidth ? QBoxLayout::TopToBottom
                                                    : QBoxLayout::LeftToRight);
     if (const auto *owner = qobject_cast<const MainWindow *>(window())) {

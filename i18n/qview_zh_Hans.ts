@@ -145,7 +145,7 @@
     </message>
     <message>
         <source>&amp;Move to Trash</source>
-        <translation>移至回收站</translation>
+        <translation>移至废纸篓</translation>
     </message>
     <message>
         <source>&amp;Delete</source>
@@ -157,7 +157,7 @@
     </message>
     <message>
         <source>&amp;Restore from Trash</source>
-        <translation>从回收站恢复</translation>
+        <translation>从废纸篓恢复</translation>
     </message>
     <message>
         <source>&amp;Undo Delete</source>
@@ -360,11 +360,11 @@
     </message>
     <message>
         <source>Focus Thumbnails</source>
-        <translation>聚焦缩略图</translation>
+        <translation>将焦点移至缩略图</translation>
     </message>
     <message>
         <source>Compare Images</source>
-        <translation>双图对比</translation>
+        <translation>对比图像</translation>
     </message>
     <message>
         <source>Sync Zoom</source>
@@ -376,7 +376,7 @@
     </message>
     <message>
         <source>Swap Sides</source>
-        <translation>交换左右</translation>
+        <translation>交换左右位置</translation>
     </message>
 </context>
 <context>
@@ -447,8 +447,8 @@
     <message>
         <source>Can&apos;t delete %1:
 No write permission or file is read-only.</source>
-        <translation>无法删除:
-没有权限更改或文件只读。</translation>
+        <translation>无法删除 %1：
+没有写入权限，或文件为只读。</translation>
     </message>
     <message>
         <source>Are you sure you want to permanently delete %1? This can&apos;t be undone.</source>
@@ -456,11 +456,11 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Are you sure you want to move %1 to the Recycle Bin?</source>
-        <translation>确定移至回收站？</translation>
+        <translation>确定将 %1 移至回收站？</translation>
     </message>
     <message>
         <source>Are you sure you want to move %1 to the Trash?</source>
-        <translation>确定移至废纸篓？</translation>
+        <translation>确定将 %1 移至废纸篓？</translation>
     </message>
     <message>
         <source>Delete</source>
@@ -472,13 +472,13 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Can&apos;t delete %1.</source>
-        <translation>无法删除。</translation>
+        <translation>无法删除 %1。</translation>
     </message>
     <message>
         <source>Can&apos;t undo deletion of %1:
 No write permission or file is read-only.</source>
-        <translation>无法撤销删除:
-没有写入权限或文件只读。</translation>
+        <translation>无法恢复 %1：
+没有写入权限，或文件为只读。</translation>
     </message>
     <message>
         <source>Failed undoing deletion of %1.</source>
@@ -590,10 +590,6 @@ No write permission or file is read-only.</source>
     <message>
         <source>Unspecified Version</source>
         <translation>未指定版本</translation>
-    </message>
-    <message>
-        <source>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle modifications © 2026 &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;Includes portions of commits from &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; by jdpurcell&lt;br&gt;&lt;br&gt;Licensed under GPLv3</source>
-        <translation>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle modifications © 2026 &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;Includes portions of commits from &lt;a style=&quot;color: #03A9F4; text-decoration:none;&quot; href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; by jdpurcell&lt;br&gt;&lt;br&gt;Licensed under GPLv3</translation>
     </message>
     <message>
         <source>version %1</source>
@@ -782,6 +778,22 @@ No write permission or file is read-only.</source>
     <message>
         <source>Conflicting color declarations</source>
         <translation>色彩声明冲突</translation>
+    </message>
+    <message>
+        <source>%1 × %2 (%3 MP)</source>
+        <translation>%1 × %2（%3 MP）</translation>
+    </message>
+    <message>
+        <source>Color Management</source>
+        <translation>色彩管理</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>文件</translation>
+    </message>
+    <message>
+        <source>Image</source>
+        <translation>图像</translation>
     </message>
 </context>
 <context>
@@ -1047,7 +1059,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>&amp;Loop through folders</source>
-        <translation>循环浏览文件夹</translation>
+        <translation>在文件夹内循环浏览</translation>
     </message>
     <message>
         <source>Slideshow direction:</source>
@@ -1702,7 +1714,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Restore from Trash</source>
-        <translation>从回收站恢复</translation>
+        <translation>从废纸篓恢复</translation>
     </message>
     <message>
         <source>Undo Delete</source>
@@ -1722,7 +1734,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Move to Trash</source>
-        <translation>移至回收站</translation>
+        <translation>移至废纸篓</translation>
     </message>
     <message>
         <source>Delete</source>
@@ -1882,7 +1894,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Compare Images</source>
-        <translation>双图对比</translation>
+        <translation>对比图像</translation>
     </message>
     <message>
         <source>Sync Zoom</source>
@@ -1894,7 +1906,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Swap Sides</source>
-        <translation>交换左右</translation>
+        <translation>交换左右位置</translation>
     </message>
 </context>
 <context>
@@ -2186,15 +2198,15 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Preview exceeds limits</source>
-        <translation>预览超出限制</translation>
+        <translation>超出预览限制</translation>
     </message>
     <message>
         <source>Preview unavailable</source>
-        <translation>预览暂不可用</translation>
+        <translation>预览不可用</translation>
     </message>
     <message>
         <source>Preview failed</source>
-        <translation>预览失败</translation>
+        <translation>预览生成失败</translation>
     </message>
     <message>
         <source>Thumbnails</source>
@@ -2249,7 +2261,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Choose or drop an image in this pane.</source>
-        <translation>请选择图片，或将图片拖入此栏。</translation>
+        <translation>选择图像，或将图像拖入此窗格。</translation>
     </message>
     <message>
         <source>Comparison image status</source>
@@ -2265,7 +2277,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Loading %1…</source>
-        <translation>正在加载 %1…</translation>
+        <translation>正在载入 %1…</translation>
     </message>
     <message>
         <source>%1 · %2 · %3</source>
@@ -2277,11 +2289,11 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Left pane, %1</source>
-        <translation>左栏，%1</translation>
+        <translation>左侧窗格，%1</translation>
     </message>
     <message>
         <source>Right pane, %1</source>
-        <translation>右栏，%1</translation>
+        <translation>右侧窗格，%1</translation>
     </message>
     <message>
         <source>Reference</source>
@@ -2295,6 +2307,54 @@ You can reenable it in Preferences.</source>
         <source>Replace…</source>
         <translation>更换…</translation>
     </message>
+    <message>
+        <source>%1%</source>
+        <translation>%1%</translation>
+    </message>
+    <message>
+        <source>100% Both</source>
+        <translation>两图均为 100%</translation>
+    </message>
+    <message>
+        <source>Active pane: %1</source>
+        <translation>当前操作窗格：%1</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完成</translation>
+    </message>
+    <message>
+        <source>Fit Both</source>
+        <translation>适应两图</translation>
+    </message>
+    <message>
+        <source>Pan by the same fraction of each image.</source>
+        <translation>按各图尺寸的同一比例平移。</translation>
+    </message>
+    <message>
+        <source>Remove from Comparison</source>
+        <translation>从对比中移除</translation>
+    </message>
+    <message>
+        <source>Swap Sides</source>
+        <translation>交换左右位置</translation>
+    </message>
+    <message>
+        <source>Swap positions while keeping the reference image.</source>
+        <translation>交换两图的位置，保留参考图身份。</translation>
+    </message>
+    <message>
+        <source>Sync Pan</source>
+        <translation>同步平移</translation>
+    </message>
+    <message>
+        <source>Sync Zoom</source>
+        <translation>同步缩放</translation>
+    </message>
+    <message>
+        <source>Zoom gestures apply the same factor to both images.</source>
+        <translation>缩放手势按同一倍率改变两张图的当前缩放。</translation>
+    </message>
 </context>
 <context>
     <name>QVImageLoader</name>
@@ -2304,15 +2364,15 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Not enough memory to load this image.</source>
-        <translation>内存不足，无法加载此图像。</translation>
+        <translation>内存不足，无法载入此图像。</translation>
     </message>
     <message>
         <source>Animated images cannot be used for comparison.</source>
-        <translation>对比模式仅支持静态图像。</translation>
+        <translation>动态图片无法用于对比。</translation>
     </message>
     <message>
         <source>The file changed while it was being read. Select it again.</source>
-        <translation>文件在读取时发生变化，请重新选择。</translation>
+        <translation>文件在读取期间发生变化，请重新选择。</translation>
     </message>
     <message>
         <source>Unable to display this image.</source>
@@ -2908,6 +2968,142 @@ You can reenable it in Preferences.</source>
     <message>
         <source>This conversion needs more memory than the worker can use.</source>
         <translation>这次转换需要的内存超出工作进程预算。</translation>
+    </message>
+    <message>
+        <source>All Images Converted</source>
+        <translation>所有图像均已转换</translation>
+    </message>
+    <message>
+        <source>Conversion Completed with Skipped Files</source>
+        <translation>转换完成，部分文件已跳过</translation>
+    </message>
+    <message>
+        <source>Conversion Failed</source>
+        <translation>转换失败</translation>
+    </message>
+    <message>
+        <source>Details (%1)</source>
+        <translation>详情（%1）</translation>
+    </message>
+    <message>
+        <source>Est. File Size</source>
+        <translation>预计文件大小</translation>
+    </message>
+    <message>
+        <source>Est. file size: %1</source>
+        <translation>预计文件大小：%1</translation>
+    </message>
+    <message>
+        <source>Higher quality usually produces larger files.</source>
+        <translation>提高质量通常会增大文件体积。</translation>
+    </message>
+    <message>
+        <source>Image Converted</source>
+        <translation>图像已转换</translation>
+    </message>
+    <message>
+        <source>Open Selected Image</source>
+        <translation>打开所选图像</translation>
+    </message>
+    <message>
+        <source>Output Dimensions</source>
+        <translation>输出像素尺寸</translation>
+    </message>
+    <message>
+        <source>Source File</source>
+        <translation>源文件</translation>
+    </message>
+    <message>
+        <source>Convert 1 Image</source>
+        <translation>转换 1 张图像</translation>
+    </message>
+    <message>
+        <source>The last edited dimension determines the other while locked.</source>
+        <translation>锁定时，另一边由最后编辑的尺寸计算。</translation>
+    </message>
+</context>
+<context>
+    <name>QCocoaTheme</name>
+    <message>
+        <source>Don't Save</source>
+        <translation>不保存</translation>
+    </message>
+</context>
+<context>
+    <name>QLineEdit</name>
+    <message>
+        <source>&amp;Copy</source>
+        <translation>复制</translation>
+    </message>
+    <message>
+        <source>&amp;Paste</source>
+        <translation>粘贴</translation>
+    </message>
+    <message>
+        <source>&amp;Redo</source>
+        <translation>重做</translation>
+    </message>
+    <message>
+        <source>&amp;Undo</source>
+        <translation>撤销</translation>
+    </message>
+    <message>
+        <source>Cu&amp;t</source>
+        <translation>剪切</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation>全选</translation>
+    </message>
+</context>
+<context>
+    <name>QPlatformTheme</name>
+    <message>
+        <source>&amp;No</source>
+        <translation>否</translation>
+    </message>
+    <message>
+        <source>&amp;Yes</source>
+        <translation>是</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>舍弃</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>确定</translation>
+    </message>
+    <message>
+        <source>Restore Defaults</source>
+        <translation>恢复默认设置</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+</context>
+<context>
+    <name>QWidgetTextControl</name>
+    <message>
+        <source>&amp;Copy</source>
+        <translation>复制</translation>
+    </message>
+    <message>
+        <source>Copy &amp;Link Location</source>
+        <translation>复制链接地址</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation>全选</translation>
     </message>
 </context>
 </TS>

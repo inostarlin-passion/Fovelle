@@ -116,6 +116,51 @@ void WindowBehaviorTests::testCompareEntry()
     QCOMPARE(fixture.reference()->getZoomLevel(), 1.5);
 }
 
+void WindowBehaviorTests::testCompareToolbarAndPaneRoles()
+{
+    CompareFixture fixture;
+    fixture.second = fixture.writeImage("other/portrait.bmp", { 750, 1000 }, Qt::blue);
+    PREPARE_PAIR(fixture);
+    auto *fit = fixture.window.findChild<QPushButton *>("comparisonFitBoth");
+    auto *actual = fixture.window.findChild<QPushButton *>("comparisonActualSizeBoth");
+    auto *link = fixture.window.findChild<QCheckBox *>("comparisonSyncZoom");
+    auto *remove = fixture.window.findChild<QPushButton *>("comparisonRemove");
+    auto *role = fixture.window.findChild<QLabel *>("comparisonReferenceRole");
+    QVERIFY(fit && actual && link && remove && role);
+    QCOMPARE(role->text(), QString("Reference"));
+    QVERIFY(link->toolTip().contains("factor"));
+    link->setChecked(false);
+    actual->click();
+    QTRY_COMPARE(fixture.reference()->getZoomLevel(), qreal(1));
+    QTRY_COMPARE(fixture.candidate()->getZoomLevel(), qreal(1));
+    fit->click();
+    QTRY_VERIFY(fixture.reference()->getZoomLevel() < 1);
+    QTRY_VERIFY(fixture.candidate()->getZoomLevel() < 1);
+    QVERIFY(fixture.reference()->getZoomLevel() != fixture.candidate()->getZoomLevel());
+    QTest::mouseClick(fixture.candidate()->viewport(), Qt::LeftButton, Qt::NoModifier, QPoint(25, 40));
+    QTRY_VERIFY(fixture.candidate()->accessibleName().contains("Active pane"));
+    QVERIFY(!fixture.reference()->accessibleName().contains("Active pane"));
+    const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
+    if (!evidence.isEmpty()) {
+        QTest::qWait(150);
+        const int number = nativeWindowNumber(fixture.window.windowHandle());
+        QVERIFY(number > 0);
+        QCOMPARE(QProcess::execute("/usr/sbin/screencapture",
+                         { "-x", "-o", "-a", "-l", QString::number(number),
+                           QDir(evidence).filePath("comparison.png") }), 0);
+    }
+    fixture.window.resize(510, 660);
+    QTRY_VERIFY(fit->mapTo(&fixture.window, QPoint()).y() > link->mapTo(&fixture.window, QPoint()).y());
+    QVERIFY(actual->parentWidget()->rect().contains(actual->geometry()));
+    fixture.action("compareswap")->trigger();
+    QCOMPARE(role->text(), QString("Reference"));
+    QVERIFY(fixture.reference()->accessibleName().contains("Right pane"));
+    QVERIFY(fixture.candidate()->accessibleName().contains("Left pane"));
+    QVERIFY(remove->accessibleName().contains("from Comparison"));
+    remove->click();
+    QVERIFY(QFileInfo::exists(fixture.first) && QFileInfo::exists(fixture.second));
+}
+
 void WindowBehaviorTests::testCompareLoad()
 {
     CompareFixture fixture;

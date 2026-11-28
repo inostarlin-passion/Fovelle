@@ -269,6 +269,7 @@ private slots:
     void testCameraModelNavigation();
     void testCameraModelPresentation();
     void testCameraModelTranslations();
+    void testFileInfoGroupedPresentation();
     void testFileInfoModifiedUsesUiLanguageFormats();
     void testAutoUpdateCheckLabelIsRenamed();
     void testSettingsRenamedLabelsAndRemovedMouseOptions();
@@ -482,6 +483,8 @@ private slots:
     void testConversionLatestAxis();
     void testConversionSharedLayout();
     void testConversionPresetLayout();
+    void testConversionFormatAndBatchOptions();
+    void testUiCatalogsAtRuntime();
     void testConversionBatchSuffix();
     void testConversionWindowScreenshots();
     void testConversionReview();
@@ -490,6 +493,7 @@ private slots:
     void testConversionQuality();
     void testConversionOpenOutput();
     void testCompareEntry();
+    void testCompareToolbarAndPaneRoles();
     void testCompareLoad();
     void testCompareZoom();
     void testCompareIndependent();
@@ -4933,6 +4937,57 @@ void FeatureTests::testCameraModelPresentation()
         QVERIFY(dialog.grab().save(QDir(evidence).filePath("camera-model-long.png")));
     dialog.setInfo({ }, QSize(16, 16), 0);
     QTRY_COMPARE(label->text(), QString("Unknown"));
+}
+
+void FeatureTests::testFileInfoGroupedPresentation()
+{
+    SourceLanguageTranslator english;
+    QCoreApplication::installTranslator(&english);
+    const auto restore = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString literal = "<b>Image & Name<b> " + QString("long-image-name-").repeated(8) + ".png";
+    const QString path = dir.filePath(literal);
+    QImage fixture(1, 1, QImage::Format_RGB32);
+    fixture.fill(Qt::red);
+    QVERIFY(fixture.save(path));
+    QVInfoDialog dialog;
+    dialog.setInfo(QFileInfo(path), QSize(80000, 80000), 3);
+    QvColor::Information color;
+    color.source.origin = QvColor::Origin::ICC;
+    color.source.spaceName = "Display P3";
+    color.source.iccState = QvColor::ICCState::Embedded;
+    color.source.iccData = QColorSpace(QColorSpace::DisplayP3).iccProfile();
+    color.hasOutput = true;
+    color.outputSpace = "sRGB";
+    dialog.setColorInfoProvider([&] { return color; });
+    dialog.show();
+    const auto *file = dialog.findChild<QLabel *>("fileInfoFileSection");
+    const auto *image = dialog.findChild<QLabel *>("fileInfoImageSection");
+    const auto *profile = dialog.findChild<QLabel *>("fileInfoColorSection");
+    auto *name = dialog.findChild<QLabel *>("nameLabel");
+    auto *size = dialog.findChild<QLabel *>("dimensionsLabel");
+    auto *ratio = dialog.findChild<QLabel *>("ratioLabel");
+    auto *frames = dialog.findChild<QLabel *>("framesLabel");
+    QVERIFY(file && image && profile && name && size && ratio && frames);
+    QVERIFY(file->y() < name->y() && name->y() < image->y() && image->y() < profile->y());
+    QCOMPARE(name->textFormat(), Qt::PlainText);
+    QCOMPARE(name->text(), literal);
+    name->setSelection(0, name->text().size());
+    QCOMPARE(name->selectedText(), name->text());
+    QVERIFY(name->wordWrap());
+    QVERIFY(size->text().contains("6400.0 MP"));
+    QCOMPARE(ratio->text(), QString("1:1"));
+    QCOMPARE(frames->text(), QString("3"));
+    QCOMPARE(dialog.findChild<QLabel *>("sourceColorSpaceLabel")->text(), QString("Embedded ICC: Display P3"));
+    QVERIFY(dialog.findChild<QLabel *>("iccProfileLabel")->text().contains("Embedded ICC"));
+    QCOMPARE(dialog.findChild<QLabel *>("outputColorSpaceLabel")->text(), QString("sRGB"));
+    const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
+    if (!evidence.isEmpty())
+        QVERIFY(dialog.grab().save(QDir(evidence).filePath("file-info.png")));
+    dialog.setInfo(QFileInfo(path), { }, 0);
+    QTRY_COMPARE(ratio->text(), QString("Unknown"));
+    QVERIFY(!frames->isVisible());
 }
 
 void FeatureTests::testCameraModelTranslations()
@@ -11665,13 +11720,22 @@ void GraphicsViewTests::testVectorInteractionPaintCpuBudgetFor120Hz()
 void ActionManagerTests::testAboutDialogIdentity()
 {
     QVAboutDialog dialog;
+    dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    dialog.show();
+    const auto *icon = dialog.findChild<QLabel *>("appIconLabel");
     const auto *logoLabel = dialog.findChild<QLabel *>("logoLabel");
     const auto *subtitleLabel = dialog.findChild<QLabel *>("subtitleLabel");
     const auto *infoLabel = dialog.findChild<QLabel *>("infoLabel2");
 
-    QVERIFY(logoLabel);
+    QVERIFY(icon && !icon->pixmap().isNull());
+    QCOMPARE(icon->pixmap().deviceIndependentSize(), QSizeF(64, 64));
+    QVERIFY(logoLabel && logoLabel->font().pointSize() <= 30);
     QVERIFY(subtitleLabel);
     QVERIFY(infoLabel);
+    QVERIFY(infoLabel->wordWrap());
+    QVERIFY(infoLabel->height() >= infoLabel->heightForWidth(infoLabel->width()));
+    const auto *updates = dialog.findChild<QPushButton *>("checkForUpdatesButton");
+    QVERIFY(updates && updates->isEnabled());
     QCOMPARE(dialog.windowTitle(), QString("About Fovelle"));
     QCOMPARE(logoLabel->text(), QString("Fovelle"));
     QCOMPARE(subtitleLabel->text(), QStringLiteral("version ") + QStringLiteral(VERSION_STRING));
@@ -11687,6 +11751,9 @@ void ActionManagerTests::testAboutDialogIdentity()
     QVERIFY(infoLabel->text().contains("https://github.com/inostarlin-passion/Fovelle"));
     QVERIFY(infoLabel->text().contains("https://github.com/jdpurcell/qView"));
     QVERIFY(!infoLabel->text().contains("interversehq.com"));
+    const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
+    if (!evidence.isEmpty())
+        QVERIFY(dialog.grab().save(QDir(evidence).filePath("about.png")));
 }
 
 void ActionManagerTests::testWindowTitleIdentity()
@@ -16445,6 +16512,10 @@ int main(int argc, char *argv[])
     };
     if (selectedSuite == "RemediationTests")
         return QTest::qExec(&remediationTests, argc, argv);
+    if (selectedSuite == "ActionManagerTests") {
+        ActionManagerTests actionManagerTests;
+        return QTest::qExec(&actionManagerTests, argc, argv);
+    }
     int result = runSuite("ImageLoaderTests", &imageLoaderTests);
     result |= runSuite("FeatureTests", &featureTests);
     result |= runSuite("HDRPolicyTests", &hdrPolicyTests);

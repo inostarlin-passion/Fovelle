@@ -1,3 +1,26 @@
+# 文件信息、关于、双图、格式转换和本地化测试完成报告
+
+2026-11-29，使用 macOS 27.0.1 arm64、Qt 6.12.0 Release 验收。**8 条原子验收全部通过，最终 CTest 回归 20/20 组通过。** 其中格式转换运行了 38 个 Python 用例和 17 个 Cocoa QtTest 用例。文件信息旧用例与 About 原生更新回归也单独通过。 [最终构建](../build-thumbnail-release/test-results/ui-localization/build-delivery.log) · [最终 CTest](../build-thumbnail-release/test-results/ui-localization/regression-delivery.log) · [文件信息回归](../build-thumbnail-release/test-results/ui-localization/file-info-regression.log) · [About 更新回归](../build-thumbnail-release/test-results/ui-localization/about-update-regression.log)
+
+| 验收项 | 结果 | 自动化与实测依据 |
+| --- | --- | --- |
+| UX01 | 通过 | `testFileInfoGroupedPresentation` 验证三个分组、带尖括号的长文件名可选择复制、80,000×80,000 显示为 6400.0 MP，以及来源、ICC、实际输出色彩空间分别显示。移除尺寸和帧数后，旧比例及帧值从界面消失。 |
+| UX02 | 通过 | `testAboutDialogIdentity` 显示实际 About，核对 64 pt 图标、应用名、版本、归属、GPLv3、两个链接及更新按钮。独立的 Sparkle 本地 HTTPS 夹具实际验证了更新、取消和重试。 |
+| UX03 | 通过 | `testCompareToolbarAndPaneRoles` 使用横图和竖图，关闭缩放联动后仍能让两图各自适应或同时设为 100%。窄窗口中的工具组可换行。激活、换边和移除后核对角色、视口位置及源文件。现有双图回归还通过相对缩放、平移、可拖动分割线及 16K HDR 场景。 |
+| UX04 | 通过 | `testConversionFormatAndBatchOptions` 在三个尺寸预设中反复切换 PNG、JPEG 和 WebP，测量有损质量行展开和恢复后的高度、窗口上边、宽度、控件轴线及焦点，并核对 BMP、TIFF、GIF 的无质量行与主按钮可见性。 |
+| UX05 | 通过 | `testConversionFormatAndBatchOptions` 与 `testConversionSharedLayout` 核验批量表头、底色、保存字段以及预检实际尺寸。原尺寸和 50% 隐藏放大限制，200% 和 Custom 可调整。同目录显示同源保存，混合目录要求选择。 |
+| UX06 | 通过 | `testConversionFormatAndBatchOptions`、`testConversionSharedLayout` 与 `testConversionReview` 执行单图、多图、混合排除以及源在预检后变化的实际任务。结果单行高度低于 70 pt，多行限高可滚动，成功和异常标题区分。Qt 悬浮事件及模型检查均无提示文字，折叠恢复原高。 |
+| UX07 | 通过 | `ui_catalog_audit.py` 在简中、繁中、日语、西语的 **2,959 条活动译文**中检查空值、占位符、复数、富文本链接和同字译文。四个目录与模板均覆盖 **531 个应有键**。 |
+| UX08 | 通过 | `testUiCatalogsAtRuntime` 验证五种界面语言的启动区域设置，加载四种实际编译的 QM，核对 About、文件信息、转换、对比名称、文件名替换、Qt 标准按钮和文本右键菜单。 |
+
+## 交叉核验与范围
+
+- **依据。** 基线审计发现西语和日语各缺 35 个当时的运行时键，繁中缺 4 个，简中有 5 份文件操作译文丢失 `%1`。最终构建还将程序显示语言与数字及容量单位对齐。 [基线审计](../build-thumbnail-release/test-results/ui-localization/catalog-baseline.log) · [最终审计与运行时测试](../build-thumbnail-release/test-results/ui-localization/regression-delivery.log)
+- **交叉核验。** 使用实际 Cocoa 控件渲染及双图原生窗口截图对照自动化断言，确认资料分组、双图角色和活动标记、单图表单、平坦的详情折叠控件和紧凑结果。 [文件信息](../build-thumbnail-release/test-results/ui-localization/evidence/file-info.png) · [About](../build-thumbnail-release/test-results/ui-localization/evidence/about.png) · [双图](../build-thumbnail-release/test-results/ui-localization/evidence/comparison.png) · [单图转换](../build-thumbnail-release/test-results/ui-localization/evidence/conversion-single.png) · [转换结果](../build-thumbnail-release/test-results/ui-localization/evidence/conversion-result.png)
+- **未知。** Intel 与其他 macOS 版本尚未实测。一次中间回归记录到缩略图组的前台窗口等待超时，交付构建的同一用例组通过。 [中间回归](../build-thumbnail-release/test-results/ui-localization/regression-final.log)
+
+---
+
 # 格式转换布局、批量命名与尺寸测试完成报告
 
 2026-11-28，在 Apple Silicon arm64、macOS 27.0.1、Qt 6.12.0 Release、36 GiB 物理内存环境验收。14 条原子验收全部通过。转换专项通过 38 个 Python 用例和 16 个 Cocoa QtTest 用例，另行运行的五种窗口截图用例通过。完整 CTest 回归 15/15 组通过，耗时 139.39 秒。 [构建日志](../build-thumbnail-release/test-results/conversion-v2/build-final.log) · [转换专项日志](../build-thumbnail-release/test-results/conversion-v2/conversion-final.log) · [完整回归日志](../build-thumbnail-release/test-results/conversion-v2/regression-final.log) · [原生截图日志](../build-thumbnail-release/test-results/conversion-v2/screenshots-final.log)

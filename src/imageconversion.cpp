@@ -653,6 +653,7 @@ QJsonObject publishedOutput(int directory, const QString &directoryPath, const Q
     const bool directorySynced = fsync(directory) == 0;
     QJsonObject result{ { "status", synced && directorySynced ? "published" : "sync" },
                         { "name", name },
+                        { "bytes", qint64(file.st_size) },
                         { "identity", inodeIdentity(file) } };
     if (directoryIdentity(directoryPath) == identity)
         result.insert("path", QDir(directoryPath).filePath(name));

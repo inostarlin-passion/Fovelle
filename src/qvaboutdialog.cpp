@@ -4,7 +4,7 @@
 #include "qvapplication.h"
 #include "nativedialogs.h"
 
-#include <QJsonDocument>
+#include <QPixmap>
 #include <QShowEvent>
 
 QVAboutDialog::QVAboutDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVAboutDialog)
@@ -14,10 +14,25 @@ QVAboutDialog::QVAboutDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVAb
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowFlag(Qt::WindowContextHelpButtonHint, false);
     setWindowModality(Qt::ApplicationModal);
+    setMinimumWidth(360);
+    layout()->setSizeConstraint(QLayout::SetFixedSize);
+    const qreal scale = devicePixelRatioF();
+    auto icon = QPixmap(QStringLiteral(":/icons/Fovelle.png"))
+                        .scaled(QSize(64, 64) * scale, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    icon.setDevicePixelRatio(scale);
+    ui->appIconLabel->setPixmap(icon);
 
     connect(ui->checkForUpdatesButton, &QPushButton::clicked, this,
             &QVAboutDialog::checkForUpdatesButtonClicked);
 
+    retranslateContent();
+    ui->infoLabel2->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    ui->infoLabel2->setOpenExternalLinks(true);
+    updateCheckForUpdatesButtonState();
+}
+
+void QVAboutDialog::retranslateContent()
+{
     const QString subtitleText = tr("version %1").arg(QCoreApplication::applicationVersion());
     ui->subtitleLabel->setText(subtitleText);
 
@@ -29,11 +44,6 @@ QVAboutDialog::QVAboutDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVAb
             "Licensed under GPLv3");
 
     ui->infoLabel2->setText(labelText2);
-
-    ui->infoLabel2->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    ui->infoLabel2->setOpenExternalLinks(true);
-
-    updateCheckForUpdatesButtonState();
 }
 
 QVAboutDialog::~QVAboutDialog()
@@ -45,6 +55,15 @@ void QVAboutDialog::showEvent(QShowEvent *event)
 {
     NativeDialogs::applyTheme(this);
     QDialog::showEvent(event);
+}
+
+void QVAboutDialog::changeEvent(QEvent *event)
+{
+    QDialog::changeEvent(event);
+    if (event->type() == QEvent::LanguageChange) {
+        ui->retranslateUi(this);
+        retranslateContent();
+    }
 }
 
 void QVAboutDialog::done(int result)
