@@ -823,19 +823,22 @@ add_test(NAME FovelleConversionLifecycle COMMAND fovelle_tests
     testConversionRecovery testConversionCustomInteraction testConversionCustomContext
     testConversionCustomInvalidInput testConversionLatestAxis testConversionSharedLayout testConversionReview
     testConversionPresetLayout testConversionBatchSuffix testConversionFormatAndBatchOptions
+    testConversionStableGeometry
     testConversionQuality testConversionOpenOutput)
 set_tests_properties(FovelleConversionLifecycle PROPERTIES
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests" TIMEOUT 0)
 
-add_test(NAME FovelleFileInfoPresentation COMMAND fovelle_tests testFileInfoGroupedPresentation)
+add_test(NAME FovelleFileInfoPresentation COMMAND fovelle_tests testFileInfoGroupedPresentation testFileInfoInspector)
 set_tests_properties(FovelleFileInfoPresentation PROPERTIES
     ENVIRONMENT "FOVELLE_TEST_SUITE=FeatureTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovelleAboutPresentation COMMAND fovelle_tests testAboutDialogIdentity)
 set_tests_properties(FovelleAboutPresentation PROPERTIES
     ENVIRONMENT "FOVELLE_TEST_SUITE=ActionManagerTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
-add_test(NAME FovelleComparisonPresentation COMMAND fovelle_tests testCompareToolbarAndPaneRoles)
+add_test(NAME FovelleComparisonPresentation COMMAND fovelle_tests testCompareToolbarAndPaneRoles testCompareActualSizeClick)
 set_tests_properties(FovelleComparisonPresentation PROPERTIES
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+add_test(NAME FovelleInspectorStatic COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/window_inspector_static.py)
 if(FOVELLE_BUILD_TRANSLATIONS)
     add_test(NAME FovelleUiCatalogAudit COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/ui_catalog_audit.py $<TARGET_FILE:Qt${QT_VERSION_MAJOR}::lupdate>)

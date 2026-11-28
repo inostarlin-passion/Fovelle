@@ -80,7 +80,7 @@
     "preconditions": "信息区可见且接入实时值提供器",
     "input": "原生图、Qt图、关闭图片",
     "steps": "跨分支切图并关闭",
-    "expected": "三行从同一快照更新，关闭显示No output且无旧ICC",
+    "expected": "各行从同一快照更新，关闭后隐藏渲染组与旧 ICC",
     "postconditions": "对话框关闭，定时器随对象销毁"
   },
   {

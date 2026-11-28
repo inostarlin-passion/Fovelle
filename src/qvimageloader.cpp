@@ -375,6 +375,7 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath,
     Result result;
     result.cameraModel = nativeResult.cameraModel;
     result.sourceColor = QvColor::readSource(absoluteFilePath);
+    result.sourceColor.properties = nativeResult.fileProperties;
     result.sourceColor.decoderSpace = QvColor::spaceName(image.colorSpace());
     result.sourceColor.isRaw = nativeResult.isRaw;
     result.sourceColor.isVector = vectorImage.isValid();

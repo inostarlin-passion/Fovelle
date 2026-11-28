@@ -270,6 +270,7 @@ private slots:
     void testCameraModelPresentation();
     void testCameraModelTranslations();
     void testFileInfoGroupedPresentation();
+    void testFileInfoInspector();
     void testFileInfoModifiedUsesUiLanguageFormats();
     void testAutoUpdateCheckLabelIsRenamed();
     void testSettingsRenamedLabelsAndRemovedMouseOptions();
@@ -483,6 +484,7 @@ private slots:
     void testConversionLatestAxis();
     void testConversionSharedLayout();
     void testConversionPresetLayout();
+    void testConversionStableGeometry();
     void testConversionFormatAndBatchOptions();
     void testUiCatalogsAtRuntime();
     void testConversionBatchSuffix();
@@ -494,6 +496,7 @@ private slots:
     void testConversionOpenOutput();
     void testCompareEntry();
     void testCompareToolbarAndPaneRoles();
+    void testCompareActualSizeClick();
     void testCompareLoad();
     void testCompareZoom();
     void testCompareIndependent();
@@ -4795,7 +4798,7 @@ void FeatureTests::testSystemLanguageMappingFallsBackToEnglish()
 // Does not call the production metadata extraction code.
 static QString createCameraModelJpeg(const QTemporaryDir &dir, const QString &name,
                                      const QByteArray &model, quint16 tag = 0x0110,
-                                     bool wrongType = false)
+                                     bool wrongType = false, bool withCapture = false)
 {
     const QString path = dir.filePath(name + ".jpg");
     QImage image(16, 16, QImage::Format_RGB32);
@@ -4808,8 +4811,10 @@ static QString createCameraModelJpeg(const QTemporaryDir &dir, const QString &na
     QDataStream stream(&tiff, QIODevice::WriteOnly);
     stream.setByteOrder(QDataStream::LittleEndian);
     stream.writeRawData("II", 2);
-    stream << quint16(42) << quint32(8) << quint16(1);
+    stream << quint16(42) << quint32(8) << quint16(withCapture ? 3 : 1);
     const QByteArray value = model + '\0';
+    const auto modelOffset = quint32(withCapture ? 50 : 26);
+    const auto padding = withCapture && value.size() % 2 != 0 ? 1 : 0;
     stream << tag << quint16(wrongType ? 3 : 2) << quint32(wrongType ? 1 : value.size());
     if (wrongType)
         stream << quint32(42);
@@ -4818,10 +4823,32 @@ static QString createCameraModelJpeg(const QTemporaryDir &dir, const QString &na
         inlineValue.resize(4, '\0');
         stream.writeRawData(inlineValue.constData(), 4);
     } else
-        stream << quint32(26);
+        stream << modelOffset;
+    if (withCapture) {
+        stream << quint16(0x0112) << quint16(3) << quint32(1) << quint32(6);
+        stream << quint16(0x8769) << quint16(4) << quint32(1)
+               << (modelOffset + quint32(value.size() + padding));
+    }
     stream << quint32(0);
     if (!wrongType && value.size() > 4)
         stream.writeRawData(value.constData(), value.size());
+    if (padding)
+        stream.writeRawData("\0", 1);
+    if (withCapture) {
+        const quint32 dataOffset = quint32(tiff.size()) + 2 + 6 * 12 + 4;
+        const QByteArray lens("Test prime\0", 11);
+        const QByteArray date("2026:08:17 17:32:00\0", 20);
+        stream << quint16(6);
+        stream << quint16(0x829a) << quint16(5) << quint32(1) << dataOffset;
+        stream << quint16(0x8827) << quint16(3) << quint32(1) << quint32(100);
+        stream << quint16(0x9003) << quint16(2) << quint32(date.size()) << quint32(dataOffset + 16);
+        stream << quint16(0x9204) << quint16(10) << quint32(1) << quint32(dataOffset + 8);
+        stream << quint16(0x9209) << quint16(3) << quint32(1) << quint32(0);
+        stream << quint16(0xa434) << quint16(2) << quint32(lens.size()) << quint32(dataOffset + 16 + date.size());
+        stream << quint32(0) << quint32(1) << quint32(250) << qint32(0) << qint32(1);
+        stream.writeRawData(date.constData(), date.size());
+        stream.writeRawData(lens.constData(), lens.size());
+    }
     QByteArray payload("Exif\0\0", 6);
     payload += tiff;
     const int length = payload.size() + 2;
@@ -4990,17 +5017,89 @@ void FeatureTests::testFileInfoGroupedPresentation()
     QVERIFY(!frames->isVisible());
 }
 
+void FeatureTests::testFileInfoInspector()
+{
+    SourceLanguageTranslator english;
+    QCoreApplication::installTranslator(&english);
+    const auto restore = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
+    QTemporaryDir dir;
+    const auto jpg = createCameraModelJpeg(dir, "camera", "EOS R5", 0x0110, false, true);
+    const auto png = dir.filePath("alpha.png");
+    QImage image(17, 23, QImage::Format_ARGB32);
+    image.fill(QColor(0, 100, 200, 128));
+    QVERIFY(image.save(png));
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.show();
+    window.openFile(jpg);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+    window.showFileInfo();
+    auto *dialog = window.findChild<QVInfoDialog *>();
+    QVERIFY(dialog);
+    const auto label = [dialog](const char *name) { return dialog->findChild<QLabel *>(name); };
+    QTRY_COMPARE(label("typeLabel")->text(), QString("JPEG"));
+    QVERIFY(label("fileInfoCaptureSection") && label("fileInfoCaptureSection")->isVisible());
+    QCOMPARE(label("cameraModelLabel")->text(), QString("EOS R5"));
+    QVERIFY(!label("cameraModelCaption")->text().endsWith(':'));
+    QVERIFY(label("bitDepthLabel")->text().contains("8"));
+    QCOMPARE(label("colorModelLabel")->text(), QString("RGB"));
+    QVERIFY(!label("alphaChannelLabel")->text().isEmpty());
+    QCOMPARE(label("orientationLabel")->text(), QString("Rotated 90° clockwise"));
+    QCOMPARE(label("lensModelLabel")->text(), QString("Test prime"));
+    QCOMPARE(label("shutterSpeedLabel")->text(), QString("1/250 s"));
+    QCOMPARE(label("exposureCompensationLabel")->text(), QString("0 EV"));
+    QCOMPARE(label("flashLabel")->text(), QString("Did not fire"));
+    QVERIFY(!label("dateTakenLabel")->text().isEmpty());
+    dialog->close();
+    window.openFile(png);
+    QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), png);
+    window.showFileInfo();
+    QTRY_VERIFY(!label("fileInfoCaptureSection")->isVisible());
+    QCOMPARE(label("alphaChannelLabel")->text(), QString("Yes"));
+
+    QvColor::Information state;
+    state.source.spaceName = "Display P3";
+    state.source.iccState = QvColor::ICCState::Embedded;
+    state.source.profileDescription = QString("color profile description ").repeated(230);
+    state.hasOutput = true;
+    state.outputSpace = "Extended Linear Display P3";
+    state.gainMap = true;
+    state.hdrSource = true;
+    state.contentHeadroom = 4;
+    state.gainMapSize = QSize(16, 24);
+    state.source.properties.exposureBias = 0;
+    state.source.properties.iso = 102400;
+    state.source.properties.dateTaken = "unknown date";
+    dialog->setColorInfoProvider([&] { return state; });
+    auto *scroll = dialog->findChild<QScrollArea *>("fileInfoScrollArea");
+    QVERIFY(scroll);
+    QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+    QVERIFY(dialog->height() <= 680);
+    QVERIFY(label("fileInfoHdrSection")->isVisible());
+    QCOMPARE(label("gainMapDimensionsLabel")->text(), QString("16 × 24"));
+    QVERIFY(label("exposureCompensationLabel")->text().contains('0'));
+    QCOMPARE(label("isoLabel")->text(), QLocale().toString(102400));
+    QCOMPARE(label("dateTakenLabel")->text(), QString("Unreadable"));
+    QVERIFY(label("fileInfoRenderingSection")->isVisible());
+    scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+    QVERIFY(scroll->viewport()->rect().contains(label("outputColorSpaceLabel")->mapTo(scroll->viewport(), QPoint(1, 1))));
+    state.hdrSource = state.gainMap = false;
+    state.source.properties.depth = 10;
+    QTRY_VERIFY(!label("fileInfoHdrSection")->isVisible());
+    dialog->close();
+}
+
 void FeatureTests::testCameraModelTranslations()
 {
 #ifndef FOVELLE_TRANSLATIONS_DIR
     QFAIL("Camera model acceptance requires compiled translation catalogs");
 #else
     const QList<QStringList> languages{
-        { "en", "Camera model:", "Unknown" },
-        { "zh_Hans", QString::fromUtf8("拍摄机型:"), QString::fromUtf8("未知") },
-        { "zh_Hant", QString::fromUtf8("拍攝機型:"), QString::fromUtf8("未知") },
-        { "es", QString::fromUtf8("Modelo de cámara:"), "Desconocido" },
-        { "ja", QString::fromUtf8("撮影機種:"), QString::fromUtf8("不明") }
+        { "en", "Camera model", "Unknown" },
+        { "zh_Hans", QString::fromUtf8("拍摄机型"), QString::fromUtf8("未知") },
+        { "zh_Hant", QString::fromUtf8("拍攝機型"), QString::fromUtf8("未知") },
+        { "es", QString::fromUtf8("Modelo de cámara"), "Desconocido" },
+        { "ja", QString::fromUtf8("撮影機種"), QString::fromUtf8("不明") }
     };
     QVInfoDialog dialog;
     for (const auto &language : languages) {
@@ -11733,6 +11832,11 @@ void ActionManagerTests::testAboutDialogIdentity()
     QVERIFY(subtitleLabel);
     QVERIFY(infoLabel);
     QVERIFY(infoLabel->wordWrap());
+    QTextDocument naturalCredits;
+    naturalCredits.setDocumentMargin(0);
+    naturalCredits.setDefaultFont(infoLabel->font());
+    naturalCredits.setHtml(infoLabel->text());
+    QVERIFY(infoLabel->width() >= qCeil(naturalCredits.idealWidth()));
     QVERIFY(infoLabel->height() >= infoLabel->heightForWidth(infoLabel->width()));
     const auto *updates = dialog.findChild<QPushButton *>("checkForUpdatesButton");
     QVERIFY(updates && updates->isEnabled());
@@ -11751,6 +11855,20 @@ void ActionManagerTests::testAboutDialogIdentity()
     QVERIFY(infoLabel->text().contains("https://github.com/inostarlin-passion/Fovelle"));
     QVERIFY(infoLabel->text().contains("https://github.com/jdpurcell/qView"));
     QVERIFY(!infoLabel->text().contains("interversehq.com"));
+#ifdef FOVELLE_TRANSLATIONS_DIR
+    for (const auto language : { "es", "ja", "zh_Hans", "zh_Hant" }) {
+        QTranslator translator;
+        QVERIFY(translator.load(QStringLiteral(FOVELLE_TRANSLATIONS_DIR "/qview_%1.qm")
+                                        .arg(QString::fromLatin1(language))));
+        QVERIFY(QCoreApplication::installTranslator(&translator));
+        const auto removeTranslator = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+        QEvent change(QEvent::LanguageChange);
+        QCoreApplication::sendEvent(&dialog, &change);
+        naturalCredits.setHtml(infoLabel->text());
+        QTRY_VERIFY(infoLabel->width() >= qCeil(naturalCredits.idealWidth()));
+        QVERIFY(infoLabel->height() >= infoLabel->heightForWidth(infoLabel->width()));
+    }
+#endif
     const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
     if (!evidence.isEmpty())
         QVERIFY(dialog.grab().save(QDir(evidence).filePath("about.png")));
@@ -13374,6 +13492,10 @@ void WindowBehaviorTests::testSettingsEveryTabFitsEveryLanguage()
                 return page->rect().contains(QRect(widget->mapTo(page, QPoint()), widget->size()));
             };
             QTRY_VERIFY_WITH_TIMEOUT(withinPage(), 1000);
+            if (auto *number = dynamic_cast<QVSettingsNumber *>(widget->parentWidget())) {
+                QVERIFY(number->rect().contains(widget->geometry()));
+                continue;
+            }
             auto *item = findLayoutItemForWidget(pageLayout, widget, findLayoutItemForWidget);
             QVERIFY2(
                     item,
@@ -13605,7 +13727,8 @@ void WindowBehaviorTests::testSettingsHoverDoesNotShowTooltips()
 
 void WindowBehaviorTests::testSettingsControlsKeepBindingsAndKeyboard()
 {
-    ScopedOptionValues options({ { "checkerboardbackground", false }, { "slideshowtimer", 5.0 } });
+    ScopedOptionValues options({ { "checkerboardbackground", false }, { "slideshowtimer", 5.0 },
+                                 { "theme", qvApp->getSettingsManager().getInteger("theme") } });
     QVOptionsDialog dialog;
     dialog.setAttribute(Qt::WA_DeleteOnClose, false);
     auto *tabs = dialog.findChild<QTabBar *>("categoryTabs");
@@ -13621,6 +13744,8 @@ void WindowBehaviorTests::testSettingsControlsKeepBindingsAndKeyboard()
     QCOMPARE(spin->decimals(), 1);
     QVERIFY(spin->suffix().isEmpty());
     QVERIFY(!unit->text().isEmpty());
+    QVERIFY(spin->isAncestorOf(unit));
+    QVERIFY(spin->styleSheet().isEmpty());
     tabs->setCurrentIndex(0);
     dialog.show();
     dialog.activateWindow();
@@ -13649,6 +13774,31 @@ void WindowBehaviorTests::testSettingsControlsKeepBindingsAndKeyboard()
     QCOMPARE(spin->value(), 5.1);
     spin->setValue(8.4);
     QCOMPARE(QSettings().value("options/slideshowtimer").toDouble(), 8.4);
+
+    auto *appearance = dialog.findChild<QComboBox *>("themeComboBox");
+    auto *editor = spin->findChild<QLineEdit *>();
+    QVERIFY(appearance && editor);
+    const auto evidence = qEnvironmentVariable("FOVELLE_INSPECTOR_EVIDENCE_DIR");
+    for (const auto theme : { Qv::Theme::Dark, Qv::Theme::Light, Qv::Theme::Dark }) {
+        appearance->setCurrentIndex(appearance->findData(int(theme)));
+        const bool dark = theme == Qv::Theme::Dark;
+        QTRY_COMPARE(editor->palette().color(QPalette::Text).lightness() > 128, dark);
+        const auto fieldFill = [spin] {
+            const QImage pixels = spin->grab().toImage();
+            return pixels.pixelColor(qRound(5 * pixels.devicePixelRatio()), pixels.height() / 2);
+        };
+        QTRY_VERIFY2(fieldFill().alpha() > 0 && (fieldFill().lightness() < 128) == dark,
+                     qPrintable(QString("fill=%1 editor=%2 dialog=%3").arg(fieldFill().name(),
+                       editor->palette().color(QPalette::Base).name(), dialog.palette().color(QPalette::Window).name())));
+        if (!evidence.isEmpty())
+            QVERIFY(dialog.grab().save(QDir(evidence).filePath(dark ? "settings-dark.png" : "settings-light.png")));
+        tabs->setCurrentIndex(1);
+        QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
+        tabs->setCurrentIndex(0);
+        QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
+        QCOMPARE(fieldFill().lightness() < 128, dark);
+        QCOMPARE(spin->value(), 8.4);
+    }
 
     constexpr auto progress = "fovelleFileAssociationInProgress";
     const QVariant previous = qApp->property(progress);

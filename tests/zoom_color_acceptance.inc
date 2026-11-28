@@ -350,7 +350,7 @@ void FeatureTests::testKeepZoomPreferenceAndColorTranslations()
     QVERIFY(reopened.findChild<QCheckBox *>("keepZoomCheckbox")->isChecked());
 #ifdef FOVELLE_TRANSLATIONS_DIR
     const QStringList keys = {
-        "Source color space:", "Embedded ICC profile:", "Current output color space:", "Unknown",
+        "Source Color Space", "Embedded ICC Profile", "Output Color Space", "Unknown",
         "Not embedded",        "Invalid profile",       "Unsupported profile",         "Preview: %1"
     };
     SourceLanguageTranslator sourceTranslator;
@@ -385,8 +385,10 @@ void FeatureTests::testKeepZoomPreferenceAndColorTranslations()
         QVERIFY(QCoreApplication::installTranslator(&translator));
         QCoreApplication::processEvents();
         QCOMPARE(info.findChild<QLabel *>("sourceColorSpaceCaption")->text(),
-                 translator.translate("QVInfoDialog", "Source color space:"));
-        QCOMPARE(dialog.findChild<QCheckBox *>("keepZoomCheckbox")->text(),
+                 translator.translate("QVInfoDialog", "Source Color Space"));
+        const auto *keepLabel = dialog.findChild<QLabel *>("keepZoomLabel");
+        QVERIFY(keepLabel && keepLabel->buddy() == keep);
+        QCOMPARE(keepLabel->text(),
                  translator.translate("QVOptionsDialog", "Keep zoom level when switching images"));
         QTRY_VERIFY_WITH_TIMEOUT(!dialog.property("settingsCategoryTransitionActive").toBool()
                                          && keep->width() >= keep->sizeHint().width(),
@@ -414,7 +416,7 @@ void FeatureTests::testKeepZoomPreferenceAndColorTranslations()
         QCoreApplication::processEvents();
     }
     QCOMPARE(info.findChild<QLabel *>("sourceColorSpaceCaption")->text(),
-             QString("Source color space:"));
+             QString("Source Color Space"));
     QTRY_VERIFY_WITH_TIMEOUT(!dialog.property("settingsCategoryTransitionActive").toBool()
                                      && keep->width() >= keep->sizeHint().width(),
                              2000);
@@ -1025,7 +1027,7 @@ void ImageCoreAndMovieTests::testHDRInfoUsesNormalOutput()
     QVERIFY(!view->colorInformation().preview);
     QVERIFY(view->colorInformation().source.iccData.isEmpty());
     view->closeImage();
-    QTRY_COMPARE_WITH_TIMEOUT(output->text(), QString("No output"), 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(output->isHidden(), 2000);
     QCOMPARE(view->colorInformation().source.iccState, QvColor::ICCState::Unknown);
 }
 
@@ -1075,8 +1077,7 @@ void ImageCoreAndMovieTests::testColorInformationFollowsPresentation()
             info.findChild<QLabel *>("outputColorSpaceLabel")->text().contains("sRGB"), 2000);
     QVERIFY(view->colorInformation().source.iccData.isEmpty());
     view->closeImage();
-    QTRY_COMPARE_WITH_TIMEOUT(info.findChild<QLabel *>("outputColorSpaceLabel")->text(),
-                              QString("No output"), 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(info.findChild<QLabel *>("outputColorSpaceLabel")->isHidden(), 2000);
     QCOMPARE(view->colorInformation().source.iccState, QvColor::ICCState::Unknown);
 }
 

@@ -5,10 +5,19 @@
 #include <QColorSpace>
 #include <QImage>
 #include <QString>
+#include <optional>
 
 namespace QvColor {
 enum class ICCState { Unknown, Absent, Embedded, Invalid, Unsupported };
 enum class Origin { Unspecified, ICC, Container };
+struct FileProperties
+{
+    QString format, colorModel, compression, dateTaken, lensModel;
+    int depth = 0, orientation = 0, frames = 0;
+    std::optional<bool> alpha, flash;
+    std::optional<double> dpiX, dpiY, duration, focalLength, equivalentFocalLength;
+    std::optional<double> aperture, exposureTime, iso, exposureBias;
+};
 struct SourceInfo
 {
     ICCState iccState{ ICCState::Unknown };
@@ -17,6 +26,8 @@ struct SourceInfo
     QString spaceName;
     QString profileDescription;
     QString decoderSpace;
+    QString primaries, transfer;
+    FileProperties properties;
     bool isRaw{ false };
     bool isVector{ false };
     bool conflictingDeclarations{ false };
@@ -25,6 +36,11 @@ struct Information
 {
     SourceInfo source;
     QString outputSpace;
+    QString hdrEncoding;
+    QSize gainMapSize;
+    std::optional<double> contentHeadroom, displayHeadroom;
+    bool hdrSource{ false };
+    bool gainMap{ false };
     bool hasOutput{ false };
     bool nativeOutput{ false };
     bool preview{ false };

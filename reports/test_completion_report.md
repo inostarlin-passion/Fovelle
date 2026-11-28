@@ -1,3 +1,26 @@
+# 信息检查器及窗口交互测试完成报告
+
+2026-11-29，使用 macOS 27.0.1 arm64、Qt 6.12.0 Release 执行。**8 条原子验收全部通过，交付构建的 CTest 全量回归 21/21 组通过，耗时 156.79 秒。** 相机信息、多语言、真实增益图和 RAW 的呈现以及 About 原生更新的补充回归也通过。 [交付构建日志](../build-thumbnail-release/test-results/inspector-layout/build-delivery.log) · [全量回归日志](../build-thumbnail-release/test-results/inspector-layout/regression-delivery.log) · [相机信息与语言回归](../build-thumbnail-release/test-results/inspector-layout/camera-info-final.log) · [HDR 补充回归](../build-thumbnail-release/test-results/inspector-layout/hdr-info-delivery.log) · [About 原生更新回归](../build-thumbnail-release/test-results/inspector-layout/about-update.log)
+
+| 验收项 | 结果 | 实测依据 |
+| --- | --- | --- |
+| IL01 | 通过 | About 在英语、简中、繁中、日语和西语下，显示宽度均至少达到富文本自然宽度。图标、版号、两条归属链接与更新按钮通过断言。 |
+| IL02 | 通过 | 应用打开真实 EXIF JPEG，显示 JPEG、8 位深、RGB、90° 方向、镜头、1/250 秒和零曝光补偿。带 Alpha 的 PNG 显示 Alpha，换图后没有拍摄数据的 Capture 组隐藏。 |
+| IL03 | 通过 | 用增益图、10 位广色域、渲染状态和长 ICC 值验证源与渲染分组、滚动范围、680 pt 硬上限及末行可达。普通广色域隐藏 HDR，拍摄元数据保留零值和完整的 ISO 102400。 |
+| IL04 | 通过 | 两图同时设为 100% 后，左右窗格分别执行纯点击和低于阈值的移动。视口变换及两轴滚动值保持一致，拖动超过阈值仍平移。 |
+| IL05 | 通过 | 批量转换真实文件后重复展开和折叠 Details。点击当下及布局稳定后，标题、摘要、路径和 Details 的全局矩形均一致，详情可滚动。 |
+| IL06 | 通过 | 批量默认窗口和手动加宽窗口中，切换原尺寸、百分比、Custom 及英寸，左右两栏位置和宽度保持稳定。单图仍通过紧凑宽度与格式自适应断言。 |
+| IL07 | 通过 | 保持同一设置窗口，从 Dark 切到 Light 再切回，逐次核验 Interval 背景像素、编辑文字颜色和标签位置。切页恢复后数值与底色一致，原生步进与设置持久化通过。 |
+| IL08 | 通过 | 静态检查四种发布语言的 43 项表单文本，字段名均无末尾冒号。目录审计覆盖 587 个运行键。Interval 通过无旧样式表、无整套显式调色板的检查。 |
+
+## 依据与边界
+
+- **依据。** 初始静态断言识别旧冒号标题。界面首轮还复现了过宽的单图窗口和浅色 Interval 底色失败。几何专项与最终深浅色截图核验了修复。 [静态基线](../build-thumbnail-release/test-results/inspector-layout/baseline-static.log) · [首轮界面验证](../build-thumbnail-release/test-results/inspector-layout/focused-first.log) · [几何专项](../build-thumbnail-release/test-results/inspector-layout/geometry.log) · [深色设置](../build-thumbnail-release/test-results/inspector-layout/evidence/settings-dark.png) · [浅色设置](../build-thumbnail-release/test-results/inspector-layout/evidence/settings-light.png)
+- **交叉核验。** 中间运行中，颜色断言仍查询旧标题，缩略图组出现等待 Cocoa 前台窗口超时。更新了颜色断言以匹配改造后的字段和空状态，交付构建的两个组均通过。 [中间回归日志](../build-thumbnail-release/test-results/inspector-layout/regression-final.log) · [交付回归日志](../build-thumbnail-release/test-results/inspector-layout/regression-delivery.log)
+- **范围。** 依赖图像系统证据的可选信息按文件显示。核心字段在无法取得时标记未知。文件信息窗口的高度也受屏幕可用空间限制。
+
+---
+
 # 文件信息、关于、双图、格式转换和本地化测试完成报告
 
 2026-11-29，使用 macOS 27.0.1 arm64、Qt 6.12.0 Release 验收。**8 条原子验收全部通过，最终 CTest 回归 20/20 组通过。** 其中格式转换运行了 38 个 Python 用例和 17 个 Cocoa QtTest 用例。文件信息旧用例与 About 原生更新回归也单独通过。 [最终构建](../build-thumbnail-release/test-results/ui-localization/build-delivery.log) · [最终 CTest](../build-thumbnail-release/test-results/ui-localization/regression-delivery.log) · [文件信息回归](../build-thumbnail-release/test-results/ui-localization/file-info-regression.log) · [About 更新回归](../build-thumbnail-release/test-results/ui-localization/about-update-regression.log)

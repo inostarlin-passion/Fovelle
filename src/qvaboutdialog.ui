@@ -37,7 +37,6 @@
    <item>
     <widget class="QLabel" name="infoLabel2">
      <property name="minimumSize"><size><width>312</width><height>0</height></size></property>
-     <property name="maximumSize"><size><width>400</width><height>16777215</height></size></property>
      <property name="alignment"><set>Qt::AlignHCenter|Qt::AlignTop</set></property>
      <property name="wordWrap"><bool>true</bool></property>
     </widget>

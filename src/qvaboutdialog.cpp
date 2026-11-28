@@ -5,7 +5,10 @@
 #include "nativedialogs.h"
 
 #include <QPixmap>
+#include <QScreen>
 #include <QShowEvent>
+#include <QTextDocument>
+#include <QtMath>
 
 QVAboutDialog::QVAboutDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVAboutDialog)
 {
@@ -44,6 +47,14 @@ void QVAboutDialog::retranslateContent()
             "Licensed under GPLv3");
 
     ui->infoLabel2->setText(labelText2);
+    QTextDocument credits;
+    credits.setDocumentMargin(0);
+    credits.setDefaultFont(ui->infoLabel2->font());
+    credits.setHtml(labelText2);
+    const auto margins = layout()->contentsMargins();
+    const int available = screen() ? screen()->availableGeometry().width() - 24
+                                        - margins.left() - margins.right() : 680;
+    ui->infoLabel2->setMinimumWidth(qMin(qMax(312, available), qMax(312, qCeil(credits.idealWidth()) + 4)));
 }
 
 QVAboutDialog::~QVAboutDialog()
@@ -53,6 +64,7 @@ QVAboutDialog::~QVAboutDialog()
 
 void QVAboutDialog::showEvent(QShowEvent *event)
 {
+    retranslateContent();
     NativeDialogs::applyTheme(this);
     QDialog::showEvent(event);
 }

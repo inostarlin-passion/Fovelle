@@ -25,12 +25,12 @@ class CameraModelContracts(unittest.TestCase):
         self.assertIn('FovelleCameraModelDynamic', cmake)
 
     def test_translations(self):
-        expected = {'template':'', 'qview_zh_Hans':'拍摄机型:', 'qview_zh_Hant':'拍攝機型:',
-                    'qview_es':'Modelo de cámara:', 'qview_ja':'撮影機種:'}
+        expected = {'template':'', 'qview_zh_Hans':'拍摄机型', 'qview_zh_Hant':'拍攝機型',
+                    'qview_es':'Modelo de cámara', 'qview_ja':'撮影機種'}
         for file, text in expected.items():
             root = ET.parse(ROOT / 'i18n' / (file + '.ts')).getroot()
             context = next(c for c in root.findall('context') if c.findtext('name') == 'QVInfoDialog')
-            messages = [m for m in context.findall('message') if m.findtext('source') == 'Camera model:']
+            messages = [m for m in context.findall('message') if m.findtext('source') == 'Camera model']
             self.assertEqual(len(messages), 1, file)
             if text:
                 self.assertEqual(messages[0].findtext('translation'), text)

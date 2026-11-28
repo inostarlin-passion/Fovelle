@@ -6,6 +6,8 @@
 #include <QDoubleSpinBox>
 #include <QWidget>
 
+class QLabel;
+
 class QVSettingsGroup : public QWidget
 {
 public:
@@ -55,9 +57,19 @@ class QVSettingsNumber : public QDoubleSpinBox
 {
 public:
     using QDoubleSpinBox::QDoubleSpinBox;
+    void setUnitLabel(QLabel *label);
+    void refreshAppearance();
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void changeEvent(QEvent *event) override;
+
+private:
+    void layoutEditor();
+    QLabel *unitLabel = nullptr;
 };
 
 #endif

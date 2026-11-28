@@ -9,7 +9,6 @@
 #include <QLocale>
 
 class QTimer;
-class QLabel;
 
 namespace Ui {
 class QVInfoDialog;
@@ -36,11 +35,11 @@ protected:
     void changeEvent(QEvent *event) override;
 
 private:
-    void updateColorInfo();
+    void updateColorInfo(bool refreshMetadata = false);
+    void fitToContent();
     std::function<QvColor::Information()> colorInfoProvider;
     QTimer *colorRefreshTimer;
     Ui::QVInfoDialog *ui;
-    QLabel *fileSection, *imageSection, *colorSection;
 
     QFileInfo fileInfo;
     QSize imageSize;

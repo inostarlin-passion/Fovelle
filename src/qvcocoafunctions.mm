@@ -696,6 +696,123 @@ bool numberFromDictionary(CFDictionaryRef dictionary, CFStringRef key, double &v
     return CFNumberGetValue(static_cast<CFNumberRef>(rawValue), kCFNumberDoubleType, &value);
 }
 
+QvColor::FileProperties sourceFileProperties(CGImageSourceRef source, size_t index, size_t count,
+                                             CFStringRef type)
+{
+    QvColor::FileProperties result;
+    if (type) {
+        UTType *format = [UTType typeWithIdentifier:(NSString *)type];
+        result.format = QStringFromCFString((CFStringRef)format.preferredFilenameExtension).toUpper();
+        if (result.format == "JPG")
+            result.format = QStringLiteral("JPEG");
+        if (result.format == "TIF")
+            result.format = QStringLiteral("TIFF");
+    }
+    result.frames = count <= size_t(std::numeric_limits<int>::max()) ? int(count) : 0;
+    const auto properties = CGImageSourceCopyPropertiesAtIndex(source, index, nullptr);
+    if (!properties)
+        return result;
+    const auto release = qScopeGuard([properties] { CFRelease(properties); });
+    NSDictionary *props = (NSDictionary *)properties;
+    const auto dictionary = [](id value) -> NSDictionary * {
+        return [value isKindOfClass:[NSDictionary class]] ? value : nil;
+    };
+    const auto number = [](id value) -> std::optional<double> {
+        if (![value isKindOfClass:[NSNumber class]])
+            return std::nullopt;
+        const double numeric = [value doubleValue];
+        return std::isfinite(numeric) ? std::optional(numeric) : std::nullopt;
+    };
+    const auto text = [](id value) {
+        return [value isKindOfClass:[NSString class]]
+                ? QStringFromCFString((CFStringRef)value).trimmed() : QString();
+    };
+    const auto depth = number(props[(id)kCGImagePropertyDepth]).value_or(0);
+    if (depth > 0 && depth <= 128)
+        result.depth = int(depth);
+    const auto orientation = number(props[(id)kCGImagePropertyOrientation]).value_or(0);
+    if (orientation >= 1 && orientation <= 8)
+        result.orientation = int(orientation);
+    result.colorModel = text(props[(id)kCGImagePropertyColorModel]);
+    if (const auto alpha = number(props[(id)kCGImagePropertyHasAlpha]))
+        result.alpha = *alpha != 0;
+    else if (type && CFEqual(type, CFSTR("public.jpeg")))
+        result.alpha = false;
+    result.dpiX = number(props[(id)kCGImagePropertyDPIWidth]);
+    result.dpiY = number(props[(id)kCGImagePropertyDPIHeight]);
+
+    NSDictionary *exif = dictionary(props[(id)kCGImagePropertyExifDictionary]);
+    result.dateTaken = text(exif[(id)kCGImagePropertyExifDateTimeOriginal]);
+    result.lensModel = text(exif[(id)kCGImagePropertyExifLensModel]);
+    if (result.lensModel.isEmpty())
+        result.lensModel = text(dictionary(props[(id)kCGImagePropertyExifAuxDictionary])[(id)kCGImagePropertyExifAuxLensModel]);
+    result.focalLength = number(exif[(id)kCGImagePropertyExifFocalLength]);
+    result.equivalentFocalLength = number(exif[(id)kCGImagePropertyExifFocalLenIn35mmFilm]);
+    result.aperture = number(exif[(id)kCGImagePropertyExifFNumber]);
+    result.exposureTime = number(exif[(id)kCGImagePropertyExifExposureTime]);
+    result.exposureBias = number(exif[(id)kCGImagePropertyExifExposureBiasValue]);
+    id iso = exif[(id)kCGImagePropertyExifISOSpeedRatings];
+    if ([iso isKindOfClass:[NSArray class]])
+        iso = [iso firstObject];
+    result.iso = number(iso);
+    if (!result.iso)
+        result.iso = number(exif[(id)kCGImagePropertyExifISOSpeed]);
+    const auto flash = number(exif[(id)kCGImagePropertyExifFlash]);
+    if (flash && *flash >= 0 && *flash <= 255)
+        result.flash = (int(*flash) & 1) != 0;
+
+    const auto compression = number(dictionary(props[(id)kCGImagePropertyTIFFDictionary])[(id)kCGImagePropertyTIFFCompression]);
+    if (type && CFEqual(type, CFSTR("public.tiff")) && compression) {
+        if (*compression == 5)
+            result.compression = QStringLiteral("LZW");
+        else if (*compression == 6 || *compression == 7)
+            result.compression = QStringLiteral("JPEG");
+        else if (*compression == 8 || *compression == 32946)
+            result.compression = QStringLiteral("Deflate");
+        else if (*compression == 32773)
+            result.compression = QStringLiteral("PackBits");
+    }
+    if (count > 1 && type) {
+        struct AnimationKeys { CFStringRef container, frames, exact, fallback; };
+        const AnimationKeys animation = CFEqual(type, CFSTR("com.compuserve.gif"))
+                ? AnimationKeys{ kCGImagePropertyGIFDictionary, kCGImagePropertyGIFFrameInfoArray,
+                                 kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime }
+                : CFEqual(type, CFSTR("public.png"))
+                ? AnimationKeys{ kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGFrameInfoArray,
+                                 kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime }
+                : CFEqual(type, CFSTR("org.webmproject.webp"))
+                ? AnimationKeys{ kCGImagePropertyWebPDictionary, kCGImagePropertyWebPFrameInfoArray,
+                                 kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime }
+                : AnimationKeys{ };
+        if (animation.container) {
+            const auto common = CGImageSourceCopyProperties(source, nullptr);
+            if (common) {
+                NSDictionary *container = dictionary(((NSDictionary *)common)[(id)animation.container]);
+                id frames = container[(id)animation.frames];
+                if ([frames isKindOfClass:[NSArray class]] && [frames count] == count) {
+                    double duration = 0;
+                    bool complete = true;
+                    for (id entry in frames) {
+                        NSDictionary *frame = dictionary(entry);
+                        auto delay = number(frame[(id)animation.exact]);
+                        if (!delay)
+                            delay = number(frame[(id)animation.fallback]);
+                        if (!delay || *delay < 0) {
+                            complete = false;
+                            break;
+                        }
+                        duration += *delay;
+                    }
+                    if (complete && std::isfinite(duration))
+                        result.duration = duration;
+                }
+                CFRelease(common);
+            }
+        }
+    }
+    return result;
+}
+
 CFDictionaryRef pngPropertiesForFrame(CGImageSourceRef source, const size_t frameNumber)
 {
     CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(source, frameNumber, nullptr);
@@ -844,11 +961,23 @@ CFMutableDictionaryRef embeddedThumbnailOptions(CGImageSourceRef source, const i
     return options;
 }
 
-bool hasAuxiliaryImage(CGImageSourceRef source, CFStringRef auxiliaryType)
+bool hasAuxiliaryImage(CGImageSourceRef source, CFStringRef auxiliaryType, QSize *size = nullptr)
 {
     CFDictionaryRef auxiliary = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, auxiliaryType);
     if (!auxiliary)
         return false;
+    if (size) {
+        const auto metadata = (__bridge NSDictionary *)auxiliary;
+        id description = metadata[(id)kCGImageAuxiliaryDataInfoDataDescription];
+        if ([description isKindOfClass:[NSDictionary class]]) {
+            id width = description[@"Width"];
+            id height = description[@"Height"];
+            if ([width isKindOfClass:[NSNumber class]] && [height isKindOfClass:[NSNumber class]]
+                && [width longLongValue] > 0 && [width longLongValue] <= std::numeric_limits<int>::max()
+                && [height longLongValue] > 0 && [height longLongValue] <= std::numeric_limits<int>::max())
+                *size = QSize([width intValue], [height intValue]);
+        }
+    }
     CFRelease(auxiliary);
     return true;
 }
@@ -6417,15 +6546,16 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                             || CFEqual(sourceType, CFSTR("public.jpeg-2000")))));
         const CGImagePropertyOrientation orientation =
                 sourceOrientation(source, selectedImageIndex);
+        result.fileProperties = sourceFileProperties(source, selectedImageIndex, imageCount, sourceType);
         const QSize sourceSize = sourcePixelSize(source, selectedImageIndex);
         result.intrinsicSize = orientedPixelSize(sourceSize, orientation);
         result.hdrMetadata.typeIdentifier = result.typeIdentifier;
         result.hdrMetadata.isRaw = result.isRaw;
         result.hdrMetadata.hasAppleGainMap =
-                hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeHDRGainMap);
+                hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeHDRGainMap, &result.hdrMetadata.gainMapSize);
         if (@available(macOS 15.0, *))
             result.hdrMetadata.hasISOGainMap =
-                    hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeISOGainMap);
+                    hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeISOGainMap, &result.hdrMetadata.gainMapSize);
 
         if (result.isRaw) {
             const bool hasGainMap =

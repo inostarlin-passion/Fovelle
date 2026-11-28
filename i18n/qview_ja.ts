@@ -653,48 +653,12 @@ No write permission or file is read-only.</source>
 <context>
     <name>QVInfoDialog</name>
     <message>
-        <source>Camera model:</source>
-        <translation>撮影機種:</translation>
-    </message>
-    <message>
         <source>File Info</source>
         <translation>ファイル情報</translation>
     </message>
     <message>
-        <source>Name:</source>
-        <translation>名前:</translation>
-    </message>
-    <message>
         <source>error</source>
         <translation>エラー</translation>
-    </message>
-    <message>
-        <source>Type:</source>
-        <translation>種類:</translation>
-    </message>
-    <message>
-        <source>Location:</source>
-        <translation>場所:</translation>
-    </message>
-    <message>
-        <source>Size:</source>
-        <translation>サイズ:</translation>
-    </message>
-    <message>
-        <source>Modified:</source>
-        <translation>変更:</translation>
-    </message>
-    <message>
-        <source>Dimensions:</source>
-        <translation>寸法:</translation>
-    </message>
-    <message>
-        <source>Aspect Ratio:</source>
-        <translation>アスペクト比:</translation>
-    </message>
-    <message>
-        <source>Frames:</source>
-        <translation>フレーム:</translation>
     </message>
     <message>
         <source>Refresh</source>
@@ -707,18 +671,6 @@ No write permission or file is read-only.</source>
     <message>
         <source>%1 x %2 (%3 MP)</source>
         <translation>%1 x %2 (%3 MP)</translation>
-    </message>
-    <message>
-        <source>Source color space:</source>
-        <translation>元の色空間：</translation>
-    </message>
-    <message>
-        <source>Embedded ICC profile:</source>
-        <translation>埋め込み ICC プロファイル：</translation>
-    </message>
-    <message>
-        <source>Current output color space:</source>
-        <translation>現在の出力色空間：</translation>
     </message>
     <message>
         <source>Unknown</source>
@@ -795,6 +747,286 @@ No write permission or file is read-only.</source>
     <message>
         <source>Image</source>
         <translation>画像</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1（%2）</translation>
+    </message>
+    <message>
+        <source>%1 DPI</source>
+        <translation>%1 DPI</translation>
+    </message>
+    <message>
+        <source>%1 EV</source>
+        <translation>%1 EV</translation>
+    </message>
+    <message>
+        <source>%1 bits/channel</source>
+        <translation>%1 ビット/チャンネル</translation>
+    </message>
+    <message>
+        <source>%1 mm</source>
+        <translation>%1 mm</translation>
+    </message>
+    <message>
+        <source>%1 mm equiv.</source>
+        <translation>%1 mm 相当</translation>
+    </message>
+    <message>
+        <source>%1 s</source>
+        <translation>%1 秒</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1・%2</translation>
+    </message>
+    <message>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
+    </message>
+    <message>
+        <source>%1 × %2 DPI</source>
+        <translation>%1 × %2 DPI</translation>
+    </message>
+    <message>
+        <source>%1×</source>
+        <translation>%1 倍</translation>
+    </message>
+    <message>
+        <source>%1× (%2 stops)</source>
+        <translation>%1 倍（%2 段）</translation>
+    </message>
+    <message>
+        <source>1/%1 s</source>
+        <translation>1/%1 秒</translation>
+    </message>
+    <message>
+        <source>Alpha Channel</source>
+        <translation>アルファチャンネル</translation>
+    </message>
+    <message>
+        <source>Aperture</source>
+        <translation>絞り値</translation>
+    </message>
+    <message>
+        <source>Aspect Ratio</source>
+        <translation>アスペクト比</translation>
+    </message>
+    <message>
+        <source>Bit Depth</source>
+        <translation>ビット深度</translation>
+    </message>
+    <message>
+        <source>Camera model</source>
+        <translation>撮影機種</translation>
+    </message>
+    <message>
+        <source>Capture</source>
+        <translation>撮影情報</translation>
+    </message>
+    <message>
+        <source>Color Model</source>
+        <translation>カラーモデル</translation>
+    </message>
+    <message>
+        <source>Color Primaries</source>
+        <translation>原色</translation>
+    </message>
+    <message>
+        <source>Compression</source>
+        <translation>圧縮</translation>
+    </message>
+    <message>
+        <source>Content Headroom</source>
+        <translation>コンテンツの輝度ヘッドルーム</translation>
+    </message>
+    <message>
+        <source>Created</source>
+        <translation>作成日時</translation>
+    </message>
+    <message>
+        <source>Date Taken</source>
+        <translation>撮影日時</translation>
+    </message>
+    <message>
+        <source>Did not fire</source>
+        <translation>発光なし</translation>
+    </message>
+    <message>
+        <source>Dimensions</source>
+        <translation>ピクセル寸法</translation>
+    </message>
+    <message>
+        <source>Display Headroom</source>
+        <translation>ディスプレイの輝度ヘッドルーム</translation>
+    </message>
+    <message>
+        <source>Duration</source>
+        <translation>再生時間</translation>
+    </message>
+    <message>
+        <source>Dynamic Range</source>
+        <translation>ダイナミックレンジ</translation>
+    </message>
+    <message>
+        <source>Embedded ICC Profile</source>
+        <translation>埋め込み ICC プロファイル</translation>
+    </message>
+    <message>
+        <source>Exposure Compensation</source>
+        <translation>露出補正</translation>
+    </message>
+    <message>
+        <source>Fired</source>
+        <translation>発光あり</translation>
+    </message>
+    <message>
+        <source>Flash</source>
+        <translation>フラッシュ</translation>
+    </message>
+    <message>
+        <source>Focal Length</source>
+        <translation>焦点距離</translation>
+    </message>
+    <message>
+        <source>Format</source>
+        <translation>形式</translation>
+    </message>
+    <message>
+        <source>Frame Count</source>
+        <translation>フレーム数</translation>
+    </message>
+    <message>
+        <source>Gain Map</source>
+        <translation>ゲインマップ</translation>
+    </message>
+    <message>
+        <source>Gain Map Dimensions</source>
+        <translation>ゲインマップの寸法</translation>
+    </message>
+    <message>
+        <source>Grayscale</source>
+        <translation>グレースケール</translation>
+    </message>
+    <message>
+        <source>HDR</source>
+        <translation>HDR</translation>
+    </message>
+    <message>
+        <source>HDR Encoding</source>
+        <translation>HDR エンコード</translation>
+    </message>
+    <message>
+        <source>HDR Gain Map</source>
+        <translation>HDR ゲインマップ</translation>
+    </message>
+    <message>
+        <source>ISO</source>
+        <translation>ISO</translation>
+    </message>
+    <message>
+        <source>Lens Model</source>
+        <translation>レンズモデル</translation>
+    </message>
+    <message>
+        <source>Linear</source>
+        <translation>リニア</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>場所</translation>
+    </message>
+    <message>
+        <source>Mirrored horizontally</source>
+        <translation>左右反転</translation>
+    </message>
+    <message>
+        <source>Mirrored vertically</source>
+        <translation>上下反転</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>変更日時</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名前</translation>
+    </message>
+    <message>
+        <source>No</source>
+        <translation>いいえ</translation>
+    </message>
+    <message>
+        <source>Orientation</source>
+        <translation>向き</translation>
+    </message>
+    <message>
+        <source>Output Color Space</source>
+        <translation>出力色空間</translation>
+    </message>
+    <message>
+        <source>Present</source>
+        <translation>あり</translation>
+    </message>
+    <message>
+        <source>Render Mode</source>
+        <translation>レンダリングモード</translation>
+    </message>
+    <message>
+        <source>Rendering</source>
+        <translation>レンダリング</translation>
+    </message>
+    <message>
+        <source>Resolution</source>
+        <translation>解像度</translation>
+    </message>
+    <message>
+        <source>Rotated 180°</source>
+        <translation>180° 回転</translation>
+    </message>
+    <message>
+        <source>Rotated 90° clockwise</source>
+        <translation>時計回りに 90° 回転</translation>
+    </message>
+    <message>
+        <source>Rotated 90° counterclockwise</source>
+        <translation>反時計回りに 90° 回転</translation>
+    </message>
+    <message>
+        <source>Shutter Speed</source>
+        <translation>シャッター速度</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>サイズ</translation>
+    </message>
+    <message>
+        <source>Source Color Space</source>
+        <translation>入力色空間</translation>
+    </message>
+    <message>
+        <source>Transfer Function</source>
+        <translation>伝達関数</translation>
+    </message>
+    <message>
+        <source>Transposed</source>
+        <translation>主対角線で反転</translation>
+    </message>
+    <message>
+        <source>Transverse</source>
+        <translation>副対角線で反転</translation>
+    </message>
+    <message>
+        <source>Unreadable</source>
+        <translation>読み取り不可</translation>
+    </message>
+    <message>
+        <source>Yes</source>
+        <translation>はい</translation>
+    </message>
+    <message>
+        <source>ƒ/%1</source>
+        <translation>ƒ/%1</translation>
     </message>
 </context>
 <context>

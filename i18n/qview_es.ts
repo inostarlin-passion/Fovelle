@@ -653,48 +653,12 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
 <context>
     <name>QVInfoDialog</name>
     <message>
-        <source>Camera model:</source>
-        <translation>Modelo de cámara:</translation>
-    </message>
-    <message>
         <source>File Info</source>
         <translation>Información del archivo</translation>
     </message>
     <message>
-        <source>Name:</source>
-        <translation>Nombre:</translation>
-    </message>
-    <message>
         <source>error</source>
         <translation>error</translation>
-    </message>
-    <message>
-        <source>Type:</source>
-        <translation>Tipo:</translation>
-    </message>
-    <message>
-        <source>Location:</source>
-        <translation>Ubicación:</translation>
-    </message>
-    <message>
-        <source>Size:</source>
-        <translation>Tamaño:</translation>
-    </message>
-    <message>
-        <source>Modified:</source>
-        <translation>Modificado:</translation>
-    </message>
-    <message>
-        <source>Dimensions:</source>
-        <translation>Dimensiones:</translation>
-    </message>
-    <message>
-        <source>Aspect Ratio:</source>
-        <translation>Relación de aspecto:</translation>
-    </message>
-    <message>
-        <source>Frames:</source>
-        <translation>Fotogramas:</translation>
     </message>
     <message>
         <source>Refresh</source>
@@ -707,18 +671,6 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     <message>
         <source>%1 x %2 (%3 MP)</source>
         <translation>%1 x %2 (%3 MP)</translation>
-    </message>
-    <message>
-        <source>Source color space:</source>
-        <translation>Espacio de color de origen:</translation>
-    </message>
-    <message>
-        <source>Embedded ICC profile:</source>
-        <translation>Perfil ICC incrustado:</translation>
-    </message>
-    <message>
-        <source>Current output color space:</source>
-        <translation>Espacio de color de salida actual:</translation>
     </message>
     <message>
         <source>Unknown</source>
@@ -795,6 +747,286 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     <message>
         <source>Image</source>
         <translation>Imagen</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1 (%2)</translation>
+    </message>
+    <message>
+        <source>%1 DPI</source>
+        <translation>%1 DPI</translation>
+    </message>
+    <message>
+        <source>%1 EV</source>
+        <translation>%1 EV</translation>
+    </message>
+    <message>
+        <source>%1 bits/channel</source>
+        <translation>%1 bits por canal</translation>
+    </message>
+    <message>
+        <source>%1 mm</source>
+        <translation>%1 mm</translation>
+    </message>
+    <message>
+        <source>%1 mm equiv.</source>
+        <translation>Equiv. a %1 mm</translation>
+    </message>
+    <message>
+        <source>%1 s</source>
+        <translation>%1 s</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
+    </message>
+    <message>
+        <source>%1 × %2 DPI</source>
+        <translation>%1 × %2 DPI</translation>
+    </message>
+    <message>
+        <source>%1×</source>
+        <translation>%1×</translation>
+    </message>
+    <message>
+        <source>%1× (%2 stops)</source>
+        <translation>%1× (%2 pasos)</translation>
+    </message>
+    <message>
+        <source>1/%1 s</source>
+        <translation>1/%1 s</translation>
+    </message>
+    <message>
+        <source>Alpha Channel</source>
+        <translation>Canal alfa</translation>
+    </message>
+    <message>
+        <source>Aperture</source>
+        <translation>Apertura</translation>
+    </message>
+    <message>
+        <source>Aspect Ratio</source>
+        <translation>Relación de aspecto</translation>
+    </message>
+    <message>
+        <source>Bit Depth</source>
+        <translation>Profundidad de bits</translation>
+    </message>
+    <message>
+        <source>Camera model</source>
+        <translation>Modelo de cámara</translation>
+    </message>
+    <message>
+        <source>Capture</source>
+        <translation>Captura</translation>
+    </message>
+    <message>
+        <source>Color Model</source>
+        <translation>Modelo de color</translation>
+    </message>
+    <message>
+        <source>Color Primaries</source>
+        <translation>Colores primarios</translation>
+    </message>
+    <message>
+        <source>Compression</source>
+        <translation>Compresión</translation>
+    </message>
+    <message>
+        <source>Content Headroom</source>
+        <translation>Margen de luminancia del contenido</translation>
+    </message>
+    <message>
+        <source>Created</source>
+        <translation>Creación</translation>
+    </message>
+    <message>
+        <source>Date Taken</source>
+        <translation>Fecha de captura</translation>
+    </message>
+    <message>
+        <source>Did not fire</source>
+        <translation>No se disparó</translation>
+    </message>
+    <message>
+        <source>Dimensions</source>
+        <translation>Dimensiones</translation>
+    </message>
+    <message>
+        <source>Display Headroom</source>
+        <translation>Margen de luminancia de la pantalla</translation>
+    </message>
+    <message>
+        <source>Duration</source>
+        <translation>Duración</translation>
+    </message>
+    <message>
+        <source>Dynamic Range</source>
+        <translation>Rango dinámico</translation>
+    </message>
+    <message>
+        <source>Embedded ICC Profile</source>
+        <translation>Perfil ICC incrustado</translation>
+    </message>
+    <message>
+        <source>Exposure Compensation</source>
+        <translation>Compensación de exposición</translation>
+    </message>
+    <message>
+        <source>Fired</source>
+        <translation>Se disparó</translation>
+    </message>
+    <message>
+        <source>Flash</source>
+        <translation>Flash de cámara</translation>
+    </message>
+    <message>
+        <source>Focal Length</source>
+        <translation>Distancia focal</translation>
+    </message>
+    <message>
+        <source>Format</source>
+        <translation>Formato</translation>
+    </message>
+    <message>
+        <source>Frame Count</source>
+        <translation>Número de fotogramas</translation>
+    </message>
+    <message>
+        <source>Gain Map</source>
+        <translation>Mapa de ganancia</translation>
+    </message>
+    <message>
+        <source>Gain Map Dimensions</source>
+        <translation>Dimensiones del mapa de ganancia</translation>
+    </message>
+    <message>
+        <source>Grayscale</source>
+        <translation>Escala de grises</translation>
+    </message>
+    <message>
+        <source>HDR</source>
+        <translation>HDR</translation>
+    </message>
+    <message>
+        <source>HDR Encoding</source>
+        <translation>Codificación HDR</translation>
+    </message>
+    <message>
+        <source>HDR Gain Map</source>
+        <translation>Mapa de ganancia HDR</translation>
+    </message>
+    <message>
+        <source>ISO</source>
+        <translation>ISO</translation>
+    </message>
+    <message>
+        <source>Lens Model</source>
+        <translation>Modelo del objetivo</translation>
+    </message>
+    <message>
+        <source>Linear</source>
+        <translation>Lineal</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>Ubicación</translation>
+    </message>
+    <message>
+        <source>Mirrored horizontally</source>
+        <translation>Reflejada horizontalmente</translation>
+    </message>
+    <message>
+        <source>Mirrored vertically</source>
+        <translation>Reflejada verticalmente</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>Modificación</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Nombre</translation>
+    </message>
+    <message>
+        <source>No</source>
+        <translation>No</translation>
+    </message>
+    <message>
+        <source>Orientation</source>
+        <translation>Orientación</translation>
+    </message>
+    <message>
+        <source>Output Color Space</source>
+        <translation>Espacio de color de salida</translation>
+    </message>
+    <message>
+        <source>Present</source>
+        <translation>Presente</translation>
+    </message>
+    <message>
+        <source>Render Mode</source>
+        <translation>Modo de renderizado</translation>
+    </message>
+    <message>
+        <source>Rendering</source>
+        <translation>Renderizado</translation>
+    </message>
+    <message>
+        <source>Resolution</source>
+        <translation>Resolución</translation>
+    </message>
+    <message>
+        <source>Rotated 180°</source>
+        <translation>Girada 180°</translation>
+    </message>
+    <message>
+        <source>Rotated 90° clockwise</source>
+        <translation>Girada 90° a la derecha</translation>
+    </message>
+    <message>
+        <source>Rotated 90° counterclockwise</source>
+        <translation>Girada 90° a la izquierda</translation>
+    </message>
+    <message>
+        <source>Shutter Speed</source>
+        <translation>Velocidad de obturación</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Tamaño</translation>
+    </message>
+    <message>
+        <source>Source Color Space</source>
+        <translation>Espacio de color de origen</translation>
+    </message>
+    <message>
+        <source>Transfer Function</source>
+        <translation>Función de transferencia</translation>
+    </message>
+    <message>
+        <source>Transposed</source>
+        <translation>Reflejada sobre la diagonal principal</translation>
+    </message>
+    <message>
+        <source>Transverse</source>
+        <translation>Reflejada sobre la diagonal secundaria</translation>
+    </message>
+    <message>
+        <source>Unreadable</source>
+        <translation>Ilegible</translation>
+    </message>
+    <message>
+        <source>Yes</source>
+        <translation>Sí</translation>
+    </message>
+    <message>
+        <source>ƒ/%1</source>
+        <translation>ƒ/%1</translation>
     </message>
 </context>
 <context>

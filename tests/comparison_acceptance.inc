@@ -116,6 +116,46 @@ void WindowBehaviorTests::testCompareEntry()
     QCOMPARE(fixture.reference()->getZoomLevel(), 1.5);
 }
 
+void WindowBehaviorTests::testCompareActualSizeClick()
+{
+    CompareFixture fixture;
+    PREPARE_PAIR(fixture);
+    auto *actual = fixture.window.findChild<QPushButton *>("comparisonActualSizeBoth");
+    QVERIFY(actual);
+    actual->click();
+    QTRY_COMPARE(fixture.reference()->getZoomLevel(), qreal(1));
+    QTRY_COMPARE(fixture.candidate()->getZoomLevel(), qreal(1));
+    QTest::qWait(120);
+    const auto position = [](QVGraphicsView *view) {
+        return std::make_tuple(view->viewportTransform(), view->horizontalScrollBar()->value(),
+                               view->verticalScrollBar()->value());
+    };
+    const auto reference = position(fixture.reference());
+    const auto candidate = position(fixture.candidate());
+    for (auto *view : { fixture.reference(), fixture.candidate() }) {
+        auto *viewport = view->viewport();
+        const QPoint point(55, 60);
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, point);
+        const QPoint moved = point + QPoint(2, 1);
+        QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, point);
+        QMouseEvent jitter(QEvent::MouseMove, moved, viewport->mapToGlobal(moved),
+                           Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &jitter);
+        QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, moved);
+        QCoreApplication::processEvents();
+        QVERIFY(position(fixture.reference()) == reference);
+        QVERIFY(position(fixture.candidate()) == candidate);
+    }
+    auto *viewport = fixture.candidate()->viewport();
+    const QPoint start(70, 70), destination(114, 98);
+    QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, start);
+    QMouseEvent drag(QEvent::MouseMove, destination, viewport->mapToGlobal(destination),
+                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(viewport, &drag);
+    QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, destination);
+    QVERIFY(position(fixture.candidate()) != candidate);
+}
+
 void WindowBehaviorTests::testCompareToolbarAndPaneRoles()
 {
     CompareFixture fixture;

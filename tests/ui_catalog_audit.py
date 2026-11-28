@@ -16,11 +16,11 @@ PLACEHOLDER = re.compile(r"%(?:L?[1-9]\d*|L?n)")
 LINK = re.compile(r'href="([^"]+)"')
 LITERAL = r'"(?:\\.|[^"\\])*"'
 INVARIANT_TEXT = {"Fovelle", "sRGB", "Display P3", "%1 x %2 (%3 MP)", "%1 × %2 (%3 MP)",
-                  " ms", " · %1 × %2 px"}
+                  " ms", " · %1 × %2 px", "HDR", "ISO", "%1 DPI", "%1 × %2 DPI", "%1 EV"}
 SAME_WORDS = {
     "es": {"Error", "Error ", "Error: %1", "error", "Internet", "Multimedia", "Cursor",
-           "General", "Zoom", "%1 (%2 bytes)"},
-    "ja": {"OK"},
+           "General", "Zoom", "%1 (%2 bytes)", "No", "%1 mm"},
+    "ja": {"OK", "%1 mm"},
 }
 FRAMEWORK_KEYS = {
     "QPlatformTheme": ("OK", "Cancel", "Save", "Discard", "&Yes", "&No", "Restore Defaults"),

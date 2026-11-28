@@ -283,7 +283,7 @@ protected:
 
     void startDragAction(const Qv::ViewportDragAction action);
 
-    void resetDragState();
+    void resetDragState(bool constrain = true);
 
     void executeDragAction(const Qv::ViewportDragAction action, const QPoint delta,
                            bool &isMovingWindow);

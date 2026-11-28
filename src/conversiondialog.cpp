@@ -257,6 +257,7 @@ public:
         columns->addWidget(queue, 3);
 
         auto *settings = new QVBoxLayout;
+        settingsLayout = settings;
         settings->setSpacing(9);
         auto *settingsTitle = makeLabel(editor, true);
         settingsTitle->setText(localized("Conversion Settings"));
@@ -403,6 +404,9 @@ public:
         inlineInformation->setWordWrap(true);
         settings->addWidget(inlineInformation);
         settings->addStretch();
+        batchSettingsMinimumWidth = settings->minimumSize().width();
+        settingsWidthReserve = new QSpacerItem(0, 0, QSizePolicy::Fixed, QSizePolicy::Fixed);
+        settings->addItem(settingsWidthReserve);
         layout->addWidget(editor, 1);
 
         progressPage = new QWidget(this);
@@ -437,6 +441,7 @@ public:
         resultStats->setWordWrap(true);
         resultLayout->addWidget(resultStats);
         resultLocation = makeLabel(resultPage);
+        resultLocation->setObjectName("conversionResultLocation");
         resultLocation->setForegroundRole(QPalette::PlaceholderText);
         resultLocation->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
         resultLocation->setWordWrap(true);
@@ -455,6 +460,7 @@ public:
         resultList->setTextElideMode(Qt::ElideMiddle);
         resultList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
         resultLayout->addWidget(resultList);
+        resultLayout->addStretch(1);
         auto *copyResult = new QShortcut(QKeySequence::Copy, resultList);
         copyResult->setContext(Qt::WidgetWithChildrenShortcut);
         connect(copyResult, &QShortcut::activated, this, [this] {
@@ -493,7 +499,11 @@ public:
         autoPreview.setInterval(180);
         connect(&autoPreview, &QTimer::timeout, this, [this] { startPreview(); });
         windowFit.setSingleShot(true);
-        connect(&windowFit, &QTimer::timeout, this, [this] { fitWindow(true); });
+        connect(&windowFit, &QTimer::timeout, this, [this] {
+            const bool preserveWidth = !fitInitialWidth;
+            fitInitialWidth = false;
+            fitWindow(preserveWidth);
+        });
         connect(&preview, &QFutureWatcher<QJsonObject>::finished, this,
                 [this] { finishPreview(); });
         connect(&job, &QFutureWatcher<QJsonObject>::finished, this, [this] { finishJob(); });
@@ -682,6 +692,7 @@ public:
             sourcesChanged();
         fitWindow();
         bringForward();
+        fitInitialWidth = true;
         windowFit.start(0);
     }
 
@@ -1328,6 +1339,11 @@ private:
         const bool options = !running && !showingResult;
         const bool webp = format == "webp";
         const bool custom = mode == "custom";
+        const int reserveWidth = single ? 0 : batchSettingsMinimumWidth;
+        if (settingsWidthReserve->minimumSize().width() != reserveWidth) {
+            settingsWidthReserve->changeSize(reserveWidth, 0, QSizePolicy::Fixed, QSizePolicy::Fixed);
+            settingsLayout->invalidate();
+        }
         const auto unitId = unit->currentData().toString();
         percentLabel->setVisible(mode == "percent");
         percent->setVisible(mode == "percent");
@@ -1389,6 +1405,12 @@ private:
     {
         const auto *item = resultList->currentItem();
         const bool present = item && !item->data(Qt::UserRole).toString().isEmpty();
+        auto openPolicy = open->sizePolicy();
+        const bool reserveOpen = showingResult && savedOutputs > 0;
+        if (openPolicy.retainSizeWhenHidden() != reserveOpen) {
+            openPolicy.setRetainSizeWhenHidden(reserveOpen);
+            open->setSizePolicy(openPolicy);
+        }
         open->setVisible(showingResult && present && (records.size() == 1 || details->isChecked()));
         open->setText(showingResult && (!single || records.size() > 1)
                               ? localized("Open Selected Image") : localized("Open Image"));
@@ -1680,6 +1702,10 @@ private:
     }
 
     QWidget *editor, *queue, *singleSource, *customFields, *aspectFields, *qualityFields;
+    QVBoxLayout *settingsLayout;
+    QSpacerItem *settingsWidthReserve;
+    int batchSettingsMinimumWidth = 0;
+    bool fitInitialWidth = false;
     QWidget *progressPage, *resultPage;
     QTreeWidget *sourceList;
     QListWidget *resultList;

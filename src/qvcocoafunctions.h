@@ -3,6 +3,7 @@
 
 #include "openwith.h"
 #include "qvnamespace.h"
+#include "colorinformation.h"
 
 #include <QWindow>
 #include <QMenu>
@@ -61,6 +62,7 @@ public:
         QString colorSpaceName;
         QString transferFunction;
         QSize pixelSize;
+        QSize gainMapSize;
         float contentHeadroom{ 1.0F };
         int bitsPerComponent{ 0 };
         bool isRaw{ false };
@@ -96,6 +98,7 @@ public:
     struct NativeImageReadResult
     {
         QString cameraModel;
+        QvColor::FileProperties fileProperties;
         QImage image;
         Qv::VectorImageData vectorImage;
         SDRImagePtr sdrImage;

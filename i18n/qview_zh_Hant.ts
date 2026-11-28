@@ -821,18 +821,9 @@ No write permission or file is read-only.</source>
 <context>
     <name>QVInfoDialog</name>
     <message>
-        <source>Camera model:</source>
-        <translation>拍攝機型:</translation>
-    </message>
-    <message>
         <location filename="../src/qvinfodialog.ui" line="20"/>
         <source>File Info</source>
         <translation>檔案資訊</translation>
-    </message>
-    <message>
-        <location filename="../src/qvinfodialog.ui" line="26"/>
-        <source>Name:</source>
-        <translation>名稱:</translation>
     </message>
     <message>
         <location filename="../src/qvinfodialog.ui" line="36"/>
@@ -845,41 +836,6 @@ No write permission or file is read-only.</source>
         <location filename="../src/qvinfodialog.ui" line="203"/>
         <source>error</source>
         <translation>錯誤</translation>
-    </message>
-    <message>
-        <location filename="../src/qvinfodialog.ui" line="52"/>
-        <source>Type:</source>
-        <translation>類型:</translation>
-    </message>
-    <message>
-        <location filename="../src/qvinfodialog.ui" line="75"/>
-        <source>Location:</source>
-        <translation>位置:</translation>
-    </message>
-    <message>
-        <location filename="../src/qvinfodialog.ui" line="101"/>
-        <source>Size:</source>
-        <translation>大小:</translation>
-    </message>
-    <message>
-        <location filename="../src/qvinfodialog.ui" line="130"/>
-        <source>Modified:</source>
-        <translation>修改於:</translation>
-    </message>
-    <message>
-        <location filename="../src/qvinfodialog.ui" line="153"/>
-        <source>Dimensions:</source>
-        <translation>尺寸:</translation>
-    </message>
-    <message>
-        <location filename="../src/qvinfodialog.ui" line="173"/>
-        <source>Aspect Ratio:</source>
-        <translation>縱橫比:</translation>
-    </message>
-    <message>
-        <location filename="../src/qvinfodialog.ui" line="193"/>
-        <source>Frames:</source>
-        <translation>幀數:</translation>
     </message>
     <message>
         <location filename="../src/qvinfodialog.ui" line="213"/>
@@ -895,18 +851,6 @@ No write permission or file is read-only.</source>
         <location filename="../src/qvinfodialog.cpp" line="64"/>
         <source>%1 x %2 (%3 MP)</source>
         <translation>%1 x %2 (%3 百萬像素)</translation>
-    </message>
-    <message>
-        <source>Source color space:</source>
-        <translation>來源色彩空間：</translation>
-    </message>
-    <message>
-        <source>Embedded ICC profile:</source>
-        <translation>內嵌 ICC 描述檔：</translation>
-    </message>
-    <message>
-        <source>Current output color space:</source>
-        <translation>目前輸出色彩空間：</translation>
     </message>
     <message>
         <source>Unknown</source>
@@ -983,6 +927,286 @@ No write permission or file is read-only.</source>
     <message>
         <source>Image</source>
         <translation>影像</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1（%2）</translation>
+    </message>
+    <message>
+        <source>%1 DPI</source>
+        <translation>%1 DPI</translation>
+    </message>
+    <message>
+        <source>%1 EV</source>
+        <translation>%1 EV</translation>
+    </message>
+    <message>
+        <source>%1 bits/channel</source>
+        <translation>每色頻 %1 位元</translation>
+    </message>
+    <message>
+        <source>%1 mm</source>
+        <translation>%1 公釐</translation>
+    </message>
+    <message>
+        <source>%1 mm equiv.</source>
+        <translation>等效 %1 公釐</translation>
+    </message>
+    <message>
+        <source>%1 s</source>
+        <translation>%1 秒</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
+    </message>
+    <message>
+        <source>%1 × %2 DPI</source>
+        <translation>%1 × %2 DPI</translation>
+    </message>
+    <message>
+        <source>%1×</source>
+        <translation>%1 倍</translation>
+    </message>
+    <message>
+        <source>%1× (%2 stops)</source>
+        <translation>%1 倍（%2 級）</translation>
+    </message>
+    <message>
+        <source>1/%1 s</source>
+        <translation>1/%1 秒</translation>
+    </message>
+    <message>
+        <source>Alpha Channel</source>
+        <translation>Alpha 色頻</translation>
+    </message>
+    <message>
+        <source>Aperture</source>
+        <translation>光圈</translation>
+    </message>
+    <message>
+        <source>Aspect Ratio</source>
+        <translation>長寬比</translation>
+    </message>
+    <message>
+        <source>Bit Depth</source>
+        <translation>位元深度</translation>
+    </message>
+    <message>
+        <source>Camera model</source>
+        <translation>拍攝機型</translation>
+    </message>
+    <message>
+        <source>Capture</source>
+        <translation>拍攝資訊</translation>
+    </message>
+    <message>
+        <source>Color Model</source>
+        <translation>色彩模型</translation>
+    </message>
+    <message>
+        <source>Color Primaries</source>
+        <translation>色彩原色</translation>
+    </message>
+    <message>
+        <source>Compression</source>
+        <translation>壓縮方式</translation>
+    </message>
+    <message>
+        <source>Content Headroom</source>
+        <translation>內容亮度餘裕</translation>
+    </message>
+    <message>
+        <source>Created</source>
+        <translation>建立時間</translation>
+    </message>
+    <message>
+        <source>Date Taken</source>
+        <translation>拍攝日期</translation>
+    </message>
+    <message>
+        <source>Did not fire</source>
+        <translation>未閃光</translation>
+    </message>
+    <message>
+        <source>Dimensions</source>
+        <translation>像素尺寸</translation>
+    </message>
+    <message>
+        <source>Display Headroom</source>
+        <translation>顯示器亮度餘裕</translation>
+    </message>
+    <message>
+        <source>Duration</source>
+        <translation>播放時間</translation>
+    </message>
+    <message>
+        <source>Dynamic Range</source>
+        <translation>動態範圍</translation>
+    </message>
+    <message>
+        <source>Embedded ICC Profile</source>
+        <translation>內嵌 ICC 描述檔</translation>
+    </message>
+    <message>
+        <source>Exposure Compensation</source>
+        <translation>曝光補償</translation>
+    </message>
+    <message>
+        <source>Fired</source>
+        <translation>已閃光</translation>
+    </message>
+    <message>
+        <source>Flash</source>
+        <translation>閃光燈</translation>
+    </message>
+    <message>
+        <source>Focal Length</source>
+        <translation>焦距</translation>
+    </message>
+    <message>
+        <source>Format</source>
+        <translation>格式</translation>
+    </message>
+    <message>
+        <source>Frame Count</source>
+        <translation>影格數</translation>
+    </message>
+    <message>
+        <source>Gain Map</source>
+        <translation>增益圖</translation>
+    </message>
+    <message>
+        <source>Gain Map Dimensions</source>
+        <translation>增益圖尺寸</translation>
+    </message>
+    <message>
+        <source>Grayscale</source>
+        <translation>灰階</translation>
+    </message>
+    <message>
+        <source>HDR</source>
+        <translation>HDR</translation>
+    </message>
+    <message>
+        <source>HDR Encoding</source>
+        <translation>HDR 編碼</translation>
+    </message>
+    <message>
+        <source>HDR Gain Map</source>
+        <translation>HDR 增益圖</translation>
+    </message>
+    <message>
+        <source>ISO</source>
+        <translation>ISO</translation>
+    </message>
+    <message>
+        <source>Lens Model</source>
+        <translation>鏡頭型號</translation>
+    </message>
+    <message>
+        <source>Linear</source>
+        <translation>線性</translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation>位置</translation>
+    </message>
+    <message>
+        <source>Mirrored horizontally</source>
+        <translation>水平鏡像</translation>
+    </message>
+    <message>
+        <source>Mirrored vertically</source>
+        <translation>垂直鏡像</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>修改時間</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名稱</translation>
+    </message>
+    <message>
+        <source>No</source>
+        <translation>否</translation>
+    </message>
+    <message>
+        <source>Orientation</source>
+        <translation>方向</translation>
+    </message>
+    <message>
+        <source>Output Color Space</source>
+        <translation>輸出色彩空間</translation>
+    </message>
+    <message>
+        <source>Present</source>
+        <translation>存在</translation>
+    </message>
+    <message>
+        <source>Render Mode</source>
+        <translation>算繪模式</translation>
+    </message>
+    <message>
+        <source>Rendering</source>
+        <translation>算繪</translation>
+    </message>
+    <message>
+        <source>Resolution</source>
+        <translation>解析度</translation>
+    </message>
+    <message>
+        <source>Rotated 180°</source>
+        <translation>旋轉 180°</translation>
+    </message>
+    <message>
+        <source>Rotated 90° clockwise</source>
+        <translation>順時針旋轉 90°</translation>
+    </message>
+    <message>
+        <source>Rotated 90° counterclockwise</source>
+        <translation>逆時針旋轉 90°</translation>
+    </message>
+    <message>
+        <source>Shutter Speed</source>
+        <translation>快門速度</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>大小</translation>
+    </message>
+    <message>
+        <source>Source Color Space</source>
+        <translation>來源色彩空間</translation>
+    </message>
+    <message>
+        <source>Transfer Function</source>
+        <translation>轉移函數</translation>
+    </message>
+    <message>
+        <source>Transposed</source>
+        <translation>沿主對角線翻轉</translation>
+    </message>
+    <message>
+        <source>Transverse</source>
+        <translation>沿副對角線翻轉</translation>
+    </message>
+    <message>
+        <source>Unreadable</source>
+        <translation>無法讀取</translation>
+    </message>
+    <message>
+        <source>Yes</source>
+        <translation>是</translation>
+    </message>
+    <message>
+        <source>ƒ/%1</source>
+        <translation>ƒ/%1</translation>
     </message>
 </context>
 <context>

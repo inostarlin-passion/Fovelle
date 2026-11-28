@@ -622,7 +622,7 @@ void QVGraphicsView::mousePressEvent(QMouseEvent *event)
         const bool isNavRegionPress = !isAltAction && enableNavigationRegions && !justGotFocus
                 && getNavigationRegion(event->pos()).has_value();
         if (action != Qv::ViewportDragAction::None || isNavRegionPress) {
-            initializeDrag(action, isNavRegionPress);
+            initializeDrag(action, isNavRegionPress || (comparison && action == Qv::ViewportDragAction::Pan));
         }
         return;
     } else if (event->button() == Qt::MouseButton::MiddleButton) {
@@ -635,7 +635,7 @@ void QVGraphicsView::mousePressEvent(QMouseEvent *event)
             const Qv::ViewportDragAction action =
                     isAltAction ? altMiddleDragAction : middleDragAction;
             if (action != Qv::ViewportDragAction::None) {
-                initializeDrag(action);
+                initializeDrag(action, comparison && action == Qv::ViewportDragAction::Pan);
             }
         }
         return;
@@ -657,13 +657,13 @@ void QVGraphicsView::mouseReleaseEvent(QMouseEvent *event)
         if (event->button() != pressedMouseButton)
             return;
 
-        if (isDelayingDrag && pressedMouseButton == Qt::LeftButton) {
+        if (isDelayingDrag && !comparison && pressedMouseButton == Qt::LeftButton) {
             const std::optional<Qv::GoToFileMode> navRegion = getNavigationRegion(lastMousePos);
             if (navRegion.has_value())
                 goToFile(navRegion.value());
         }
 
-        resetDragState();
+        resetDragState(!comparison || !isDelayingDrag);
         return;
     }
 
@@ -1040,7 +1040,7 @@ void QVGraphicsView::startDragAction(const Qv::ViewportDragAction action)
     }
 }
 
-void QVGraphicsView::resetDragState()
+void QVGraphicsView::resetDragState(bool constrain)
 {
     const bool endedVectorMousePan = isVectorMousePanActive;
     isVectorMousePanActive = false;
@@ -1052,7 +1052,8 @@ void QVGraphicsView::resetDragState()
     isSystemWindowDragActive = false;
     viewport()->setCursor(Qt::ArrowCursor);
     setCursorVisible(true);
-    scrollHelper->constrain();
+    if (constrain)
+        scrollHelper->constrain();
     if (hdrRendererActive)
         requestHDRRendererUpdate();
 }
@@ -1495,7 +1496,18 @@ QvColor::Information QVGraphicsView::colorInformation() const
 QvColor::Information QVGraphicsView::fileInfoColorInformation() const
 {
     auto info = colorInformation();
-    if (!info.hasOutput || !getCurrentFileDetails().isNativeHDRLoaded || !hdrRendererActive
+    const auto &details = getCurrentFileDetails();
+    const auto &hdr = details.hdrMetadata;
+    info.gainMap = hdr.hasAppleGainMap || hdr.hasISOGainMap;
+    info.gainMapSize = hdr.gainMapSize;
+    const QString sourceTransfer = info.source.transfer.isEmpty() ? hdr.transferFunction : info.source.transfer;
+    const bool explicitHdrTransfer = sourceTransfer == "PQ" || sourceTransfer == "HLG";
+    info.hdrSource = info.gainMap || hdr.decodedToHDR || explicitHdrTransfer;
+    if (explicitHdrTransfer)
+        info.hdrEncoding = sourceTransfer;
+    if (info.hdrSource && hdr.decodedToHDR && std::isfinite(hdr.contentHeadroom) && hdr.contentHeadroom >= 1)
+        info.contentHeadroom = hdr.contentHeadroom;
+    if (!info.hasOutput || !details.isNativeHDRLoaded || !hdrRendererActive
         || !hdrRenderer)
         return info;
 
@@ -1507,6 +1519,8 @@ QvColor::Information QVGraphicsView::fileInfoColorInformation() const
         info.outputSpace = state.outputColorSpaceName;
         info.nativeOutput = true;
         info.preview = false;
+        if (std::isfinite(state.displayCurrentHeadroom) && state.displayCurrentHeadroom >= 1)
+            info.displayHeadroom = state.displayCurrentHeadroom;
     }
     return info;
 }

@@ -220,13 +220,82 @@ void QVSettingsSwitch::paintEvent(QPaintEvent *event)
     painter.drawImage(QPointF((width() - size.width()) / 2, (height() - size.height()) / 2), image);
 }
 
-void QVSettingsNumber::paintEvent(QPaintEvent *event)
+void QVSettingsNumber::setUnitLabel(QLabel *label)
 {
-    QDoubleSpinBox::paintEvent(event);
+    unitLabel = label;
+    label->setParent(this);
+    label->setForegroundRole(QPalette::PlaceholderText);
+    QFont unitFont = font();
+    unitFont.setPointSizeF(qMax(10.0, unitFont.pointSizeF() - 1));
+    label->setFont(unitFont);
+    label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    label->show();
+    lineEdit()->setFrame(false);
+    lineEdit()->setAlignment(Qt::AlignRight);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    updateGeometry();
+    layoutEditor();
+    refreshAppearance();
+}
+
+void QVSettingsNumber::refreshAppearance()
+{
+    QPalette editorPalette;
+    editorPalette.setColor(QPalette::Base, settingsTint(palette(), 0.10));
+    lineEdit()->setPalette(editorPalette);
+    update();
+}
+
+QSize QVSettingsNumber::sizeHint() const
+{
+    const auto unitWidth = unitLabel ? unitLabel->sizeHint().width() + 4 : 0;
+    const auto numberWidth = fontMetrics().horizontalAdvance(textFromValue(maximum()));
+    return { qMax(86, numberWidth + unitWidth + 31), qMax(24, fontMetrics().height() + 6) };
+}
+
+QSize QVSettingsNumber::minimumSizeHint() const
+{
+    return sizeHint();
+}
+
+void QVSettingsNumber::layoutEditor()
+{
+    if (!unitLabel)
+        return;
+    QStyleOptionSpinBox option;
+    initStyleOption(&option);
+    const auto edit = style()->subControlRect(QStyle::CC_SpinBox, &option, QStyle::SC_SpinBoxEditField, this);
+    const int unitWidth = unitLabel->sizeHint().width();
+    const int unitLeft = edit.right() - unitWidth - 2;
+    unitLabel->setGeometry(unitLeft, 0, unitWidth, height());
+    lineEdit()->setGeometry(QRect(4, 2, qMax(1, unitLeft - 7), height() - 4));
+}
+
+void QVSettingsNumber::resizeEvent(QResizeEvent *event)
+{
+    QDoubleSpinBox::resizeEvent(event);
+    layoutEditor();
+}
+
+void QVSettingsNumber::changeEvent(QEvent *event)
+{
+    QDoubleSpinBox::changeEvent(event);
+    layoutEditor();
+    if (unitLabel)
+        refreshAppearance();
+}
+
+void QVSettingsNumber::paintEvent(QPaintEvent *)
+{
     QStyleOptionSpinBox option;
     initStyleOption(&option);
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
+    const bool contrast = QVCocoaFunctions::increaseSettingsContrast();
+    painter.setBrush(settingsTint(palette(), 0.10));
+    painter.setPen(hasFocus() ? QPen(palette().color(QPalette::Highlight), 1.5)
+                             : contrast ? QPen(settingsTint(palette(), 0.45)) : Qt::NoPen);
+    painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 6, 6);
     const auto drawArrow = [&](QStyle::SubControl control, StepEnabledFlag enabled, int direction) {
         const QRect button = style()->subControlRect(QStyle::CC_SpinBox, &option, control, this);
         if (button.isEmpty())
@@ -257,7 +326,7 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
 
     ui->slideshowTimerSpinBox->setAttribute(Qt::WA_MacSmallSize);
     ui->slideshowTimerSpinBox->setFrame(false);
-    ui->slideshowTimerSpinBox->setMinimumWidth(76);
+    ui->slideshowTimerSpinBox->setUnitLabel(ui->slideshowIntervalUnit);
     ui->editShortcutButton->setAutoDefault(false);
     ui->editShortcutButton->setEnabled(false);
     ui->editShortcutButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -278,14 +347,6 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
                            " QLineEdit:focus, QDoubleSpinBox:focus {"
                            " border-color: palette(highlight); }");
     ui->shortcutSearch->setStyleSheet(inputStyle);
-    ui->slideshowTimerSpinBox->setStyleSheet(
-            inputStyle
-            + QStringLiteral("QDoubleSpinBox QLineEdit { border: 0;"
-                             " background: transparent; padding: 0 3px; }"
-                             " QDoubleSpinBox::up-arrow, QDoubleSpinBox::down-arrow"
-                             " { image: none; }"));
-    if (auto *editor = ui->slideshowTimerSpinBox->findChild<QLineEdit *>())
-        editor->setAlignment(Qt::AlignRight);
     auto *closeShortcut = new QShortcut(QKeySequence::Close, this);
     connect(closeShortcut, &QShortcut::activated, this, &QDialog::close);
     connect(ui->shortcutSearch, &QLineEdit::textChanged, this, &QVOptionsDialog::filterShortcuts);
@@ -402,11 +463,11 @@ QVOptionsDialog::~QVOptionsDialog()
 
 void QVOptionsDialog::updateNaturalPageSizes()
 {
+    ui->slideshowTimerSpinBox->refreshAppearance();
     const bool contrast = QVCocoaFunctions::increaseSettingsContrast();
-    QPalette inputPalette = palette();
+    QPalette inputPalette;
     inputPalette.setColor(QPalette::Mid, settingsTint(palette(), contrast ? 0.55 : 0.20));
     ui->shortcutSearch->setPalette(inputPalette);
-    ui->slideshowTimerSpinBox->setPalette(inputPalette);
     const QColor secondaryColor = settingsTint(palette(), contrast ? 0.95 : 0.68);
     for (auto *label : ui->stackedWidget->findChildren<QLabel *>()) {
         if (!label->objectName().endsWith(QStringLiteral("Heading"))
@@ -417,13 +478,13 @@ void QVOptionsDialog::updateNaturalPageSizes()
         if (label->objectName().endsWith(QStringLiteral("Heading")))
             font.setWeight(QFont::Medium);
         label->setFont(font);
-        QPalette labelPalette = palette();
+        QPalette labelPalette;
         labelPalette.setColor(QPalette::WindowText, secondaryColor);
         label->setPalette(labelPalette);
     }
 
     auto *shortcutTable = ui->shortcutsTable;
-    QPalette tablePalette = palette();
+    QPalette tablePalette;
     tablePalette.setColor(QPalette::Base, palette().color(QPalette::Window));
     tablePalette.setColor(QPalette::AlternateBase, settingsTint(palette(), 0.035));
     shortcutTable->setPalette(tablePalette);
@@ -432,7 +493,7 @@ void QVOptionsDialog::updateNaturalPageSizes()
             shortcutTable->item(row, 0)->setForeground(secondaryColor);
     }
     const QColor separatorColor = settingsTint(palette(), contrast ? 0.42 : 0.13);
-    QPalette separatorPalette = palette();
+    QPalette separatorPalette;
     separatorPalette.setColor(QPalette::Window, separatorColor);
     for (auto *separator : ui->stackedWidget->findChildren<QFrame *>()) {
         if (separator->objectName().endsWith(QStringLiteral("Separator")))
@@ -578,15 +639,20 @@ void QVOptionsDialog::showEvent(QShowEvent *event)
 void QVOptionsDialog::changeEvent(QEvent *event)
 {
     QDialog::changeEvent(event);
-    if (event->type() == QEvent::LanguageChange)
+    if (event->type() == QEvent::LanguageChange) {
         ui->retranslateUi(this);
+        ui->slideshowTimerSpinBox->setUnitLabel(ui->slideshowIntervalUnit);
+    }
     if (event->type() == QEvent::LanguageChange || event->type() == QEvent::PaletteChange
+        || event->type() == QEvent::ApplicationPaletteChange
         || event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange) {
         QTimer::singleShot(0, this, [this]() {
             if (!ui || !pageMetricsReady)
                 return;
             pageMetricsReady = false;
             updateNaturalPageSizes();
+            for (auto *control : ui->stackedWidget->findChildren<QWidget *>())
+                control->update();
             resizeForCategory(ui->categoryTabs->currentIndex());
             finishCategoryTransition();
         });

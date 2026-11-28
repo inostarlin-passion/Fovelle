@@ -13,10 +13,10 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 KEYS = {
     'QVOptionsDialog': ['Keep zoom level when switching images'],
-    'QVInfoDialog': ['Source color space:', 'Embedded ICC profile:',
-                     'Current output color space:', 'Unknown', 'Not embedded',
+    'QVInfoDialog': ['Source Color Space', 'Embedded ICC Profile',
+                     'Output Color Space', 'Unknown', 'Not embedded',
                      'Invalid profile', 'Unsupported profile',
-                     'Unspecified (assumed sRGB for display)', 'No output',
+                     'Unspecified (assumed sRGB for display)',
                      'Preview: %1', 'Decoder: %1', 'Embedded ICC: %1',
                      'RAW (camera color space)', 'Document-defined color spaces',
                      'Container: %1', 'Embedded ICC (%1 bytes)', 'Unspecified',

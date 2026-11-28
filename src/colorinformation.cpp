@@ -31,6 +31,28 @@ QByteArray readAt(QFile &file, quint64 offset, quint64 length)
         return { };
     return file.read(qint64(length));
 }
+void describeColor(SourceInfo &info, const QColorSpace &space)
+{
+    using P = QColorSpace::Primaries;
+    using T = QColorSpace::TransferFunction;
+    switch (space.primaries()) {
+    case P::SRgb: info.primaries = QStringLiteral("sRGB / BT.709"); break;
+    case P::AdobeRgb: info.primaries = QStringLiteral("Adobe RGB"); break;
+    case P::DciP3D65: info.primaries = QStringLiteral("Display P3"); break;
+    case P::ProPhotoRgb: info.primaries = QStringLiteral("ProPhoto RGB"); break;
+    case P::Bt2020: info.primaries = QStringLiteral("BT.2020"); break;
+    default: info.primaries.clear(); break;
+    }
+    switch (space.transferFunction()) {
+    case T::Linear: info.transfer = QStringLiteral("linear"); break;
+    case T::SRgb: info.transfer = QStringLiteral("sRGB"); break;
+    case T::ProPhotoRgb: info.transfer = QStringLiteral("ProPhoto RGB"); break;
+    case T::Bt2020: info.transfer = QStringLiteral("BT.2020"); break;
+    case T::St2084: info.transfer = QStringLiteral("PQ"); break;
+    case T::Hlg: info.transfer = QStringLiteral("HLG"); break;
+    default: info.transfer.clear(); break;
+    }
+}
 void profile(SourceInfo &info, QByteArray data)
 {
     info.iccData = std::move(data);
@@ -61,6 +83,7 @@ void profile(SourceInfo &info, QByteArray data)
     if (space.isValid()) {
         info.origin = Origin::ICC;
         info.spaceName = QvColor::spaceName(space);
+        describeColor(info, space);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
         info.profileDescription = space.description().left(256);
 #endif
@@ -73,6 +96,7 @@ SourceInfo png(QFile &file)
     bool seenICC = false, seenHeader = false, seenPixels = false;
     QString container;
     QColorSpace containerColor;
+    int cicpPrimaries = 0, cicpTransfer = 0;
     quint64 offset = 8;
     for (int i = 0; i < EntryLimit; ++i) {
         const auto header = readAt(file, offset, 8);
@@ -142,6 +166,8 @@ SourceInfo png(QFile &file)
                 if (size != 4 || uchar(data[2]) != 0 || uchar(data[3]) > 1)
                     return { };
                 const int primaries = uchar(data[0]), transfer = uchar(data[1]);
+                cicpPrimaries = primaries;
+                cicpTransfer = transfer;
                 if (primaries == 1 && transfer == 13 && uchar(data[3]) == 1) {
                     container = QStringLiteral("sRGB");
                     containerColor = QColorSpace::SRgb;
@@ -172,6 +198,18 @@ SourceInfo png(QFile &file)
                     || containerColor.isValid()) {
                     info.spaceName = container;
                     info.origin = Origin::Container;
+                    if (containerColor.isValid())
+                        describeColor(info, containerColor);
+                    else {
+                        info.primaries.clear();
+                        info.transfer.clear();
+                        if (cicpPrimaries == 9)
+                            info.primaries = QStringLiteral("BT.2020");
+                        else if (cicpPrimaries == 12)
+                            info.primaries = QStringLiteral("Display P3");
+                        if (cicpTransfer == 16 || cicpTransfer == 18)
+                            info.transfer = cicpTransfer == 16 ? QStringLiteral("PQ") : QStringLiteral("HLG");
+                    }
                 }
             }
             return info;
@@ -534,6 +572,8 @@ SourceInfo readSource(const QString &path)
         info.iccState = ICCState::Absent;
         info.origin = Origin::Container;
         info.spaceName = QStringLiteral("BT.709 (Netpbm)");
+        info.primaries = QStringLiteral("BT.709");
+        info.transfer = QStringLiteral("BT.709");
         return info;
     }
     if (header.startsWith(QByteArray::fromHex("89504e470d0a1a0a")))

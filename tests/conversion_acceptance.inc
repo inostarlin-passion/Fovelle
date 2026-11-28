@@ -429,7 +429,8 @@ void WindowBehaviorTests::testConversionSharedLayout()
     QCOMPARE(name->text(), QString("first-converted"));
     const QFont singleFont = directory->font();
     const QSize singleSize = panel->size();
-    QVERIFY(singleSize.width() <= 570);
+    QVERIFY2(singleSize.width() <= 570, qPrintable(QString("single width %1, minimum %2")
+                                .arg(singleSize.width()).arg(panel->minimumSizeHint().width())));
     QVERIFY(!sources->isVisible());
 
     ConversionDialog::showBatch();
@@ -488,14 +489,27 @@ void WindowBehaviorTests::testConversionSharedLayout()
     QVERIFY(!details->isChecked() && !results->isVisible());
     QVERIFY(panel->height() <= 300);
     const int collapsedHeight = panel->height();
+    auto *location = panel->findChild<QLabel *>("conversionResultLocation");
+    QVERIFY(location);
+    const auto upperGeometry = [=] {
+        QList<QRect> geometries;
+        for (const QWidget *widget : QList<QWidget *>{ headline, stats, location, details })
+            geometries.append(QRect(widget->mapToGlobal(QPoint()), widget->size()));
+        return geometries;
+    };
+    const auto collapsedUpper = upperGeometry();
     for (int cycle = 0; cycle < 2; ++cycle) {
         details->click();
+        QCOMPARE(upperGeometry(), collapsedUpper);
         QTRY_VERIFY(results->isVisible() && results->verticalScrollBar()->maximum() > 0);
         QTRY_VERIFY(panel->height() >= collapsedHeight + results->minimumHeight() - 16);
         QVERIFY(!results->item(0)->text().contains("Saved"));
+        QCOMPARE(upperGeometry(), collapsedUpper);
         details->click();
+        QCOMPARE(upperGeometry(), collapsedUpper);
         QTRY_COMPARE(panel->height(), collapsedHeight);
         QVERIFY(!results->isVisible() && stats->isVisible());
+        QCOMPARE(upperGeometry(), collapsedUpper);
     }
 }
 
@@ -984,6 +998,46 @@ void WindowBehaviorTests::testUiCatalogsAtRuntime()
         QVERIFY(foundCancel);
     }
 #endif
+}
+
+void WindowBehaviorTests::testConversionStableGeometry()
+{
+    QTemporaryDir temporary;
+    const QDir root(temporary.path());
+    QVERIFY(!conversionRequest(root, root.path()).isEmpty());
+    const auto cleanup = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    ConversionDialog::showBatch();
+    auto *panel = visibleConversionPanel();
+    QVERIFY(panel && dropConversionSources(panel, { root.filePath("first.png"), root.filePath("second.png") }));
+    auto *source = panel->findChild<QTreeWidget *>("conversionSources");
+    auto *size = panel->findChild<QComboBox *>("conversionSize");
+    auto *unit = panel->findChild<QComboBox *>("conversionUnit");
+    auto *submit = panel->findChild<QPushButton *>("submitConversion");
+    QVERIFY(source && size && unit && submit);
+    const auto columns = [&] {
+        return qMakePair(source->width(), size->mapTo(panel, QPoint()).x());
+    };
+    for (int extra : { 0, 120 }) {
+        panel->resize(panel->width() + extra, panel->height());
+        size->setCurrentIndex(size->findData("original"));
+        QTRY_VERIFY(submit->isEnabled());
+        QCoreApplication::processEvents();
+        const auto initial = columns();
+        const int panelWidth = panel->width();
+        for (const auto mode : { "percent", "custom", "original" }) {
+            size->setCurrentIndex(size->findData(mode));
+            QTRY_VERIFY(submit->isEnabled());
+            QCoreApplication::processEvents();
+            QCOMPARE(columns(), initial);
+            QCOMPARE(panel->width(), panelWidth);
+            if (size->currentData() != "custom")
+                continue;
+            unit->setCurrentIndex(unit->findData("in"));
+            QTRY_VERIFY(submit->isEnabled());
+            QCOMPARE(columns(), initial);
+            unit->setCurrentIndex(unit->findData("px"));
+        }
+    }
 }
 
 void WindowBehaviorTests::testConversionPresetLayout()
