@@ -12,10 +12,6 @@
         <translation>Convertir por lotes…</translation>
     </message>
     <message>
-        <source>Conversion Tasks</source>
-        <translation>Tareas de conversión</translation>
-    </message>
-    <message>
         <source>Fovelle</source>
         <translation>Fovelle</translation>
     </message>
@@ -1662,10 +1658,6 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>Convertir por lotes…</translation>
     </message>
     <message>
-        <source>Conversion Tasks</source>
-        <translation>Tareas de conversión</translation>
-    </message>
-    <message>
         <source>Open</source>
         <translation>Abrir</translation>
     </message>
@@ -2185,14 +2177,6 @@ Puedes volver a activarla en Configuración.</translation>
 <context>
     <name>ConversionDialog</name>
     <message>
-        <source>%1 output(s) saved.</source>
-        <translation>Se guardaron %1 archivos.</translation>
-    </message>
-    <message>
-        <source>%1 planned output(s).</source>
-        <translation>Se prevén %1 archivos.</translation>
-    </message>
-    <message>
         <source>%1 source(s) will be excluded.</source>
         <translation>Se excluirán %1 archivos de origen.</translation>
     </message>
@@ -2201,28 +2185,8 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>%1 posibles conflictos de nombre</translation>
     </message>
     <message>
-        <source>%1 — %2 × %3 · %4 output(s) · %5</source>
-        <translation>%1 — %2 × %3 · %4 archivos · %5</translation>
-    </message>
-    <message>
-        <source>16 bits</source>
-        <translation>16 bits</translation>
-    </message>
-    <message>
-        <source>8 bits</source>
-        <translation>8 bits</translation>
-    </message>
-    <message>
         <source>Add Files…</source>
         <translation>Añadir archivos…</translation>
-    </message>
-    <message>
-        <source>Add a number</source>
-        <translation>Añadir un número</translation>
-    </message>
-    <message>
-        <source>Advanced Options</source>
-        <translation>Opciones avanzadas</translation>
     </message>
     <message>
         <source>Auto height</source>
@@ -2231,14 +2195,6 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>Auto width</source>
         <translation>Anchura automática</translation>
-    </message>
-    <message>
-        <source>Background Color</source>
-        <translation>Color de fondo</translation>
-    </message>
-    <message>
-        <source>Background Color…</source>
-        <translation>Color de fondo…</translation>
     </message>
     <message>
         <source>Cancel Conversion</source>
@@ -2265,10 +2221,6 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Elige otro nombre o una política de conflictos distinta.</translation>
     </message>
     <message>
-        <source>Choose frame or page number</source>
-        <translation>Indicar número de fotograma o página</translation>
-    </message>
-    <message>
         <source>Choose image files to convert.</source>
         <translation>Elige las imágenes que quieres convertir.</translation>
     </message>
@@ -2283,10 +2235,6 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>Close</source>
         <translation>Cerrar</translation>
-    </message>
-    <message>
-        <source>Color depth</source>
-        <translation>Profundidad de color</translation>
     </message>
     <message>
         <source>Color precision is reduced to 8 bits per channel.</source>
@@ -2317,10 +2265,6 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Convertir…</translation>
     </message>
     <message>
-        <source>Current frame</source>
-        <translation>Fotograma actual</translation>
-    </message>
-    <message>
         <source>Custom</source>
         <translation>Personalizado</translation>
     </message>
@@ -2337,10 +2281,6 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Error</translation>
     </message>
     <message>
-        <source>First frame or page</source>
-        <translation>Primer fotograma o página</translation>
-    </message>
-    <message>
         <source>Format</source>
         <translation>Formato</translation>
     </message>
@@ -2349,32 +2289,12 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Conversión de formato</translation>
     </message>
     <message>
-        <source>Frame or page number</source>
-        <translation>Número de fotograma o página</translation>
-    </message>
-    <message>
-        <source>Frames and pages</source>
-        <translation>Fotogramas y páginas</translation>
-    </message>
-    <message>
         <source>GIF limits colors and uses binary transparency.</source>
         <translation>GIF limita los colores y usa transparencia binaria.</translation>
     </message>
     <message>
-        <source>Height in pixels</source>
-        <translation>Altura en píxeles</translation>
-    </message>
-    <message>
         <source>Image quality</source>
         <translation>Calidad de la imagen</translation>
-    </message>
-    <message>
-        <source>Include GPS for this task</source>
-        <translation>Incluir GPS en esta tarea</translation>
-    </message>
-    <message>
-        <source>Index</source>
-        <translation>Número</translation>
     </message>
     <message>
         <source>Inspecting sources…</source>
@@ -2389,22 +2309,6 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Bloquear relación de aspecto</translation>
     </message>
     <message>
-        <source>Lossless WebP</source>
-        <translation>WebP sin pérdida</translation>
-    </message>
-    <message>
-        <source>Match source</source>
-        <translation>Igual al original</translation>
-    </message>
-    <message>
-        <source>Name conflicts</source>
-        <translation>Conflictos de nombres</translation>
-    </message>
-    <message>
-        <source>Name or batch suffix</source>
-        <translation>Nombre o sufijo del lote</translation>
-    </message>
-    <message>
         <source>Needs review</source>
         <translation>Requiere revisión</translation>
     </message>
@@ -2417,32 +2321,12 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Tamaño original</translation>
     </message>
     <message>
-        <source>PNG compression</source>
-        <translation>Compresión PNG</translation>
-    </message>
-    <message>
         <source>Pages are selected or saved as separate files.</source>
         <translation>Se guardan las páginas elegidas o se separan en archivos.</translation>
     </message>
     <message>
-        <source>Pause for a new name</source>
-        <translation>Pausar para cambiar el nombre</translation>
-    </message>
-    <message>
         <source>Percentage</source>
         <translation>Porcentaje</translation>
-    </message>
-    <message>
-        <source>Preserve compatible ICC profile</source>
-        <translation>Conservar perfil ICC compatible</translation>
-    </message>
-    <message>
-        <source>Preserve supported camera metadata</source>
-        <translation>Conservar metadatos de cámara compatibles</translation>
-    </message>
-    <message>
-        <source>Preserve when supported</source>
-        <translation>Conservar si es compatible</translation>
     </message>
     <message>
         <source>Quality</source>
@@ -2477,20 +2361,12 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Porcentaje de escala</translation>
     </message>
     <message>
-        <source>Separate files</source>
-        <translation>Archivos separados</translation>
-    </message>
-    <message>
         <source>Show in Finder</source>
         <translation>Mostrar en Finder</translation>
     </message>
     <message>
         <source>Size</source>
         <translation>Tamaño</translation>
-    </message>
-    <message>
-        <source>Skip</source>
-        <translation>Omitir</translation>
     </message>
     <message>
         <source>Skipped</source>
@@ -2507,10 +2383,6 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>The color space is assumed to be sRGB.</source>
         <translation>Se interpreta el espacio de color como sRGB.</translation>
-    </message>
-    <message>
-        <source>The destination moved or is unavailable. Choose it again.</source>
-        <translation>El destino se movió o no está disponible. Vuelve a elegirlo.</translation>
     </message>
     <message>
         <source>The image exceeds a conversion limit. Adjust the size or format.</source>
@@ -2553,10 +2425,6 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Los píxeles transparentes se componen sobre el fondo seleccionado.</translation>
     </message>
     <message>
-        <source>Uncompressed TIFF</source>
-        <translation>TIFF sin comprimir</translation>
-    </message>
-    <message>
         <source>Wait</source>
         <translation>Esperar</translation>
     </message>
@@ -2565,24 +2433,112 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>¿Esperar a que termine la conversión o cancelar lo que queda?</translation>
     </message>
     <message>
-        <source>WebP effort</source>
-        <translation>Nivel de compresión WebP</translation>
+        <source>Rename Output…</source>
+        <translation>Cambiar nombre de salida…</translation>
     </message>
     <message>
-        <source>WebP encoding effort</source>
-        <translation>Nivel de compresión WebP</translation>
+        <source>%1 — %2 × %3 · %4 · %5</source>
+        <translation>%1 — %2 × %3 · %4 · %5</translation>
     </message>
     <message>
-        <source>Width in pixels</source>
-        <translation>Anchura en píxeles</translation>
+        <source>96 px/in</source>
+        <translation>96 px/pulg.</translation>
     </message>
     <message>
-        <source>Write %1 output(s) to %2?</source>
+        <source>Batch Conversion</source>
+        <translation>Conversión por lotes</translation>
+    </message>
+    <message>
+        <source>Centimeters</source>
+        <translation>Centímetros</translation>
+    </message>
+    <message>
+        <source>Choose a folder that supports saving without replacing files.</source>
+        <translation>Elige una carpeta que permita guardar sin reemplazar archivos.</translation>
+    </message>
+    <message>
+        <source>Choose an output folder.</source>
+        <translation>Elige una carpeta de salida.</translation>
+    </message>
+    <message>
+        <source>Could not prepare conversion storage.</source>
+        <translation>No se pudo preparar el almacenamiento temporal.</translation>
+    </message>
+    <message>
+        <source>Could not write to the output folder.</source>
+        <translation>No se pudo escribir en la carpeta de salida.</translation>
+    </message>
+    <message>
+        <source>Enter a custom width or height.</source>
+        <translation>Introduce una anchura o altura personalizada.</translation>
+    </message>
+    <message>
+        <source>Estimated %1</source>
+        <translation>Aprox. %1</translation>
+    </message>
+    <message>
+        <source>File Name</source>
+        <translation>Nombre de archivo</translation>
+    </message>
+    <message>
+        <source>File Name Suffix</source>
+        <translation>Sufijo del nombre de archivo</translation>
+    </message>
+    <message>
+        <source>Files ready to convert: %1</source>
+        <translation>Archivos listos para convertir: %1</translation>
+    </message>
+    <message>
+        <source>Height</source>
+        <translation>Altura</translation>
+    </message>
+    <message>
+        <source>Inches</source>
+        <translation>Pulgadas</translation>
+    </message>
+    <message>
+        <source>Millimeters</source>
+        <translation>Milímetros</translation>
+    </message>
+    <message>
+        <source>Percent</source>
+        <translation>Porcentaje</translation>
+    </message>
+    <message>
+        <source>Pixels</source>
+        <translation>Píxeles</translation>
+    </message>
+    <message>
+        <source>Ready to convert.</source>
+        <translation>Listo para convertir.</translation>
+    </message>
+    <message>
+        <source>Save %1 files to %2?</source>
         <translation>¿Guardar %1 archivos en %2?</translation>
     </message>
     <message>
-        <source>Rename Output…</source>
-        <translation>Cambiar nombre de salida…</translation>
+        <source>Save to %1?</source>
+        <translation>¿Guardar en %1?</translation>
+    </message>
+    <message>
+        <source>Saved files: %1</source>
+        <translation>Archivos guardados: %1</translation>
+    </message>
+    <message>
+        <source>Size Unit</source>
+        <translation>Unidad de tamaño</translation>
+    </message>
+    <message>
+        <source>The output folder changed. Choose it again.</source>
+        <translation>La carpeta de salida ha cambiado. Vuelve a elegirla.</translation>
+    </message>
+    <message>
+        <source>The output folder is unavailable.</source>
+        <translation>La carpeta de salida no está disponible.</translation>
+    </message>
+    <message>
+        <source>Width</source>
+        <translation>Anchura</translation>
     </message>
 </context>
 </TS>

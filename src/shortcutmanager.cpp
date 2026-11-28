@@ -38,7 +38,7 @@ void ShortcutManager::updateShortcuts()
     // stale Original Size shortcut in the user's profile.
     for (const QString &removedShortcut :
          { QStringLiteral("originalsize"), QStringLiteral("zoomtofit"),
-           QStringLiteral("navresetszoom") }) {
+           QStringLiteral("navresetszoom"), QStringLiteral("conversiontasks") }) {
         settings.remove(removedShortcut);
     }
 
@@ -76,7 +76,6 @@ void ShortcutManager::initializeShortcutsList()
                            { } });
     shortcutsList.append({ tr("Convert Format…"), "convertformat", { }, { } });
     shortcutsList.append({ tr("Batch Convert…"), "batchconvert", { }, { } });
-    shortcutsList.append({ tr("Conversion Tasks"), "conversiontasks", { }, { } });
     shortcutsList.append({ tr("Open Containing Folder"), "opencontainingfolder", { }, { } });
     shortcutsList.last().readableName = tr("Show in Finder");
     shortcutsList.append({ tr("Show File Info"),

@@ -30,7 +30,8 @@ class ConversionTests(unittest.TestCase):
 
     def conversion(self, sources, target, **options):
         request = dict(sources=[str(path) for path in sources], target=target,
-                       directory=str(self.output), **options)
+                       directory=str(self.output))
+        request.update(options)
         result = subprocess.run(
             [str(APP), "--conversion-run"], input=json.dumps(request), text=True,
             env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), capture_output=True, timeout=40,
@@ -49,13 +50,130 @@ class ConversionTests(unittest.TestCase):
 
     def test_cv01_wiring(self):
         actions = (ROOT / "src/actionmanager.cpp").read_text()
-        for action in ("convertformat", "batchconvert", "conversiontasks"):
+        for action in ("convertformat", "batchconvert"):
             self.assertGreaterEqual(actions.count(f'"{action}"'), 3)
         self.assertIn("--conversion-worker", (ROOT / "src/main.cpp").read_text())
         self.assertIn("RENAME_EXCL", (ROOT / "src/imageconversion.cpp").read_text())
         self.assertIn("--conversion-run", (ROOT / "dist/scripts/smoke-release-artifact.py").read_text())
         for path in ("CMakeLists.txt", "src/src.pri"):
             self.assertIn("imageconversion.cpp", (ROOT / path).read_text())
+
+    def test_cr01_removed_task_entry(self):
+        for filename in ("actionmanager.cpp", "shortcutmanager.cpp", "conversiondialog.cpp",
+                         "conversiondialog.h"):
+            text = (ROOT / "src" / filename).read_text()
+            if filename == "shortcutmanager.cpp":
+                self.assertIn('QStringLiteral("conversiontasks")', text)
+                self.assertEqual(text.count('"conversiontasks"'), 1)
+            else:
+                self.assertNotIn('"conversiontasks"', text)
+            self.assertNotIn('"Conversion Tasks"', text)
+            self.assertNotIn("showTasks(", text)
+        for translations in (ROOT / "i18n").glob("*.ts"):
+            self.assertNotIn("<source>Conversion Tasks</source>", translations.read_text())
+
+    def test_cr02_standard_defaults(self):
+        gif = self.root / "frames.gif"
+        red = Image.new("RGB", (8, 6), "red")
+        blue = Image.new("RGB", (8, 6), "blue")
+        red.save(gif, save_all=True, append_images=[blue], duration=[30, 120], loop=0)
+        for index, color in ((-1, (255, 0, 0)), (1, (0, 0, 255))):
+            result = self.conversion([gif], "png", standardDefaults=True, currentFrame=index,
+                                     approved=True)
+            self.assertEqual(len(self.outputs(result)), 1, result)
+            with Image.open(self.outputs(result)[0]) as decoded:
+                self.assertEqual(decoded.convert("RGB").getpixel((0, 0)), color)
+        result = self.conversion([gif], "webp", standardDefaults=True, approved=True)
+        with Image.open(self.outputs(result)[0]) as decoded:
+            self.assertEqual(decoded.n_frames, 2)
+            self.assertEqual(decoded.convert("RGB").getpixel((0, 0)), (255, 0, 0))
+        tiff = self.root / "pages.tiff"
+        red.save(tiff, save_all=True, append_images=[blue])
+        result = self.conversion([tiff], "tiff", standardDefaults=True, approved=True)
+        with Image.open(self.outputs(result)[0]) as decoded:
+            self.assertEqual(decoded.n_frames, 2)
+            self.assertEqual(decoded.tag_v2[259], 5)
+        located = self.root / "located.jpg"
+        exif = Image.Exif()
+        exif[34853] = {1: "N", 2: (30., 15., 0.), 3: "E", 4: (120., 0., 0.)}
+        red.save(located, exif=exif)
+        result = self.conversion([located], "png", standardDefaults=True, approved=True)
+        with Image.open(self.outputs(result)[0]) as decoded:
+            self.assertNotIn(34853, decoded.getexif())
+
+    def test_cr05_batch_destination(self):
+        first = self.image("first.png")
+        second = self.image("second.png")
+        shared = self.conversion([first, second], "png", directory="", batch=True,
+                                 approved=True)
+        self.assertEqual([path.parent for path in self.outputs(shared)], [self.root] * 2, shared)
+        mixed = self.output / "other.png"
+        Image.new("RGB", (8, 6), "red").save(mixed)
+        missing = self.conversion([first, mixed], "png", directory="", batch=True, probe=True)
+        self.assertEqual(missing.get("error"), "destination-required")
+        invalid = self.conversion([first, second], "png", directory=str(first), batch=True,
+                                  probe=True)
+        self.assertEqual(invalid.get("error"), "destination-unavailable")
+        chosen = self.conversion([first, mixed], "png", batch=True, approved=True)
+        self.assertEqual([path.parent for path in self.outputs(chosen)], [self.output] * 2, chosen)
+        if os.geteuid() != 0:
+            read_only = self.root / "read-only"
+            read_only.mkdir()
+            read_only.chmod(0o500)
+            self.addCleanup(read_only.chmod, 0o700)
+            blocked = self.conversion([first, second], "png", directory=str(read_only),
+                                      batch=True, approved=True)
+            self.assertEqual([row["error"] for row in blocked["results"]],
+                             ["destination-write"] * 2, blocked)
+            self.assertEqual(list(read_only.iterdir()), [])
+
+    def test_cr06_custom_geometry(self):
+        portrait = self.image("portrait.png", (6, 8))
+        landscape = self.image("landscape.png")
+        options = dict(sizeMode="custom", unit="px", approved=True)
+        result = self.conversion([landscape], "png", width=16, limitEnlarge=False, **options)
+        with Image.open(self.outputs(result)[0]) as decoded:
+            self.assertEqual(decoded.size, (16, 12))
+        result = self.conversion([landscape], "png", width=16, height=7, lock=False,
+                                 limitEnlarge=False, **options)
+        with Image.open(self.outputs(result)[0]) as decoded:
+            self.assertEqual(decoded.size, (16, 7))
+        plan = self.conversion([landscape, portrait], "png", width=10, height=6,
+                               batch=True, probe=True, **options)
+        self.assertEqual([item["dimensions"][0] for item in plan["items"]], [[8, 6], [5, 6]])
+        empty = self.conversion([landscape], "png", probe=True, **options)
+        self.assertEqual(empty["items"][0].get("error"), "custom-size-required")
+
+    def test_cr07_custom_units(self):
+        path = self.image()
+        for unit, value, expected in (("in", 1, (96, 72)), ("cm", 2.54, (96, 72)),
+                                      ("mm", 25.4, (96, 72)), ("px", 96, (96, 72)),
+                                      ("percent", 150, (12, 9))):
+            with self.subTest(unit=unit):
+                result = self.conversion([path], "png", sizeMode="custom", unit=unit,
+                                         width=value, limitEnlarge=False, approved=True)
+                self.assertEqual(len(self.outputs(result)), 1, result)
+                with Image.open(self.outputs(result)[0]) as decoded:
+                    self.assertEqual(decoded.size, expected)
+                    if unit in ("in", "cm", "mm"):
+                        self.assertAlmostEqual(decoded.info["dpi"][0], 96, delta=0.1)
+        for target in ("jpg", "tiff", "bmp"):
+            with self.subTest(target=target):
+                result = self.conversion([path], target, sizeMode="custom", unit="in", width=1,
+                                         limitEnlarge=False, approved=True)
+                with Image.open(self.outputs(result)[0]) as decoded:
+                    self.assertEqual(decoded.size, (96, 72))
+                    self.assertAlmostEqual(decoded.info["dpi"][0], 96, delta=0.1)
+
+    def test_cr08_estimated_bytes(self):
+        for size in ((3, 7), (48, 48)):
+            path = self.image(f"size-{size[0]}.png", size)
+            plan = self.conversion([path], "bmp", probe=True)
+            estimated = plan["items"][0]["estimatedBytes"]
+            width, height = size
+            self.assertEqual(estimated, 54 + ((width * 3 + 3) // 4 * 4) * height)
+            result = self.conversion([path], "bmp", approved=True)
+            self.assertEqual(self.outputs(result)[0].stat().st_size, estimated)
 
     def test_cv02_static_formats(self):
         path = self.image()

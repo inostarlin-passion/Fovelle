@@ -12,10 +12,6 @@
         <translation>批次轉換…</translation>
     </message>
     <message>
-        <source>Conversion Tasks</source>
-        <translation>轉換工作</translation>
-    </message>
-    <message>
         <source>Fovelle</source>
         <translation>Fovelle</translation>
     </message>
@@ -1861,10 +1857,6 @@ No write permission or file is read-only.</source>
         <translation>批次轉換…</translation>
     </message>
     <message>
-        <source>Conversion Tasks</source>
-        <translation>轉換工作</translation>
-    </message>
-    <message>
         <location filename="../src/shortcutmanager.cpp" line="45"/>
         <source>Open</source>
         <translation>開啟</translation>
@@ -2558,14 +2550,6 @@ You can reenable it in Preferences.</source>
 <context>
     <name>ConversionDialog</name>
     <message>
-        <source>%1 output(s) saved.</source>
-        <translation>已儲存 %1 個輸出。</translation>
-    </message>
-    <message>
-        <source>%1 planned output(s).</source>
-        <translation>預計產生 %1 個檔案。</translation>
-    </message>
-    <message>
         <source>%1 source(s) will be excluded.</source>
         <translation>將排除 %1 個來源檔案。</translation>
     </message>
@@ -2574,28 +2558,8 @@ You can reenable it in Preferences.</source>
         <translation>可能有 %1 處同名衝突</translation>
     </message>
     <message>
-        <source>%1 — %2 × %3 · %4 output(s) · %5</source>
-        <translation>%1 — %2 × %3 · %4 個輸出 · %5</translation>
-    </message>
-    <message>
-        <source>16 bits</source>
-        <translation>16 位元</translation>
-    </message>
-    <message>
-        <source>8 bits</source>
-        <translation>8 位元</translation>
-    </message>
-    <message>
         <source>Add Files…</source>
         <translation>加入檔案…</translation>
-    </message>
-    <message>
-        <source>Add a number</source>
-        <translation>自動編號</translation>
-    </message>
-    <message>
-        <source>Advanced Options</source>
-        <translation>進階選項</translation>
     </message>
     <message>
         <source>Auto height</source>
@@ -2604,14 +2568,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Auto width</source>
         <translation>自動寬度</translation>
-    </message>
-    <message>
-        <source>Background Color</source>
-        <translation>背景色彩</translation>
-    </message>
-    <message>
-        <source>Background Color…</source>
-        <translation>背景色彩…</translation>
     </message>
     <message>
         <source>Cancel Conversion</source>
@@ -2638,10 +2594,6 @@ You can reenable it in Preferences.</source>
         <translation>請選擇其他輸出名稱或衝突策略。</translation>
     </message>
     <message>
-        <source>Choose frame or page number</source>
-        <translation>指定影格或頁碼</translation>
-    </message>
-    <message>
         <source>Choose image files to convert.</source>
         <translation>選擇要轉換的影像。</translation>
     </message>
@@ -2656,10 +2608,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Close</source>
         <translation>關閉</translation>
-    </message>
-    <message>
-        <source>Color depth</source>
-        <translation>色彩深度</translation>
     </message>
     <message>
         <source>Color precision is reduced to 8 bits per channel.</source>
@@ -2690,10 +2638,6 @@ You can reenable it in Preferences.</source>
         <translation>轉換…</translation>
     </message>
     <message>
-        <source>Current frame</source>
-        <translation>目前影格</translation>
-    </message>
-    <message>
         <source>Custom</source>
         <translation>自訂</translation>
     </message>
@@ -2710,10 +2654,6 @@ You can reenable it in Preferences.</source>
         <translation>失敗</translation>
     </message>
     <message>
-        <source>First frame or page</source>
-        <translation>第一個影格或第一頁</translation>
-    </message>
-    <message>
         <source>Format</source>
         <translation>格式</translation>
     </message>
@@ -2722,32 +2662,12 @@ You can reenable it in Preferences.</source>
         <translation>格式轉換</translation>
     </message>
     <message>
-        <source>Frame or page number</source>
-        <translation>影格或頁碼</translation>
-    </message>
-    <message>
-        <source>Frames and pages</source>
-        <translation>影格與頁面</translation>
-    </message>
-    <message>
         <source>GIF limits colors and uses binary transparency.</source>
         <translation>GIF 限制色彩數量，透明度僅有全透明和不透明兩種。</translation>
     </message>
     <message>
-        <source>Height in pixels</source>
-        <translation>高度（像素）</translation>
-    </message>
-    <message>
         <source>Image quality</source>
         <translation>影像品質</translation>
-    </message>
-    <message>
-        <source>Include GPS for this task</source>
-        <translation>這次工作保留 GPS</translation>
-    </message>
-    <message>
-        <source>Index</source>
-        <translation>編號</translation>
     </message>
     <message>
         <source>Inspecting sources…</source>
@@ -2762,22 +2682,6 @@ You can reenable it in Preferences.</source>
         <translation>鎖定長寬比</translation>
     </message>
     <message>
-        <source>Lossless WebP</source>
-        <translation>無損 WebP</translation>
-    </message>
-    <message>
-        <source>Match source</source>
-        <translation>與來源一致</translation>
-    </message>
-    <message>
-        <source>Name conflicts</source>
-        <translation>名稱衝突</translation>
-    </message>
-    <message>
-        <source>Name or batch suffix</source>
-        <translation>檔名或批次後綴</translation>
-    </message>
-    <message>
         <source>Needs review</source>
         <translation>需要核對</translation>
     </message>
@@ -2790,32 +2694,12 @@ You can reenable it in Preferences.</source>
         <translation>原始尺寸</translation>
     </message>
     <message>
-        <source>PNG compression</source>
-        <translation>PNG 壓縮</translation>
-    </message>
-    <message>
         <source>Pages are selected or saved as separate files.</source>
         <translation>只保留所選頁面，或將各頁儲存成個別檔案。</translation>
     </message>
     <message>
-        <source>Pause for a new name</source>
-        <translation>暫停並等候重新命名</translation>
-    </message>
-    <message>
         <source>Percentage</source>
         <translation>依比例</translation>
-    </message>
-    <message>
-        <source>Preserve compatible ICC profile</source>
-        <translation>保留相容的 ICC 描述檔</translation>
-    </message>
-    <message>
-        <source>Preserve supported camera metadata</source>
-        <translation>保留支援的相機中繼資料</translation>
-    </message>
-    <message>
-        <source>Preserve when supported</source>
-        <translation>支援時保留</translation>
     </message>
     <message>
         <source>Quality</source>
@@ -2850,20 +2734,12 @@ You can reenable it in Preferences.</source>
         <translation>縮放比例</translation>
     </message>
     <message>
-        <source>Separate files</source>
-        <translation>拆分成個別檔案</translation>
-    </message>
-    <message>
         <source>Show in Finder</source>
         <translation>在 Finder 中顯示</translation>
     </message>
     <message>
         <source>Size</source>
         <translation>尺寸</translation>
-    </message>
-    <message>
-        <source>Skip</source>
-        <translation>略過</translation>
     </message>
     <message>
         <source>Skipped</source>
@@ -2880,10 +2756,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>The color space is assumed to be sRGB.</source>
         <translation>以 sRGB 解讀來源色彩。</translation>
-    </message>
-    <message>
-        <source>The destination moved or is unavailable. Choose it again.</source>
-        <translation>目的地已移動或無法使用，請重新選擇。</translation>
     </message>
     <message>
         <source>The image exceeds a conversion limit. Adjust the size or format.</source>
@@ -2926,10 +2798,6 @@ You can reenable it in Preferences.</source>
         <translation>透明像素將與所選背景合成。</translation>
     </message>
     <message>
-        <source>Uncompressed TIFF</source>
-        <translation>未壓縮 TIFF</translation>
-    </message>
-    <message>
         <source>Wait</source>
         <translation>等待</translation>
     </message>
@@ -2938,24 +2806,112 @@ You can reenable it in Preferences.</source>
         <translation>要等待轉換完成，還是取消剩餘工作？</translation>
     </message>
     <message>
-        <source>WebP effort</source>
-        <translation>WebP 編碼等級</translation>
+        <source>Rename Output…</source>
+        <translation>重新命名輸出…</translation>
     </message>
     <message>
-        <source>WebP encoding effort</source>
-        <translation>WebP 編碼等級</translation>
+        <source>%1 — %2 × %3 · %4 · %5</source>
+        <translation>%1 — %2 × %3 · %4 · %5</translation>
     </message>
     <message>
-        <source>Width in pixels</source>
-        <translation>寬度（像素）</translation>
+        <source>96 px/in</source>
+        <translation>96 像素/英吋</translation>
     </message>
     <message>
-        <source>Write %1 output(s) to %2?</source>
+        <source>Batch Conversion</source>
+        <translation>批次轉換</translation>
+    </message>
+    <message>
+        <source>Centimeters</source>
+        <translation>公分</translation>
+    </message>
+    <message>
+        <source>Choose a folder that supports saving without replacing files.</source>
+        <translation>請選擇支援僅建立新檔案的資料夾。</translation>
+    </message>
+    <message>
+        <source>Choose an output folder.</source>
+        <translation>選擇輸出資料夾。</translation>
+    </message>
+    <message>
+        <source>Could not prepare conversion storage.</source>
+        <translation>無法準備轉換暫存空間。</translation>
+    </message>
+    <message>
+        <source>Could not write to the output folder.</source>
+        <translation>無法寫入輸出資料夾。</translation>
+    </message>
+    <message>
+        <source>Enter a custom width or height.</source>
+        <translation>請輸入自訂寬度或高度。</translation>
+    </message>
+    <message>
+        <source>Estimated %1</source>
+        <translation>預計 %1</translation>
+    </message>
+    <message>
+        <source>File Name</source>
+        <translation>檔案名稱</translation>
+    </message>
+    <message>
+        <source>File Name Suffix</source>
+        <translation>檔名後綴</translation>
+    </message>
+    <message>
+        <source>Files ready to convert: %1</source>
+        <translation>可轉換的檔案數為 %1</translation>
+    </message>
+    <message>
+        <source>Height</source>
+        <translation>高度</translation>
+    </message>
+    <message>
+        <source>Inches</source>
+        <translation>英吋</translation>
+    </message>
+    <message>
+        <source>Millimeters</source>
+        <translation>毫米</translation>
+    </message>
+    <message>
+        <source>Percent</source>
+        <translation>百分比</translation>
+    </message>
+    <message>
+        <source>Pixels</source>
+        <translation>像素</translation>
+    </message>
+    <message>
+        <source>Ready to convert.</source>
+        <translation>可以轉換。</translation>
+    </message>
+    <message>
+        <source>Save %1 files to %2?</source>
         <translation>要將 %1 個檔案儲存至 %2 嗎？</translation>
     </message>
     <message>
-        <source>Rename Output…</source>
-        <translation>重新命名輸出…</translation>
+        <source>Save to %1?</source>
+        <translation>要儲存至 %1 嗎？</translation>
+    </message>
+    <message>
+        <source>Saved files: %1</source>
+        <translation>已儲存 %1 個檔案</translation>
+    </message>
+    <message>
+        <source>Size Unit</source>
+        <translation>尺寸單位</translation>
+    </message>
+    <message>
+        <source>The output folder changed. Choose it again.</source>
+        <translation>輸出資料夾已變更，請重新選擇。</translation>
+    </message>
+    <message>
+        <source>The output folder is unavailable.</source>
+        <translation>輸出資料夾無法使用。</translation>
+    </message>
+    <message>
+        <source>Width</source>
+        <translation>寬度</translation>
     </message>
 </context>
 </TS>

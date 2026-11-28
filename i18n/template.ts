@@ -12,10 +12,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Conversion Tasks</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Window</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1578,10 +1574,6 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Conversion Tasks</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Open</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2031,14 +2023,6 @@ You can reenable them in the options dialog.</source>
 <context>
     <name>ConversionDialog</name>
     <message>
-        <source>%1 output(s) saved.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 planned output(s).</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>%1 source(s) will be excluded.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2047,27 +2031,7 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>%1 — %2 × %3 · %4 output(s) · %5</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>16 bits</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>8 bits</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Add Files…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Add a number</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Advanced Options</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2076,14 +2040,6 @@ You can reenable them in the options dialog.</source>
     </message>
     <message>
         <source>Auto width</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Background Color</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Background Color…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2111,10 +2067,6 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Choose frame or page number</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Choose image files to convert.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2128,10 +2080,6 @@ You can reenable them in the options dialog.</source>
     </message>
     <message>
         <source>Close</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Color depth</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2163,10 +2111,6 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Current frame</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Custom</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2183,10 +2127,6 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>First frame or page</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Format</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2195,31 +2135,11 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Frame or page number</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Frames and pages</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>GIF limits colors and uses binary transparency.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Height in pixels</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Image quality</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Include GPS for this task</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Index</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2235,22 +2155,6 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Lossless WebP</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Match source</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Name conflicts</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Name or batch suffix</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Needs review</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2263,31 +2167,11 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>PNG compression</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Pages are selected or saved as separate files.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Pause for a new name</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Percentage</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Preserve compatible ICC profile</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Preserve supported camera metadata</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Preserve when supported</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2323,19 +2207,11 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Separate files</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Show in Finder</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Size</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Skip</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2352,10 +2228,6 @@ You can reenable them in the options dialog.</source>
     </message>
     <message>
         <source>The color space is assumed to be sRGB.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The destination moved or is unavailable. Choose it again.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2399,10 +2271,6 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Uncompressed TIFF</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Wait</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2411,23 +2279,111 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>WebP effort</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>WebP encoding effort</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Width in pixels</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Write %1 output(s) to %2?</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Rename Output…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 — %2 × %3 · %4 · %5</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>96 px/in</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Batch Conversion</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Centimeters</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose a folder that supports saving without replacing files.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose an output folder.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not prepare conversion storage.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not write to the output folder.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enter a custom width or height.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Estimated %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File Name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File Name Suffix</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Files ready to convert: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Height</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Inches</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Millimeters</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Percent</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pixels</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ready to convert.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save %1 files to %2?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save to %1?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Saved files: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Size Unit</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The output folder changed. Choose it again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The output folder is unavailable.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Width</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

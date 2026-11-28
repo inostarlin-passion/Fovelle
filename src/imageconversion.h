@@ -7,6 +7,7 @@
 #include <functional>
 
 namespace ImageConversion {
+constexpr double PixelsPerInch = 96;
 constexpr int MaxSide = 32768;
 constexpr int MaxFrames = 1000;
 constexpr int SourceDescriptor = 198;
@@ -18,6 +19,7 @@ void cleanAbandoned();
 QStringList formats();
 bool renameOutput(QJsonObject &plan, int source, int output, const QString &filename);
 bool accessibleOutput(const QString &path, const QString &identity);
+double pixelsPerUnit(const QString &unit, int originalAxis);
 QSize plannedSize(QSize original, const QJsonObject &options, bool vector);
 bool validSize(QSize size, const QString &target = { });
 QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel);

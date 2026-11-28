@@ -74,6 +74,7 @@ void WindowBehaviorTests::testConversionDestinationReplaced()
     QCOMPARE(result.size(), 2);
     QCOMPARE(result.at(0).toObject().value("status").toString(), QString("published"));
     QCOMPARE(result.at(1).toObject().value("status").toString(), QString("failed"));
+    QCOMPARE(result.at(1).toObject().value("error").toString(), QString("destination-changed"));
     QCOMPARE(QDir(root.filePath("moved")).entryList(QDir::Files),
              QStringList{ "first-converted.png" });
     QVERIFY(QDir(destination).entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
@@ -124,8 +125,7 @@ void WindowBehaviorTests::testConversionMenu()
     QCOMPARE(QImage(path).pixelColor(0, 0), QColor(Qt::red));
     QTest::keyClick(panel, Qt::Key_Escape);
     QTRY_VERIFY(!panel->isVisible());
-    ActionManager::actionTriggered(manager.getAction("conversiontasks"), &window);
-    QTRY_VERIFY(panel->isVisible());
+    QVERIFY(!manager.getAction("conversiontasks"));
     QCOMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), sources.at(1).toString());
 }
 
@@ -205,4 +205,108 @@ void WindowBehaviorTests::testConversionRename()
     QCOMPARE(retry.first().toObject().value("status").toString(), QString("published"));
     QVERIFY(existing.open(QIODevice::ReadOnly));
     QCOMPARE(existing.readAll(), QByteArray("existing"));
+}
+
+namespace {
+QDialog *visibleConversionPanel()
+{
+    for (auto *widget : QApplication::topLevelWidgets()) {
+        if (widget->objectName() == "formatConversion" && widget->isVisible())
+            return qobject_cast<QDialog *>(widget);
+    }
+    return nullptr;
+}
+} // namespace
+
+void WindowBehaviorTests::testConversionPanelControls()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const auto request = conversionRequest(QDir(temporary.path()), temporary.path());
+    QVERIFY(!request.isEmpty());
+    MainWindow window(nullptr, { }, true);
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.show();
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    window.openFile(request.value("sources").toArray().first().toString());
+    QTRY_VERIFY(window.canConvertImage());
+    auto &manager = qvApp->getActionManager();
+    ActionManager::actionTriggered(manager.getAction("convertformat"), &window);
+    QTRY_VERIFY(visibleConversionPanel());
+    auto *panel = visibleConversionPanel();
+    auto *name = panel->findChild<QLineEdit *>("conversionName");
+    auto *limit = panel->findChild<QCheckBox *>("conversionLimitEnlargement");
+    auto *sources = panel->findChild<QListWidget *>("conversionSources");
+    auto *results = panel->findChild<QListWidget *>("conversionResults");
+    QVERIFY(name && limit && sources && results);
+    QTRY_COMPARE(name->accessibleName(), QString("File Name"));
+    QCOMPARE(panel->windowTitle(), QString("Format Conversion"));
+    QVERIFY(!limit->isVisible());
+    for (auto *button : panel->findChildren<QPushButton *>())
+        QVERIFY(!button->isVisible() || !button->text().contains("batch", Qt::CaseInsensitive));
+    for (auto *group : panel->findChildren<QGroupBox *>())
+        QVERIFY(group->title() != "Advanced Options");
+    QTRY_VERIFY(sources->item(0)->text().contains("Estimated"));
+    QVERIFY(!sources->item(0)->text().contains("output(s)"));
+
+    auto *format = panel->findChild<QComboBox *>("conversionFormat");
+    QVERIFY(format);
+    format->setCurrentIndex(format->findData("bmp"));
+    QTRY_VERIFY(sources->item(0)->text().contains(QLocale().formattedDataSize(198, 1)));
+
+    auto *size = panel->findChild<QComboBox *>("conversionSize");
+    auto *unit = panel->findChild<QComboBox *>("conversionUnit");
+    auto *width = panel->findChild<QDoubleSpinBox *>("conversionWidth");
+    auto *height = panel->findChild<QDoubleSpinBox *>("conversionHeight");
+    QVERIFY(size && unit && width && height);
+    size->setCurrentIndex(size->findData("custom"));
+    unit->setCurrentIndex(unit->findData("px"));
+    height->setValue(15);
+    QTRY_COMPARE(width->value(), 20.0);
+    width->setValue(16);
+    QTRY_COMPARE(height->value(), 12.0);
+    unit->setCurrentIndex(unit->findData("in"));
+    QTRY_VERIFY(qAbs(width->value() - 16.0 / 96) < 0.0001);
+    width->setValue(0.001);
+    unit->setCurrentIndex(unit->findData("px"));
+    QTRY_COMPARE(width->value(), 1.0);
+    QTRY_COMPARE(height->value(), 1.0);
+    width->setValue(48);
+    QTRY_VERIFY(sources->item(0)->text().contains(QLocale().formattedDataSize(5238, 1)));
+
+    ActionManager::actionTriggered(manager.getAction("batchconvert"), &window);
+    QTRY_COMPARE(name->accessibleName(), QString("File Name Suffix"));
+    QVERIFY(limit->isVisible());
+    for (auto *list : { sources, results }) {
+        QCOMPARE(list->minimumHeight(), 140);
+        QCOMPARE(list->maximumHeight(), 280);
+    }
+}
+
+void WindowBehaviorTests::testConversionChooserFocus()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const auto request = conversionRequest(QDir(temporary.path()), temporary.path());
+    QVERIFY(!request.isEmpty());
+    MainWindow window(nullptr, { }, true);
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.show();
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    window.openFile(request.value("sources").toArray().first().toString());
+    QTRY_VERIFY(window.canConvertImage());
+    ActionManager::actionTriggered(qvApp->getActionManager().getAction("convertformat"), &window);
+    QTRY_VERIFY(visibleConversionPanel());
+    auto *panel = visibleConversionPanel();
+    auto *choose = panel->findChild<QPushButton *>("conversionChooseDirectory");
+    auto *directory = panel->findChild<QLineEdit *>("conversionDirectory");
+    QVERIFY(choose && directory);
+    const QString original = directory->text();
+    choose->click();
+    auto *chooser = panel->findChild<QFileDialog *>("conversionDirectoryPicker");
+    QVERIFY(chooser);
+    QTRY_VERIFY(chooser->isVisible());
+    chooser->reject();
+    QTRY_VERIFY(panel->isActiveWindow());
+    QCOMPARE(directory->text(), original);
 }

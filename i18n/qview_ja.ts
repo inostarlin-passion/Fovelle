@@ -12,10 +12,6 @@
         <translation>一括変換…</translation>
     </message>
     <message>
-        <source>Conversion Tasks</source>
-        <translation>変換タスク</translation>
-    </message>
-    <message>
         <source>Fovelle</source>
         <translation>Fovelle</translation>
     </message>
@@ -1662,10 +1658,6 @@ No write permission or file is read-only.</source>
         <translation>一括変換…</translation>
     </message>
     <message>
-        <source>Conversion Tasks</source>
-        <translation>変換タスク</translation>
-    </message>
-    <message>
         <source>Open</source>
         <translation>開く</translation>
     </message>
@@ -2185,14 +2177,6 @@ You can reenable it in Preferences.</source>
 <context>
     <name>ConversionDialog</name>
     <message>
-        <source>%1 output(s) saved.</source>
-        <translation>%1 件の出力を保存しました。</translation>
-    </message>
-    <message>
-        <source>%1 planned output(s).</source>
-        <translation>出力予定は %1 件です。</translation>
-    </message>
-    <message>
         <source>%1 source(s) will be excluded.</source>
         <translation>%1 件の入力を除外します。</translation>
     </message>
@@ -2201,28 +2185,8 @@ You can reenable it in Preferences.</source>
         <translation>名前が重複する可能性が %1 件あります</translation>
     </message>
     <message>
-        <source>%1 — %2 × %3 · %4 output(s) · %5</source>
-        <translation>%1 — %2 × %3 · 出力 %4 件 · %5</translation>
-    </message>
-    <message>
-        <source>16 bits</source>
-        <translation>16 ビット</translation>
-    </message>
-    <message>
-        <source>8 bits</source>
-        <translation>8 ビット</translation>
-    </message>
-    <message>
         <source>Add Files…</source>
         <translation>ファイルを追加…</translation>
-    </message>
-    <message>
-        <source>Add a number</source>
-        <translation>番号を付ける</translation>
-    </message>
-    <message>
-        <source>Advanced Options</source>
-        <translation>詳細オプション</translation>
     </message>
     <message>
         <source>Auto height</source>
@@ -2231,14 +2195,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Auto width</source>
         <translation>幅を自動設定</translation>
-    </message>
-    <message>
-        <source>Background Color</source>
-        <translation>背景色</translation>
-    </message>
-    <message>
-        <source>Background Color…</source>
-        <translation>背景色…</translation>
     </message>
     <message>
         <source>Cancel Conversion</source>
@@ -2265,10 +2221,6 @@ You can reenable it in Preferences.</source>
         <translation>別の名前または競合時の処理を選択してください。</translation>
     </message>
     <message>
-        <source>Choose frame or page number</source>
-        <translation>フレーム番号またはページ番号を指定</translation>
-    </message>
-    <message>
         <source>Choose image files to convert.</source>
         <translation>変換する画像を選択してください。</translation>
     </message>
@@ -2283,10 +2235,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Close</source>
         <translation>閉じる</translation>
-    </message>
-    <message>
-        <source>Color depth</source>
-        <translation>色深度</translation>
     </message>
     <message>
         <source>Color precision is reduced to 8 bits per channel.</source>
@@ -2317,10 +2265,6 @@ You can reenable it in Preferences.</source>
         <translation>変換…</translation>
     </message>
     <message>
-        <source>Current frame</source>
-        <translation>現在のフレーム</translation>
-    </message>
-    <message>
         <source>Custom</source>
         <translation>カスタム</translation>
     </message>
@@ -2337,10 +2281,6 @@ You can reenable it in Preferences.</source>
         <translation>失敗</translation>
     </message>
     <message>
-        <source>First frame or page</source>
-        <translation>先頭のフレームまたはページ</translation>
-    </message>
-    <message>
         <source>Format</source>
         <translation>形式</translation>
     </message>
@@ -2349,32 +2289,12 @@ You can reenable it in Preferences.</source>
         <translation>形式変換</translation>
     </message>
     <message>
-        <source>Frame or page number</source>
-        <translation>フレーム番号またはページ番号</translation>
-    </message>
-    <message>
-        <source>Frames and pages</source>
-        <translation>フレームとページ</translation>
-    </message>
-    <message>
         <source>GIF limits colors and uses binary transparency.</source>
         <translation>GIF では色数に上限があり、透明度は二値です。</translation>
     </message>
     <message>
-        <source>Height in pixels</source>
-        <translation>高さ（ピクセル）</translation>
-    </message>
-    <message>
         <source>Image quality</source>
         <translation>画質</translation>
-    </message>
-    <message>
-        <source>Include GPS for this task</source>
-        <translation>このタスクに GPS を含める</translation>
-    </message>
-    <message>
-        <source>Index</source>
-        <translation>番号</translation>
     </message>
     <message>
         <source>Inspecting sources…</source>
@@ -2389,22 +2309,6 @@ You can reenable it in Preferences.</source>
         <translation>縦横比を固定</translation>
     </message>
     <message>
-        <source>Lossless WebP</source>
-        <translation>可逆 WebP</translation>
-    </message>
-    <message>
-        <source>Match source</source>
-        <translation>入力に合わせる</translation>
-    </message>
-    <message>
-        <source>Name conflicts</source>
-        <translation>名前の競合</translation>
-    </message>
-    <message>
-        <source>Name or batch suffix</source>
-        <translation>ファイル名または一括変換の接尾辞</translation>
-    </message>
-    <message>
         <source>Needs review</source>
         <translation>要確認</translation>
     </message>
@@ -2417,32 +2321,12 @@ You can reenable it in Preferences.</source>
         <translation>元のサイズ</translation>
     </message>
     <message>
-        <source>PNG compression</source>
-        <translation>PNG 圧縮</translation>
-    </message>
-    <message>
         <source>Pages are selected or saved as separate files.</source>
         <translation>選択したページを保存するか、各ページを個別のファイルにします。</translation>
     </message>
     <message>
-        <source>Pause for a new name</source>
-        <translation>一時停止して名前を変更</translation>
-    </message>
-    <message>
         <source>Percentage</source>
         <translation>倍率</translation>
-    </message>
-    <message>
-        <source>Preserve compatible ICC profile</source>
-        <translation>互換性のある ICC プロファイルを保持</translation>
-    </message>
-    <message>
-        <source>Preserve supported camera metadata</source>
-        <translation>対応するカメラのメタデータを保持</translation>
-    </message>
-    <message>
-        <source>Preserve when supported</source>
-        <translation>対応している場合は保持</translation>
     </message>
     <message>
         <source>Quality</source>
@@ -2477,20 +2361,12 @@ You can reenable it in Preferences.</source>
         <translation>拡大縮小率</translation>
     </message>
     <message>
-        <source>Separate files</source>
-        <translation>個別ファイル</translation>
-    </message>
-    <message>
         <source>Show in Finder</source>
         <translation>Finder で表示</translation>
     </message>
     <message>
         <source>Size</source>
         <translation>サイズ</translation>
-    </message>
-    <message>
-        <source>Skip</source>
-        <translation>スキップ</translation>
     </message>
     <message>
         <source>Skipped</source>
@@ -2507,10 +2383,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>The color space is assumed to be sRGB.</source>
         <translation>色空間を sRGB として扱います。</translation>
-    </message>
-    <message>
-        <source>The destination moved or is unavailable. Choose it again.</source>
-        <translation>保存先が移動したか、使用できません。選び直してください。</translation>
     </message>
     <message>
         <source>The image exceeds a conversion limit. Adjust the size or format.</source>
@@ -2553,10 +2425,6 @@ You can reenable it in Preferences.</source>
         <translation>透明なピクセルを選択した背景に合成します。</translation>
     </message>
     <message>
-        <source>Uncompressed TIFF</source>
-        <translation>非圧縮 TIFF</translation>
-    </message>
-    <message>
         <source>Wait</source>
         <translation>待機</translation>
     </message>
@@ -2565,24 +2433,112 @@ You can reenable it in Preferences.</source>
         <translation>変換が終わるまで待ちますか、それとも残りをキャンセルしますか？</translation>
     </message>
     <message>
-        <source>WebP effort</source>
-        <translation>WebP の圧縮レベル</translation>
-    </message>
-    <message>
-        <source>WebP encoding effort</source>
-        <translation>WebP の圧縮レベル</translation>
-    </message>
-    <message>
-        <source>Width in pixels</source>
-        <translation>幅（ピクセル）</translation>
-    </message>
-    <message>
-        <source>Write %1 output(s) to %2?</source>
-        <translation>%1 件を %2 に保存しますか？</translation>
-    </message>
-    <message>
         <source>Rename Output…</source>
         <translation>出力名を変更…</translation>
+    </message>
+    <message>
+        <source>%1 — %2 × %3 · %4 · %5</source>
+        <translation>%1 — %2 × %3 · %4 · %5</translation>
+    </message>
+    <message>
+        <source>96 px/in</source>
+        <translation>96 px/インチ</translation>
+    </message>
+    <message>
+        <source>Batch Conversion</source>
+        <translation>一括変換</translation>
+    </message>
+    <message>
+        <source>Centimeters</source>
+        <translation>センチメートル</translation>
+    </message>
+    <message>
+        <source>Choose a folder that supports saving without replacing files.</source>
+        <translation>既存ファイルを置換せずに保存できるフォルダを選択してください。</translation>
+    </message>
+    <message>
+        <source>Choose an output folder.</source>
+        <translation>出力フォルダを選択してください。</translation>
+    </message>
+    <message>
+        <source>Could not prepare conversion storage.</source>
+        <translation>変換用の一時領域を準備できませんでした。</translation>
+    </message>
+    <message>
+        <source>Could not write to the output folder.</source>
+        <translation>出力フォルダに書き込めませんでした。</translation>
+    </message>
+    <message>
+        <source>Enter a custom width or height.</source>
+        <translation>幅または高さを入力してください。</translation>
+    </message>
+    <message>
+        <source>Estimated %1</source>
+        <translation>推定 %1</translation>
+    </message>
+    <message>
+        <source>File Name</source>
+        <translation>ファイル名</translation>
+    </message>
+    <message>
+        <source>File Name Suffix</source>
+        <translation>ファイル名の接尾辞</translation>
+    </message>
+    <message>
+        <source>Files ready to convert: %1</source>
+        <translation>変換できるファイルは %1 件です</translation>
+    </message>
+    <message>
+        <source>Height</source>
+        <translation>高さ</translation>
+    </message>
+    <message>
+        <source>Inches</source>
+        <translation>インチ</translation>
+    </message>
+    <message>
+        <source>Millimeters</source>
+        <translation>ミリメートル</translation>
+    </message>
+    <message>
+        <source>Percent</source>
+        <translation>パーセント</translation>
+    </message>
+    <message>
+        <source>Pixels</source>
+        <translation>ピクセル</translation>
+    </message>
+    <message>
+        <source>Ready to convert.</source>
+        <translation>変換できます。</translation>
+    </message>
+    <message>
+        <source>Save %1 files to %2?</source>
+        <translation>%1 個のファイルを %2 に保存しますか？</translation>
+    </message>
+    <message>
+        <source>Save to %1?</source>
+        <translation>%1 に保存しますか？</translation>
+    </message>
+    <message>
+        <source>Saved files: %1</source>
+        <translation>%1 個のファイルを保存しました</translation>
+    </message>
+    <message>
+        <source>Size Unit</source>
+        <translation>サイズの単位</translation>
+    </message>
+    <message>
+        <source>The output folder changed. Choose it again.</source>
+        <translation>出力フォルダが変更されました。選び直してください。</translation>
+    </message>
+    <message>
+        <source>The output folder is unavailable.</source>
+        <translation>出力フォルダを使用できません。</translation>
+    </message>
+    <message>
+        <source>Width</source>
+        <translation>幅</translation>
     </message>
 </context>
 </TS>

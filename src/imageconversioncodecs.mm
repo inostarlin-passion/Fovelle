@@ -798,7 +798,7 @@ void pngWrite(png_structp writer, png_bytep data, png_size_t size)
 }
 
 bool writePng(OutputSink &sink, const QImage &image, bool high, bool keepICC, bool opaque,
-              const QByteArray &exif, int compression)
+              const QByteArray &exif, int compression, int resolution)
 {
     const QByteArray icc = keepICC ? image.colorSpace().iccProfile() : QByteArray{ };
     const QImage rgb = opaque
@@ -817,6 +817,8 @@ bool writePng(OutputSink &sink, const QImage &image, bool high, bool keepICC, bo
                  opaque && !high ? PNG_COLOR_TYPE_RGB : PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE,
                  PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
     png_set_compression_level(png, qBound(0, compression, 9));
+    if (resolution > 0)
+        png_set_pHYs(png, info, resolution, resolution, PNG_RESOLUTION_METER);
     if (!icc.isEmpty())
         png_set_iCCP(png, info, "ICC", PNG_COMPRESSION_TYPE_BASE,
                      reinterpret_cast<png_const_bytep>(icc.constData()), icc.size());
@@ -925,6 +927,14 @@ public:
                           config.value("background").toString());
         if (image.isNull())
             return false;
+        const QString unit = config.value("unit").toString();
+        const bool physicalSize = config.value("sizeMode") == "custom"
+                && (unit == "in" || unit == "cm" || unit == "mm");
+        const int pixelsPerMeter = physicalSize ? qRound(PixelsPerInch / 0.0254) : 0;
+        if (pixelsPerMeter > 0) {
+            image.setDotsPerMeterX(pixelsPerMeter);
+            image.setDotsPerMeterY(pixelsPerMeter);
+        }
         const bool gpsTarget = target == "jpg" || target == "png";
         NSDictionary *tags = gpsTarget && input.image
                 ? metadata(properties(input.image.get(), index), config)
@@ -934,7 +944,7 @@ public:
             if (tags.count && exif.isEmpty())
                 return false;
             return writePng(sink, image, high, keepICC, !input.alpha, exif,
-                            config.value("compression").toInt(6));
+                            config.value("compression").toInt(6), pixelsPerMeter);
         }
         if (target == "bmp")
             return writeBmp(sink, image);
@@ -951,6 +961,10 @@ public:
         if (!encoded)
             return false;
         NSMutableDictionary *dictionary = [tags mutableCopy];
+        if (physicalSize && (target == "jpg" || target == "tiff")) {
+            dictionary[(__bridge NSString *)kCGImagePropertyDPIWidth] = @(PixelsPerInch);
+            dictionary[(__bridge NSString *)kCGImagePropertyDPIHeight] = @(PixelsPerInch);
+        }
         if (target == "jpg")
             dictionary[(__bridge NSString *)kCGImageDestinationLossyCompressionQuality] =
                     @(qBound(1, config.value("quality").toInt(90), 100) / 100.0);

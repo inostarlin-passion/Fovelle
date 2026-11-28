@@ -1,3 +1,23 @@
+# 格式转换面板调整测试完成报告
+
+2026-11-28 在 macOS 27.0.1、arm64、Qt 6.12.0 的 Release 构建执行。9 条本轮验收全部通过，转换专项含历史回归共运行 20 个 Python 用例及 7 个 Cocoa QtTest 用例。 [构建日志](../build-thumbnail-release/test-results/conversion-refinement/build.log) · [专项日志](../build-thumbnail-release/test-results/conversion-refinement/ctest-conversion.log)
+
+| 验收项 | 结果 | 核验 |
+| --- | --- | --- |
+| CR01 | 通过 | 文件菜单和快捷键只保留单图、批量入口，旧任务快捷键会被清理，翻译目录移除旧动作。 |
+| CR02 | 通过 | 界面无高级区。独立回读验证动画保留、静态取首帧或当前帧、TIFF LZW 多页和默认去除 GPS。 |
+| CR03 | 通过 | 打开并取消 Cocoa 文件夹选择器后，原目录保持不变，转换面板重新取得焦点。 |
+| CR04 | 通过 | 单图显示 File Name，批量控件、放大限制和单项输出数量均已移除。 |
+| CR05 | 通过 | 同目录批量输出到源目录；混合目录要求选择。显式选定后的批量输出成功。只读目录报告写入失败，真实目录替换停止后续输出。 |
+| CR06 | 通过 | 单图放大、两轴联动、解锁、批量边界及双自动输入均符合预期。小于 1 像素的输入切换到像素后保留为 1 像素。 |
+| CR07 | 通过 | 像素、百分比、英寸、厘米和毫米经过实际输出回读。JPG、PNG、TIFF 和 BMP 的物理单位样本带有 96 px/in 的密度。 |
+| CR08 | 通过 | BMP 的估计字节数与实际文件逐项相等。界面按量级在字节和更大的字节单位之间切换。 |
+| CR09 | 通过 | 批量显示 File Name Suffix 和放大限制，源列表及结果列表的高度约束均为 140–280 逻辑像素。 |
+
+改动前的专项复现了旧任务动作及同目录批量缺少默认输出目录。改动后复验了只读目的地和实际目录替换。完整 CTest 回归 15/15 组通过。Cocoa 本地应用包冒烟覆盖 PNG/SVG/EPS 浏览解码和六种实际转换输出。当前测试环境为 arm64，macOS 15 和 x86_64 的正式产物验收仍使用原发布矩阵。 [变更前复现](../build-thumbnail-release/test-results/conversion-refinement/red.log) · [目录专项](../build-thumbnail-release/test-results/conversion-refinement/destination.log) · [完整回归](../build-thumbnail-release/test-results/conversion-refinement/ctest-regression.log) · [本地包冒烟](../build-thumbnail-release/test-results/conversion-refinement/local-artifact-smoke.log)
+
+---
+
 # 图片格式转换测试完成报告
 
 2026-11-28 在 Apple Silicon Mac15,7、macOS 27.0.1（26A434）、Qt 6.12.0 的 arm64 Release 构建执行。转换专项共 **19 个用例全部通过**，包括 14 个 Python 用例与 5 个 Cocoa QtTest 用例。原有历史报告保留在下方。 [专项日志](../build-thumbnail-release/test-results/conversion/ctest-conversion.log) · [构建日志](../build-thumbnail-release/test-results/conversion/build.log)

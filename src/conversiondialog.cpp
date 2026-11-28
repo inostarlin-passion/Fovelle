@@ -4,31 +4,30 @@
 #include "qvapplication.h"
 
 #include <QCheckBox>
-#include <QColorDialog>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
-#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocale>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QMimeData>
 #include <QProgressBar>
 #include <QProcess>
 #include <QSignalBlocker>
-#include <QStandardItemModel>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QSlider>
@@ -77,8 +76,20 @@ QString errorLabel(const QString &code)
         return localized("This source representation cannot be converted.");
     if (code == "dimension-limit" || code == "source-dimensions" || code == "memory-budget")
         return localized("The image exceeds a conversion limit. Adjust the size or format.");
-    if (code.startsWith("destination"))
-        return localized("The destination moved or is unavailable. Choose it again.");
+    if (code == "custom-size-required")
+        return localized("Enter a custom width or height.");
+    if (code == "destination-required")
+        return localized("Choose an output folder.");
+    if (code == "destination-unavailable")
+        return localized("The output folder is unavailable.");
+    if (code == "destination-changed" || code == "destination-moved")
+        return localized("The output folder changed. Choose it again.");
+    if (code == "destination-journal")
+        return localized("Could not prepare conversion storage.");
+    if (code == "destination-write")
+        return localized("Could not write to the output folder.");
+    if (code == "destination-no-exclusive-rename")
+        return localized("Choose a folder that supports saving without replacing files.");
     if (code == "name-conflict" || code == "output-name")
         return localized("Choose another output name or a different conflict policy.");
     if (code == "animation-timing" || code == "animation-loops")
@@ -123,7 +134,8 @@ public:
         sourceList = new QListWidget(editor);
         sourceList->setAccessibleName(localized("Source files"));
         sourceList->setSelectionMode(QAbstractItemView::ExtendedSelection);
-        sourceList->setMinimumHeight(140);
+        sourceList->setObjectName("conversionSources");
+        constrainListHeight(sourceList);
         editorLayout->addWidget(sourceList);
 
         auto *sourceButtons = new QHBoxLayout;
@@ -144,24 +156,36 @@ public:
 
         auto *sizeRow = new QHBoxLayout;
         sizeMode = new QComboBox(editor);
+        sizeMode->setObjectName("conversionSize");
         sizeMode->addItem(localized("Original size"), "original");
         sizeMode->addItem(localized("Percentage"), "percent");
         sizeMode->addItem(localized("Custom"), "custom");
         percent = spin(1, 1000, 100, localized("Scale percentage"), editor);
         percent->setSuffix("%");
-        width = spin(0, ImageConversion::MaxSide, 0, localized("Width in pixels"), editor);
-        height = spin(0, ImageConversion::MaxSide, 0, localized("Height in pixels"), editor);
-        width->setSpecialValueText(localized("Auto width"));
-        height->setSpecialValueText(localized("Auto height"));
+        width = dimension("conversionWidth", localized("Width"), localized("Auto width"));
+        height = dimension("conversionHeight", localized("Height"), localized("Auto height"));
+        unit = new QComboBox(editor);
+        unit->setObjectName("conversionUnit");
+        unit->setAccessibleName(localized("Size Unit"));
+        unit->addItem(localized("Pixels"), "px");
+        unit->addItem(localized("Percent"), "percent");
+        unit->addItem(localized("Inches"), "in");
+        unit->addItem(localized("Centimeters"), "cm");
+        unit->addItem(localized("Millimeters"), "mm");
+        auto *resolution = new QLabel(localized("96 px/in"), editor);
+        resolutionLabel = resolution;
         sizeRow->addWidget(sizeMode);
         sizeRow->addWidget(percent);
         sizeRow->addWidget(width);
         sizeRow->addWidget(height);
+        sizeRow->addWidget(unit);
+        sizeRow->addWidget(resolution);
         form->addRow(localized("Size"), sizeRow);
 
         auto *sizeOptions = new QHBoxLayout;
         lock = new QCheckBox(localized("Lock aspect ratio"), editor);
         noEnlarge = new QCheckBox(localized("Limit enlargement"), editor);
+        noEnlarge->setObjectName("conversionLimitEnlargement");
         lock->setChecked(true);
         noEnlarge->setChecked(true);
         sizeOptions->addWidget(lock);
@@ -177,68 +201,27 @@ public:
         qualityRow->addWidget(quality);
         form->addRow(localized("Quality"), qualityRow);
 
-        auto *chooseDirectory = new QHBoxLayout;
+        auto *directoryRow = new QHBoxLayout;
         directory = new QLineEdit(editor);
+        directory->setObjectName("conversionDirectory");
         directory->setReadOnly(true);
         auto *browse = new QPushButton(localized("Choose…"), editor);
-        chooseDirectory->addWidget(directory, 1);
-        chooseDirectory->addWidget(browse);
-        form->addRow(localized("Save to"), chooseDirectory);
+        browse->setObjectName("conversionChooseDirectory");
+        directoryRow->addWidget(directory, 1);
+        directoryRow->addWidget(browse);
+        form->addRow(localized("Save to"), directoryRow);
         name = new QLineEdit(editor);
-        form->addRow(localized("Name or batch suffix"), name);
+        name->setObjectName("conversionName");
+        nameLabel = new QLabel(editor);
+        nameLabel->setBuddy(name);
+        form->addRow(nameLabel, name);
         editorLayout->addLayout(form);
-
-        auto *details = new QGroupBox(localized("Advanced Options"), editor);
-        details->setCheckable(true);
-        details->setChecked(false);
-        auto *advanced = new QWidget(details);
-        auto *advancedLayout = new QVBoxLayout(details);
-        advancedLayout->addWidget(advanced);
-        auto *detailForm = new QFormLayout(advanced);
-        advanced->hide();
-        sequence = new QComboBox(details);
-        sequence->addItem(localized("Preserve when supported"), "");
-        sequence->addItem(localized("First frame or page"), "first");
-        sequence->addItem(localized("Current frame"), "current");
-        sequence->addItem(localized("Choose frame or page number"), "selected");
-        sequence->addItem(localized("Separate files"), "split");
-        frame = spin(1, ImageConversion::MaxFrames, 1, localized("Frame or page number"), details);
-        detailForm->addRow(localized("Frames and pages"), sequence);
-        detailForm->addRow(localized("Index"), frame);
-
-        conflict = new QComboBox(details);
-        conflict->addItem(localized("Add a number"), "number");
-        conflict->addItem(localized("Skip"), "skip");
-        conflict->addItem(localized("Pause for a new name"), "ask");
-        detailForm->addRow(localized("Name conflicts"), conflict);
-        compression = spin(0, 9, 6, localized("PNG compression"), details);
-        detailForm->addRow(localized("PNG compression"), compression);
-        method = spin(0, 6, 4, localized("WebP encoding effort"), details);
-        detailForm->addRow(localized("WebP effort"), method);
-        lossless = new QCheckBox(localized("Lossless WebP"), details);
-        uncompressed = new QCheckBox(localized("Uncompressed TIFF"), details);
-        detailForm->addRow(lossless);
-        detailForm->addRow(uncompressed);
-        depth = new QComboBox(details);
-        depth->addItem(localized("Match source"), 0);
-        depth->addItem(localized("8 bits"), 8);
-        depth->addItem(localized("16 bits"), 16);
-        detailForm->addRow(localized("Color depth"), depth);
-        icc = new QCheckBox(localized("Preserve compatible ICC profile"), details);
-        exif = new QCheckBox(localized("Preserve supported camera metadata"), details);
-        gps = new QCheckBox(localized("Include GPS for this task"), details);
-        icc->setChecked(true);
-        exif->setChecked(true);
-        detailForm->addRow(icc);
-        detailForm->addRow(exif);
-        detailForm->addRow(gps);
-        auto *matte = new QPushButton(localized("Background Color…"), details);
-        detailForm->addRow(matte);
-        editorLayout->addWidget(details);
         layout->addWidget(editor);
 
         resultList = new QListWidget(this);
         resultList->setAccessibleName(localized("Conversion results"));
+        resultList->setObjectName("conversionResults");
+        constrainListHeight(resultList);
         layout->addWidget(resultList);
         resultList->hide();
         summary = new QLabel(this);
@@ -283,28 +266,11 @@ public:
                 delete item;
             changed();
         });
-        connect(browse, &QPushButton::clicked, this, [this] {
-            const QString selected = QFileDialog::getExistingDirectory(
-                    this, localized("Choose Output Folder"), directory->text());
-            if (!selected.isEmpty()) {
-                directory->setText(selected);
-                gps->setChecked(false);
-                changed();
-            }
-        });
-        connect(matte, &QPushButton::clicked, this, [this] {
-            const QColor chosen =
-                    QColorDialog::getColor(background, this, localized("Background Color"));
-            if (chosen.isValid()) {
-                background = chosen;
-                changed();
-            }
-        });
-        connect(details, &QGroupBox::toggled, advanced, &QWidget::setVisible);
-        for (auto *combo : { target, sizeMode, conflict, sequence, depth }) {
-            connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
-                    [this] { changed(); });
-        }
+        connect(browse, &QPushButton::clicked, this, [this] { chooseDirectory(); });
+        connect(sizeMode, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                [this] { changed(); });
+        connect(target, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                [this] { changed(); });
         connect(target, qOverload<int>(&QComboBox::activated), this, [this] { userTarget = true; });
         connect(target, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
             const QString format = target->currentData().toString();
@@ -315,10 +281,19 @@ public:
         });
         connect(quality, qOverload<int>(&QSpinBox::valueChanged), this,
                 [this](int value) { qualityByFormat[target->currentData().toString()] = value; });
-        for (auto *control : { lock, noEnlarge, lossless, uncompressed, icc, exif, gps })
-            connect(control, &QCheckBox::toggled, this, [this] { changed(); });
-        for (auto *control : { percent, width, height, frame, quality, compression, method })
+        connect(lock, &QCheckBox::toggled, this, [this] {
+            syncLockedDimension();
+            changed();
+        });
+        connect(noEnlarge, &QCheckBox::toggled, this, [this] { changed(); });
+        for (auto *control : { percent, quality })
             connect(control, qOverload<int>(&QSpinBox::valueChanged), this, [this] { changed(); });
+        connect(width, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+                [this] { dimensionEdited(true); });
+        connect(height, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+                [this] { dimensionEdited(false); });
+        connect(unit, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                [this] { changeUnit(); });
         connect(name, &QLineEdit::textChanged, this, [this] { changed(); });
         connect(convert, &QPushButton::clicked, this, [this] { confirm(); });
         connect(close, &QPushButton::clicked, this, &QDialog::reject);
@@ -368,14 +343,24 @@ public:
             return;
         showingResult = false;
         single = singleMode;
+        setWindowTitle(single ? localized("Format Conversion") : localized("Batch Conversion"));
         userTarget = false;
+        reference = { };
+        widthEditedLast = true;
+        losslessOnly = false;
+        sizeMode->setCurrentIndex(0);
+        width->setValue(0);
+        height->setValue(0);
+        unit->setCurrentIndex(0);
+        lock->setChecked(true);
+        noEnlarge->setChecked(true);
         lifetime = std::move(token);
         currentFrame = selectedFrame;
         sourceList->clear();
-        gps->setChecked(false);
         name->clear();
-        sequence->setCurrentIndex(0);
         directory->setText(path.isEmpty() || lifetime ? QString() : QFileInfo(path).absolutePath());
+        directory->setPlaceholderText(localized("Choose an output folder."));
+        name->setPlaceholderText(single ? QString() : QString("-converted"));
         if (!path.isEmpty())
             append({ path });
         else
@@ -457,6 +442,93 @@ private:
         return control;
     }
 
+    static void constrainListHeight(QListWidget *list)
+    {
+        list->setMinimumHeight(140);
+        list->setMaximumHeight(280);
+    }
+
+    QDoubleSpinBox *dimension(const char *id, const QString &label, const QString &empty)
+    {
+        auto *field = new QDoubleSpinBox(editor);
+        field->setObjectName(id);
+        field->setAccessibleName(label);
+        field->setRange(0, ImageConversion::MaxSide);
+        field->setDecimals(0);
+        field->setSpecialValueText(empty);
+        return field;
+    }
+
+    void chooseDirectory()
+    {
+        QString initial = directory->text();
+        if (initial.isEmpty())
+            initial = plan.value("directory").toString();
+        auto *chooser = new QFileDialog(this, localized("Choose Output Folder"), initial);
+        chooser->setObjectName("conversionDirectoryPicker");
+        chooser->setFileMode(QFileDialog::Directory);
+        chooser->setOption(QFileDialog::ShowDirsOnly);
+        chooser->setAttribute(Qt::WA_DeleteOnClose);
+        NativeDialogs::applyTheme(chooser);
+        connect(chooser, &QFileDialog::fileSelected, this, [this](const QString &path) {
+            directory->setText(path);
+            changed();
+        });
+        connect(chooser, &QDialog::finished, this, [this] {
+            QTimer::singleShot(0, this, [this] {
+                if (isVisible())
+                    bringForward();
+            });
+        });
+        chooser->open();
+    }
+
+    void dimensionEdited(bool horizontal)
+    {
+        widthEditedLast = horizontal;
+        syncLockedDimension();
+        changed();
+    }
+
+    void syncLockedDimension()
+    {
+        if (!single || !lock->isChecked() || reference.isEmpty())
+            return;
+        auto *edited = widthEditedLast ? width : height;
+        auto *mate = widthEditedLast ? height : width;
+        const int basis = widthEditedLast ? reference.width() : reference.height();
+        const int other = widthEditedLast ? reference.height() : reference.width();
+        const auto id = unit->currentData().toString();
+        const double inputPixels = edited->value() * ImageConversion::pixelsPerUnit(id, basis);
+        const double outputPixels = inputPixels * other / basis;
+        const QSignalBlocker hold(mate);
+        const double output = outputPixels / ImageConversion::pixelsPerUnit(id, other);
+        mate->setValue(id == "px" && output > 0 ? qMax(1.0, output) : output);
+    }
+
+    void changeUnit()
+    {
+        const auto next = unit->currentData().toString();
+        const auto convert = [&](QDoubleSpinBox *field, int axis) {
+            const QSignalBlocker hold(field);
+            const double originalFactor = ImageConversion::pixelsPerUnit(previousUnit, axis);
+            const double targetFactor = ImageConversion::pixelsPerUnit(next, axis);
+            const double pixels = field->value() * originalFactor;
+            field->setDecimals(next == "px" ? 0 : (next == "percent" ? 2 : 4));
+            field->setMaximum(next == "percent" ? 10000 : ImageConversion::MaxSide);
+            field->setSingleStep(next == "px" || next == "percent" ? 1 : 0.1);
+            double value = pixels > 0 && targetFactor > 0 ? pixels / targetFactor : 0;
+            if (next == "px" && value > 0)
+                value = qMax(1.0, value);
+            field->setValue(value);
+        };
+        convert(width, reference.width());
+        convert(height, reference.height());
+        previousUnit = next;
+        syncLockedDimension();
+        changed();
+    }
+
     void append(const QStringList &paths)
     {
         for (const auto &path : paths) {
@@ -472,6 +544,7 @@ private:
     {
         ++revision;
         probeCancelled = true;
+        losslessOnly = false;
         plan = { };
         updateControls();
         if (sourceList->count() && !running) {
@@ -489,36 +562,26 @@ private:
             sources.append(sourceList->item(i)->data(Qt::UserRole).toString());
         const QString size = sizeMode->currentData().toString();
         const QString format = target->currentData().toString();
-        QString representation = sequence->currentData().toString();
-        int index = frame->value() - 1;
-        if (representation == "current") {
-            representation = "selected";
-            index = currentFrame;
-        }
+        const bool lockedSingle = single && lock->isChecked();
         return { { "sources", sources },
                  { "directory", directory->text() },
                  { "target", format },
+                 { "batch", !single },
+                 { "standardDefaults", true },
                  { "name", single ? name->text() : QString() },
                  { "suffix",
                    single || name->text().isEmpty() ? QString("-converted") : name->text() },
-                 { "width", size == "custom" ? width->value() : 0 },
-                 { "height", size == "custom" ? height->value() : 0 },
+                 { "sizeMode", size },
+                 { "unit", size == "custom" ? unit->currentData().toString() : QString("px") },
+                 { "width",
+                   size == "custom" && (!lockedSingle || widthEditedLast) ? width->value() : 0 },
+                 { "height",
+                   size == "custom" && (!lockedSingle || !widthEditedLast) ? height->value() : 0 },
                  { "percent", size == "percent" ? percent->value() : 100 },
-                 { "limitEnlarge", noEnlarge->isChecked() },
-                 { "lock", lock->isChecked() },
+                 { "limitEnlarge", !single && noEnlarge->isChecked() },
+                 { "lock", size != "custom" || lock->isChecked() },
                  { "quality", quality->value() },
-                 { "compression", compression->value() },
-                 { "method", method->value() },
-                 { "sequence", representation },
-                 { "index", index },
-                 { "conflict", conflict->currentData().toString() },
-                 { "depth", depth->currentData().toInt() },
-                 { "background", background.name() },
-                 { "icc", icc->isChecked() },
-                 { "exif", exif->isChecked() },
-                 { "gps", gps->isEnabled() && gps->isChecked() },
-                 { "lossless", lossless->isChecked() },
-                 { "uncompressed", uncompressed->isChecked() } };
+                 { "currentFrame", currentFrame } };
     }
 
     void startPreview()
@@ -563,8 +626,6 @@ private:
             if (animation && pages)
                 recommended = target->currentData().toString();
             userTarget = true;
-            if (animation && recommended == "webp")
-                lossless->setChecked(true);
             if (target->currentData().toString() != recommended) {
                 target->setCurrentIndex(target->findData(recommended));
                 return;
@@ -572,6 +633,22 @@ private:
             if (revision != probeRevision)
                 return;
         }
+        if (single && !items.isEmpty()) {
+            const auto item = items.first().toObject();
+            const auto sizes = item.value("sizes").toArray();
+            if (!sizes.isEmpty()) {
+                const auto index = item.value("first").toInt();
+                const auto geometry = sizes.at(index).toArray();
+                reference = { geometry.at(0).toInt(), geometry.at(1).toInt() };
+                syncLockedDimension();
+            }
+        }
+        if (directory->text().isEmpty()) {
+            directory->setPlaceholderText(plan.value("directory").toString().isEmpty()
+                                                  ? localized("Choose an output folder.")
+                                                  : plan.value("directory").toString());
+        }
+        losslessOnly = plan.value("outputCount").toInt() > 0;
         QHash<QString, QJsonObject> bySource;
         for (const auto &entry : items) {
             const auto item = entry.toObject();
@@ -594,19 +671,24 @@ private:
             }
             const auto size = dimensions.first().toArray();
             const int conflicts = item.value("conflicts").toInt();
-            QString description = localized("%1 — %2 × %3 · %4 output(s) · %5")
+            const auto bytes = qRound64(item.value("estimatedBytes").toDouble());
+            const QLocale locale;
+            const auto estimate = localized("Estimated %1").arg(locale.formattedDataSize(bytes, 1));
+            QString description = localized("%1 — %2 × %3 · %4 · %5")
                                           .arg(source)
                                           .arg(size.at(0).toInt())
                                           .arg(size.at(1).toInt())
-                                          .arg(outputs.size())
-                                          .arg(outputs.first().toString());
+                                          .arg(estimate, outputs.first().toString());
+            losslessOnly &= item.value("lossless").toBool();
             if (conflicts)
                 description += " · " + localized("%1 possible name conflict(s)").arg(conflicts);
             row->setText(description);
         }
-        summary->setText(plan.contains("error") ? errorLabel(plan.value("error").toString())
-                                                : localized("%1 planned output(s).")
-                                                          .arg(plan.value("outputCount").toInt()));
+        summary->setText(plan.contains("error")
+                                 ? errorLabel(plan.value("error").toString())
+                                 : (single ? localized("Ready to convert.")
+                                           : localized("Files ready to convert: %1")
+                                                     .arg(plan.value("outputCount").toInt())));
         updateControls();
     }
 
@@ -616,22 +698,20 @@ private:
         const auto mode = sizeMode->currentData().toString();
         const bool options = !running && !showingResult;
         const bool webp = format == "webp";
+        const bool custom = mode == "custom";
+        const auto unitId = unit->currentData().toString();
         percent->setVisible(mode == "percent");
-        width->setVisible(mode == "custom");
-        height->setVisible(mode == "custom");
-        quality->setEnabled(format == "jpg" || (webp && !lossless->isChecked()));
+        width->setVisible(custom);
+        height->setVisible(custom);
+        unit->setVisible(custom);
+        resolutionLabel->setVisible(custom && unitId != "px" && unitId != "percent");
+        lock->setVisible(custom);
+        noEnlarge->setVisible(!single);
+        const auto label = single ? localized("File Name") : localized("File Name Suffix");
+        nameLabel->setText(label);
+        name->setAccessibleName(label);
+        quality->setEnabled(format == "jpg" || (webp && !losslessOnly));
         qualitySlider->setEnabled(quality->isEnabled());
-        compression->setEnabled(format == "png");
-        method->setEnabled(webp);
-        lossless->setEnabled(webp);
-        uncompressed->setEnabled(format == "tiff");
-        depth->setEnabled(format == "png" || format == "tiff");
-        gps->setEnabled(format == "png" || format == "jpg");
-        exif->setEnabled(gps->isEnabled());
-        icc->setEnabled(gps->isEnabled() || format == "tiff");
-        frame->setEnabled(sequence->currentData().toString() == "selected");
-        if (auto *model = qobject_cast<QStandardItemModel *>(sequence->model()))
-            model->item(2)->setEnabled(single && currentFrame >= 0);
         add->setVisible(!single);
         remove->setVisible(!single);
         editor->setVisible(options);
@@ -667,9 +747,11 @@ private:
                 impacts.append(file + " — " + impactLabel(code.toString()));
         }
         if (!impacts.isEmpty() || !excluded.isEmpty()) {
-            const auto message = localized("Write %1 output(s) to %2?")
-                                         .arg(plan.value("outputCount").toInt())
-                                         .arg(directory->text());
+            const int total = plan.value("outputCount").toInt();
+            const auto folder = plan.value("directory").toString();
+            const auto message = total == 1
+                    ? localized("Save to %1?").arg(folder)
+                    : localized("Save %1 files to %2?").arg(total).arg(folder);
             QString detail = impacts.join('\n');
             if (!excluded.isEmpty())
                 detail += "\n" + localized("%1 source(s) will be excluded.").arg(excluded.size())
@@ -740,9 +822,9 @@ private:
         if (result.value("error") != "name-conflict")
             return;
         bool accepted = false;
-        const QString name = QInputDialog::getText(
-                this, localized("Rename Output…"), localized("Name or batch suffix"),
-                QLineEdit::Normal, result.value("name").toString(), &accepted);
+        const QString name = QInputDialog::getText(this, localized("Rename Output…"),
+                                                   localized("File Name"), QLineEdit::Normal,
+                                                   result.value("name").toString(), &accepted);
         if (!accepted)
             return;
         if (!ImageConversion::renameOutput(plan, result.value("item").toInt(),
@@ -807,7 +889,7 @@ private:
         }
         resultList->setCurrentRow(resultList->count() ? 0 : -1);
         summary->setText(result.contains("error") ? errorLabel(result.value("error").toString())
-                                                  : localized("%1 output(s) saved.").arg(saved));
+                                                  : localized("Saved files: %1").arg(saved));
         if (saved)
             qvApp->invalidateFolderListings();
         updateControls();
@@ -820,13 +902,14 @@ private:
 
     QWidget *editor;
     QListWidget *sourceList, *resultList;
-    QComboBox *target, *sizeMode, *sequence, *conflict, *depth;
-    QSpinBox *percent, *width, *height, *frame, *quality, *compression, *method;
+    QComboBox *target, *sizeMode, *unit;
+    QSpinBox *percent, *quality;
+    QDoubleSpinBox *width, *height;
     QSlider *qualitySlider;
-    QCheckBox *lock, *noEnlarge, *lossless, *uncompressed, *icc, *exif, *gps;
+    QCheckBox *lock, *noEnlarge;
     QLineEdit *directory, *name;
     QPushButton *add, *remove, *convert, *cancel, *open, *reveal, *retry, *rename;
-    QLabel *summary;
+    QLabel *summary, *nameLabel, *resolutionLabel;
     QProgressBar *progress;
     QTimer autoPreview;
     QThreadPool pool;
@@ -838,7 +921,10 @@ private:
     std::atomic_bool cancelled{ false }, probeCancelled{ false };
     std::function<void(bool)> exitDecision;
     QPointer<QDialog> exitPrompt;
-    QColor background = Qt::white;
+    QSize reference;
+    QString previousUnit = "px";
+    bool widthEditedLast = true;
+    bool losslessOnly = false;
     quint64 revision = 0, probeRevision = 0;
     int currentFrame = -1;
     bool single = false, userTarget = false, probing = false, running = false;
@@ -865,11 +951,6 @@ void ConversionDialog::showSingle(const QString &path, std::shared_ptr<void> lif
 void ConversionDialog::showBatch()
 {
     ensurePanel().configure(false);
-}
-
-void ConversionDialog::showTasks()
-{
-    ensurePanel().bringForward();
 }
 
 bool ConversionDialog::deferExit(const std::function<void(bool)> &continuation)

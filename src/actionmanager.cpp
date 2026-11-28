@@ -209,7 +209,6 @@ QMenuBar *ActionManager::buildMenuBar(QWidget *parent)
     addCloneOfAction(fileMenu, "reloadfile");
     auto *convert = addCloneOfAction(fileMenu, "convertformat");
     addCloneOfAction(fileMenu, "batchconvert");
-    addCloneOfAction(fileMenu, "conversiontasks");
     connect(fileMenu, &QMenu::aboutToShow, fileMenu, [fileMenu, convert] {
         auto *window = qobject_cast<MainWindow *>(fileMenu->window());
         if (!window)
@@ -598,9 +597,8 @@ void ActionManager::actionTriggered(QAction *triggeredAction)
 
     // For some actions, do not look for a relevant window
     QStringList windowlessActions = {
-        "newwindow",    "quit",           "clearrecents",    "open",
-        "about",        "options",        "projecthomepage", "website",
-        "checkupdates", "thumbnailhover", "batchconvert",    "conversiontasks"
+        "newwindow",       "quit",    "clearrecents", "open",           "about",       "options",
+        "projecthomepage", "website", "checkupdates", "thumbnailhover", "batchconvert"
     };
     for (const auto &actionName : std::as_const(windowlessActions)) {
         if (key == actionName) {
@@ -628,8 +626,6 @@ void ActionManager::actionTriggered(QAction *triggeredAction, MainWindow *releva
         QCoreApplication::quit();
     } else if (key == "batchconvert") {
         ConversionDialog::showBatch();
-    } else if (key == "conversiontasks") {
-        ConversionDialog::showTasks();
     } else if (key == "newwindow") {
         qvApp->newWindow();
     } else if (key == "open") {
@@ -800,7 +796,6 @@ void ActionManager::initializeActionLibrary()
     convert->setData({ "conversiondisable" });
     actionLibrary.insert("convertformat", convert);
     actionLibrary.insert("batchconvert", new QAction(tr("Batch Convert…")));
-    actionLibrary.insert("conversiontasks", new QAction(tr("Conversion Tasks")));
 
     auto *closeWindowAction =
             new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Close), tr("Close Window"));

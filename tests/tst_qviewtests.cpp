@@ -46,6 +46,8 @@
 #include <QVBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QLocale>
 #include <QPushButton>
 #include <QDesktopServices>
 #include <QRadioButton>
@@ -467,6 +469,8 @@ private slots:
     void testConversionCancellation();
     void testConversionDestinationReplaced();
     void testConversionMenu();
+    void testConversionPanelControls();
+    void testConversionChooserFocus();
     void testConversionRecovery();
     void testConversionRename();
     void testCompareEntry();
