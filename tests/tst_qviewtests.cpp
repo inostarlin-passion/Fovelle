@@ -76,6 +76,9 @@
 #include <QTabBar>
 #include <QTableWidget>
 #include <QHeaderView>
+#include <QProgressBar>
+#include <QToolButton>
+#include <QTreeWidget>
 #include <QKeySequenceEdit>
 #include <QPointer>
 #include <QProcess>
@@ -478,6 +481,7 @@ private slots:
     void testConversionCustomInteraction();
     void testConversionLatestAxis();
     void testConversionSharedLayout();
+    void testConversionReview();
     void testConversionCustomContext();
     void testConversionCustomInvalidInput();
     void testConversionQuality();

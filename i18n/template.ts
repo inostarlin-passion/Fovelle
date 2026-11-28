@@ -2259,7 +2259,7 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Transparent pixels are composited on the selected background.</source>
+        <source>Transparent areas will be filled with white.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2388,6 +2388,202 @@ You can reenable them in the options dialog.</source>
     </message>
     <message>
         <source>The output exceeds a size limit. Maximum: %1 px per side and %2 pixels.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Output size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Estimated size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove Selected Files</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Drag images here to add them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion Settings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Output Format</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Image Size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Do not enlarge smaller images</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Output Settings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save Location</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Output Name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Converting Images</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion progress</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open Image</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Change Save Location…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Convert</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancelling Conversion…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Same as source</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> · %1 × %2 px</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> · Transparency preserved</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Excluded</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 × %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Existing names will receive a numbered suffix.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Output: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No files are ready to convert.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Source Images (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Convert %1 Images</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review Conversion Changes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 · %2 files · %3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Continue Conversion</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 of %2 processed · %3%</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preparing files…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Processing %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion Needs Attention</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion Cancelled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion Complete</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion Results</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Saved %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Skipped %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancelled %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Needs review %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sync pending %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion Details (%1)</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

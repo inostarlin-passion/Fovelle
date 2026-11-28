@@ -2413,8 +2413,8 @@ You can reenable it in Preferences.</source>
         <translation>この入力形式は変換できません。</translation>
     </message>
     <message>
-        <source>Transparent pixels are composited on the selected background.</source>
-        <translation>透明なピクセルを選択した背景に合成します。</translation>
+        <source>Transparent areas will be filled with white.</source>
+        <translation>透明な部分は白で塗りつぶされます。</translation>
     </message>
     <message>
         <source>Wait</source>
@@ -2543,6 +2543,202 @@ You can reenable it in Preferences.</source>
     <message>
         <source>The output exceeds a size limit. Maximum: %1 px per side and %2 pixels.</source>
         <translation>出力がサイズ制限を超えています。各辺は最大 %1 px、全体は最大 %2 ピクセルです。</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名前</translation>
+    </message>
+    <message>
+        <source>Output size</source>
+        <translation>出力サイズ</translation>
+    </message>
+    <message>
+        <source>Estimated size</source>
+        <translation>推定サイズ</translation>
+    </message>
+    <message>
+        <source>Remove Selected Files</source>
+        <translation>選択したファイルを削除</translation>
+    </message>
+    <message>
+        <source>Drag images here to add them.</source>
+        <translation>画像をここにドラッグして追加します。</translation>
+    </message>
+    <message>
+        <source>Conversion Settings</source>
+        <translation>変換設定</translation>
+    </message>
+    <message>
+        <source>Output Format</source>
+        <translation>出力形式</translation>
+    </message>
+    <message>
+        <source>Image Size</source>
+        <translation>画像サイズ</translation>
+    </message>
+    <message>
+        <source>Do not enlarge smaller images</source>
+        <translation>小さい画像を拡大しない</translation>
+    </message>
+    <message>
+        <source>Output Settings</source>
+        <translation>出力設定</translation>
+    </message>
+    <message>
+        <source>Save Location</source>
+        <translation>保存先</translation>
+    </message>
+    <message>
+        <source>Output Name</source>
+        <translation>出力ファイル名</translation>
+    </message>
+    <message>
+        <source>Converting Images</source>
+        <translation>画像を変換中</translation>
+    </message>
+    <message>
+        <source>Conversion progress</source>
+        <translation>変換の進行状況</translation>
+    </message>
+    <message>
+        <source>Open Image</source>
+        <translation>画像を開く</translation>
+    </message>
+    <message>
+        <source>Change Save Location…</source>
+        <translation>保存先を変更…</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Convert</source>
+        <translation>変換</translation>
+    </message>
+    <message>
+        <source>Cancelling Conversion…</source>
+        <translation>変換をキャンセル中…</translation>
+    </message>
+    <message>
+        <source>Same as source</source>
+        <translation>元のファイルと同じ場所</translation>
+    </message>
+    <message>
+        <source> · %1 × %2 px</source>
+        <translation> · %1 × %2 px</translation>
+    </message>
+    <message>
+        <source> · Transparency preserved</source>
+        <translation> · 透明度を保持</translation>
+    </message>
+    <message>
+        <source>Excluded</source>
+        <translation>除外</translation>
+    </message>
+    <message>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
+    </message>
+    <message>
+        <source>Existing names will receive a numbered suffix.</source>
+        <translation>同名の新しいファイルには連番が付きます。</translation>
+    </message>
+    <message>
+        <source>Output: %1</source>
+        <translation>出力例：%1</translation>
+    </message>
+    <message>
+        <source>No files are ready to convert.</source>
+        <translation>変換できるファイルがありません。</translation>
+    </message>
+    <message>
+        <source>Source Images (%1)</source>
+        <translation>元の画像 (%1)</translation>
+    </message>
+    <message>
+        <source>Convert %1 Images</source>
+        <translation>%1 枚の画像を変換</translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>非表示</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完了</translation>
+    </message>
+    <message>
+        <source>Review Conversion Changes</source>
+        <translation>変換による変更を確認</translation>
+    </message>
+    <message>
+        <source>%1 · %2 files · %3</source>
+        <translation>%1 · %2 ファイル · %3</translation>
+    </message>
+    <message>
+        <source>Continue Conversion</source>
+        <translation>変換を続ける</translation>
+    </message>
+    <message>
+        <source>%1 of %2 processed · %3%</source>
+        <translation>%1 / %2 件を処理 · %3%</translation>
+    </message>
+    <message>
+        <source>Preparing files…</source>
+        <translation>ファイルを準備中…</translation>
+    </message>
+    <message>
+        <source>Processing %1</source>
+        <translation>%1 を処理中</translation>
+    </message>
+    <message>
+        <source>Conversion Needs Attention</source>
+        <translation>変換結果の確認が必要です</translation>
+    </message>
+    <message>
+        <source>Conversion Cancelled</source>
+        <translation>変換をキャンセルしました</translation>
+    </message>
+    <message>
+        <source>Conversion Complete</source>
+        <translation>変換が完了しました</translation>
+    </message>
+    <message>
+        <source>Conversion Results</source>
+        <translation>変換結果</translation>
+    </message>
+    <message>
+        <source>Saved %1</source>
+        <translation>保存 %1</translation>
+    </message>
+    <message>
+        <source>Failed %1</source>
+        <translation>失敗 %1</translation>
+    </message>
+    <message>
+        <source>Skipped %1</source>
+        <translation>スキップ %1</translation>
+    </message>
+    <message>
+        <source>Cancelled %1</source>
+        <translation>キャンセル %1</translation>
+    </message>
+    <message>
+        <source>Needs review %1</source>
+        <translation>要確認 %1</translation>
+    </message>
+    <message>
+        <source>Sync pending %1</source>
+        <translation>同期待ち %1</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Conversion Details (%1)</source>
+        <translation>変換の詳細 (%1)</translation>
     </message>
 </context>
 </TS>

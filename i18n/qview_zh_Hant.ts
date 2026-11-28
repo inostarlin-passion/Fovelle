@@ -2786,8 +2786,8 @@ You can reenable it in Preferences.</source>
         <translation>目前無法轉換此來源表示方式。</translation>
     </message>
     <message>
-        <source>Transparent pixels are composited on the selected background.</source>
-        <translation>透明像素將與所選背景合成。</translation>
+        <source>Transparent areas will be filled with white.</source>
+        <translation>透明區域將以白色填滿。</translation>
     </message>
     <message>
         <source>Wait</source>
@@ -2916,6 +2916,202 @@ You can reenable it in Preferences.</source>
     <message>
         <source>The output exceeds a size limit. Maximum: %1 px per side and %2 pixels.</source>
         <translation>輸出超過尺寸限制。每邊最多 %1 像素，總計最多 %2 像素。</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名稱</translation>
+    </message>
+    <message>
+        <source>Output size</source>
+        <translation>輸出尺寸</translation>
+    </message>
+    <message>
+        <source>Estimated size</source>
+        <translation>預估大小</translation>
+    </message>
+    <message>
+        <source>Remove Selected Files</source>
+        <translation>移除所選檔案</translation>
+    </message>
+    <message>
+        <source>Drag images here to add them.</source>
+        <translation>將圖片拖到這裡即可加入。</translation>
+    </message>
+    <message>
+        <source>Conversion Settings</source>
+        <translation>轉換設定</translation>
+    </message>
+    <message>
+        <source>Output Format</source>
+        <translation>輸出格式</translation>
+    </message>
+    <message>
+        <source>Image Size</source>
+        <translation>影像尺寸</translation>
+    </message>
+    <message>
+        <source>Do not enlarge smaller images</source>
+        <translation>不放大較小的圖片</translation>
+    </message>
+    <message>
+        <source>Output Settings</source>
+        <translation>輸出設定</translation>
+    </message>
+    <message>
+        <source>Save Location</source>
+        <translation>儲存位置</translation>
+    </message>
+    <message>
+        <source>Output Name</source>
+        <translation>檔案名稱</translation>
+    </message>
+    <message>
+        <source>Converting Images</source>
+        <translation>正在轉換圖片</translation>
+    </message>
+    <message>
+        <source>Conversion progress</source>
+        <translation>轉換進度</translation>
+    </message>
+    <message>
+        <source>Open Image</source>
+        <translation>開啟圖片</translation>
+    </message>
+    <message>
+        <source>Change Save Location…</source>
+        <translation>更改儲存位置…</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Convert</source>
+        <translation>轉換</translation>
+    </message>
+    <message>
+        <source>Cancelling Conversion…</source>
+        <translation>正在取消轉換…</translation>
+    </message>
+    <message>
+        <source>Same as source</source>
+        <translation>與原始檔案相同</translation>
+    </message>
+    <message>
+        <source> · %1 × %2 px</source>
+        <translation> · %1 × %2 像素</translation>
+    </message>
+    <message>
+        <source> · Transparency preserved</source>
+        <translation> · 保留透明度</translation>
+    </message>
+    <message>
+        <source>Excluded</source>
+        <translation>已排除</translation>
+    </message>
+    <message>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
+    </message>
+    <message>
+        <source>Existing names will receive a numbered suffix.</source>
+        <translation>同名時會為新檔案自動編號。</translation>
+    </message>
+    <message>
+        <source>Output: %1</source>
+        <translation>輸出範例：%1</translation>
+    </message>
+    <message>
+        <source>No files are ready to convert.</source>
+        <translation>沒有可轉換的檔案。</translation>
+    </message>
+    <message>
+        <source>Source Images (%1)</source>
+        <translation>來源圖片（%1 張）</translation>
+    </message>
+    <message>
+        <source>Convert %1 Images</source>
+        <translation>轉換 %1 張圖片</translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>隱藏</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完成</translation>
+    </message>
+    <message>
+        <source>Review Conversion Changes</source>
+        <translation>確認轉換影響</translation>
+    </message>
+    <message>
+        <source>%1 · %2 files · %3</source>
+        <translation>%1 · %2 個檔案 · %3</translation>
+    </message>
+    <message>
+        <source>Continue Conversion</source>
+        <translation>繼續轉換</translation>
+    </message>
+    <message>
+        <source>%1 of %2 processed · %3%</source>
+        <translation>已處理 %1 / %2 個檔案 · %3%</translation>
+    </message>
+    <message>
+        <source>Preparing files…</source>
+        <translation>正在準備檔案…</translation>
+    </message>
+    <message>
+        <source>Processing %1</source>
+        <translation>正在處理 %1</translation>
+    </message>
+    <message>
+        <source>Conversion Needs Attention</source>
+        <translation>轉換有待處理項目</translation>
+    </message>
+    <message>
+        <source>Conversion Cancelled</source>
+        <translation>轉換已取消</translation>
+    </message>
+    <message>
+        <source>Conversion Complete</source>
+        <translation>轉換完成</translation>
+    </message>
+    <message>
+        <source>Conversion Results</source>
+        <translation>轉換結果</translation>
+    </message>
+    <message>
+        <source>Saved %1</source>
+        <translation>已儲存 %1</translation>
+    </message>
+    <message>
+        <source>Failed %1</source>
+        <translation>失敗 %1</translation>
+    </message>
+    <message>
+        <source>Skipped %1</source>
+        <translation>略過 %1</translation>
+    </message>
+    <message>
+        <source>Cancelled %1</source>
+        <translation>已取消 %1</translation>
+    </message>
+    <message>
+        <source>Needs review %1</source>
+        <translation>待檢查 %1</translation>
+    </message>
+    <message>
+        <source>Sync pending %1</source>
+        <translation>待同步 %1</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Conversion Details (%1)</source>
+        <translation>查看轉換詳情（%1）</translation>
     </message>
 </context>
 </TS>

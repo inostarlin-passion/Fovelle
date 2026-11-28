@@ -25,8 +25,9 @@ QSize plannedSize(QSize original, const QJsonObject &options, bool vector);
 int sideLimit(const QString &target);
 bool validSize(QSize size, const QString &target = { });
 QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel);
+int pendingSources(const QJsonObject &plan);
 QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
-                    const std::function<void(int, int)> &progress = { });
+                    const std::function<void(int, int, const QString &)> &progress = { });
 QJsonObject worker(const QJsonObject &request);
 int runCommand(int argc, char *argv[]);
 } // namespace ImageConversion

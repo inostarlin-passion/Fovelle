@@ -842,8 +842,23 @@ QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel
     return result;
 }
 
+int pendingSources(const QJsonObject &plan)
+{
+    const auto items = plan.value("items").toArray();
+    const auto handled = plan.value("options").toObject().value("published").toObject();
+    int count = 0;
+    for (int position = 0; position < items.size(); ++position) {
+        const auto item = items.at(position).toObject();
+        if (!item.contains("error")
+            && handled.value(QString::number(position)).toArray().size()
+                    < item.value("outputs").toArray().size())
+            ++count;
+    }
+    return count;
+}
+
 QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
-                    const std::function<void(int, int)> &progress)
+                    const std::function<void(int, int, const QString &)> &progress)
 {
     if (plan.contains("error"))
         return plan;
@@ -871,6 +886,8 @@ QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
     const bool copyOnly = lacksExclusiveRename(destination.fd);
 
     QJsonArray results;
+    const int total = pendingSources(plan);
+    int completed = 0;
     QString pausedDirectoryError;
     const auto handled = options.value("published").toObject();
     for (int position = 0; position < items.size(); ++position) {
@@ -880,11 +897,11 @@ QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
             continue;
         const QString source = item.value("source").toString();
         const auto past = handled.value(QString::number(position)).toArray();
-        if (progress)
-            progress(position, items.size());
-        QJsonObject work;
-        if (past.size() == names.size())
+        if (past.size() >= names.size())
             continue;
+        if (progress)
+            progress(completed, total, source);
+        QJsonObject work;
         Staging staging(destination.fd);
         if (cancel)
             work = failure("cancelled");
@@ -937,9 +954,10 @@ QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
                 result.insert("name", names.at(output));
             results.append(result);
         }
+        ++completed;
     }
-    if (progress)
-        progress(items.size(), items.size());
+    if (progress && total)
+        progress(completed, total, { });
     return { { "results", results } };
 }
 

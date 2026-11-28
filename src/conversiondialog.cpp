@@ -2,17 +2,20 @@
 #include "imageconversion.h"
 #include "nativedialogs.h"
 #include "qvapplication.h"
+#include "qvcocoafunctions.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QHeaderView>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -21,15 +24,19 @@
 #include <QListWidget>
 #include <QLocale>
 #include <QPlainTextEdit>
+#include <QStyle>
 #include <QPointer>
 #include <QMimeData>
 #include <QProgressBar>
 #include <QRegularExpression>
 #include <QProcess>
 #include <QSignalBlocker>
+#include <QSet>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QSlider>
+#include <QToolButton>
+#include <QTreeWidget>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
@@ -47,7 +54,7 @@ QString localized(const char *message)
 QString impactLabel(const QString &code)
 {
     if (code == "flatten")
-        return localized("Transparent pixels are composited on the selected background.");
+        return localized("Transparent areas will be filled with white.");
     if (code == "rasterize")
         return localized("The vector image is rasterized at the chosen size.");
     if (code == "raw-develop")
@@ -119,6 +126,18 @@ QString statusLabel(const QString &status)
     return localized("Failed");
 }
 
+QString folderName(const QString &path)
+{
+    const QString name = QFileInfo(path).fileName();
+    return name.isEmpty() ? QDir::toNativeSeparators(path) : name;
+}
+
+bool requiresConfirmation(const QString &impact)
+{
+    return impact == "animation-timeline" || impact == "page-structure"
+            || impact == "reduce-depth" || impact == "palette";
+}
+
 class Panel : public QDialog
 {
 public:
@@ -128,37 +147,95 @@ public:
         setAttribute(Qt::WA_QuitOnClose, true);
         setWindowFlag(Qt::WindowContextHelpButtonHint, false);
         setWindowTitle(localized("Format Conversion"));
-        resize(700, 570);
         NativeDialogs::applyTheme(this);
         setAcceptDrops(true);
         pool.setMaxThreadCount(1);
+        thumbnails.setMaxThreadCount(1);
         auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(20, 18, 20, 16);
+        layout->setSpacing(13);
+
         editor = new QWidget(this);
         auto *editorLayout = new QVBoxLayout(editor);
         editorLayout->setContentsMargins(0, 0, 0, 0);
-        sourceList = new QListWidget(editor);
+        editorLayout->setSpacing(14);
+
+        singleSource = new QWidget(editor);
+        auto *sourceSummary = new QHBoxLayout(singleSource);
+        sourceSummary->setContentsMargins(0, 0, 0, 0);
+        sourceSummary->setSpacing(12);
+        singleThumbnail = new QLabel(singleSource);
+        singleThumbnail->setFixedSize(54, 54);
+        singleThumbnail->setAlignment(Qt::AlignCenter);
+        sourceSummary->addWidget(singleThumbnail);
+        auto *sourceText = new QVBoxLayout;
+        sourceText->setSpacing(3);
+        sourceTitle = makeLabel(singleSource, true);
+        sourceMetadata = makeLabel(singleSource);
+        sourceMetadata->setForegroundRole(QPalette::PlaceholderText);
+        sourceText->addStretch();
+        sourceText->addWidget(sourceTitle);
+        sourceText->addWidget(sourceMetadata);
+        sourceText->addStretch();
+        sourceSummary->addLayout(sourceText, 1);
+        editorLayout->addWidget(singleSource);
+
+        auto *columns = new QHBoxLayout;
+        columns->setSpacing(20);
+        queue = new QWidget(editor);
+        auto *queueLayout = new QVBoxLayout(queue);
+        queueLayout->setContentsMargins(0, 0, 0, 0);
+        queueLayout->setSpacing(8);
+        queueTitle = makeLabel(queue, true);
+        queueLayout->addWidget(queueTitle);
+        sourceList = new QTreeWidget(queue);
+        sourceList->setObjectName("conversionSources");
         sourceList->setAccessibleName(localized("Source files"));
         sourceList->setSelectionMode(QAbstractItemView::ExtendedSelection);
-        sourceList->setObjectName("conversionSources");
-        constrainListHeight(sourceList);
-        editorLayout->addWidget(sourceList);
-
+        sourceList->setRootIsDecorated(false);
+        sourceList->setUniformRowHeights(true);
+        sourceList->setAlternatingRowColors(true);
+        sourceList->setIconSize(QSize(24, 24));
+        sourceList->setHeaderLabels({ localized("Name"), localized("Output size"),
+                                      localized("Estimated size") });
+        sourceList->header()->setStretchLastSection(false);
+        sourceList->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        sourceList->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        sourceList->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+        queueLayout->addWidget(sourceList, 1);
         auto *sourceButtons = new QHBoxLayout;
-        add = new QPushButton(localized("Add Files…"), editor);
-        remove = new QPushButton(localized("Remove Selected"), editor);
+        add = new QPushButton(localized("Add Files…"), queue);
+        remove = new QPushButton(localized("Remove Selected Files"), queue);
+        remove->setEnabled(false);
         sourceButtons->addWidget(add);
         sourceButtons->addWidget(remove);
         sourceButtons->addStretch();
-        editorLayout->addLayout(sourceButtons);
+        queueLayout->addLayout(sourceButtons);
+        dropHint = makeLabel(queue);
+        dropHint->setText(localized("Drag images here to add them."));
+        queueLayout->addWidget(dropHint);
+        columns->addWidget(queue, 3);
+
+        auto *settings = new QVBoxLayout;
+        settings->setSpacing(9);
+        auto *settingsTitle = makeLabel(editor, true);
+        settingsTitle->setText(localized("Conversion Settings"));
+        settings->addWidget(settingsTitle);
+        columns->addLayout(settings, 2);
+        editorLayout->addLayout(columns, 1);
 
         auto *form = new QFormLayout;
         form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        form->setFormAlignment(Qt::AlignTop | Qt::AlignLeft);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setHorizontalSpacing(12);
+        form->setVerticalSpacing(8);
         target = new QComboBox(editor);
         target->setObjectName("conversionFormat");
         for (const auto &format : ImageConversion::formats())
             target->addItem(format.toUpper(), format);
         target->setCurrentIndex(target->findData("png"));
-        form->addRow(localized("Format"), target);
+        form->addRow(localized("Output Format"), target);
 
         auto *sizeRow = new QHBoxLayout;
         sizeMode = new QComboBox(editor);
@@ -186,38 +263,69 @@ public:
         resolutionLabel = resolution;
         sizeRow->addWidget(sizeMode);
         sizeRow->addWidget(percent);
-        sizeRow->addWidget(widthLabel);
-        sizeRow->addWidget(width);
-        sizeRow->addWidget(heightLabel);
-        sizeRow->addWidget(height);
-        sizeRow->addWidget(unit);
-        sizeRow->addWidget(resolution);
-        form->addRow(localized("Size"), sizeRow);
+        form->addRow(localized("Image Size"), sizeRow);
+        customFields = new QWidget(editor);
+        auto *customLayout = new QVBoxLayout(customFields);
+        customLayout->setContentsMargins(0, 0, 0, 0);
+        customLayout->setSpacing(6);
+        auto *axes = new QHBoxLayout;
+        axes->setSpacing(6);
+        width->setMinimumWidth(48);
+        height->setMinimumWidth(48);
+        axes->addWidget(widthLabel);
+        axes->addWidget(width);
+        axes->addWidget(heightLabel);
+        axes->addWidget(height);
+        customLayout->addLayout(axes);
+        auto *units = new QHBoxLayout;
+        units->addWidget(unit);
+        units->addWidget(resolution);
+        units->addStretch();
+        customLayout->addLayout(units);
+        form->addRow(customFields);
 
-        auto *sizeOptions = new QHBoxLayout;
+        aspectFields = new QWidget(editor);
+        auto *sizeOptions = new QHBoxLayout(aspectFields);
+        sizeOptions->setContentsMargins(0, 0, 0, 0);
         lock = new QCheckBox(localized("Lock aspect ratio"), editor);
         lock->setObjectName("conversionLockAspectRatio");
         reset = new QPushButton(localized("Reset"), editor);
         reset->setObjectName("conversionResetSize");
-        noEnlarge = new QCheckBox(localized("Limit enlargement"), editor);
+        noEnlarge = new QCheckBox(localized("Do not enlarge smaller images"), editor);
         noEnlarge->setObjectName("conversionLimitEnlargement");
         lock->setChecked(true);
         sizeOptions->addWidget(lock);
-        sizeOptions->addWidget(noEnlarge);
         sizeOptions->addWidget(reset);
         sizeOptions->addStretch();
-        form->addRow(QString(), sizeOptions);
+        form->addRow(aspectFields);
+        form->addRow(noEnlarge);
         quality = spin(1, 100, 90, localized("Image quality"), editor);
         quality->setObjectName("conversionQuality");
-        auto *qualityRow = new QHBoxLayout;
+        qualityFields = new QWidget(editor);
+        auto *qualityRow = new QHBoxLayout(qualityFields);
+        qualityRow->setContentsMargins(0, 0, 0, 0);
+        quality->setSuffix("%");
         qualitySlider = new QSlider(Qt::Horizontal, editor);
         qualitySlider->setRange(1, 100);
         qualitySlider->setValue(quality->value());
         qualitySlider->setAccessibleName(localized("Image quality"));
         qualityRow->addWidget(qualitySlider, 1);
         qualityRow->addWidget(quality);
-        form->addRow(localized("Quality"), qualityRow);
+        qualityLabel = new QLabel(localized("Quality"), editor);
+        qualityLabel->setBuddy(qualitySlider);
+        form->addRow(qualityLabel, qualityFields);
+        settings->addLayout(form);
 
+        auto *outputTitle = makeLabel(editor, true);
+        outputTitle->setText(localized("Output Settings"));
+        settings->addSpacing(5);
+        settings->addWidget(outputTitle);
+        auto *outputForm = new QFormLayout;
+        outputForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        outputForm->setFormAlignment(Qt::AlignTop | Qt::AlignLeft);
+        outputForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        outputForm->setHorizontalSpacing(12);
+        outputForm->setVerticalSpacing(8);
         auto *directoryRow = new QHBoxLayout;
         directory = new QLineEdit(editor);
         directory->setObjectName("conversionDirectory");
@@ -226,49 +334,100 @@ public:
         browse->setObjectName("conversionChooseDirectory");
         directoryRow->addWidget(directory, 1);
         directoryRow->addWidget(browse);
-        auto *directoryLabel = new QLabel(localized("Save to"), editor);
+        auto *directoryLabel = new QLabel(localized("Save Location"), editor);
         directoryLabel->setObjectName("conversionSaveToLabel");
         directoryLabel->setBuddy(directory);
-        form->addRow(directoryLabel, directoryRow);
+        outputForm->addRow(directoryLabel, directoryRow);
         name = new QLineEdit(editor);
         name->setObjectName("conversionName");
-        nameLabel = new QLabel(localized("File Name"), editor);
+        nameLabel = new QLabel(localized("Output Name"), editor);
         nameLabel->setObjectName("conversionNameLabel");
         nameLabel->setBuddy(name);
         const int nameWidth = nameLabel->sizeHint().width();
         nameLabel->setText(localized("File Name Suffix"));
         nameLabel->setMinimumWidth(qMax(nameWidth, nameLabel->sizeHint().width()));
-        form->addRow(nameLabel, name);
-        editorLayout->addLayout(form);
-        layout->addWidget(editor);
+        auto *nameRow = new QHBoxLayout;
+        nameRow->addWidget(name, 1);
+        extension = makeLabel(editor);
+        extension->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+        nameRow->addWidget(extension);
+        outputForm->addRow(nameLabel, nameRow);
+        settings->addLayout(outputForm);
+        example = makeLabel(editor);
+        settings->addWidget(example);
+        inlineInformation = makeLabel(editor);
+        inlineInformation->setObjectName("conversionInlineInformation");
+        inlineInformation->setWordWrap(true);
+        settings->addWidget(inlineInformation);
+        settings->addStretch();
+        layout->addWidget(editor, 1);
 
-        resultList = new QListWidget(this);
+        progressPage = new QWidget(this);
+        auto *progressLayout = new QVBoxLayout(progressPage);
+        progressLayout->setContentsMargins(0, 2, 0, 2);
+        progressLayout->setSpacing(8);
+        progressTitle = makeLabel(progressPage, true, 18);
+        progressTitle->setText(localized("Converting Images"));
+        progressLayout->addWidget(progressTitle);
+        progressSource = makeLabel(progressPage);
+        progressSource->setObjectName("conversionProgressSource");
+        progressLayout->addWidget(progressSource);
+        progressCount = makeLabel(progressPage, true);
+        progressCount->setObjectName("conversionProgressCount");
+        progressLayout->addWidget(progressCount);
+        progress = new QProgressBar(progressPage);
+        progress->setObjectName("conversionProgress");
+        progress->setAccessibleName(localized("Conversion progress"));
+        progress->setTextVisible(false);
+        progressLayout->addWidget(progress);
+        layout->addWidget(progressPage, 1);
+
+        resultPage = new QWidget(this);
+        auto *resultLayout = new QVBoxLayout(resultPage);
+        resultLayout->setContentsMargins(0, 2, 0, 0);
+        resultLayout->setSpacing(10);
+        resultTitle = makeLabel(resultPage, true, 20);
+        resultTitle->setObjectName("conversionResultTitle");
+        resultLayout->addWidget(resultTitle);
+        resultStats = makeLabel(resultPage);
+        resultStats->setObjectName("conversionResultSummary");
+        resultStats->setWordWrap(true);
+        resultLayout->addWidget(resultStats);
+        resultLocation = makeLabel(resultPage);
+        resultLocation->setForegroundRole(QPalette::PlaceholderText);
+        resultLayout->addWidget(resultLocation);
+        details = new QToolButton(resultPage);
+        details->setObjectName("conversionResultDetails");
+        details->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        details->setCheckable(true);
+        details->setArrowType(Qt::RightArrow);
+        resultLayout->addWidget(details, 0, Qt::AlignLeft);
+        resultList = new QListWidget(resultPage);
         resultList->setAccessibleName(localized("Conversion results"));
         resultList->setObjectName("conversionResults");
-        constrainListHeight(resultList);
-        layout->addWidget(resultList);
-        resultList->hide();
-        summary = new QLabel(this);
-        summary->setWordWrap(true);
-        summary->setTextFormat(Qt::PlainText);
-        layout->addWidget(summary);
-        progress = new QProgressBar(this);
-        progress->hide();
-        layout->addWidget(progress);
+        resultList->setAlternatingRowColors(true);
+        resultList->setMinimumHeight(100);
+        resultList->setMaximumHeight(190);
+        resultLayout->addWidget(resultList, 1);
+        layout->addWidget(resultPage, 1);
 
         auto *commands = new QHBoxLayout;
-        open = new QPushButton(localized("Open Output"), this);
+        summary = makeLabel(this);
+        summary->setObjectName("conversionSummary");
+        summary->setWordWrap(true);
+        commands->addWidget(summary, 1);
+        open = new QPushButton(localized("Open Image"), this);
         reveal = new QPushButton(localized("Show in Finder"), this);
         retry = new QPushButton(localized("Retry Remaining"), this);
+        changeDestination = new QPushButton(localized("Change Save Location…"), this);
         commands->addWidget(open);
         commands->addWidget(reveal);
         commands->addWidget(retry);
-        commands->addStretch();
+        commands->addWidget(changeDestination);
         cancel = new QPushButton(localized("Cancel Task"), this);
-        auto *close = new QPushButton(localized("Close"), this);
-        convert = new QPushButton(localized("Convert…"), this);
+        close = new QPushButton(localized("Cancel"), this);
+        convert = new QPushButton(localized("Convert"), this);
         convert->setObjectName("submitConversion");
-        convert->setDefault(true);
         commands->addWidget(cancel);
         commands->addWidget(close);
         commands->addWidget(convert);
@@ -288,9 +447,21 @@ public:
                 delete item;
             sourcesChanged();
         });
+        connect(sourceList, &QTreeWidget::itemSelectionChanged, this, [this] {
+            remove->setEnabled(!sourceList->selectedItems().isEmpty());
+        });
         connect(browse, &QPushButton::clicked, this, [this] { chooseDirectory(); });
-        connect(sizeMode, qOverload<int>(&QComboBox::currentIndexChanged), this,
-                [this] { changed(); });
+        connect(changeDestination, &QPushButton::clicked, this, [this] {
+            showingResult = false;
+            changed();
+            fitWindow();
+            chooseDirectory();
+        });
+        connect(sizeMode, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
+            changed();
+            if (single && isVisible())
+                fitWindow();
+        });
         connect(target, qOverload<int>(&QComboBox::currentIndexChanged), this,
                 [this] { changed(); });
         connect(target, qOverload<int>(&QComboBox::activated), this, [this] { userTarget = true; });
@@ -365,6 +536,7 @@ public:
         connect(cancel, &QPushButton::clicked, this, [this] {
             cancelled = true;
             cancel->setEnabled(false);
+            progressTitle->setText(localized("Cancelling Conversion…"));
         });
         connect(open, &QPushButton::clicked, this, [this] {
             if (auto *item = resultList->currentItem()) {
@@ -377,18 +549,32 @@ public:
             }
         });
         connect(reveal, &QPushButton::clicked, this, [this] {
-            if (auto *item = resultList->currentItem()) {
-                const QString path = item->data(Qt::UserRole).toString();
-                if (ImageConversion::accessibleOutput(path,
-                                                      item->data(Qt::UserRole + 1).toString()))
-                    QProcess::startDetached("/usr/bin/open", { "-R", path });
+            if (details->isChecked()) {
+                if (auto *item = resultList->currentItem()) {
+                    const auto path = item->data(Qt::UserRole).toString();
+                    if (ImageConversion::accessibleOutput(path, item->data(Qt::UserRole + 1).toString())) {
+                        QProcess::startDetached("/usr/bin/open", { "-R", path });
+                        return;
+                    }
+                }
+            }
+            for (const auto &entry : records) {
+                const auto output = entry.toObject();
+                const auto path = output.value("path").toString();
+                if (ImageConversion::accessibleOutput(path, output.value("identity").toString())) {
+                    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+                    return;
+                }
             }
         });
         connect(retry, &QPushButton::clicked, this, [this] { retryJob(); });
-        connect(resultList, &QListWidget::currentItemChanged, this, [this](auto *item) {
-            const bool present = item && !item->data(Qt::UserRole).toString().isEmpty();
-            open->setEnabled(present);
-            reveal->setEnabled(present);
+        connect(resultList, &QListWidget::currentItemChanged, this, [this] { updateResultActions(); });
+        connect(details, &QToolButton::toggled, this, [this](bool expanded) {
+            details->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+            resultList->setVisible(showingResult && expanded);
+            updateResultActions();
+            if (showingResult)
+                fitWindow();
         });
         updateControls();
     }
@@ -398,14 +584,19 @@ public:
         cancelled = true;
         probeCancelled = true;
         pool.waitForDone();
+        thumbnails.clear();
+        thumbnails.waitForDone();
     }
 
     void configure(bool singleMode, const QString &path = { }, std::shared_ptr<void> token = { },
                    int selectedFrame = -1)
     {
-        bringForward();
-        if (running)
+        if (running || reviewVisible || (showingResult && backgroundJob && singleMode == single)) {
+            if (!running)
+                backgroundJob = false;
+            bringForward();
             return;
+        }
         showingResult = false;
         single = singleMode;
         setWindowTitle(single ? localized("Format Conversion") : localized("Batch Conversion"));
@@ -413,16 +604,24 @@ public:
         losslessOnly = false;
         lifetime = std::move(token);
         currentFrame = selectedFrame;
+        ++thumbnailGeneration;
+        thumbnails.clear();
         sourceList->clear();
-        name->clear();
+        singleThumbnail->clear();
+        defaultName = single ? QFileInfo(path).completeBaseName() + "-converted"
+                             : QString("-converted");
+        {
+            const QSignalBlocker blocked(name);
+            name->setText(defaultName);
+        }
         chosenDirectory = path.isEmpty() || lifetime ? QString() : QFileInfo(path).absolutePath();
-        directory->setText(chosenDirectory);
-        directory->setPlaceholderText(localized("Choose an output folder."));
-        name->setPlaceholderText(single ? QString() : QString("-converted"));
+        showDirectory(chosenDirectory);
         if (!path.isEmpty())
             append({ path });
         else
             sourcesChanged();
+        fitWindow();
+        bringForward();
     }
 
     void bringForward()
@@ -472,6 +671,13 @@ public:
     }
 
 protected:
+    void reject() override
+    {
+        if (running)
+            backgroundJob = true;
+        QDialog::reject();
+    }
+
     void dragEnterEvent(QDragEnterEvent *event) override
     {
         if (!single && !running && !showingResult && event->mimeData()->hasUrls())
@@ -500,9 +706,84 @@ private:
         return control;
     }
 
-    static void constrainListHeight(QListWidget *list)
+    static QLabel *makeLabel(QWidget *parent, bool heading = false, int points = 0)
     {
-        list->setFixedHeight(200);
+        auto *label = new QLabel(parent);
+        label->setTextFormat(Qt::PlainText);
+        label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        if (heading) {
+            QFont font = label->font();
+            font.setWeight(QFont::DemiBold);
+            if (points)
+                font.setPointSize(points);
+            label->setFont(font);
+        }
+        return label;
+    }
+
+    static void setShortText(QLabel *label, const QString &text, int space)
+    {
+        label->setText(label->fontMetrics().elidedText(text, Qt::ElideMiddle, space));
+        label->setToolTip(text.toHtmlEscaped());
+        label->setAccessibleName(text);
+    }
+
+    void fitWindow()
+    {
+        layout()->invalidate();
+        layout()->activate();
+        const int width = running || showingResult ? 470 : (single ? 510 : 830);
+        const int height = running ? 175 : (showingResult ? (details->isChecked() ? 354 : 218)
+                                                          : (single ? 355 : 500));
+        resize(QSize(width, height).expandedTo(minimumSizeHint()));
+    }
+
+    QString editorTitle() const
+    {
+        return single ? localized("Format Conversion") : localized("Batch Conversion");
+    }
+
+    void showDirectory(const QString &path)
+    {
+        directory->setPlaceholderText(localized("Choose an output folder."));
+        const auto *source = single ? sourceList->topLevelItem(0) : nullptr;
+        const bool besideSource = source && !path.isEmpty()
+                && path == QFileInfo(source->data(0, Qt::UserRole).toString()).absolutePath();
+        directory->setText(besideSource ? localized("Same as source") : folderName(path));
+        directory->setToolTip(path.toHtmlEscaped());
+        directory->setAccessibleDescription(path);
+        directory->setCursorPosition(0);
+    }
+
+    void requestThumbnail(const QString &path)
+    {
+        const auto generation = thumbnailGeneration;
+        const int edge = (single ? 54 : 24) * 2;
+        thumbnails.start([this, path, generation, edge] {
+            if (!QVCocoaFunctions::thumbnailMayReadContent(path))
+                return;
+            bool fallback = false;
+            bool limited = false;
+            const auto image = QVCocoaFunctions::readThumbnail(
+                    path, edge, QFileInfo(path).size(), fallback, limited);
+            if (image.isNull())
+                return;
+            QMetaObject::invokeMethod(this, [this, path, generation, image] {
+                if (generation != thumbnailGeneration)
+                    return;
+                auto pixmap = QPixmap::fromImage(image);
+                pixmap.setDevicePixelRatio(2);
+                if (single) {
+                    singleThumbnail->setPixmap(pixmap);
+                    return;
+                }
+                for (int row = 0; row < sourceList->topLevelItemCount(); ++row) {
+                    auto *item = sourceList->topLevelItem(row);
+                    if (item->data(0, Qt::UserRole).toString() == path)
+                        item->setIcon(0, QIcon(pixmap));
+                }
+            }, Qt::QueuedConnection);
+        });
     }
 
     QLineEdit *dimension(const char *id, const QString &label)
@@ -615,13 +896,13 @@ private:
         reference = { };
         mixedRatios = false;
         if (chosenDirectory.isEmpty())
-            directory->clear();
+            showDirectory({ });
         changed();
     }
 
     void chooseDirectory()
     {
-        QString initial = directory->text();
+        QString initial = directory->accessibleDescription();
         if (initial.isEmpty())
             initial = plan.value("directory").toString();
         auto *chooser = new QFileDialog(this, localized("Choose Output Folder"), initial);
@@ -632,7 +913,7 @@ private:
         NativeDialogs::applyTheme(chooser);
         connect(chooser, &QFileDialog::fileSelected, this, [this](const QString &path) {
             chosenDirectory = path;
-            directory->setText(path);
+            showDirectory(path);
             changed();
         });
         connect(chooser, &QDialog::finished, this, [this] {
@@ -663,7 +944,7 @@ private:
             const QSignalBlocker hold(field);
             field->setText(dimensionText(converted, next));
         };
-        const QSize unitReference = sourceList->count() == 1 ? reference : QSize();
+        const QSize unitReference = sourceList->topLevelItemCount() == 1 ? reference : QSize();
         convert(width, unitReference.width());
         convert(height, unitReference.height());
         previousUnit = next;
@@ -673,10 +954,20 @@ private:
     void append(const QStringList &paths)
     {
         for (const auto &path : paths) {
-            if (!QFileInfo(path).isFile() || sourceList->count() >= 500)
+            if (!QFileInfo(path).isFile() || sourceList->topLevelItemCount() >= 500)
                 continue;
-            auto *item = new QListWidgetItem(QFileInfo(path).fileName(), sourceList);
-            item->setData(Qt::UserRole, path);
+            auto *item = new QTreeWidgetItem(sourceList, { QFileInfo(path).fileName() });
+            item->setData(0, Qt::UserRole, path);
+            item->setToolTip(0, path.toHtmlEscaped());
+            const auto defaultIcon = style()->standardIcon(QStyle::SP_FileIcon);
+            item->setIcon(0, defaultIcon);
+            if (single) {
+                singleThumbnail->setPixmap(defaultIcon.pixmap(36));
+                setShortText(sourceTitle, QFileInfo(path).fileName(), 400);
+                sourceMetadata->setText(QFileInfo(path).suffix().toUpper());
+                showDirectory(chosenDirectory);
+            }
+            requestThumbnail(path);
         }
         sourcesChanged();
     }
@@ -686,20 +977,27 @@ private:
         ++revision;
         probeCancelled = true;
         losslessOnly = false;
+        const bool hadPreview = !plan.isEmpty();
         plan = { };
         updateDimensionPlaceholders();
         updateControls();
         autoPreview.stop();
-        if (invalidCustomDimensions()) {
-            for (int i = 0; i < sourceList->count(); ++i) {
-                auto *item = sourceList->item(i);
-                item->setText(QFileInfo(item->data(Qt::UserRole).toString()).fileName());
+        inlineInformation->hide();
+        example->hide();
+        if (hadPreview) {
+            for (int i = 0; i < sourceList->topLevelItemCount(); ++i) {
+                auto *item = sourceList->topLevelItem(i);
+                item->setText(1, { });
+                item->setText(2, { });
+                item->setToolTip(0, item->data(0, Qt::UserRole).toString().toHtmlEscaped());
             }
+        }
+        if (invalidCustomDimensions()) {
             const char *error = previousUnit == "px"
                     ? "Enter a positive whole number of pixels, or leave it blank for Auto."
                     : "Enter a positive size, or leave it blank for Auto.";
             summary->setText(localized(error));
-        } else if (sourceList->count() && !running) {
+        } else if (sourceList->topLevelItemCount() && !running) {
             summary->setText(localized("Inspecting sources…"));
             autoPreview.start();
         } else {
@@ -710,8 +1008,8 @@ private:
     QJsonObject request() const
     {
         QJsonArray sources;
-        for (int i = 0; i < sourceList->count(); ++i)
-            sources.append(sourceList->item(i)->data(Qt::UserRole).toString());
+        for (int i = 0; i < sourceList->topLevelItemCount(); ++i)
+            sources.append(sourceList->topLevelItem(i)->data(0, Qt::UserRole).toString());
         const QString size = sizeMode->currentData().toString();
         const QString format = target->currentData().toString();
         return { { "sources", sources },
@@ -719,7 +1017,7 @@ private:
                  { "target", format },
                  { "batch", !single },
                  { "standardDefaults", true },
-                 { "name", single ? name->text() : QString() },
+                 { "name", single && name->text() != defaultName ? name->text() : QString() },
                  { "suffix",
                    single || name->text().isEmpty() ? QString("-converted") : name->text() },
                  { "sizeMode", size },
@@ -735,7 +1033,7 @@ private:
 
     void startPreview()
     {
-        if (running || probing || !sourceList->count() || invalidCustomDimensions())
+        if (running || probing || !sourceList->topLevelItemCount() || invalidCustomDimensions())
             return;
         probing = true;
         probeRevision = revision;
@@ -785,49 +1083,88 @@ private:
         updateSourceReference(items);
         const QString format = target->currentData().toString();
         if (chosenDirectory.isEmpty())
-            directory->setText(plan.value("directory").toString());
+            showDirectory(plan.value("directory").toString());
         losslessOnly = plan.value("outputCount").toInt() > 0;
         QHash<QString, QJsonObject> bySource;
+        QStringList impacts;
+        QSet<QString> seenImpacts;
+        qint64 totalBytes = 0;
         for (const auto &entry : items) {
             const auto item = entry.toObject();
             bySource.insert(item.value("source").toString(), item);
-        }
-        for (int i = 0; i < sourceList->count(); ++i) {
-            auto *row = sourceList->item(i);
-            const auto path = row->data(Qt::UserRole).toString();
-            const auto item = bySource.take(path);
-            const QString source = QFileInfo(path).fileName();
-            if (item.contains("error")) {
-                row->setText(source + " — " + errorLabel(item.value("error").toString(), format));
-                continue;
+            if (!item.contains("error")) {
+                totalBytes += qRound64(item.value("estimatedBytes").toDouble());
+                for (const auto &impact : item.value("impacts").toArray()) {
+                    const auto code = impact.toString();
+                    if (!seenImpacts.contains(code)) {
+                        impacts.append(impactLabel(code));
+                        seenImpacts.insert(code);
+                    }
+                }
             }
+        }
+        const QLocale locale;
+        int conflicts = 0;
+        QString firstOutput;
+        QString firstSize;
+        for (int i = 0; i < sourceList->topLevelItemCount(); ++i) {
+            auto *row = sourceList->topLevelItem(i);
+            const auto path = row->data(0, Qt::UserRole).toString();
+            const auto item = bySource.take(path);
             const auto dimensions = item.value("dimensions").toArray();
             const auto outputs = item.value("outputs").toArray();
-            if (dimensions.isEmpty() || outputs.isEmpty()) {
-                row->setText(source + " — " + localized("Excluded or duplicate"));
+            if (single) {
+                const auto sizes = item.value("sizes").toArray();
+                const int first = item.value("first").toInt();
+                QString metadata = QFileInfo(path).suffix().toUpper();
+                if (first >= 0 && first < sizes.size()) {
+                    const auto size = sizes.at(first).toArray();
+                    metadata += localized(" · %1 × %2 px").arg(size.at(0).toInt()).arg(size.at(1).toInt());
+                }
+                if (item.value("alpha").toBool() && (format == "png" || format == "tiff" || format == "webp"))
+                    metadata += localized(" · Transparency preserved");
+                sourceMetadata->setText(metadata);
+            }
+            if (item.contains("error") || dimensions.isEmpty() || outputs.isEmpty()) {
+                const auto reason = item.contains("error")
+                        ? errorLabel(item.value("error").toString(), format)
+                        : localized("Excluded or duplicate");
+                row->setText(1, localized("Excluded"));
+                row->setToolTip(0, (path + "\n" + reason).toHtmlEscaped());
+                if (single)
+                    impacts.prepend(reason);
                 continue;
             }
             const auto size = dimensions.first().toArray();
-            const int conflicts = item.value("conflicts").toInt();
-            const auto bytes = qRound64(item.value("estimatedBytes").toDouble());
-            const QLocale locale;
-            const auto estimate = localized("Estimated %1").arg(locale.formattedDataSize(bytes, 1));
-            QString description = localized("%1 — %2 × %3 · %4 · %5")
-                                          .arg(source)
-                                          .arg(size.at(0).toInt())
-                                          .arg(size.at(1).toInt())
-                                          .arg(estimate, outputs.first().toString());
+            const auto bytes = locale.formattedDataSize(qRound64(item.value("estimatedBytes").toDouble()), 1);
+            const auto output = outputs.first().toString();
+            row->setText(1, localized("%1 × %2").arg(size.at(0).toInt()).arg(size.at(1).toInt()));
+            row->setText(2, bytes);
+            row->setToolTip(0, (path + "\n" + output).toHtmlEscaped());
             losslessOnly &= item.value("lossless").toBool();
-            if (conflicts)
-                description += " · " + localized("%1 possible name conflict(s)").arg(conflicts);
-            row->setText(description);
+            conflicts += item.value("conflicts").toInt();
+            if (firstOutput.isEmpty()) {
+                firstOutput = output;
+                firstSize = row->text(1);
+            }
         }
-        summary->setText(plan.contains("error")
-                                 ? errorLabel(plan.value("error").toString(), format)
-                                 : (single ? localized("Ready to convert.")
-                                           : localized("Files ready to convert: %1")
-                                                     .arg(plan.value("outputCount").toInt())));
+        if (conflicts)
+            impacts.append(localized("Existing names will receive a numbered suffix."));
+        inlineInformation->setText(impacts.join('\n'));
+        inlineInformation->setVisible(!impacts.isEmpty());
+        const auto outputExample = single && sizeMode->currentData() != "original"
+                ? localized("Output: %1").arg(firstSize)
+                : localized("Output: %1").arg(firstOutput);
+        setShortText(example, outputExample, single ? 438 : 300);
+        example->setVisible(!firstOutput.isEmpty()
+                            && (!single || conflicts || sizeMode->currentData() != "original"));
+        const int count = plan.value("outputCount").toInt();
+        summary->setText(plan.contains("error") ? errorLabel(plan.value("error").toString(), format)
+                           : count ? localized("Estimated %1").arg(locale.formattedDataSize(totalBytes, 1))
+                                   : localized("No files are ready to convert."));
         updateControls();
+        if (single && minimumSizeHint().height() > size().height())
+            fitWindow();
     }
 
     void updateControls()
@@ -852,24 +1189,50 @@ private:
             const QSignalBlocker hold(noEnlarge);
             noEnlarge->setChecked(limitEnlargement.value_or(!custom));
         }
-        const auto label = single ? localized("File Name") : localized("File Name Suffix");
+        const auto label = single ? localized("Output Name") : localized("File Name Suffix");
         nameLabel->setText(label);
         name->setAccessibleName(label);
-        quality->setEnabled(format == "jpg" || (webp && !losslessOnly));
-        qualitySlider->setEnabled(quality->isEnabled());
-        add->setVisible(!single);
-        remove->setVisible(!single);
+        extension->setText("." + format);
+        extension->setVisible(single);
+        const bool showQuality = format == "jpg" || (webp && !losslessOnly);
+        qualityLabel->setVisible(showQuality);
+        qualityFields->setVisible(showQuality);
+        quality->setEnabled(showQuality);
+        qualitySlider->setEnabled(showQuality);
+        customFields->setVisible(custom);
+        aspectFields->setVisible(custom);
+        singleSource->setVisible(single);
+        queue->setVisible(!single);
+        const int sources = sourceList->topLevelItemCount();
+        queueTitle->setText(localized("Source Images (%1)").arg(sources));
+        dropHint->setVisible(sources == 0);
         editor->setVisible(options);
-        resultList->setVisible(showingResult);
+        progressPage->setVisible(running);
+        resultPage->setVisible(showingResult);
+        resultList->setVisible(showingResult && details->isChecked());
+        summary->setVisible(options);
+        const int outputs = plan.value("outputCount").toInt();
         convert->setVisible(options);
-        convert->setEnabled(options && !plan.contains("error")
-                            && plan.value("outputCount").toInt() > 0);
-        progress->setVisible(running);
+        convert->setText(!single && outputs > 0 ? localized("Convert %1 Images").arg(outputs)
+                                               : localized("Convert"));
+        convert->setEnabled(options && !plan.contains("error") && outputs > 0);
+        convert->setDefault(options);
+        close->setText(running ? localized("Hide") : (showingResult ? localized("Done")
+                                                                  : localized("Cancel")));
+        close->setDefault(showingResult);
         cancel->setVisible(running);
         cancel->setEnabled(!cancelled);
-        open->setVisible(showingResult);
-        reveal->setVisible(showingResult);
         retry->setVisible(showingResult && retryable);
+        changeDestination->setVisible(showingResult && destinationError && !savedOutputs);
+        updateResultActions();
+    }
+
+    void updateResultActions()
+    {
+        const auto *item = resultList->currentItem();
+        const bool present = item && !item->data(Qt::UserRole).toString().isEmpty();
+        open->setVisible(showingResult && present && (records.size() == 1 || details->isChecked()));
+        reveal->setVisible(showingResult && savedOutputs > 0);
     }
 
     void confirm()
@@ -888,38 +1251,64 @@ private:
                 continue;
             }
             const auto codes = item.value("impacts").toArray();
-            for (const auto &code : codes)
-                impacts.append(file + " — " + impactLabel(code.toString()));
+            for (const auto &code : codes) {
+                if (requiresConfirmation(code.toString()))
+                    impacts.append(file + " — " + impactLabel(code.toString()));
+            }
         }
         if (!impacts.isEmpty() || !excluded.isEmpty()) {
+            if (reviewVisible)
+                return;
+            const auto approvedPlan = plan;
             const int total = plan.value("outputCount").toInt();
             const auto folder = plan.value("directory").toString();
-            const auto message = total == 1
-                    ? localized("Save to %1?").arg(folder)
-                    : localized("Save %1 files to %2?").arg(total).arg(folder);
-            QString detail = impacts.join('\n');
-            if (!excluded.isEmpty())
-                detail += "\n" + localized("%1 source(s) will be excluded.").arg(excluded.size())
-                        + "\n" + localized("Excluded files:") + "\n" + excluded.join('\n');
-            QDialog review(this);
+            QDialog review(this, Qt::Sheet);
+            review.setObjectName("conversionReview");
             review.setWindowTitle(localized("Confirm Format Conversion"));
-            review.resize(530, 340);
+            review.setWindowModality(Qt::WindowModal);
+            review.setFixedWidth(370);
             auto *layout = new QVBoxLayout(&review);
-            auto *title = new QLabel(message, &review);
-            title->setTextFormat(Qt::PlainText);
-            title->setWordWrap(true);
+            layout->setContentsMargins(18, 15, 18, 15);
+            layout->setSpacing(10);
+            auto *title = makeLabel(&review, true, 15);
+            title->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+            title->setText(localized("Review Conversion Changes"));
             layout->addWidget(title);
-            auto *details = new QPlainTextEdit(detail, &review);
-            details->setReadOnly(true);
-            layout->addWidget(details);
-            auto *buttons =
-                    new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &review);
-            buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+            auto *destination = makeLabel(&review);
+            destination->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+            setShortText(destination, localized("%1 · %2 files · %3")
+                                              .arg(format.toUpper()).arg(total).arg(folderName(folder)), 322);
+            destination->setToolTip(folder.toHtmlEscaped());
+            layout->addWidget(destination);
+            if (!excluded.isEmpty()) {
+                impacts.append(localized("%1 source(s) will be excluded.").arg(excluded.size()));
+                impacts.append(excluded);
+            }
+            const auto message = impacts.join('\n');
+            if (impacts.size() <= 3 && message.size() <= 300) {
+                auto *explanation = new QLabel(message, &review);
+                explanation->setTextFormat(Qt::PlainText);
+                explanation->setWordWrap(true);
+                layout->addWidget(explanation);
+            } else {
+                auto *explanation = new QPlainTextEdit(message, &review);
+                explanation->setReadOnly(true);
+                explanation->setMaximumHeight(148);
+                layout->addWidget(explanation);
+            }
+            auto *buttons = new QDialogButtonBox(&review);
+            auto *cancelReview = buttons->addButton(localized("Cancel"), QDialogButtonBox::RejectRole);
+            auto *confirmReview = buttons->addButton(localized("Continue Conversion"), QDialogButtonBox::AcceptRole);
+            cancelReview->setAutoDefault(false);
+            confirmReview->setDefault(true);
             connect(buttons, &QDialogButtonBox::accepted, &review, &QDialog::accept);
             connect(buttons, &QDialogButtonBox::rejected, &review, &QDialog::reject);
             layout->addWidget(buttons);
             NativeDialogs::applyTheme(&review);
-            if (review.exec() != QDialog::Accepted)
+            reviewVisible = true;
+            const bool accepted = review.exec() == QDialog::Accepted;
+            reviewVisible = false;
+            if (!accepted || approvedPlan != plan)
                 return;
         }
         auto options = plan.value("options").toObject();
@@ -933,29 +1322,38 @@ private:
     void startJob()
     {
         cancelled = false;
+        backgroundJob = false;
         running = true;
         showingResult = false;
         heldQuit = qvApp->quitOnLastWindowClosed();
         qvApp->setQuitOnLastWindowClosed(false);
-        progress->setRange(0, plan.value("items").toArray().size());
-        progress->setValue(0);
-        summary->setText(localized("Converting images…"));
+        progressTitle->setText(localized("Converting Images"));
+        showProgress(0, ImageConversion::pendingSources(plan), { });
+        setWindowTitle(editorTitle());
         updateControls();
+        fitWindow();
         const auto task = plan;
         const auto token = lifetime;
         job.setFuture(QtConcurrent::run(&pool, [this, task, token] {
-            return ImageConversion::execute(task, cancelled, [this](int completed, int total) {
-                QMetaObject::invokeMethod(
-                        this,
-                        [this, completed, total] {
-                            if (running) {
-                                progress->setMaximum(total);
-                                progress->setValue(completed);
-                            }
-                        },
-                        Qt::QueuedConnection);
+            return ImageConversion::execute(task, cancelled,
+                    [this](int completed, int total, const QString &source) {
+                QMetaObject::invokeMethod(this, [this, completed, total, source] {
+                    if (running)
+                        showProgress(completed, total, source);
+                }, Qt::QueuedConnection);
             });
         }));
+    }
+
+    void showProgress(int completed, int total, const QString &source)
+    {
+        progress->setRange(0, qMax(1, total));
+        progress->setValue(completed);
+        const int percentComplete = total ? completed * 100 / total : 0;
+        progressCount->setText(localized("%1 of %2 processed · %3%")
+                                       .arg(completed).arg(total).arg(percentComplete));
+        setShortText(progressSource, source.isEmpty() ? localized("Preparing files…")
+                          : localized("Processing %1").arg(QFileInfo(source).fileName()), 415);
     }
 
     void retryJob()
@@ -995,28 +1393,86 @@ private:
             retained.append(entry);
         records = retained;
         const QString format = target->currentData().toString();
-        int saved = 0;
+        savedOutputs = 0;
         retryable = false;
+        const QString taskError = result.value("error").toString();
+        destinationError = taskError.startsWith("destination-");
+        int failed = 0, skipped = 0, stopped = 0, review = 0, sync = 0;
+        QListWidgetItem *firstSaved = nullptr;
         for (const auto &entry : records) {
             const auto row = entry.toObject();
-            const QString status = row.value("status").toString();
-            QString title = row.value("name").toString() + " — " + statusLabel(status);
-            if (row.contains("error"))
-                title += " · " + errorLabel(row.value("error").toString(), format);
-            auto *item = new QListWidgetItem(title, resultList);
+            const auto status = row.value("status").toString();
+            const auto error = row.value("error").toString();
+            const bool saved = status == "published" || status == "sync";
+            QString label = row.value("name").toString();
+            if (status != "published")
+                label += " — " + statusLabel(status);
+            if (!error.isEmpty())
+                label += " · " + errorLabel(error, format);
+            auto *item = new QListWidgetItem(label);
+            if (error.isEmpty())
+                resultList->addItem(item);
+            else
+                resultList->insertItem(failed + review, item);
+            item->setToolTip(label.toHtmlEscaped());
             item->setData(Qt::UserRole, row.value("path").toString());
             item->setData(Qt::UserRole + 1, row.value("identity").toString());
-            saved += status == "published" || status == "sync";
-            retryable |= (status == "failed" && row.value("error") != "source-changed")
-                    || status == "cancelled";
+            if (saved && !firstSaved && !row.value("path").toString().isEmpty())
+                firstSaved = item;
+            savedOutputs += saved;
+            failed += status == "failed";
+            skipped += status == "skipped";
+            stopped += status == "cancelled";
+            review += status == "uncertain";
+            sync += status == "sync";
+            destinationError |= error.startsWith("destination-");
+            retryable |= (status == "failed" && error != "source-changed") || status == "cancelled";
         }
-        resultList->setCurrentRow(resultList->count() ? 0 : -1);
-        summary->setText(result.contains("error")
-                                 ? errorLabel(result.value("error").toString(), format)
-                                 : localized("Saved files: %1").arg(saved));
-        if (saved)
+        for (const auto &entry : plan.value("items").toArray()) {
+            const auto item = entry.toObject();
+            if (!item.contains("error"))
+                continue;
+            const auto source = QFileInfo(item.value("source").toString()).fileName();
+            const auto reason = errorLabel(item.value("error").toString(), format);
+            auto *row = new QListWidgetItem(source + " — " + localized("Excluded") + " · " + reason,
+                                            resultList);
+            row->setToolTip(row->text().toHtmlEscaped());
+            ++skipped;
+        }
+        const bool needsAttention = !taskError.isEmpty() || failed || review || sync || destinationError;
+        const QString headline = needsAttention ? localized("Conversion Needs Attention")
+                                 : stopped ? localized("Conversion Cancelled")
+                                           : localized("Conversion Complete");
+        resultTitle->setText(headline);
+        setWindowTitle(localized("Conversion Results"));
+        QStringList counts{ localized("Saved %1").arg(savedOutputs),
+                            localized("Failed %1").arg(failed),
+                            localized("Skipped %1").arg(skipped) };
+        if (stopped)
+            counts.append(localized("Cancelled %1").arg(stopped));
+        if (review)
+            counts.append(localized("Needs review %1").arg(review));
+        if (sync)
+            counts.append(localized("Sync pending %1").arg(sync));
+        const auto resultCounts = counts.join(QStringLiteral("  ·  "));
+        resultStats->setText(taskError.isEmpty() ? resultCounts
+                             : errorLabel(taskError, format) + '\n' + resultCounts);
+        const auto folder = plan.value("directory").toString();
+        setShortText(resultLocation, localized("%1 · %2").arg(folderName(folder), format.toUpper()), 415);
+        resultLocation->setToolTip(folder.toHtmlEscaped());
+        resultLocation->setVisible(!folder.isEmpty());
+        details->setText(localized("Conversion Details (%1)").arg(resultList->count()));
+        details->setVisible(resultList->count() > 0);
+        resultList->setCurrentItem(needsAttention && resultList->count() ? resultList->item(0) : firstSaved);
+        {
+            const QSignalBlocker blocked(details);
+            details->setChecked(needsAttention && !records.isEmpty());
+            details->setArrowType(details->isChecked() ? Qt::DownArrow : Qt::RightArrow);
+        }
+        if (savedOutputs)
             qvApp->invalidateFolderListings();
         updateControls();
+        fitWindow();
         if (exitDecision) {
             auto continuation = std::move(exitDecision);
             exitDecision = { };
@@ -1024,18 +1480,24 @@ private:
         }
     }
 
-    QWidget *editor;
-    QListWidget *sourceList, *resultList;
+    QWidget *editor, *queue, *singleSource, *customFields, *aspectFields, *qualityFields;
+    QWidget *progressPage, *resultPage;
+    QTreeWidget *sourceList;
+    QListWidget *resultList;
     QComboBox *target, *sizeMode, *unit;
     QSpinBox *percent, *quality;
     QSlider *qualitySlider;
     QCheckBox *lock, *noEnlarge;
     QLineEdit *directory, *name, *width, *height;
-    QPushButton *add, *remove, *convert, *cancel, *open, *reveal, *retry, *reset;
-    QLabel *summary, *nameLabel, *resolutionLabel, *widthLabel, *heightLabel;
+    QPushButton *add, *remove, *convert, *cancel, *close, *open, *reveal, *retry, *reset, *changeDestination;
+    QLabel *summary, *nameLabel, *resolutionLabel, *widthLabel, *heightLabel, *qualityLabel;
+    QLabel *queueTitle, *dropHint, *singleThumbnail, *sourceTitle, *sourceMetadata, *extension;
+    QLabel *example, *inlineInformation, *progressTitle, *progressSource, *progressCount;
+    QLabel *resultTitle, *resultStats, *resultLocation;
+    QToolButton *details;
     QProgressBar *progress;
     QTimer autoPreview;
-    QThreadPool pool;
+    QThreadPool pool, thumbnails;
     QFutureWatcher<QJsonObject> preview, job;
     QJsonObject plan;
     QJsonArray records;
@@ -1045,13 +1507,15 @@ private:
     std::function<void(bool)> exitDecision;
     QPointer<QDialog> exitPrompt;
     QSize reference;
-    QString chosenDirectory;
+    QString chosenDirectory, defaultName;
     QString previousUnit = "px";
     bool widthDrives = true;
     bool mixedRatios = false;
     std::optional<bool> limitEnlargement;
     bool losslessOnly = false;
-    quint64 revision = 0, probeRevision = 0;
+    quint64 revision = 0, probeRevision = 0, thumbnailGeneration = 0;
+    int savedOutputs = 0;
+    bool reviewVisible = false, destinationError = false, backgroundJob = false;
     int currentFrame = -1;
     bool single = false, userTarget = false, probing = false, running = false;
     bool showingResult = false, retryable = false, heldQuit = true;

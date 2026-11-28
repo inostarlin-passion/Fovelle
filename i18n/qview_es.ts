@@ -2413,8 +2413,8 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>No se puede convertir esta representación del archivo de origen.</translation>
     </message>
     <message>
-        <source>Transparent pixels are composited on the selected background.</source>
-        <translation>Los píxeles transparentes se componen sobre el fondo seleccionado.</translation>
+        <source>Transparent areas will be filled with white.</source>
+        <translation>Las áreas transparentes se rellenarán con blanco.</translation>
     </message>
     <message>
         <source>Wait</source>
@@ -2543,6 +2543,202 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>The output exceeds a size limit. Maximum: %1 px per side and %2 pixels.</source>
         <translation>La salida supera el límite de tamaño. Máximo de %1 px por lado y %2 píxeles en total.</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Nombre</translation>
+    </message>
+    <message>
+        <source>Output size</source>
+        <translation>Tamaño de salida</translation>
+    </message>
+    <message>
+        <source>Estimated size</source>
+        <translation>Tamaño estimado</translation>
+    </message>
+    <message>
+        <source>Remove Selected Files</source>
+        <translation>Quitar archivos seleccionados</translation>
+    </message>
+    <message>
+        <source>Drag images here to add them.</source>
+        <translation>Arrastra imágenes aquí para añadirlas.</translation>
+    </message>
+    <message>
+        <source>Conversion Settings</source>
+        <translation>Ajustes de conversión</translation>
+    </message>
+    <message>
+        <source>Output Format</source>
+        <translation>Formato de salida</translation>
+    </message>
+    <message>
+        <source>Image Size</source>
+        <translation>Dimensiones de imagen</translation>
+    </message>
+    <message>
+        <source>Do not enlarge smaller images</source>
+        <translation>No ampliar imágenes pequeñas</translation>
+    </message>
+    <message>
+        <source>Output Settings</source>
+        <translation>Ajustes de salida</translation>
+    </message>
+    <message>
+        <source>Save Location</source>
+        <translation>Ubicación de guardado</translation>
+    </message>
+    <message>
+        <source>Output Name</source>
+        <translation>Nombre de salida</translation>
+    </message>
+    <message>
+        <source>Converting Images</source>
+        <translation>Convirtiendo imágenes</translation>
+    </message>
+    <message>
+        <source>Conversion progress</source>
+        <translation>Progreso de conversión</translation>
+    </message>
+    <message>
+        <source>Open Image</source>
+        <translation>Abrir imagen</translation>
+    </message>
+    <message>
+        <source>Change Save Location…</source>
+        <translation>Cambiar ubicación de guardado…</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Convert</source>
+        <translation>Convertir</translation>
+    </message>
+    <message>
+        <source>Cancelling Conversion…</source>
+        <translation>Cancelando conversión…</translation>
+    </message>
+    <message>
+        <source>Same as source</source>
+        <translation>Igual que el archivo de origen</translation>
+    </message>
+    <message>
+        <source> · %1 × %2 px</source>
+        <translation> · %1 × %2 px</translation>
+    </message>
+    <message>
+        <source> · Transparency preserved</source>
+        <translation> · Conserva la transparencia</translation>
+    </message>
+    <message>
+        <source>Excluded</source>
+        <translation>Excluido</translation>
+    </message>
+    <message>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
+    </message>
+    <message>
+        <source>Existing names will receive a numbered suffix.</source>
+        <translation>Se añadirá un número a los nombres que ya existan.</translation>
+    </message>
+    <message>
+        <source>Output: %1</source>
+        <translation>Salida: %1</translation>
+    </message>
+    <message>
+        <source>No files are ready to convert.</source>
+        <translation>No hay archivos listos para convertir.</translation>
+    </message>
+    <message>
+        <source>Source Images (%1)</source>
+        <translation>Imágenes de origen (%1)</translation>
+    </message>
+    <message>
+        <source>Convert %1 Images</source>
+        <translation>Convertir %1 imágenes</translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>Ocultar</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>Listo</translation>
+    </message>
+    <message>
+        <source>Review Conversion Changes</source>
+        <translation>Revisar cambios de la conversión</translation>
+    </message>
+    <message>
+        <source>%1 · %2 files · %3</source>
+        <translation>%1 · %2 archivos · %3</translation>
+    </message>
+    <message>
+        <source>Continue Conversion</source>
+        <translation>Continuar conversión</translation>
+    </message>
+    <message>
+        <source>%1 of %2 processed · %3%</source>
+        <translation>%1 de %2 procesados · %3%</translation>
+    </message>
+    <message>
+        <source>Preparing files…</source>
+        <translation>Preparando archivos…</translation>
+    </message>
+    <message>
+        <source>Processing %1</source>
+        <translation>Procesando %1</translation>
+    </message>
+    <message>
+        <source>Conversion Needs Attention</source>
+        <translation>La conversión requiere atención</translation>
+    </message>
+    <message>
+        <source>Conversion Cancelled</source>
+        <translation>Conversión cancelada</translation>
+    </message>
+    <message>
+        <source>Conversion Complete</source>
+        <translation>Conversión completada</translation>
+    </message>
+    <message>
+        <source>Conversion Results</source>
+        <translation>Resultados de conversión</translation>
+    </message>
+    <message>
+        <source>Saved %1</source>
+        <translation>Guardados %1</translation>
+    </message>
+    <message>
+        <source>Failed %1</source>
+        <translation>Fallidos %1</translation>
+    </message>
+    <message>
+        <source>Skipped %1</source>
+        <translation>Omitidos %1</translation>
+    </message>
+    <message>
+        <source>Cancelled %1</source>
+        <translation>Cancelados %1</translation>
+    </message>
+    <message>
+        <source>Needs review %1</source>
+        <translation>Por revisar %1</translation>
+    </message>
+    <message>
+        <source>Sync pending %1</source>
+        <translation>Pendientes de sincronizar %1</translation>
+    </message>
+    <message>
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <source>Conversion Details (%1)</source>
+        <translation>Detalles de conversión (%1)</translation>
     </message>
 </context>
 </TS>
