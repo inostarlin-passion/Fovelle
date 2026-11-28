@@ -1,3 +1,27 @@
+# 格式转换保存、尺寸联动与布局测试完成报告
+
+2026-11-28，在 Apple Silicon arm64、macOS 27.0.1、Qt 6.12.0 Release 上执行。**11 条原子验收全部通过**，转换专项包含 32 个 Python 用例和 13 个 Cocoa QtTest 用例。已配置的 **CTest 回归 15/15 组通过**。 [完整回归日志](../build-thumbnail-release/test-results/conversion-followup/regression.log) · [构建日志](../build-thumbnail-release/test-results/conversion-followup/build.log)
+
+| 验收项 | 结果 | 实测依据 |
+| --- | --- | --- |
+| CF01 | 通过 | 生产路径包含独占改名与独占创建。转换代码和五个翻译目录已移除原卷拒绝错误。 |
+| CF02 | 通过 | 在真实 CRYSTAL exFAT 卷保存通用 PNG 和指定的 1.avif。Pillow 回读 AVIF 转出的 1200×1085 和 600×543，结果身份匹配，临时测试目录仅含完整输出，源文件 SHA-256 一致。 |
+| CF03 | 通过 | exFAT 上用大写名称占位，skip 和 ask 分别跳过和报告占名，两并发任务分别生成 -2 与 -3。原文件保留，两份新输出均可回读。 |
+| CF04 | 通过 | 在 APFS 验证独占改名、符号链接占位、两项任务取消和重试、目录替换拦截及失效租约清理。 |
+| CF05 | 通过 | 逐键填写宽 2000 即显示高 1808，接着填写高 3000 即显示宽 3318，转换文件回读为 3318×3000。 |
+| CF06 | 通过 | 解锁使配对值可独立编辑，再锁定采用最后编辑轴。清空基准恢复双 Auto，Original 与 Percentage 使用自身设定，Reset 恢复双 Auto 和锁定。 |
+| CF07 | 通过 | 换成竖图后配对值重算，同宽高比批量实时显示共同值，加入不同宽高比后显示 Auto 和每张图的准确结果。百分比与物理单位用例也通过。 |
+| CF08 | 通过 | 零、负数、小数、文字或超限值禁用转换。带空格和前导零的合法输入规范化后可提交。 |
+| CF09 | 通过 | Cocoa 几何检查确认同窗宽下两种模式的 Save to 和命名行位置、宽高及目录字体一致，自动目录显示为实际只读文本，混入异目录源后清空并要求选择。 |
+| CF10 | 通过 | 调整窗口高度并批量加入 16 项后，单图和批量的源与结果列表均为 200 逻辑 px，超出内容可滚动。 |
+| CF11 | 通过 | 在 CRYSTAL 写入首块后定向注入 ENOSPC，返回写入错误并清除部分目标和暂存，撤除注入后可使用原候选名称重试成功。 |
+
+**交叉核验。** 改动前原构建拒绝在同一 exFAT 目录执行。Darwin 独立探针确认独占改名及硬链接返回 ENOTSUP，独占创建的占名返回 EEXIST。以截断分配首个集群后，实测暂存文件 inode 在后续编码及重新打开时保持稳定。 [旧版复现](../build-thumbnail-release/test-results/conversion-followup/baseline.log) · [系统探针](../build-thumbnail-release/test-results/conversion-followup/native-probe.log) · [中途写入失败日志](../build-thumbnail-release/test-results/conversion-followup/copy-write-failure.log)
+
+**范围与边界。** exFAT 使用独占创建，复制中途目标可能可见，应用被强制终止时可能留下不完整副本。有机会处理的写入错误已通过定向注入验证清理。本轮验证环境为本机 arm64，正式 Intel 与 macOS 15 发布矩阵及断电场景仍需独立验证。
+
+---
+
 # 格式转换交互与保存修复测试完成报告
 
 2026-11-28，在 Apple Silicon arm64、macOS 27.0.1、Qt 6.12.0 Release 上执行。**16 条原子验收全部通过。** 转换专项共 29 个 Python 用例和 11 个 Cocoa QtTest 用例。已配置的 CTest 回归 **15/15 组通过**。 [完整回归日志](../build-thumbnail-release/test-results/conversion-fit/ctest-regression.log) · [构建日志](../build-thumbnail-release/test-results/conversion-fit/build.log)

@@ -2586,8 +2586,8 @@ You can reenable it in Preferences.</source>
         <translation>厘米</translation>
     </message>
     <message>
-        <source>Choose a folder that supports saving without replacing files.</source>
-        <translation>请选择支持仅创建新文件的文件夹。</translation>
+        <source>The output may be incomplete. Check the output folder.</source>
+        <translation>输出文件可能不完整，请检查输出文件夹。</translation>
     </message>
     <message>
         <source>Choose an output folder.</source>

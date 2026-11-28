@@ -2814,8 +2814,8 @@ You can reenable it in Preferences.</source>
         <translation>公分</translation>
     </message>
     <message>
-        <source>Choose a folder that supports saving without replacing files.</source>
-        <translation>請選擇支援僅建立新檔案的資料夾。</translation>
+        <source>The output may be incomplete. Check the output folder.</source>
+        <translation>輸出檔案可能不完整，請檢查輸出資料夾。</translation>
     </message>
     <message>
         <source>Choose an output folder.</source>

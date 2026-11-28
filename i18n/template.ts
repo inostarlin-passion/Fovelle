@@ -2287,7 +2287,7 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Choose a folder that supports saving without replacing files.</source>
+        <source>The output may be incomplete. Check the output folder.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

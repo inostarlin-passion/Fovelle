@@ -93,8 +93,8 @@ QString errorLabel(const QString &code, const QString &target)
         return localized("Could not prepare conversion storage.");
     if (code == "destination-write")
         return localized("Could not write to the output folder.");
-    if (code == "destination-no-exclusive-rename")
-        return localized("Choose a folder that supports saving without replacing files.");
+    if (code == "destination-copy-uncertain")
+        return localized("The output may be incomplete. Check the output folder.");
     if (code == "name-conflict" || code == "output-name")
         return localized("Choose another output name or a different conflict policy.");
     if (code == "animation-timing" || code == "animation-loops")
@@ -152,6 +152,7 @@ public:
         editorLayout->addLayout(sourceButtons);
 
         auto *form = new QFormLayout;
+        form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         target = new QComboBox(editor);
         target->setObjectName("conversionFormat");
         for (const auto &format : ImageConversion::formats())
@@ -225,11 +226,18 @@ public:
         browse->setObjectName("conversionChooseDirectory");
         directoryRow->addWidget(directory, 1);
         directoryRow->addWidget(browse);
-        form->addRow(localized("Save to"), directoryRow);
+        auto *directoryLabel = new QLabel(localized("Save to"), editor);
+        directoryLabel->setObjectName("conversionSaveToLabel");
+        directoryLabel->setBuddy(directory);
+        form->addRow(directoryLabel, directoryRow);
         name = new QLineEdit(editor);
         name->setObjectName("conversionName");
-        nameLabel = new QLabel(editor);
+        nameLabel = new QLabel(localized("File Name"), editor);
+        nameLabel->setObjectName("conversionNameLabel");
         nameLabel->setBuddy(name);
+        const int nameWidth = nameLabel->sizeHint().width();
+        nameLabel->setText(localized("File Name Suffix"));
+        nameLabel->setMinimumWidth(qMax(nameWidth, nameLabel->sizeHint().width()));
         form->addRow(nameLabel, name);
         editorLayout->addLayout(form);
         layout->addWidget(editor);
@@ -278,7 +286,7 @@ public:
         connect(remove, &QPushButton::clicked, this, [this] {
             for (auto *item : sourceList->selectedItems())
                 delete item;
-            changed();
+            sourcesChanged();
         });
         connect(browse, &QPushButton::clicked, this, [this] { chooseDirectory(); });
         connect(sizeMode, qOverload<int>(&QComboBox::currentIndexChanged), this,
@@ -297,11 +305,31 @@ public:
         connect(quality, qOverload<int>(&QSpinBox::valueChanged), qualitySlider, &QSlider::setValue);
         connect(quality, qOverload<int>(&QSpinBox::valueChanged), this,
                 [this](int value) { qualityByFormat[target->currentData().toString()] = value; });
-        connect(lock, &QCheckBox::toggled, this, [this] { changed(); });
+        connect(lock, &QCheckBox::toggled, this, [this](bool locked) {
+            auto *companion = widthDrives ? height : width;
+            if (locked) {
+                const auto *driver = widthDrives ? width : height;
+                if (driver->text().trimmed().isEmpty() && !companion->text().trimmed().isEmpty()) {
+                    widthDrives = !widthDrives;
+                    companion = widthDrives ? height : width;
+                }
+                const QSignalBlocker hold(companion);
+                companion->clear();
+            } else {
+                const QSignalBlocker hold(companion);
+                companion->setText(linkedDimension());
+            }
+            changed();
+        });
         connect(reset, &QPushButton::clicked, this, [this] {
+            const QSignalBlocker holdWidth(width);
+            const QSignalBlocker holdHeight(height);
+            const QSignalBlocker holdLock(lock);
             width->clear();
             height->clear();
             lock->setChecked(true);
+            widthDrives = true;
+            changed();
         });
         connect(noEnlarge, &QCheckBox::toggled, this, [this](bool checked) {
             limitEnlargement = checked;
@@ -310,7 +338,15 @@ public:
         for (auto *control : { percent, quality })
             connect(control, qOverload<int>(&QSpinBox::valueChanged), this, [this] { changed(); });
         for (auto *field : { width, height }) {
-            connect(field, &QLineEdit::textChanged, this, [this] { changed(); });
+            connect(field, &QLineEdit::textChanged, this, [this, field] {
+                widthDrives = field == width;
+                if (lock->isChecked()) {
+                    auto *companion = widthDrives ? height : width;
+                    const QSignalBlocker hold(companion);
+                    companion->clear();
+                }
+                changed();
+            });
             connect(field, &QLineEdit::editingFinished, this, [this, field] {
                 if (const auto value = dimensionValue(field)) {
                     QString normalized = field->text().trimmed();
@@ -374,19 +410,19 @@ public:
         single = singleMode;
         setWindowTitle(single ? localized("Format Conversion") : localized("Batch Conversion"));
         userTarget = false;
-        reference = { };
         losslessOnly = false;
         lifetime = std::move(token);
         currentFrame = selectedFrame;
         sourceList->clear();
         name->clear();
-        directory->setText(path.isEmpty() || lifetime ? QString() : QFileInfo(path).absolutePath());
+        chosenDirectory = path.isEmpty() || lifetime ? QString() : QFileInfo(path).absolutePath();
+        directory->setText(chosenDirectory);
         directory->setPlaceholderText(localized("Choose an output folder."));
         name->setPlaceholderText(single ? QString() : QString("-converted"));
         if (!path.isEmpty())
             append({ path });
         else
-            changed();
+            sourcesChanged();
     }
 
     void bringForward()
@@ -466,8 +502,7 @@ private:
 
     static void constrainListHeight(QListWidget *list)
     {
-        list->setMinimumHeight(140);
-        list->setMaximumHeight(280);
+        list->setFixedHeight(200);
     }
 
     QLineEdit *dimension(const char *id, const QString &label)
@@ -513,6 +548,77 @@ private:
                 && (!dimensionValue(width) || !dimensionValue(height));
     }
 
+    QString linkedDimension() const
+    {
+        const auto value = dimensionValue(widthDrives ? width : height);
+        if (!value || *value == 0 || reference.isEmpty())
+            return { };
+        if (previousUnit == "percent")
+            return dimensionText(*value, previousUnit);
+        if (mixedRatios)
+            return { };
+
+        if (previousUnit == "px") {
+            const QSize size = ImageConversion::plannedSize(
+                    reference, { { "sizeMode", "custom" },
+                                 { widthDrives ? "width" : "height", *value } }, false);
+            return size.isEmpty() ? QString()
+                                  : dimensionText(widthDrives ? size.height() : size.width(),
+                                                  previousUnit);
+        }
+        const double numerator = widthDrives ? reference.height() : reference.width();
+        const int denominator = widthDrives ? reference.width() : reference.height();
+        const double linked = *value * (numerator / denominator);
+        return std::isfinite(linked) ? dimensionText(qMax(0.0001, linked), previousUnit)
+                                     : QString();
+    }
+
+    void updateDimensionPlaceholders()
+    {
+        const QString linked = lock->isChecked() ? linkedDimension() : QString();
+        const QString automatic = localized("Auto");
+        width->setPlaceholderText(!widthDrives && !linked.isEmpty() ? linked : automatic);
+        height->setPlaceholderText(widthDrives && !linked.isEmpty() ? linked : automatic);
+    }
+
+    void updateSourceReference(const QJsonArray &items)
+    {
+        QSize common;
+        bool mixed = false;
+        for (const auto &entry : items) {
+            const auto item = entry.toObject();
+            const auto sizes = item.value("sizes").toArray();
+            const int first = item.value("first").toInt();
+            const auto sequence = item.value("sequence");
+            const int end = sequence == "split" || sequence == "preserve" ? sizes.size() : first + 1;
+            if (first < 0 || end > sizes.size())
+                return;
+            for (int i = first; i < end; ++i) {
+                const auto pair = sizes.at(i).toArray();
+                const QSize size(pair.at(0).toInt(), pair.at(1).toInt());
+                if (size.isEmpty())
+                    return;
+                if (common.isEmpty())
+                    common = size;
+                else if (qint64(common.width()) * size.height()
+                         != qint64(common.height()) * size.width())
+                    mixed = true;
+            }
+        }
+        reference = common;
+        mixedRatios = mixed;
+        updateDimensionPlaceholders();
+    }
+
+    void sourcesChanged()
+    {
+        reference = { };
+        mixedRatios = false;
+        if (chosenDirectory.isEmpty())
+            directory->clear();
+        changed();
+    }
+
     void chooseDirectory()
     {
         QString initial = directory->text();
@@ -525,6 +631,7 @@ private:
         chooser->setAttribute(Qt::WA_DeleteOnClose);
         NativeDialogs::applyTheme(chooser);
         connect(chooser, &QFileDialog::fileSelected, this, [this](const QString &path) {
+            chosenDirectory = path;
             directory->setText(path);
             changed();
         });
@@ -556,8 +663,9 @@ private:
             const QSignalBlocker hold(field);
             field->setText(dimensionText(converted, next));
         };
-        convert(width, reference.width());
-        convert(height, reference.height());
+        const QSize unitReference = sourceList->count() == 1 ? reference : QSize();
+        convert(width, unitReference.width());
+        convert(height, unitReference.height());
         previousUnit = next;
         changed();
     }
@@ -570,7 +678,7 @@ private:
             auto *item = new QListWidgetItem(QFileInfo(path).fileName(), sourceList);
             item->setData(Qt::UserRole, path);
         }
-        changed();
+        sourcesChanged();
     }
 
     void changed()
@@ -579,6 +687,7 @@ private:
         probeCancelled = true;
         losslessOnly = false;
         plan = { };
+        updateDimensionPlaceholders();
         updateControls();
         autoPreview.stop();
         if (invalidCustomDimensions()) {
@@ -606,7 +715,7 @@ private:
         const QString size = sizeMode->currentData().toString();
         const QString format = target->currentData().toString();
         return { { "sources", sources },
-                 { "directory", directory->text() },
+                 { "directory", chosenDirectory },
                  { "target", format },
                  { "batch", !single },
                  { "standardDefaults", true },
@@ -673,21 +782,10 @@ private:
             if (revision != probeRevision)
                 return;
         }
-        if (single && !items.isEmpty()) {
-            const auto item = items.first().toObject();
-            const auto sizes = item.value("sizes").toArray();
-            if (!sizes.isEmpty()) {
-                const auto index = item.value("first").toInt();
-                const auto geometry = sizes.at(index).toArray();
-                reference = { geometry.at(0).toInt(), geometry.at(1).toInt() };
-            }
-        }
+        updateSourceReference(items);
         const QString format = target->currentData().toString();
-        if (directory->text().isEmpty()) {
-            directory->setPlaceholderText(plan.value("directory").toString().isEmpty()
-                                                  ? localized("Choose an output folder.")
-                                                  : plan.value("directory").toString());
-        }
+        if (chosenDirectory.isEmpty())
+            directory->setText(plan.value("directory").toString());
         losslessOnly = plan.value("outputCount").toInt() > 0;
         QHash<QString, QJsonObject> bySource;
         for (const auto &entry : items) {
@@ -947,7 +1045,10 @@ private:
     std::function<void(bool)> exitDecision;
     QPointer<QDialog> exitPrompt;
     QSize reference;
+    QString chosenDirectory;
     QString previousUnit = "px";
+    bool widthDrives = true;
+    bool mixedRatios = false;
     std::optional<bool> limitEnlargement;
     bool losslessOnly = false;
     quint64 revision = 0, probeRevision = 0;

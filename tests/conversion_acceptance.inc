@@ -247,8 +247,8 @@ void WindowBehaviorTests::testConversionPanelControls()
     QTRY_COMPARE(name->accessibleName(), QString("File Name Suffix"));
     QVERIFY(limit->isVisible());
     for (auto *list : { sources, results }) {
-        QCOMPARE(list->minimumHeight(), 140);
-        QCOMPARE(list->maximumHeight(), 280);
+        QCOMPARE(list->minimumHeight(), 200);
+        QCOMPARE(list->maximumHeight(), 200);
     }
 }
 
@@ -316,35 +316,161 @@ void WindowBehaviorTests::testConversionCustomInteraction()
     QTRY_VERIFY(sources->item(0)->text().contains("8 × 6"));
 
     QTest::keyClicks(width, "4");
-    QVERIFY(height->text().isEmpty());
+    QCOMPARE(height->placeholderText(), QString("3"));
     QTRY_VERIFY(sources->item(0)->text().contains("4 × 3"));
     QTest::keyClicks(height, "4");
-    QCOMPARE(width->text(), QString("4"));
-    QTRY_VERIFY(sources->item(0)->text().contains("4 × 3"));
-    lock->click();
-    QCOMPARE(width->text(), QString("4"));
-    QCOMPARE(height->text(), QString("4"));
-    QTRY_VERIFY(sources->item(0)->text().contains("4 × 4"));
+    QVERIFY(width->text().isEmpty());
+    QCOMPARE(width->placeholderText(), QString("5"));
+    QTRY_VERIFY(sources->item(0)->text().contains("5 × 4"));
 
+    lock->click();
+    QCOMPARE(width->text(), QString("5"));
+    QCOMPARE(height->text(), QString("4"));
+    width->setText("7");
+    QTRY_VERIFY(sources->item(0)->text().contains("7 × 4"));
+    lock->click();
+    QCOMPARE(width->text(), QString("7"));
+    QCOMPARE(height->placeholderText(), QString("5"));
     width->selectAll();
     QTest::keyClick(width, Qt::Key_Backspace);
-    QVERIFY(width->text().isEmpty());
-    QCOMPARE(height->text(), QString("4"));
-    QTRY_VERIFY(sources->item(0)->text().contains("5 × 4"));
-    lock->click();
-    height->selectAll();
-    QTest::keyClick(height, Qt::Key_Backspace);
-    QVERIFY(height->text().isEmpty());
+    QCOMPARE(height->placeholderText(), QString("Auto"));
     QTRY_VERIFY(sources->item(0)->text().contains("8 × 6"));
 
     QTest::keyClicks(width, "4");
-    QTest::keyClicks(height, "4");
     QTRY_VERIFY(convert->isEnabled());
     convert->click();
     QTRY_VERIFY(results->isVisible() && results->count() == 1);
     const auto *result = results->item(0);
     QVERIFY2(result->text().contains("Saved"), qPrintable(result->text()));
     QCOMPARE(QImage(result->data(Qt::UserRole).toString()).size(), QSize(4, 3));
+}
+
+void WindowBehaviorTests::testConversionLatestAxis()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QImage input(1200, 1085, QImage::Format_RGB32);
+    input.fill(Qt::red);
+    const QString path = temporary.filePath("reference.png");
+    QVERIFY(input.save(path));
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    ConversionDialog::showSingle(path, { }, -1);
+    auto *panel = visibleConversionPanel();
+    QVERIFY(panel);
+    auto *size = panel->findChild<QComboBox *>("conversionSize");
+    auto *width = panel->findChild<QLineEdit *>("conversionWidth");
+    auto *height = panel->findChild<QLineEdit *>("conversionHeight");
+    auto *convert = panel->findChild<QPushButton *>("submitConversion");
+    auto *results = panel->findChild<QListWidget *>("conversionResults");
+    QVERIFY(size && width && height && convert && results);
+    QTRY_VERIFY(convert->isEnabled());
+    size->setCurrentIndex(size->findData("custom"));
+    QTest::keyClicks(width, "2000");
+    QCOMPARE(height->placeholderText(), QString("1808"));
+    QTest::keyClicks(height, "3000");
+    QCOMPARE(width->placeholderText(), QString("3318"));
+    QCOMPARE(height->text(), QString("3000"));
+    QTRY_VERIFY(convert->isEnabled());
+    convert->click();
+    QTRY_VERIFY(results->isVisible() && results->count() == 1);
+    const auto *result = results->item(0);
+    QVERIFY2(result->text().contains("Saved"), qPrintable(result->text()));
+    QCOMPARE(QImage(result->data(Qt::UserRole).toString()).size(), QSize(3318, 3000));
+}
+
+namespace {
+bool dropConversionSources(QDialog *panel, const QStringList &paths)
+{
+    QList<QUrl> urls;
+    for (const auto &path : paths)
+        urls.append(QUrl::fromLocalFile(path));
+    QMimeData files;
+    files.setUrls(urls);
+    QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &files, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(panel, &enter);
+    if (!enter.isAccepted())
+        return false;
+    QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &files, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(panel, &drop);
+    return drop.isAccepted();
+}
+} // namespace
+
+void WindowBehaviorTests::testConversionSharedLayout()
+{
+    QTemporaryDir temporary;
+    QTemporaryDir other;
+    QVERIFY(temporary.isValid() && other.isValid());
+    const QDir root(temporary.path());
+    QVERIFY(!conversionRequest(root, root.path()).isEmpty());
+    QVERIFY(!conversionRequest(QDir(other.path()), other.path()).isEmpty());
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    auto *panel = visibleConversionPanel();
+    QVERIFY(panel);
+    auto *directory = panel->findChild<QLineEdit *>("conversionDirectory");
+    auto *name = panel->findChild<QLineEdit *>("conversionName");
+    auto *saveLabel = panel->findChild<QLabel *>("conversionSaveToLabel");
+    auto *nameLabel = panel->findChild<QLabel *>("conversionNameLabel");
+    auto *sources = panel->findChild<QListWidget *>("conversionSources");
+    auto *results = panel->findChild<QListWidget *>("conversionResults");
+    auto *convert = panel->findChild<QPushButton *>("submitConversion");
+    QVERIFY(directory && name && saveLabel && nameLabel && sources && results && convert);
+    panel->resize(720, 620);
+    QTRY_VERIFY(convert->isEnabled());
+    QCOMPARE(directory->text(), root.path());
+    QCOMPARE(saveLabel->text(), QString("Save to"));
+    QCOMPARE(nameLabel->text(), QString("File Name"));
+    const auto fieldGeometry = [](const QWidget *widget) {
+        return QRect(widget->x(), 0, widget->width(), widget->height());
+    };
+    const QRect singleDirectory = fieldGeometry(directory);
+    const QRect singleName = fieldGeometry(name);
+    const QRect singleSaveLabel = fieldGeometry(saveLabel);
+    const QRect singleNameLabel = fieldGeometry(nameLabel);
+    const QFont singleFont = directory->font();
+    panel->resize(720, 730);
+    QTRY_COMPARE(sources->height(), 200);
+    convert->click();
+    QTRY_VERIFY(results->isVisible());
+    QCOMPARE(results->height(), 200);
+
+    ConversionDialog::showBatch();
+    panel->resize(720, 620);
+    QStringList paths;
+    for (int i = 0; i < 16; ++i) {
+        const QString duplicate = root.filePath(QString("source-%1.png").arg(i));
+        QVERIFY(QFile::copy(root.filePath("second.png"), duplicate));
+        paths.append(duplicate);
+    }
+    QVERIFY(dropConversionSources(panel, paths));
+    QTRY_VERIFY(convert->isEnabled());
+    QCOMPARE(directory->text(), root.path());
+    QCOMPARE(nameLabel->text(), QString("File Name Suffix"));
+    QVERIFY(directory->isReadOnly() && !name->isReadOnly());
+    QCOMPARE(fieldGeometry(directory), singleDirectory);
+    QCOMPARE(fieldGeometry(name), singleName);
+    QCOMPARE(fieldGeometry(saveLabel), singleSaveLabel);
+    QCOMPARE(fieldGeometry(nameLabel), singleNameLabel);
+    QCOMPARE(directory->font(), singleFont);
+    QTRY_VERIFY(sources->verticalScrollBar()->maximum() > 0);
+    QTRY_COMPARE(sources->height(), 200);
+    panel->resize(720, 730);
+    QTRY_COMPARE(sources->height(), 200);
+
+    QVERIFY(dropConversionSources(panel, { other.filePath("first.png") }));
+    QTRY_VERIFY(directory->text().isEmpty() && !convert->isEnabled());
+    sources->setCurrentRow(sources->count() - 1);
+    for (auto *button : panel->findChildren<QPushButton *>()) {
+        if (button->text() == "Remove Selected")
+            button->click();
+    }
+    QTRY_VERIFY(convert->isEnabled());
+    QCOMPARE(directory->text(), root.path());
+    convert->click();
+    QTRY_VERIFY_WITH_TIMEOUT(results->isVisible() && results->count() == 16, 10000);
+    QCOMPARE(results->height(), 200);
+    QVERIFY(results->verticalScrollBar()->maximum() > 0);
 }
 
 void WindowBehaviorTests::testConversionCustomContext()
@@ -368,10 +494,12 @@ void WindowBehaviorTests::testConversionCustomContext()
     auto *sources = panel->findChild<QListWidget *>("conversionSources");
     auto *limit = panel->findChild<QCheckBox *>("conversionLimitEnlargement");
     QVERIFY(size && width && height && lock && reset && sources && limit);
+    auto *unit = panel->findChild<QComboBox *>("conversionUnit");
+    QVERIFY(unit);
     size->setCurrentIndex(size->findData("custom"));
     width->setText("12");
-    height->setText("12");
     QTRY_VERIFY(sources->item(0)->text().contains("12 × 9"));
+    QCOMPARE(height->placeholderText(), QString("9"));
     size->setCurrentIndex(size->findData("original"));
     QTRY_VERIFY(sources->item(0)->text().contains("8 × 6"));
     size->setCurrentIndex(size->findData("percent"));
@@ -380,44 +508,37 @@ void WindowBehaviorTests::testConversionCustomContext()
     QTRY_VERIFY(sources->item(0)->text().contains("12 × 9"));
 
     ConversionDialog::showSingle(root.filePath("portrait.png"), { }, -1);
-    QTRY_VERIFY(sources->item(0)->text().contains("9 × 12"));
-    lock->click();
+    QTRY_VERIFY(sources->item(0)->text().contains("12 × 16"));
+    QCOMPARE(height->placeholderText(), QString("16"));
+
+    QImage landscape(16, 12, QImage::Format_RGB32);
+    landscape.fill(Qt::blue);
+    QVERIFY(landscape.save(root.filePath("landscape.png")));
     ConversionDialog::showBatch();
     QCOMPARE(size->currentData().toString(), QString("custom"));
     QCOMPARE(width->text(), QString("12"));
-    QCOMPARE(height->text(), QString("12"));
-    QVERIFY(!lock->isChecked() && !limit->isChecked());
-    size->setCurrentIndex(size->findData("percent"));
-    QVERIFY(limit->isChecked());
-    size->setCurrentIndex(size->findData("custom"));
-    QVERIFY(!limit->isChecked());
-    lock->click();
+    QVERIFY(lock->isChecked() && !limit->isChecked());
+    QVERIFY(dropConversionSources(panel, { root.filePath("first.png"),
+                                           root.filePath("landscape.png") }));
+    QTRY_COMPARE(height->placeholderText(), QString("9"));
+    width->setText("16");
+    QCOMPARE(height->placeholderText(), QString("12"));
+    QVERIFY(dropConversionSources(panel, { root.filePath("portrait.png") }));
+    QTRY_VERIFY(sources->item(2)->text().contains("16 × 21"));
+    QCOMPARE(height->placeholderText(), QString("Auto"));
+    height->setText("12");
+    QTRY_VERIFY(sources->item(0)->text().contains("16 × 12"));
+    QTRY_VERIFY(sources->item(2)->text().contains("9 × 12"));
+    QCOMPARE(width->placeholderText(), QString("Auto"));
+    unit->setCurrentIndex(unit->findData("percent"));
+    height->setText("150");
+    QCOMPARE(QLocale().toDouble(width->placeholderText()), 150.0);
+    QTRY_VERIFY(sources->item(2)->text().contains("9 × 12"));
 
-    QMimeData files;
-    files.setUrls({ QUrl::fromLocalFile(root.filePath("first.png")),
-                    QUrl::fromLocalFile(root.filePath("portrait.png")) });
-    QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &files, Qt::LeftButton, Qt::NoModifier);
-    QApplication::sendEvent(panel, &enter);
-    QVERIFY(enter.isAccepted());
-    QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &files, Qt::LeftButton, Qt::NoModifier);
-    QApplication::sendEvent(panel, &drop);
-    QCOMPARE(sources->count(), 2);
-    QTRY_VERIFY(sources->item(0)->text().contains("12 × 9"));
-    QTRY_VERIFY(sources->item(1)->text().contains("9 × 12"));
-    sources->setCurrentRow(0);
-    for (auto *button : panel->findChildren<QPushButton *>()) {
-        if (button->text() == "Remove Selected")
-            button->click();
-    }
-    QCOMPARE(sources->count(), 1);
-    QCOMPARE(panel->windowTitle(), QString("Batch Conversion"));
-    QTRY_VERIFY(sources->item(0)->text().contains("9 × 12"));
-    QCOMPARE(width->text(), QString("12"));
-    QCOMPARE(height->text(), QString("12"));
-    lock->click();
     reset->click();
     QVERIFY(width->text().isEmpty() && height->text().isEmpty() && lock->isChecked());
-    QTRY_VERIFY(sources->item(0)->text().contains("6 × 8"));
+    QCOMPARE(width->placeholderText(), QString("Auto"));
+    QTRY_VERIFY(sources->item(2)->text().contains("6 × 8"));
 }
 
 void WindowBehaviorTests::testConversionCustomInvalidInput()

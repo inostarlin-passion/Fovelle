@@ -2441,8 +2441,8 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Centímetros</translation>
     </message>
     <message>
-        <source>Choose a folder that supports saving without replacing files.</source>
-        <translation>Elige una carpeta que permita guardar sin reemplazar archivos.</translation>
+        <source>The output may be incomplete. Check the output folder.</source>
+        <translation>El archivo de salida puede estar incompleto. Revisa la carpeta de salida.</translation>
     </message>
     <message>
         <source>Choose an output folder.</source>

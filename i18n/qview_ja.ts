@@ -2441,8 +2441,8 @@ You can reenable it in Preferences.</source>
         <translation>センチメートル</translation>
     </message>
     <message>
-        <source>Choose a folder that supports saving without replacing files.</source>
-        <translation>既存ファイルを置換せずに保存できるフォルダを選択してください。</translation>
+        <source>The output may be incomplete. Check the output folder.</source>
+        <translation>出力ファイルが不完全な可能性があります。出力フォルダを確認してください。</translation>
     </message>
     <message>
         <source>Choose an output folder.</source>

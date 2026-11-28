@@ -306,8 +306,13 @@ struct Staging
                                          O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_WRONLY,
                                          0600));
             struct stat info{ };
-            if (file.fd < 0 || fstat(file.fd, &info) != 0)
+            if (file.fd < 0)
                 return "destination-write";
+            // exFAT assigns the durable inode when the file gains its first cluster.
+            if (ftruncate(file.fd, StageInitialSize) != 0 || fstat(file.fd, &info) != 0) {
+                unlinkat(stage.fd, item.constData(), 0);
+                return "destination-write";
+            }
             files.append(inodeIdentity(info));
         }
         const QJsonObject entry{ { "directory", path },
@@ -505,8 +510,12 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceC
         const auto sourceSize = sizes.at(i).toArray();
         const QSize original(sourceSize.at(0).toInt(), sourceSize.at(1).toInt());
         const QSize size = plannedSize(original, request, type == "vector");
-        if (!validSize(size, target))
-            return failure("dimension-limit");
+        if (!validSize(size, target)) {
+            item.insert("first", first);
+            item.insert("sequence", sequence);
+            item.insert("error", "dimension-limit");
+            return item;
+        }
         if (explicitStretch
             && qint64(original.width()) * size.height()
                     != qint64(original.height()) * size.width()) {
@@ -550,23 +559,84 @@ QString numberedName(const QString &name, int attempt)
     return name.left(dot) + '-' + QString::number(attempt + 1) + name.mid(dot);
 }
 
+bool copyStagedPayload(int source, int output, off_t size)
+{
+    char bytes[128 * 1024];
+    off_t offset = 0;
+    while (offset < size) {
+        const auto count = pread(source, bytes, qMin<off_t>(size - offset, sizeof(bytes)), offset);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            return false;
+        ssize_t copied = 0;
+        while (copied < count) {
+            const auto written = write(output, bytes + copied, count - copied);
+            if (written < 0 && errno == EINTR)
+                continue;
+            if (written <= 0)
+                return false;
+            copied += written;
+        }
+        offset += count;
+    }
+    return true;
+}
+
+bool ownsOutput(int directory, const QByteArray &name, const struct stat &file)
+{
+    struct stat visible{ };
+    return fstatat(directory, name.constData(), &visible, AT_SYMLINK_NOFOLLOW) == 0
+            && S_ISREG(visible.st_mode) && visible.st_nlink == 1 && visible.st_dev == file.st_dev
+            && visible.st_ino == file.st_ino;
+}
+
+QJsonObject publishedOutput(int directory, const QString &directoryPath, const QString &identity,
+                            const QString &name, const struct stat &file, bool synced)
+{
+    const bool directorySynced = fsync(directory) == 0;
+    QJsonObject result{ { "status", synced && directorySynced ? "published" : "sync" },
+                        { "name", name },
+                        { "identity", inodeIdentity(file) } };
+    if (directoryIdentity(directoryPath) == identity)
+        result.insert("path", QDir(directoryPath).filePath(name));
+    else
+        result.insert("error", "destination-moved");
+    return result;
+}
+
+QJsonObject publishCopy(int stageFile, off_t length, int output, int directory,
+                        const QByteArray &destination, const QString &directoryPath,
+                        const QString &identity, const QString &candidate)
+{
+    const bool initialized = ftruncate(output, StageInitialSize) == 0;
+    const bool complete = initialized && copyStagedPayload(stageFile, output, length);
+    const bool synced = complete && fsync(output) == 0;
+    struct stat observed{ };
+    if (fstat(output, &observed) == 0 && ownsOutput(directory, destination, observed)) {
+        if (complete && observed.st_size == length)
+            return publishedOutput(directory, directoryPath, identity, candidate, observed, synced);
+        if (unlinkat(directory, destination.constData(), 0) == 0)
+            return failure("destination-write");
+    }
+    return { { "status", "uncertain" }, { "error", "destination-copy-uncertain" } };
+}
+
 QJsonObject commit(int stage, int directory, const QString &directoryPath, const QString &identity,
                    int output, const QString &name, const QString &stagingIdentity,
-                   const QString &conflict, const std::atomic_bool &cancel)
+                   const QString &conflict, const std::atomic_bool &cancel, bool copyOnly)
 {
     const QByteArray staged = QByteArray::number(output) + ".part";
+    const Descriptor file(openat(stage, staged.constData(),
+                                 O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC));
     struct stat info{ };
-    if (fstatat(stage, staged.constData(), &info, AT_SYMLINK_NOFOLLOW) != 0
-        || !S_ISREG(info.st_mode) || info.st_nlink != 1 || info.st_size <= 0
-        || inodeIdentity(info) != stagingIdentity) {
+    if (file.fd < 0 || fstat(file.fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_nlink != 1
+        || info.st_size <= StageInitialSize || inodeIdentity(info) != stagingIdentity
+        || !ownsOutput(stage, staged, info)) {
         return failure("staged-file");
     }
-    const Descriptor file(openat(stage, staged.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
-    struct stat opened{ };
-    if (file.fd < 0 || fstat(file.fd, &opened) != 0 || opened.st_ino != info.st_ino
-        || opened.st_dev != info.st_dev || fsync(file.fd) != 0) {
+    if (fsync(file.fd) != 0)
         return failure("staged-sync");
-    }
     for (int attempt = 0; attempt <= MaxNames; ++attempt) {
         const QString candidate = numberedName(name, attempt);
         if (!validName(candidate))
@@ -576,35 +646,36 @@ QJsonObject commit(int stage, int directory, const QString &directoryPath, const
         if (cancel)
             return { { "status", "cancelled" } };
         const QByteArray destination = QFile::encodeName(candidate);
-        if (renameatx_np(stage, staged.constData(), directory, destination.constData(), RENAME_EXCL)
-            == 0) {
-            const bool synced = fsync(directory) == 0;
-            const bool moved = directoryIdentity(directoryPath) != identity;
-            QJsonObject result{ { "status", synced ? "published" : "sync" },
-                                { "name", candidate } };
-            result.insert("identity", inodeIdentity(info));
-            if (!moved)
-                result.insert("path", QDir(directoryPath).filePath(candidate));
-            else
-                result.insert("error", "destination-moved");
-            return result;
-        }
-        const int renameError = errno;
-        if (renameError != EEXIST) {
-            if (renameError == EOPNOTSUPP || renameError == ENOTSUP || renameError == EXDEV)
-                return failure("destination-no-exclusive-rename");
-            if (renameError == EACCES || renameError == EPERM || renameError == EROFS
-                || renameError == ENOSPC || renameError == EDQUOT)
-                return failure("destination-write");
-            struct stat observed{ };
-            if (fstatat(directory, destination.constData(), &observed, AT_SYMLINK_NOFOLLOW) == 0
-                && observed.st_ino == info.st_ino && observed.st_dev == info.st_dev) {
-                return { { "status", "sync" },
-                         { "name", candidate },
-                         { "path", QDir(directoryPath).filePath(candidate) },
-                         { "identity", inodeIdentity(info) } };
+        if (!copyOnly) {
+            if (renameatx_np(stage, staged.constData(), directory, destination.constData(),
+                             RENAME_EXCL) == 0) {
+                return publishedOutput(directory, directoryPath, identity, candidate, info, true);
             }
-            return { { "status", "uncertain" }, { "error", "exclusive-rename" } };
+            const int renameError = errno;
+            if (renameError == ENOTSUP || renameError == EOPNOTSUPP || renameError == EXDEV) {
+                copyOnly = true;
+            } else if (renameError != EEXIST) {
+                if (renameError == EACCES || renameError == EPERM || renameError == EROFS
+                    || renameError == ENOSPC || renameError == EDQUOT)
+                    return failure("destination-write");
+                if (ownsOutput(directory, destination, info))
+                    return publishedOutput(directory, directoryPath, identity, candidate, info,
+                                           false);
+                return { { "status", "uncertain" }, { "error", "exclusive-rename" } };
+            }
+        }
+        if (copyOnly) {
+            if (cancel)
+                return { { "status", "cancelled" } };
+            const Descriptor created(openat(directory, destination.constData(),
+                                            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                                            0600));
+            if (created.fd >= 0) {
+                return publishCopy(file.fd, info.st_size, created.fd, directory, destination,
+                                   directoryPath, identity, candidate);
+            }
+            if (errno != EEXIST)
+                return failure("destination-write");
         }
         if (conflict == "skip")
             return { { "status", "skipped" } };
@@ -727,7 +798,6 @@ QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel
     const Descriptor destination(
             open(QFile::encodeName(directory), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     const QString identity = directoryIdentity(destination.fd);
-    const bool unsupportedDestination = lacksExclusiveRename(destination.fd);
     QJsonObject result{ { "directory", directory },
                         { "directoryIdentity", identity },
                         { "options", request } };
@@ -769,8 +839,6 @@ QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel
     if (identity.isEmpty())
         result.insert("error",
                       directory.isEmpty() ? "destination-required" : "destination-unavailable");
-    else if (unsupportedDestination)
-        result.insert("error", "destination-no-exclusive-rename");
     return result;
 }
 
@@ -800,8 +868,7 @@ QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
         return failure("destination-unavailable");
     if (identity.isEmpty() || directoryIdentity(destination.fd) != identity)
         return failure("destination-changed");
-    if (lacksExclusiveRename(destination.fd))
-        return failure("destination-no-exclusive-rename");
+    const bool copyOnly = lacksExclusiveRename(destination.fd);
 
     QJsonArray results;
     QString pausedDirectoryError;
@@ -859,7 +926,7 @@ QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
             else
                 result = commit(staging.stage.fd, destination.fd, directory, identity, output,
                                 names.at(output).toString(), staging.files.at(output).toString(),
-                                options.value("conflict").toString(), cancel);
+                                options.value("conflict").toString(), cancel, copyOnly);
             if (result.value("error").toString().startsWith("destination-"))
                 pausedDirectoryError = result.value("error").toString();
             if (!result.contains("status"))

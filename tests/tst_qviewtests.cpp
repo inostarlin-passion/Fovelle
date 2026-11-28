@@ -476,6 +476,8 @@ private slots:
     void testConversionChooserFocus();
     void testConversionRecovery();
     void testConversionCustomInteraction();
+    void testConversionLatestAxis();
+    void testConversionSharedLayout();
     void testConversionCustomContext();
     void testConversionCustomInvalidInput();
     void testConversionQuality();

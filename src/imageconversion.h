@@ -13,6 +13,7 @@ constexpr int MaxPixels = 64000000;
 constexpr int MaxFrames = 1000;
 constexpr int SourceDescriptor = 198;
 constexpr int StageDescriptor = 199;
+constexpr int StageInitialSize = 1;
 constexpr int SupervisorDescriptor = 200;
 constexpr qint64 MaxFileBytes = 1024LL * 1024 * 1024;
 

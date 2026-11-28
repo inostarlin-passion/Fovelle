@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Conversion contracts exercised through the packaged application binary."""
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
 import io
@@ -28,13 +29,14 @@ class ConversionTests(unittest.TestCase):
         self.output = self.root / "out"
         self.output.mkdir()
 
-    def conversion(self, sources, target, **options):
+    def conversion(self, sources, target, environment=None, **options):
         request = dict(sources=[str(path) for path in sources], target=target,
                        directory=str(self.output))
         request.update(options)
         result = subprocess.run(
             [str(APP), "--conversion-run"], input=json.dumps(request), text=True,
-            env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), capture_output=True, timeout=40,
+            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", **(environment or {})),
+            capture_output=True, timeout=40,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
@@ -241,27 +243,128 @@ class ConversionTests(unittest.TestCase):
                     self.assertEqual((decoded.format, decoded.size), ("JPEG", resized))
             self.assertEqual(hashlib.sha256(source.read_bytes()).digest(), original_hash)
 
+    def test_cf01_exclusive_publication_contract(self):
+        source = (ROOT / "src/imageconversion.cpp").read_text()
+        self.assertIn("RENAME_EXCL", source)
+        self.assertRegex(source, r"openat\(directory, destination\.constData\(\),\s*"
+                                 r"O_WRONLY \| O_CREAT \| O_EXCL \| O_NOFOLLOW")
+        self.assertNotIn("destination-no-exclusive-rename", source)
+        panel = (ROOT / "src/conversiondialog.cpp").read_text()
+        self.assertNotIn("Choose a folder that supports saving without replacing files.", panel)
+        for translations in (ROOT / "i18n").glob("*.ts"):
+            self.assertNotIn("<source>Choose a folder that supports saving without replacing files.",
+                             translations.read_text())
+
     @unittest.skipUnless(os.environ.get("FOVELLE_CONVERSION_EXFAT"), "ExFAT mount unavailable")
-    def test_fc15_exfat_preflight_and_apfs_publication(self):
+    def test_cf02_exfat_output(self):
         source = self.image()
+        inputs = [(source, (8, 6), 4, (4, 3))]
+        if sample := os.environ.get("FOVELLE_CONVERSION_AVIF"):
+            inputs.append((Path(sample), (1200, 1085), 600, (600, 543)))
         with tempfile.TemporaryDirectory(prefix="fovelle-conversion-test-",
                                          dir=os.environ["FOVELLE_CONVERSION_EXFAT"]) as folder:
-            sentinel = Path(folder) / "source-converted.png"
+            saved = set()
+            for source, original, width, resized in inputs:
+                digest = hashlib.sha256(source.read_bytes()).digest()
+                for mode, value, expected in (("original", 0, original),
+                                               ("custom", width, resized)):
+                    with self.subTest(source=source, mode=mode):
+                        options = dict(directory=folder, sizeMode=mode, width=value, approved=True)
+                        plan = self.conversion([source], "png", probe=True, **options)
+                        self.assertNotIn("error", plan)
+                        self.assertEqual(plan["items"][0]["dimensions"], [list(expected)])
+                        result = self.conversion([source], "png", **options)
+                        self.assertEqual(len(self.outputs(result)), 1, result)
+                        output = self.outputs(result)[0]
+                        self.assertEqual(output.parent, Path(folder))
+                        info = output.stat()
+                        self.assertEqual(result["results"][0]["identity"],
+                                         f"{info.st_dev}:{info.st_ino}")
+                        with Image.open(output) as decoded:
+                            decoded.load()
+                            self.assertEqual(decoded.size, expected)
+                        saved.add(output)
+                self.assertEqual(hashlib.sha256(source.read_bytes()).digest(), digest)
+            self.assertEqual(set(Path(folder).iterdir()), saved)
+
+    @unittest.skipUnless(os.environ.get("FOVELLE_CONVERSION_EXFAT"), "ExFAT mount unavailable")
+    def test_cf03_exfat_collisions_and_concurrency(self):
+        source = self.image(size=(320, 240))
+        with tempfile.TemporaryDirectory(prefix="fovelle-conversion-test-",
+                                         dir=os.environ["FOVELLE_CONVERSION_EXFAT"]) as folder:
+            sentinel = Path(folder) / "SOURCE-CONVERTED.PNG"
             sentinel.write_bytes(b"keep")
-            for mode, width, expected in (("original", 0, (8, 6)), ("custom", 4, (4, 3))):
-                for probe in (False, True):
-                    result = self.conversion([source], "png", directory=folder, sizeMode=mode,
-                                             width=width, probe=probe, approved=True)
-                    self.assertEqual(result.get("error"), "destination-no-exclusive-rename",
-                                     result)
-                    self.assertEqual(result["items"][0]["dimensions"], [list(expected)])
-                self.assertEqual(list(Path(folder).iterdir()), [sentinel])
-                self.assertEqual(sentinel.read_bytes(), b"keep")
-                result = self.conversion([source], "png", sizeMode=mode, width=width,
-                                         approved=True)
-                self.assertEqual(len(self.outputs(result)), 1, result)
-                with Image.open(self.outputs(result)[0]) as decoded:
-                    self.assertEqual(decoded.size, expected)
+            options = dict(directory=folder, approved=True)
+            skipped = self.conversion([source], "png", conflict="skip", **options)
+            self.assertEqual(skipped["results"][0]["status"], "skipped", skipped)
+            refused = self.conversion([source], "png", conflict="ask", **options)
+            self.assertEqual(refused["results"][0]["error"], "name-conflict", refused)
+            with ThreadPoolExecutor(max_workers=2) as threads:
+                requests = [threads.submit(self.conversion, [source], "png", **options)
+                            for _ in range(2)]
+                outputs = [self.outputs(request.result()) for request in requests]
+            expected = {"source-converted-2.png", "source-converted-3.png"}
+            self.assertEqual({path.name for paths in outputs for path in paths}, expected)
+            for paths in outputs:
+                self.assertEqual(len(paths), 1)
+                with Image.open(paths[0]) as decoded:
+                    decoded.load()
+                    self.assertEqual(decoded.size, (320, 240))
+            self.assertEqual(sentinel.read_bytes(), b"keep")
+            self.assertEqual({path.name for path in Path(folder).iterdir()},
+                             expected | {sentinel.name})
+
+    @unittest.skipUnless(os.environ.get("FOVELLE_CONVERSION_EXFAT"), "ExFAT mount unavailable")
+    def test_cf11_exfat_copy_write_failure(self):
+        hook = self.root / "fail_write.c"
+        library = self.root / "fail_write.dylib"
+        hook.write_text("""
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static ssize_t fail_output_write(int fd, const void *data, size_t length)
+{
+    static atomic_int writes;
+    const char *output = getenv("FOVELLE_TEST_FAIL_OUTPUT_WRITE");
+    char path[PATH_MAX];
+    if (output && fcntl(fd, F_GETPATH, path) == 0 && strcmp(output, path) == 0) {
+        if (atomic_fetch_add(&writes, 1) == 0)
+            return write(fd, data, length > 4096 ? 4096 : length);
+        errno = ENOSPC;
+        return -1;
+    }
+    return write(fd, data, length);
+}
+
+__attribute__((used, section("__DATA,__interpose")))
+static const struct {
+    const void *replacement;
+    const void *original;
+} mapping = { (const void *)fail_output_write, (const void *)write };
+""")
+        subprocess.run(["/usr/bin/cc", "-dynamiclib", str(hook), "-o", str(library)],
+                       check=True, capture_output=True, timeout=30)
+        source = self.image("partial.png", (320, 240))
+        with tempfile.TemporaryDirectory(prefix="fovelle-conversion-test-",
+                                         dir=os.environ["FOVELLE_CONVERSION_EXFAT"]) as folder:
+            directory = Path(folder).resolve()
+            output = directory / "partial-converted.bmp"
+            environment = dict(DYLD_INSERT_LIBRARIES=str(library),
+                               FOVELLE_TEST_FAIL_OUTPUT_WRITE=str(output))
+            result = self.conversion([source], "bmp", environment=environment,
+                                     directory=folder, approved=True)
+            self.assertEqual(result["results"][0]["error"], "destination-write", result)
+            self.assertEqual(list(directory.iterdir()), [])
+            retry = self.conversion([source], "bmp", directory=folder, approved=True)
+            self.assertEqual(self.outputs(retry), [output], retry)
+            with Image.open(output) as decoded:
+                decoded.load()
+                self.assertEqual(decoded.size, (320, 240))
 
     def test_cr07_custom_units(self):
         path = self.image()

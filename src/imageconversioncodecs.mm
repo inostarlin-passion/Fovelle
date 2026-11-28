@@ -900,7 +900,8 @@ public:
         if (fd < 0)
             return false;
         struct stat info{ };
-        if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size || info.st_nlink != 1
+        if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size != StageInitialSize
+            || info.st_nlink != 1
             || QString::number(info.st_dev) + ':' + QString::number(info.st_ino) != identity) {
             close(fd);
             return false;
