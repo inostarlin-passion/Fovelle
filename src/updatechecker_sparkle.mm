@@ -1,4 +1,5 @@
 #include "updatechecker.h"
+#include "conversiondialog.h"
 #include "qvaboutdialog.h"
 #include <QApplication>
 #include <QMessageBox>
@@ -76,7 +77,15 @@ bool isSparkleWindow(NSWindow *window)
 
 - (void)showReadyToInstallAndRelaunch:(void (^)(SPUUserUpdateChoice))installUpdateHandler
 {
-    [super showReadyToInstallAndRelaunch:installUpdateHandler];
+    void (^delivery)(SPUUserUpdateChoice) = [installUpdateHandler copy];
+    [super showReadyToInstallAndRelaunch:^(SPUUserUpdateChoice choice) {
+        if (choice != SPUUserUpdateChoiceInstall
+            || !ConversionDialog::deferExit([delivery](bool proceed) {
+                   delivery(proceed ? SPUUserUpdateChoiceInstall : SPUUserUpdateChoiceDismiss);
+               })) {
+            delivery(choice);
+        }
+    }];
     [self attachWindowsToAbout];
 }
 

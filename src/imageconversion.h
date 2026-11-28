@@ -1,0 +1,29 @@
+#ifndef IMAGECONVERSION_H
+#define IMAGECONVERSION_H
+
+#include <QJsonObject>
+#include <QSize>
+#include <atomic>
+#include <functional>
+
+namespace ImageConversion {
+constexpr int MaxSide = 32768;
+constexpr int MaxFrames = 1000;
+constexpr int SourceDescriptor = 198;
+constexpr int StageDescriptor = 199;
+constexpr int SupervisorDescriptor = 200;
+constexpr qint64 MaxFileBytes = 1024LL * 1024 * 1024;
+
+void cleanAbandoned();
+QStringList formats();
+bool renameOutput(QJsonObject &plan, int source, int output, const QString &filename);
+bool accessibleOutput(const QString &path, const QString &identity);
+QSize plannedSize(QSize original, const QJsonObject &options, bool vector);
+bool validSize(QSize size, const QString &target = { });
+QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel);
+QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
+                    const std::function<void(int, int)> &progress = { });
+QJsonObject worker(const QJsonObject &request);
+int runCommand(int argc, char *argv[]);
+} // namespace ImageConversion
+#endif

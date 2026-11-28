@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "imageconversion.h"
 #include "qvapplication.h"
 #include "qvimageloader.h"
 #include <QCheckBox>
@@ -12,6 +13,7 @@
 #include <QTabBar>
 #include <QTableWidget>
 #include <QTimer>
+#include <QThreadPool>
 
 namespace {
 class StartupTrace
@@ -41,6 +43,12 @@ private:
 
 int main(int argc, char *argv[])
 {
+    if (argc == 2
+        && (QByteArray(argv[1]) == "--conversion-worker"
+            || QByteArray(argv[1]) == "--conversion-run")) {
+        return ImageConversion::runCommand(argc, argv);
+    }
+
     const StartupTrace startupTrace;
 
     QCoreApplication::setOrganizationName("Fovelle");
@@ -65,6 +73,9 @@ int main(int argc, char *argv[])
 
     QVApplication app(argc, argv);
     startupTrace.mark("application-constructed");
+    QTimer::singleShot(0, &app, [] {
+        QThreadPool::globalInstance()->start([] { ImageConversion::cleanAbandoned(); });
+    });
     const bool systemProbe = qEnvironmentVariableIsSet("FOVELLE_SYSTEM_PROBE");
     const bool settingsSystemProbe = qEnvironmentVariableIsSet("FOVELLE_SETTINGS_SYSTEM_PROBE");
 

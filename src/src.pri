@@ -1,3 +1,5 @@
+INCLUDEPATH += $$PWD
+
 SOURCES += \
     $$PWD/main.cpp \
     $$PWD/mainwindow.cpp \
@@ -77,8 +79,15 @@ FORMS += \
 macx:include($$PWD/../dist/mac/sparkle.pri)
 
 CONFIG += link_pkgconfig
-PKGCONFIG += libpng libwebp
+PKGCONFIG += libpng libwebp libwebpdemux libwebpmux
 LIBS += -lz
 
-SOURCES += $$PWD/urldownload.cpp $$PWD/asyncwork.cpp
-HEADERS += $$PWD/urldownload.h $$PWD/asyncwork.h
+SOURCES += $$PWD/urldownload.cpp $$PWD/asyncwork.cpp $$PWD/imageconversion.cpp $$PWD/conversiondialog.cpp
+CONVERSION_CODEC_SOURCE = $$PWD/imageconversioncodecs.mm
+conversion_codec.input = CONVERSION_CODEC_SOURCE
+conversion_codec.output = $$OBJECTS_DIR/imageconversioncodecs.o
+conversion_codec.commands = $$QMAKE_CXX -c -x objective-c++ -fobjc-arc $(CXXFLAGS) $(INCPATH) ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+conversion_codec.variable_out = OBJECTS
+conversion_codec.CONFIG += target_predeps
+QMAKE_EXTRA_COMPILERS += conversion_codec
+HEADERS += $$PWD/urldownload.h $$PWD/asyncwork.h $$PWD/imageconversion.h $$PWD/conversiondialog.h

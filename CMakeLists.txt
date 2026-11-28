@@ -63,6 +63,9 @@ include(cmake/ThumbnailCodecs.cmake)
 
 set(FOVELLE_SOURCES
     src/main.cpp
+    src/conversiondialog.cpp
+    src/imageconversion.cpp
+    src/imageconversioncodecs.mm
     src/mainwindow.cpp
     src/openwith.cpp
     src/qvfileenumerator.cpp
@@ -98,6 +101,8 @@ set(FOVELLE_SOURCES
 )
 
 set(FOVELLE_HEADERS
+    src/conversiondialog.h
+    src/imageconversion.h
     src/mainwindow.h
     src/openwith.h
     src/qvfileenumerator.h
@@ -154,11 +159,13 @@ fovelle_embed_sparkle(${PROJECT_NAME})
 set_target_properties(${PROJECT_NAME} PROPERTIES
     BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
 target_include_directories(${PROJECT_NAME} PRIVATE src)
+set_source_files_properties(src/imageconversioncodecs.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 target_link_libraries(${PROJECT_NAME} PRIVATE
     Qt${QT_VERSION_MAJOR}::Core
     ZLIB::ZLIB
     png_static
-    webpdecoder
+    webpdemux
+    libwebpmux
     Qt${QT_VERSION_MAJOR}::Gui
     Qt${QT_VERSION_MAJOR}::Network
     Qt${QT_VERSION_MAJOR}::Widgets

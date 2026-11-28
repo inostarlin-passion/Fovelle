@@ -1,4 +1,5 @@
 #include "actionmanager.h"
+#include "conversiondialog.h"
 #include "qvapplication.h"
 #include "qvcocoafunctions.h"
 #include "openwith.h"
@@ -206,6 +207,15 @@ QMenuBar *ActionManager::buildMenuBar(QWidget *parent)
     addCloneOfAction(fileMenu, "openurl");
     fileMenu->addMenu(buildRecentsMenu(fileMenu));
     addCloneOfAction(fileMenu, "reloadfile");
+    auto *convert = addCloneOfAction(fileMenu, "convertformat");
+    addCloneOfAction(fileMenu, "batchconvert");
+    addCloneOfAction(fileMenu, "conversiontasks");
+    connect(fileMenu, &QMenu::aboutToShow, fileMenu, [fileMenu, convert] {
+        auto *window = qobject_cast<MainWindow *>(fileMenu->window());
+        if (!window)
+            window = qobject_cast<MainWindow *>(QApplication::activeWindow());
+        convert->setEnabled(window && window->canConvertImage());
+    });
     fileMenu->addSeparator();
     fileMenu->addSeparator();
     addCloneOfAction(fileMenu, "closewindow");
@@ -587,9 +597,11 @@ void ActionManager::actionTriggered(QAction *triggeredAction)
     auto key = triggeredAction->data().toStringList().first();
 
     // For some actions, do not look for a relevant window
-    QStringList windowlessActions = { "newwindow",    "quit",          "clearrecents",    "open",
-                                      "about",        "options",       "projecthomepage", "website",
-                                      "checkupdates", "thumbnailhover" };
+    QStringList windowlessActions = {
+        "newwindow",    "quit",           "clearrecents",    "open",
+        "about",        "options",        "projecthomepage", "website",
+        "checkupdates", "thumbnailhover", "batchconvert",    "conversiontasks"
+    };
     for (const auto &actionName : std::as_const(windowlessActions)) {
         if (key == actionName) {
             actionTriggered(triggeredAction, nullptr);
@@ -614,6 +626,10 @@ void ActionManager::actionTriggered(QAction *triggeredAction, MainWindow *releva
 
     if (key == "quit") {
         QCoreApplication::quit();
+    } else if (key == "batchconvert") {
+        ConversionDialog::showBatch();
+    } else if (key == "conversiontasks") {
+        ConversionDialog::showTasks();
     } else if (key == "newwindow") {
         qvApp->newWindow();
     } else if (key == "open") {
@@ -664,6 +680,8 @@ void ActionManager::actionTriggered(QAction *triggeredAction, MainWindow *releva
         relevantWindow->openWith(openWithItem);
     } else if (key == "openurl") {
         relevantWindow->pickUrl();
+    } else if (key == "convertformat") {
+        relevantWindow->convertImage();
     } else if (key == "reloadfile") {
         relevantWindow->reloadFile();
     } else if (key == "opencontainingfolder") {
@@ -777,6 +795,12 @@ void ActionManager::initializeActionLibrary()
             new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Refresh), tr("Re&load File"));
     reloadFileAction->setData({ "disable" });
     actionLibrary.insert("reloadfile", reloadFileAction);
+
+    auto *convert = new QAction(tr("Convert Format…"));
+    convert->setData({ "conversiondisable" });
+    actionLibrary.insert("convertformat", convert);
+    actionLibrary.insert("batchconvert", new QAction(tr("Batch Convert…")));
+    actionLibrary.insert("conversiontasks", new QAction(tr("Conversion Tasks")));
 
     auto *closeWindowAction =
             new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Close), tr("Close Window"));

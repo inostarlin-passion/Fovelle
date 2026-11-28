@@ -1,4 +1,5 @@
 #include "qvapplication.h"
+#include "conversiondialog.h"
 #include "qvoptionsdialog.h"
 #include "qvcocoafunctions.h"
 #include "simplefonticonengine.h"
@@ -96,6 +97,7 @@ QVApplication::QVApplication(int &argc, char **argv) : QApplication(argc, argv)
 
 QVApplication::~QVApplication()
 {
+    ConversionDialog::stopAndClose();
     // Also cover hosts/tests which destroy the application without exec().
     for (QWidget *widget : QApplication::topLevelWidgets()) {
         if (auto *window = qobject_cast<MainWindow *>(widget))
@@ -154,6 +156,13 @@ bool QVApplication::event(QEvent *event)
         else if (stateEvent->applicationState() == Qt::ApplicationInactive)
             invalidateFolderListings();
     } else if (event->type() == QEvent::Quit) {
+        if (ConversionDialog::deferExit([](bool proceed) {
+                if (proceed)
+                    QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+            })) {
+            event->ignore();
+            return true;
+        }
         isApplicationQuitting = true;
         SessionSaveDecision result = getSessionSaveDecision();
         if (result == SessionSaveDecision::Cancel) {
@@ -609,6 +618,7 @@ void QVApplication::onCommitDataRequest(QSessionManager &manager)
 
 void QVApplication::onAboutToQuit()
 {
+    ConversionDialog::stopAndClose();
     isApplicationQuitting = true;
     QElapsedTimer quitTimer;
     const bool traceQuit = qEnvironmentVariableIsSet("FOVELLE_STARTUP_PERF");

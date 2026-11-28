@@ -44,9 +44,10 @@ FetchContent_Declare(fovelle_libwebp
 
 function(fovelle_add_libwebp)
     set(BUILD_SHARED_LIBS OFF)
-    foreach(feature ANIM_UTILS CWEBP DWEBP GIF2WEBP IMG2WEBP VWEBP WEBPINFO LIBWEBPMUX WEBPMUX EXTRAS)
+    foreach(feature ANIM_UTILS CWEBP DWEBP GIF2WEBP IMG2WEBP VWEBP WEBPINFO WEBPMUX EXTRAS)
         set(WEBP_BUILD_${feature} OFF)
     endforeach()
+    set(WEBP_BUILD_LIBWEBPMUX ON)
     set(CMAKE_AUTOMOC OFF)
     set(CMAKE_AUTOUIC OFF)
     set(CMAKE_AUTORCC OFF)

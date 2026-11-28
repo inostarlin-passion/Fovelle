@@ -1,4 +1,6 @@
 #include <QtTest>
+#include "conversiondialog.h"
+#include "imageconversion.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -6,6 +8,7 @@
 #include <numeric>
 #include <optional>
 #include <time.h>
+#include <sys/stat.h>
 #include <QFileInfo>
 #include <QDateTime>
 #include <QTimeZone>
@@ -461,6 +464,11 @@ class WindowBehaviorTests : public QObject
     Q_OBJECT
 
 private slots:
+    void testConversionCancellation();
+    void testConversionDestinationReplaced();
+    void testConversionMenu();
+    void testConversionRecovery();
+    void testConversionRename();
     void testCompareEntry();
     void testCompareLoad();
     void testCompareZoom();
@@ -16303,6 +16311,8 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationVersion(QStringLiteral(VERSION_STRING));
     // Test default construction must not inherit or mutate desktop preferences.
     // Keep the temporary settings store alive through QApplication teardown.
+    if (argc == 2 && QByteArray(argv[1]) == "--conversion-worker")
+        return ImageConversion::runCommand(argc, argv);
     QTemporaryDir settingsDirectory;
     if (!settingsDirectory.isValid())
         return 1;
@@ -16449,3 +16459,5 @@ int main(int argc, char *argv[])
 #include "file_io_acceptance.inc"
 
 #include "comparison_acceptance.inc"
+
+#include "conversion_acceptance.inc"

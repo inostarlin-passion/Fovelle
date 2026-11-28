@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "conversiondialog.h"
 #include "qvthumbnailstrip.h"
 #include "qvcomparison.h"
 #include "ui_mainwindow.h"
@@ -1598,6 +1599,8 @@ void MainWindow::disableActions()
                 const auto &cloneData = clone->data().toStringList();
                 if (cloneData.last() == "disable") {
                     clone->setEnabled(getIsPixmapLoaded());
+                } else if (cloneData.last() == "conversiondisable") {
+                    clone->setEnabled(canConvertImage());
                 } else if (cloneData.last() == "gifdisable") {
                     clone->setEnabled(getIsMovieLoaded());
                 } else if (cloneData.last() == "undodisable") {
@@ -2614,6 +2617,26 @@ bool MainWindow::saveFrameImage(const QImage &frame, const QString &fileName)
             tr("Could not save %1:\n%2").arg(QFileInfo(fileName).fileName(), error), { },
             QMessageBox::Ok, this);
     return false;
+}
+
+bool MainWindow::canConvertImage() const
+{
+    const auto &details = viewForZoom()->getCurrentFileDetails();
+    return details.sourceIsFile && details.isPixmapLoaded && !details.errorData;
+}
+
+void MainWindow::convertImage()
+{
+    if (!canConvertImage())
+        return;
+    auto *view = viewForZoom();
+    const auto &details = view->getCurrentFileDetails();
+    const QString suffix = details.fileInfo.suffix().toLower();
+    const int frame = details.isMovieLoaded && (suffix == "gif" || suffix == "webp")
+            ? view->getLoadedMovie().currentFrameNumber()
+            : -1;
+    ConversionDialog::showSingle(details.fileInfo.absoluteFilePath(), view->getSourceLifetime(),
+                                 frame);
 }
 
 void MainWindow::saveFrameAs()

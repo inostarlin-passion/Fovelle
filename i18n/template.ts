@@ -4,6 +4,18 @@
 <context>
     <name>ActionManager</name>
     <message>
+        <source>Convert Format…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Batch Convert…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion Tasks</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Window</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1558,6 +1570,18 @@ No write permission or file is read-only.</source>
 <context>
     <name>ShortcutManager</name>
     <message>
+        <source>Convert Format…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Batch Convert…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion Tasks</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Open</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2001,6 +2025,409 @@ You can reenable them in the options dialog.</source>
     </message>
     <message>
         <source>Cycle Through Windows</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>ConversionDialog</name>
+    <message>
+        <source>%1 output(s) saved.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 planned output(s).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 source(s) will be excluded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 possible name conflict(s)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 — %2 × %3 · %4 output(s) · %5</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>16 bits</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>8 bits</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add Files…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add a number</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Advanced Options</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Auto height</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Auto width</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Background Color</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Background Color…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel Conversion</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel Task</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose Images</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose Output Folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose another output name or a different conflict policy.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose frame or page number</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose image files to convert.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose the first frame or page, or separate files.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Color depth</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Color precision is reduced to 8 bits per channel.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Confirm Format Conversion</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion failed (%1).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion in Progress</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conversion results</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Converting images…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Convert…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Current frame</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Excluded files:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Excluded or duplicate</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>First frame or page</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Format</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Format Conversion</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Frame or page number</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Frames and pages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>GIF limits colors and uses binary transparency.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Height in pixels</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Image quality</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Include GPS for this task</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Index</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Inspecting sources…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Limit enlargement</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Lock aspect ratio</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Lossless WebP</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Match source</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Name conflicts</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Name or batch suffix</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Needs review</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open Output</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Original size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>PNG compression</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pages are selected or saved as separate files.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pause for a new name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Percentage</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preserve compatible ICC profile</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preserve supported camera metadata</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preserve when supported</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Quality</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove Selected</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Retry Remaining</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Return</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save to</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Saved · Sync pending</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Scale percentage</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Separate files</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show in Finder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Skip</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Skipped</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Source files</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The RAW image is developed with the system defaults.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The color space is assumed to be sRGB.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The destination moved or is unavailable. Choose it again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The image exceeds a conversion limit. Adjust the size or format.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The image may stretch to the chosen dimensions.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The selected frames are saved without their animation timeline.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The source changed. Run the preview again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The source colors are converted to sRGB.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The target cannot represent this timeline. Export separate frames.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The vector image is rasterized at the chosen size.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This SVG uses content outside the supported static subset.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This source representation cannot be converted.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Transparent pixels are composited on the selected background.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Uncompressed TIFF</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Wait</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Wait for conversion to finish, or cancel the remaining work?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>WebP effort</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>WebP encoding effort</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Width in pixels</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Write %1 output(s) to %2?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Rename Output…</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

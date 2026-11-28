@@ -74,6 +74,9 @@ void ShortcutManager::initializeShortcutsList()
                            "reloadfile",
                            keyBindingsToStringList(QKeySequence::Refresh),
                            { } });
+    shortcutsList.append({ tr("Convert Format…"), "convertformat", { }, { } });
+    shortcutsList.append({ tr("Batch Convert…"), "batchconvert", { }, { } });
+    shortcutsList.append({ tr("Conversion Tasks"), "conversiontasks", { }, { } });
     shortcutsList.append({ tr("Open Containing Folder"), "opencontainingfolder", { }, { } });
     shortcutsList.last().readableName = tr("Show in Finder");
     shortcutsList.append({ tr("Show File Info"),

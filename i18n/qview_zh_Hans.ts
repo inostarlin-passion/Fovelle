@@ -4,6 +4,18 @@
 <context>
     <name>ActionManager</name>
     <message>
+        <source>Convert Format…</source>
+        <translation>转换格式…</translation>
+    </message>
+    <message>
+        <source>Batch Convert…</source>
+        <translation>批量转换…</translation>
+    </message>
+    <message>
+        <source>Conversion Tasks</source>
+        <translation>转换任务</translation>
+    </message>
+    <message>
         <source>Fovelle</source>
         <translation>Fovelle</translation>
     </message>
@@ -1657,6 +1669,18 @@ No write permission or file is read-only.</source>
 <context>
     <name>ShortcutManager</name>
     <message>
+        <source>Convert Format…</source>
+        <translation>转换格式…</translation>
+    </message>
+    <message>
+        <source>Batch Convert…</source>
+        <translation>批量转换…</translation>
+    </message>
+    <message>
+        <source>Conversion Tasks</source>
+        <translation>转换任务</translation>
+    </message>
+    <message>
         <source>Open</source>
         <translation>打开</translation>
     </message>
@@ -2301,6 +2325,409 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Unable to display this image.</source>
         <translation>无法显示此图像。</translation>
+    </message>
+</context>
+<context>
+    <name>ConversionDialog</name>
+    <message>
+        <source>%1 output(s) saved.</source>
+        <translation>已保存 %1 个输出。</translation>
+    </message>
+    <message>
+        <source>%1 planned output(s).</source>
+        <translation>计划生成 %1 个文件。</translation>
+    </message>
+    <message>
+        <source>%1 source(s) will be excluded.</source>
+        <translation>将排除 %1 个源文件。</translation>
+    </message>
+    <message>
+        <source>%1 possible name conflict(s)</source>
+        <translation>可能有 %1 处同名冲突</translation>
+    </message>
+    <message>
+        <source>%1 — %2 × %3 · %4 output(s) · %5</source>
+        <translation>%1 — %2 × %3 · %4 个输出 · %5</translation>
+    </message>
+    <message>
+        <source>16 bits</source>
+        <translation>16 位</translation>
+    </message>
+    <message>
+        <source>8 bits</source>
+        <translation>8 位</translation>
+    </message>
+    <message>
+        <source>Add Files…</source>
+        <translation>添加文件…</translation>
+    </message>
+    <message>
+        <source>Add a number</source>
+        <translation>自动编号</translation>
+    </message>
+    <message>
+        <source>Advanced Options</source>
+        <translation>高级选项</translation>
+    </message>
+    <message>
+        <source>Auto height</source>
+        <translation>自动高度</translation>
+    </message>
+    <message>
+        <source>Auto width</source>
+        <translation>自动宽度</translation>
+    </message>
+    <message>
+        <source>Background Color</source>
+        <translation>背景颜色</translation>
+    </message>
+    <message>
+        <source>Background Color…</source>
+        <translation>背景颜色…</translation>
+    </message>
+    <message>
+        <source>Cancel Conversion</source>
+        <translation>取消转换</translation>
+    </message>
+    <message>
+        <source>Cancel Task</source>
+        <translation>取消任务</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>已取消</translation>
+    </message>
+    <message>
+        <source>Choose Images</source>
+        <translation>选择图片</translation>
+    </message>
+    <message>
+        <source>Choose Output Folder</source>
+        <translation>选择输出文件夹</translation>
+    </message>
+    <message>
+        <source>Choose another output name or a different conflict policy.</source>
+        <translation>请选择其他输出名称或冲突策略。</translation>
+    </message>
+    <message>
+        <source>Choose frame or page number</source>
+        <translation>指定帧号或页码</translation>
+    </message>
+    <message>
+        <source>Choose image files to convert.</source>
+        <translation>选择要转换的图片。</translation>
+    </message>
+    <message>
+        <source>Choose the first frame or page, or separate files.</source>
+        <translation>请选择首帧、首页或拆分到独立文件。</translation>
+    </message>
+    <message>
+        <source>Choose…</source>
+        <translation>选择…</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Color depth</source>
+        <translation>色深</translation>
+    </message>
+    <message>
+        <source>Color precision is reduced to 8 bits per channel.</source>
+        <translation>色彩精度将降至每通道 8 位。</translation>
+    </message>
+    <message>
+        <source>Confirm Format Conversion</source>
+        <translation>确认格式转换</translation>
+    </message>
+    <message>
+        <source>Conversion failed (%1).</source>
+        <translation>转换失败（%1）。</translation>
+    </message>
+    <message>
+        <source>Conversion in Progress</source>
+        <translation>正在转换</translation>
+    </message>
+    <message>
+        <source>Conversion results</source>
+        <translation>转换结果</translation>
+    </message>
+    <message>
+        <source>Converting images…</source>
+        <translation>正在转换图片…</translation>
+    </message>
+    <message>
+        <source>Convert…</source>
+        <translation>转换…</translation>
+    </message>
+    <message>
+        <source>Current frame</source>
+        <translation>当前帧</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>自定</translation>
+    </message>
+    <message>
+        <source>Excluded files:</source>
+        <translation>排除的文件</translation>
+    </message>
+    <message>
+        <source>Excluded or duplicate</source>
+        <translation>已排除或重复</translation>
+    </message>
+    <message>
+        <source>Failed</source>
+        <translation>失败</translation>
+    </message>
+    <message>
+        <source>First frame or page</source>
+        <translation>首帧或首页</translation>
+    </message>
+    <message>
+        <source>Format</source>
+        <translation>格式</translation>
+    </message>
+    <message>
+        <source>Format Conversion</source>
+        <translation>格式转换</translation>
+    </message>
+    <message>
+        <source>Frame or page number</source>
+        <translation>帧号或页码</translation>
+    </message>
+    <message>
+        <source>Frames and pages</source>
+        <translation>帧与页</translation>
+    </message>
+    <message>
+        <source>GIF limits colors and uses binary transparency.</source>
+        <translation>GIF 限制颜色数量，透明度只有全透明和不透明两档。</translation>
+    </message>
+    <message>
+        <source>Height in pixels</source>
+        <translation>高度（像素）</translation>
+    </message>
+    <message>
+        <source>Image quality</source>
+        <translation>图像质量</translation>
+    </message>
+    <message>
+        <source>Include GPS for this task</source>
+        <translation>本次任务保留 GPS</translation>
+    </message>
+    <message>
+        <source>Index</source>
+        <translation>序号</translation>
+    </message>
+    <message>
+        <source>Inspecting sources…</source>
+        <translation>正在检查源文件…</translation>
+    </message>
+    <message>
+        <source>Limit enlargement</source>
+        <translation>限制放大</translation>
+    </message>
+    <message>
+        <source>Lock aspect ratio</source>
+        <translation>锁定宽高比</translation>
+    </message>
+    <message>
+        <source>Lossless WebP</source>
+        <translation>无损 WebP</translation>
+    </message>
+    <message>
+        <source>Match source</source>
+        <translation>与源图一致</translation>
+    </message>
+    <message>
+        <source>Name conflicts</source>
+        <translation>名称冲突</translation>
+    </message>
+    <message>
+        <source>Name or batch suffix</source>
+        <translation>文件名或批量后缀</translation>
+    </message>
+    <message>
+        <source>Needs review</source>
+        <translation>需核对</translation>
+    </message>
+    <message>
+        <source>Open Output</source>
+        <translation>打开输出</translation>
+    </message>
+    <message>
+        <source>Original size</source>
+        <translation>原始尺寸</translation>
+    </message>
+    <message>
+        <source>PNG compression</source>
+        <translation>PNG 压缩</translation>
+    </message>
+    <message>
+        <source>Pages are selected or saved as separate files.</source>
+        <translation>只保留所选页，或将各页保存为独立文件。</translation>
+    </message>
+    <message>
+        <source>Pause for a new name</source>
+        <translation>暂停并等待改名</translation>
+    </message>
+    <message>
+        <source>Percentage</source>
+        <translation>按比例</translation>
+    </message>
+    <message>
+        <source>Preserve compatible ICC profile</source>
+        <translation>保留兼容的 ICC 配置</translation>
+    </message>
+    <message>
+        <source>Preserve supported camera metadata</source>
+        <translation>保留支持的相机元数据</translation>
+    </message>
+    <message>
+        <source>Preserve when supported</source>
+        <translation>在支持时保留</translation>
+    </message>
+    <message>
+        <source>Quality</source>
+        <translation>画质</translation>
+    </message>
+    <message>
+        <source>Remove Selected</source>
+        <translation>移除所选项</translation>
+    </message>
+    <message>
+        <source>Retry Remaining</source>
+        <translation>重试剩余项</translation>
+    </message>
+    <message>
+        <source>Return</source>
+        <translation>返回</translation>
+    </message>
+    <message>
+        <source>Save to</source>
+        <translation>保存到</translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <translation>已保存</translation>
+    </message>
+    <message>
+        <source>Saved · Sync pending</source>
+        <translation>已保存 · 同步待确认</translation>
+    </message>
+    <message>
+        <source>Scale percentage</source>
+        <translation>缩放比例</translation>
+    </message>
+    <message>
+        <source>Separate files</source>
+        <translation>拆分为独立文件</translation>
+    </message>
+    <message>
+        <source>Show in Finder</source>
+        <translation>在 Finder 中显示</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>尺寸</translation>
+    </message>
+    <message>
+        <source>Skip</source>
+        <translation>跳过</translation>
+    </message>
+    <message>
+        <source>Skipped</source>
+        <translation>已跳过</translation>
+    </message>
+    <message>
+        <source>Source files</source>
+        <translation>源文件</translation>
+    </message>
+    <message>
+        <source>The RAW image is developed with the system defaults.</source>
+        <translation>使用系统默认参数显影 RAW。</translation>
+    </message>
+    <message>
+        <source>The color space is assumed to be sRGB.</source>
+        <translation>按 sRGB 解释源色彩。</translation>
+    </message>
+    <message>
+        <source>The destination moved or is unavailable. Choose it again.</source>
+        <translation>目标目录已移动或不可用，请重新选择。</translation>
+    </message>
+    <message>
+        <source>The image exceeds a conversion limit. Adjust the size or format.</source>
+        <translation>图像超出转换上限，请调整尺寸或格式。</translation>
+    </message>
+    <message>
+        <source>The image may stretch to the chosen dimensions.</source>
+        <translation>图像可能拉伸至所选尺寸。</translation>
+    </message>
+    <message>
+        <source>The selected frames are saved without their animation timeline.</source>
+        <translation>所选帧将保存为静态图，省略动画时序。</translation>
+    </message>
+    <message>
+        <source>The source changed. Run the preview again.</source>
+        <translation>源文件已变化，请重新预检。</translation>
+    </message>
+    <message>
+        <source>The source colors are converted to sRGB.</source>
+        <translation>源色彩将转换为 sRGB。</translation>
+    </message>
+    <message>
+        <source>The target cannot represent this timeline. Export separate frames.</source>
+        <translation>目标无法表示此时序，请逐帧导出。</translation>
+    </message>
+    <message>
+        <source>The vector image is rasterized at the chosen size.</source>
+        <translation>按指定尺寸栅格化矢量图。</translation>
+    </message>
+    <message>
+        <source>This SVG uses content outside the supported static subset.</source>
+        <translation>此 SVG 包含当前静态转换不支持的内容。</translation>
+    </message>
+    <message>
+        <source>This source representation cannot be converted.</source>
+        <translation>当前源表示无法转换。</translation>
+    </message>
+    <message>
+        <source>Transparent pixels are composited on the selected background.</source>
+        <translation>透明像素将与所选背景合成。</translation>
+    </message>
+    <message>
+        <source>Uncompressed TIFF</source>
+        <translation>无压缩 TIFF</translation>
+    </message>
+    <message>
+        <source>Wait</source>
+        <translation>等待</translation>
+    </message>
+    <message>
+        <source>Wait for conversion to finish, or cancel the remaining work?</source>
+        <translation>等待转换完成，还是取消剩余任务？</translation>
+    </message>
+    <message>
+        <source>WebP effort</source>
+        <translation>WebP 编码档位</translation>
+    </message>
+    <message>
+        <source>WebP encoding effort</source>
+        <translation>WebP 编码档位</translation>
+    </message>
+    <message>
+        <source>Width in pixels</source>
+        <translation>宽度（像素）</translation>
+    </message>
+    <message>
+        <source>Write %1 output(s) to %2?</source>
+        <translation>将 %1 个文件保存到 %2？</translation>
+    </message>
+    <message>
+        <source>Rename Output…</source>
+        <translation>重命名输出…</translation>
     </message>
 </context>
 </TS>

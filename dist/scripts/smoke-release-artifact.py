@@ -21,14 +21,14 @@ def smoke(app, output):
     executable = str(app / 'Contents/MacOS/Fovelle')
     records = []
 
-    def run(name, command):
-        result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=30)
+    def run(name, command, payload=None):
+        result = subprocess.run(command, env=env, input=payload, text=True, capture_output=True, timeout=30)
         log = result.stdout + result.stderr
         (output / (name + '.log')).write_text(log)
         if result.returncode:
             raise ValueError(f'{name} failed ({result.returncode}): {log}')
         records.append({'name': name, 'returncode': result.returncode})
-        return log
+        return result.stdout if payload is not None else log
 
     run('startup', [executable, '--version'])
     gs = app / 'Contents/Resources/ghostscript/bin/gs'
@@ -50,8 +50,34 @@ def smoke(app, output):
             env['FOVELLE_ARTIFACT_IMAGE'] = str(root / ('sample.' + extension))
             if 'FOVELLE_ARTIFACT_DECODE_OK' not in run(extension, [executable]):
                 raise ValueError(f'{extension}: no successful real application decode was observed')
+        del env['FOVELLE_ARTIFACT_IMAGE']
+        converted = root / 'converted'
+        converted.mkdir()
+        signatures = {
+            'jpg': (b'\xff\xd8',),
+            'png': (b'\x89PNG\r\n\x1a\n',),
+            'webp': (b'RIFF',),
+            'gif': (b'GIF87a', b'GIF89a'),
+            'bmp': (b'BM',),
+            'tiff': (b'II*\x00', b'MM\x00*'),
+        }
+        original = (root / 'sample.png').read_bytes()
+        for target, prefixes in signatures.items():
+            payload = json.dumps({
+                'sources': [str(root / 'sample.png')], 'directory': str(converted),
+                'target': target, 'approved': True,
+            })
+            result = json.loads(run('convert-' + target, [executable, '--conversion-run'], payload))
+            rows = result.get('results', [])
+            if len(rows) != 1 or rows[0]['status'] != 'published':
+                raise ValueError(f'{target}: no published conversion: {result}')
+            data = Path(rows[0]['path']).read_bytes()
+            if not data.startswith(prefixes) or (target == 'webp' and data[8:12] != b'WEBP'):
+                raise ValueError(f'{target}: incorrect conversion signature')
+        if (root / 'sample.png').read_bytes() != original:
+            raise ValueError('Conversion changed its input')
     (output / 'smoke.json').write_text(json.dumps({'passed': True, 'checks': records}, indent=2) + '\n')
-    print('Final extracted app: Cocoa startup, PNG/SVG/EPS decode and pinned Ghostscript passed')
+    print('Final extracted app: Cocoa startup, PNG/SVG/EPS decode, six conversion formats and pinned Ghostscript passed')
 
 
 if __name__ == '__main__':

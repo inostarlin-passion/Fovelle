@@ -150,6 +150,8 @@ public:
     void randomFile();
 
     void saveFrameAs();
+    bool canConvertImage() const;
+    void convertImage();
 
     void pause();
 

@@ -1,0 +1,762 @@
+#include "imageconversion.h"
+#include "fileversion.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QScopeGuard>
+#include <QSet>
+#include <QStandardPaths>
+#include <QUuid>
+#include <QtMath>
+#include <cerrno>
+#include <csignal>
+#include <crt_externs.h>
+#include <libproc.h>
+#include <poll.h>
+#include <spawn.h>
+#include <sys/resource.h>
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <thread>
+#include <cstdio>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace ImageConversion {
+namespace {
+constexpr int Protocol = 1;
+constexpr int MaxMessage = 8 * 1024 * 1024;
+constexpr int MaxSources = 500;
+constexpr int MaxOutputs = 4000;
+constexpr int MaxNames = 100;
+constexpr int LeaseDescriptor = SupervisorDescriptor + 1;
+
+struct Descriptor
+{
+    explicit Descriptor(int value = -1) : fd(value) { }
+    ~Descriptor()
+    {
+        if (fd >= 0)
+            close(fd);
+    }
+    Descriptor(const Descriptor &) = delete;
+    Descriptor &operator=(const Descriptor &) = delete;
+    int fd;
+};
+
+QJsonObject failure(const QString &error)
+{
+    return { { "error", error } };
+}
+
+QString directoryIdentity(int fd)
+{
+    struct stat info{ };
+    if (fd < 0 || fstat(fd, &info) != 0 || !S_ISDIR(info.st_mode))
+        return { };
+    return QString::number(info.st_dev) + ':' + QString::number(info.st_ino);
+}
+
+QString directoryIdentity(const QString &path)
+{
+    const Descriptor directory(open(QFile::encodeName(path), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    return directoryIdentity(directory.fd);
+}
+
+QJsonObject callWorker(QJsonObject request, const std::atomic_bool &cancel, int stage = -1,
+                       int lease = -1)
+{
+    if (cancel)
+        return failure("cancelled");
+    const QByteArray path = QFile::encodeName(request.value("source").toString());
+    const Descriptor source(open(path.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+    struct stat sourceInfo{ };
+    if (source.fd < 0 || fstat(source.fd, &sourceInfo) != 0 || !S_ISREG(sourceInfo.st_mode))
+        return failure("source-unreadable");
+    request.insert("protocol", Protocol);
+    const QByteArray payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    if (payload.size() > MaxMessage)
+        return failure("message-limit");
+
+    int pipes[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pipes) != 0)
+        return failure("worker-channel");
+    const Descriptor channel(pipes[0]);
+    Descriptor childChannel(pipes[1]);
+    int life[2];
+    if (pipe(life) != 0)
+        return failure("worker-channel");
+    Descriptor watched(life[0]);
+    const Descriptor supervisor(life[1]);
+    for (const int fd : { channel.fd, childChannel.fd, watched.fd, supervisor.fd }) {
+        if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0)
+            return failure("worker-channel");
+    }
+    int noSignal = 1;
+    if (setsockopt(channel.fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, sizeof(noSignal)) != 0
+        || fcntl(channel.fd, F_SETFL, O_NONBLOCK) != 0)
+        return failure("worker-channel");
+
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attributes;
+    if (posix_spawn_file_actions_init(&actions) != 0)
+        return failure("worker-start");
+    const auto clearActions = qScopeGuard([&] { posix_spawn_file_actions_destroy(&actions); });
+    if (posix_spawnattr_init(&attributes) != 0)
+        return failure("worker-start");
+    const auto clearAttributes = qScopeGuard([&] { posix_spawnattr_destroy(&attributes); });
+    const Descriptor diagnostic(open("/dev/null", O_WRONLY | O_CLOEXEC));
+    const int minimum = LeaseDescriptor + 1;
+    const Descriptor sourceTransfer(fcntl(source.fd, F_DUPFD_CLOEXEC, minimum));
+    const Descriptor stageTransfer(stage < 0 ? -1 : fcntl(stage, F_DUPFD_CLOEXEC, minimum));
+    const Descriptor leaseTransfer(lease < 0 ? -1 : fcntl(lease, F_DUPFD_CLOEXEC, minimum));
+    const Descriptor watchTransfer(fcntl(watched.fd, F_DUPFD_CLOEXEC, minimum));
+    if (diagnostic.fd < 0 || sourceTransfer.fd < 0 || watchTransfer.fd < 0
+        || (stage >= 0 && stageTransfer.fd < 0) || (lease >= 0 && leaseTransfer.fd < 0)
+        || posix_spawn_file_actions_adddup2(&actions, diagnostic.fd, STDERR_FILENO) != 0
+        || posix_spawn_file_actions_adddup2(&actions, childChannel.fd, STDIN_FILENO) != 0
+        || posix_spawn_file_actions_adddup2(&actions, childChannel.fd, STDOUT_FILENO) != 0
+        || posix_spawn_file_actions_adddup2(&actions, sourceTransfer.fd, SourceDescriptor) != 0
+        || (stage >= 0
+            && posix_spawn_file_actions_adddup2(&actions, stageTransfer.fd, StageDescriptor) != 0)
+        || (lease >= 0
+            && posix_spawn_file_actions_adddup2(&actions, leaseTransfer.fd, LeaseDescriptor) != 0)
+        || posix_spawn_file_actions_adddup2(&actions, watchTransfer.fd, SupervisorDescriptor) != 0
+        || posix_spawnattr_setpgroup(&attributes, 0) != 0
+        || posix_spawnattr_setflags(&attributes,
+                                    POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)
+                != 0) {
+        return failure("worker-start");
+    }
+    QByteArray executable = QFile::encodeName(QCoreApplication::applicationFilePath());
+    char mode[] = "--conversion-worker";
+    char *arguments[] = { executable.data(), mode, nullptr };
+    pid_t pid = 0;
+    if (posix_spawn(&pid, executable.constData(), &actions, &attributes, arguments,
+                    *_NSGetEnviron())
+        != 0)
+        return failure("worker-start");
+    close(childChannel.fd);
+    childChannel.fd = -1;
+    close(watched.fd);
+    watched.fd = -1;
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    qsizetype written = 0;
+    QByteArray response;
+    int status = 0;
+    for (;;) {
+        if (cancel || elapsed.elapsed() > 120000 || response.size() > MaxMessage) {
+            kill(-pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+            return failure(cancel ? "cancelled" : "worker-limit");
+        }
+        rusage_info_v4 usage{ };
+        if (proc_pid_rusage(pid, RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t *>(&usage)) == 0
+            && usage.ri_phys_footprint > 512ULL * 1024 * 1024) {
+            kill(-pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+            return failure("memory-budget");
+        }
+        pollfd state{ channel.fd, short(POLLIN | (written < payload.size() ? POLLOUT : 0)), 0 };
+        if (poll(&state, 1, 30) > 0) {
+            if (state.revents & POLLOUT) {
+                const auto size =
+                        write(channel.fd, payload.constData() + written, payload.size() - written);
+                if (size > 0) {
+                    written += size;
+                    if (written == payload.size())
+                        shutdown(channel.fd, SHUT_WR);
+                }
+            }
+            if (state.revents & (POLLIN | POLLHUP)) {
+                char buffer[16384];
+                const auto size = read(channel.fd, buffer, sizeof(buffer));
+                if (size > 0)
+                    response.append(buffer, size);
+            }
+        }
+        const pid_t child = waitpid(pid, &status, WNOHANG);
+        if (child == pid)
+            break;
+        if (child < 0 && errno != EINTR)
+            return failure("worker-failed");
+    }
+    char buffer[16384];
+    while (response.size() <= MaxMessage) {
+        const auto count = read(channel.fd, buffer, sizeof(buffer));
+        if (count <= 0)
+            break;
+        response.append(buffer, count);
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || response.size() > MaxMessage)
+        return failure("worker-failed");
+    const auto result = QJsonDocument::fromJson(response).object();
+    return result.value("protocol").toInt() == Protocol ? result : failure("worker-response");
+}
+
+QString inodeIdentity(const struct stat &info)
+{
+    return QString::number(info.st_dev) + ':' + QString::number(info.st_ino);
+}
+
+bool safeStageName(const QByteArray &name)
+{
+    constexpr int prefixSize = sizeof(".fovelle-conversion-") - 1;
+    return name.startsWith(".fovelle-conversion-")
+            && QUuid::fromString(QString::fromLatin1(name.mid(prefixSize)))
+                       .toString(QUuid::WithoutBraces)
+            == QString::fromLatin1(name.mid(prefixSize));
+}
+
+QString cleanupLocation()
+{
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))
+            .filePath("Fovelle/Conversion Cleanup");
+}
+
+bool cleanStage(int directory, int stage, const QByteArray &name, const QJsonArray &files)
+{
+    bool ok = true;
+    for (int index = 0; index < files.size(); ++index) {
+        const QByteArray item = QByteArray::number(index) + ".part";
+        struct stat info{ };
+        if (fstatat(stage, item.constData(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+            ok &= errno == ENOENT;
+            continue;
+        }
+        if (!S_ISREG(info.st_mode) || inodeIdentity(info) != files.at(index).toString()) {
+            ok = false;
+            continue;
+        }
+        ok &= unlinkat(stage, item.constData(), 0) == 0;
+    }
+    const Descriptor current(
+            openat(directory, name.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (current.fd < 0)
+        return ok && errno == ENOENT;
+    return ok && directoryIdentity(stage) == directoryIdentity(current.fd)
+            && unlinkat(directory, name.constData(), AT_REMOVEDIR) == 0;
+}
+
+struct Staging
+{
+    int directory;
+    QByteArray name =
+            ".fovelle-conversion-" + QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    Descriptor stage;
+    Descriptor journal;
+    Descriptor leaseRoot;
+    QByteArray leaseName = name + ".json";
+    QJsonArray files;
+    bool created = false;
+
+    explicit Staging(int destination) : directory(destination) { }
+
+    bool prepare(const QString &path, const QString &identity, int count)
+    {
+        const QString location = cleanupLocation();
+        if (!QDir().mkpath(location))
+            return false;
+        leaseRoot.fd =
+                open(QFile::encodeName(location), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (leaseRoot.fd < 0)
+            return false;
+        journal.fd = openat(leaseRoot.fd, leaseName.constData(),
+                            O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (journal.fd < 0 || flock(journal.fd, LOCK_EX | LOCK_NB) != 0)
+            return false;
+        if (mkdirat(directory, name.constData(), 0700) != 0)
+            return false;
+        created = true;
+        stage.fd = openat(directory, name.constData(),
+                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (stage.fd < 0)
+            return false;
+        for (int index = 0; index < count; ++index) {
+            const QByteArray item = QByteArray::number(index) + ".part";
+            const Descriptor file(openat(stage.fd, item.constData(),
+                                         O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_WRONLY,
+                                         0600));
+            struct stat info{ };
+            if (file.fd < 0 || fstat(file.fd, &info) != 0)
+                return false;
+            files.append(inodeIdentity(info));
+        }
+        const QJsonObject entry{ { "directory", path },
+                                 { "directoryIdentity", identity },
+                                 { "stage", QString::fromLatin1(name) },
+                                 { "stageIdentity", directoryIdentity(stage.fd) },
+                                 { "files", files } };
+        const QByteArray payload = QJsonDocument(entry).toJson(QJsonDocument::Compact);
+        if (write(journal.fd, payload.constData(), payload.size()) != payload.size()
+            || fsync(journal.fd) != 0 || fsync(leaseRoot.fd) != 0) {
+            return false;
+        }
+        return true;
+    }
+
+    ~Staging()
+    {
+        const bool clean =
+                !created || (stage.fd >= 0 && cleanStage(directory, stage.fd, name, files));
+        if (journal.fd >= 0 && clean)
+            unlinkat(leaseRoot.fd, leaseName.constData(), 0);
+    }
+};
+
+void recoverStaging()
+{
+    const QDir registry(cleanupLocation());
+    const Descriptor root(open(QFile::encodeName(registry.absolutePath()),
+                               O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (root.fd < 0)
+        return;
+    const auto names = registry.entryList(QStringList{ ".fovelle-conversion-*.json" },
+                                          QDir::Files | QDir::Hidden | QDir::NoSymLinks);
+    for (const auto &entryName : names) {
+        const QByteArray name = QFile::encodeName(entryName);
+        const Descriptor journal(
+                openat(root.fd, name.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+        if (journal.fd < 0 || flock(journal.fd, LOCK_EX | LOCK_NB) != 0)
+            continue;
+        QFile contents;
+        if (!contents.open(journal.fd, QIODevice::ReadOnly) || contents.size() > MaxMessage)
+            continue;
+        const auto entry = QJsonDocument::fromJson(contents.read(MaxMessage)).object();
+        const auto stageName = entry.value("stage").toString().toLatin1();
+        const auto files = entry.value("files").toArray();
+        if (!safeStageName(stageName) || stageName + ".json" != name || files.size() > MaxFrames)
+            continue;
+        const Descriptor directory(open(QFile::encodeName(entry.value("directory").toString()),
+                                        O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+        if (directory.fd < 0
+            || directoryIdentity(directory.fd) != entry.value("directoryIdentity").toString())
+            continue;
+        const Descriptor stage(openat(directory.fd, stageName.constData(),
+                                      O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        if ((stage.fd < 0 && errno == ENOENT)
+            || (stage.fd >= 0
+                && directoryIdentity(stage.fd) == entry.value("stageIdentity").toString()
+                && cleanStage(directory.fd, stage.fd, stageName, files))) {
+            unlinkat(root.fd, name.constData(), 0);
+        }
+    }
+}
+
+QString outputBase(const QJsonObject &request, const QString &path, int sourceCount)
+{
+    QString base = QFileInfo(path).completeBaseName();
+    QString name = request.value("name").toString().trimmed();
+    if (sourceCount == 1 && !name.isEmpty()) {
+        const QStringList suffixes = formats() + QStringList{ "jpeg", "tif" };
+        if (suffixes.contains(QFileInfo(name).suffix().toLower()))
+            name.chop(QFileInfo(name).suffix().size() + 1);
+        return name;
+    }
+    return base + request.value("suffix").toString("-converted");
+}
+
+bool validName(const QString &name)
+{
+    return !name.isEmpty() && !name.startsWith('.') && name != ".." && !name.contains('/')
+            && !name.contains(':') && !name.contains(QChar(0)) && !name.contains(QChar('\n'))
+            && !name.contains(QChar('\r')) && name.toUtf8().size() <= 255;
+}
+
+QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceCount,
+                    const std::atomic_bool &cancel)
+{
+    const QString version = QString::fromLatin1(QvFile::version(path));
+    if (version.isEmpty())
+        return failure("source-unreadable");
+    auto item = callWorker({ { "source", path }, { "version", version }, { "options", request } },
+                           cancel);
+    if (item.contains("error"))
+        return item;
+    const QString base = outputBase(request, path, sourceCount);
+    const QString target = request.value("target").toString();
+    const QString type = item.value("type").toString();
+    const auto sizes = item.value("sizes").toArray();
+    const int count = item.value("count").toInt();
+    QString sequence = request.value("sequence").toString();
+    const bool animation = type == "animation";
+    const bool pages = type == "pages";
+    const bool canPreserve =
+            (animation && (target == "gif" || target == "webp")) || (pages && target == "tiff");
+    if (count < 1 || count > MaxFrames || sizes.size() != count)
+        return failure("source-count");
+    if (!animation && !pages)
+        sequence = "first";
+    else if (sequence.isEmpty() && canPreserve)
+        sequence = "preserve";
+    if (sequence == "preserve" && !canPreserve)
+        return failure("sequence-unavailable");
+    if (sequence != "preserve" && sequence != "split" && sequence != "first"
+        && sequence != "selected") {
+        item.insert("error", "choose-sequence");
+        return item;
+    }
+    const bool split = sequence == "split";
+    const bool preserve = sequence == "preserve";
+    const int first = sequence == "selected" ? request.value("index").toInt(-1) : 0;
+    if (first < 0 || first >= count)
+        return failure("frame-index");
+    QJsonArray outputNames;
+    QJsonArray dimensions;
+    for (int i = first; i < ((split || preserve) ? count : first + 1); ++i) {
+        const auto sourceSize = sizes.at(i).toArray();
+        const QSize size = plannedSize(QSize(sourceSize.at(0).toInt(), sourceSize.at(1).toInt()),
+                                       request, type == "vector");
+        if (!validSize(size, target))
+            return failure("dimension-limit");
+        dimensions.append(QJsonArray{ size.width(), size.height() });
+        if (preserve && i != first)
+            continue;
+        QString name = base;
+        if (split)
+            name += (animation ? "-frame-" : "-page-")
+                    + QString("%1").arg(i + 1, 4, 10, QChar('0'));
+        name += '.' + target;
+        if (!validName(name))
+            return failure("output-name");
+        outputNames.append(name);
+    }
+
+    QJsonArray impacts = item.value("impacts").toArray();
+    if (!preserve && (animation || pages))
+        impacts.append(animation ? "animation-timeline" : "page-structure");
+    if (!request.value("lock").toBool(true) && request.value("width").toInt() > 0)
+        impacts.append("stretch");
+    item.insert("version", version);
+    item.insert("outputs", outputNames);
+    item.insert("dimensions", dimensions);
+    item.insert("sequence", sequence);
+    item.insert("first", first);
+    item.insert("impacts", impacts);
+    return item;
+}
+
+QString numberedName(const QString &name, int attempt)
+{
+    if (attempt == 0)
+        return name;
+    const int dot = name.lastIndexOf('.');
+    return name.left(dot) + '-' + QString::number(attempt + 1) + name.mid(dot);
+}
+
+QJsonObject commit(int stage, int directory, const QString &directoryPath, const QString &identity,
+                   int output, const QString &name, const QString &stagingIdentity,
+                   const QString &conflict, const std::atomic_bool &cancel)
+{
+    const QByteArray staged = QByteArray::number(output) + ".part";
+    struct stat info{ };
+    if (fstatat(stage, staged.constData(), &info, AT_SYMLINK_NOFOLLOW) != 0
+        || !S_ISREG(info.st_mode) || info.st_nlink != 1 || info.st_size <= 0
+        || inodeIdentity(info) != stagingIdentity) {
+        return failure("staged-file");
+    }
+    const Descriptor file(openat(stage, staged.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    struct stat opened{ };
+    if (file.fd < 0 || fstat(file.fd, &opened) != 0 || opened.st_ino != info.st_ino
+        || opened.st_dev != info.st_dev || fsync(file.fd) != 0) {
+        return failure("staged-sync");
+    }
+    for (int attempt = 0; attempt <= MaxNames; ++attempt) {
+        const QString candidate = numberedName(name, attempt);
+        if (!validName(candidate))
+            return failure("output-name");
+        if (directoryIdentity(directoryPath) != identity)
+            return failure("destination-changed");
+        if (cancel)
+            return { { "status", "cancelled" } };
+        const QByteArray destination = QFile::encodeName(candidate);
+        if (renameatx_np(stage, staged.constData(), directory, destination.constData(), RENAME_EXCL)
+            == 0) {
+            const bool synced = fsync(directory) == 0;
+            const bool moved = directoryIdentity(directoryPath) != identity;
+            QJsonObject result{ { "status", synced ? "published" : "sync" },
+                                { "name", candidate } };
+            result.insert("identity", inodeIdentity(info));
+            if (!moved)
+                result.insert("path", QDir(directoryPath).filePath(candidate));
+            else
+                result.insert("error", "destination-moved");
+            return result;
+        }
+        const int renameError = errno;
+        if (renameError != EEXIST) {
+            if (renameError == EOPNOTSUPP || renameError == ENOTSUP || renameError == EXDEV)
+                return failure("destination-no-exclusive-rename");
+            if (renameError == EACCES || renameError == EPERM || renameError == EROFS
+                || renameError == ENOSPC || renameError == EDQUOT)
+                return failure("destination-write");
+            struct stat observed{ };
+            if (fstatat(directory, destination.constData(), &observed, AT_SYMLINK_NOFOLLOW) == 0
+                && observed.st_ino == info.st_ino && observed.st_dev == info.st_dev) {
+                return { { "status", "sync" },
+                         { "name", candidate },
+                         { "path", QDir(directoryPath).filePath(candidate) },
+                         { "identity", inodeIdentity(info) } };
+            }
+            return { { "status", "uncertain" }, { "error", "exclusive-rename" } };
+        }
+        if (conflict == "skip")
+            return { { "status", "skipped" } };
+        if (conflict == "ask")
+            return failure("name-conflict");
+    }
+    return failure("name-conflict");
+}
+} // namespace
+
+void cleanAbandoned()
+{
+    recoverStaging();
+}
+
+QStringList formats()
+{
+    return { "jpg", "png", "webp", "gif", "bmp", "tiff" };
+}
+
+bool renameOutput(QJsonObject &plan, int source, int output, const QString &filename)
+{
+    const QString target = plan.value("options").toObject().value("target").toString();
+    QString name = filename.trimmed();
+    if (name.isEmpty() || !formats().contains(target))
+        return false;
+    const QString extension = QFileInfo(name).suffix();
+    if ((formats() + QStringList{ "jpeg", "tif" }).contains(extension.toLower()))
+        name.chop(extension.size() + 1);
+    name += '.' + target;
+    auto items = plan.value("items").toArray();
+    if (source < 0 || source >= items.size() || !validName(name))
+        return false;
+    auto item = items.at(source).toObject();
+    auto names = item.value("outputs").toArray();
+    if (output < 0 || output >= names.size())
+        return false;
+    names.replace(output, name);
+    item.insert("outputs", names);
+    items.replace(source, item);
+    plan.insert("items", items);
+    return true;
+}
+
+bool accessibleOutput(const QString &path, const QString &identity)
+{
+    struct stat info{ };
+    return !path.isEmpty() && !identity.isEmpty() && lstat(QFile::encodeName(path), &info) == 0
+            && S_ISREG(info.st_mode) && inodeIdentity(info) == identity;
+}
+
+bool validSize(QSize size, const QString &target)
+{
+    const int side = target == "webp" ? 16383 : MaxSide;
+    return size.width() > 0 && size.height() > 0 && size.width() <= side && size.height() <= side
+            && qint64(size.width()) * size.height() <= 64000000;
+}
+
+QSize plannedSize(QSize original, const QJsonObject &options, bool vector)
+{
+    const int width = options.value("width").toInt();
+    const int height = options.value("height").toInt();
+    const int percent = options.value("percent").toInt(100);
+    const bool noEnlarge = !vector && options.value("limitEnlarge").toBool(true);
+    const bool lock = options.value("lock").toBool(true);
+    if (!original.isValid() || original.isEmpty() || width < 0 || height < 0 || width > MaxSide
+        || height > MaxSide || percent < 1 || percent > 10000) {
+        return { };
+    }
+    const double x = width > 0 ? double(width) / original.width() : percent / 100.0;
+    const double y = height > 0 ? double(height) / original.height() : percent / 100.0;
+    const double scale = width == 0 ? y : (height == 0 ? x : qMin(x, y));
+    const double sx = lock ? scale : (width == 0 ? scale : x);
+    const double sy = lock ? scale : (height == 0 ? scale : y);
+    return { qMax(1, qRound(original.width() * (noEnlarge ? qMin(sx, 1.0) : sx))),
+             qMax(1, qRound(original.height() * (noEnlarge ? qMin(sy, 1.0) : sy))) };
+}
+
+QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel)
+{
+    const auto sources = request.value("sources").toArray();
+    if (sources.isEmpty() || sources.size() > MaxSources
+        || !formats().contains(request.value("target").toString()))
+        return failure("input-options");
+    const QString directory = request.value("directory").toString();
+    const QString identity = directoryIdentity(directory);
+    QJsonObject result{ { "directory", directory },
+                        { "directoryIdentity", identity },
+                        { "options", request } };
+    QJsonArray items;
+    QSet<QString> seen;
+    QSet<QString> destinations;
+    int outputs = 0;
+    for (const auto source : sources) {
+        if (cancel)
+            return failure("cancelled");
+        const QString path = source.toString();
+        const auto version = QString::fromLatin1(QvFile::version(path));
+        if (!version.isEmpty() && seen.contains(version))
+            continue;
+        if (!version.isEmpty())
+            seen.insert(version);
+        auto item = prepare(path, request, sources.size(), cancel);
+        item.insert("source", path);
+        const auto names = item.value("outputs").toArray();
+        int conflicts = 0;
+        for (const auto &entry : names) {
+            const QString name = entry.toString();
+            const QFileInfo candidate(QDir(directory).filePath(name));
+            const QString key = name.normalized(QString::NormalizationForm_C).toCaseFolded();
+            if (destinations.contains(key)
+                || (!identity.isEmpty() && (candidate.exists() || candidate.isSymLink()))) {
+                ++conflicts;
+            }
+            destinations.insert(key);
+        }
+        item.insert("conflicts", conflicts);
+        outputs += names.size();
+        items.append(item);
+    }
+    result.insert("items", items);
+    result.insert("outputCount", outputs);
+    if (outputs > MaxOutputs)
+        result.insert("error", "batch-output-limit");
+    if (identity.isEmpty())
+        result.insert("error", "destination-unavailable");
+    return result;
+}
+
+QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
+                    const std::function<void(int, int)> &progress)
+{
+    if (plan.contains("error"))
+        return plan;
+    const auto options = plan.value("options").toObject();
+    const auto items = plan.value("items").toArray();
+    const auto expected = options.value("expected").toArray();
+    for (int i = 0; i < items.size(); ++i) {
+        const auto item = items.at(i).toObject();
+        if (item.contains("error") && !options.value("exclude").toBool())
+            return failure("excluded-items-not-authorized");
+        if (!item.value("impacts").toArray().isEmpty() && !options.value("approved").toBool())
+            return failure("confirmation-required");
+        if (!expected.isEmpty()
+            && (i >= expected.size() || expected.at(i) != item.value("version")))
+            return failure("source-changed");
+    }
+    const QString directory = plan.value("directory").toString();
+    const QString identity = plan.value("directoryIdentity").toString();
+    const Descriptor destination(
+            open(QFile::encodeName(directory), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (identity.isEmpty() || directoryIdentity(destination.fd) != identity)
+        return failure("destination-changed");
+
+    QJsonArray results;
+    bool pauseDirectory = false;
+    const auto handled = options.value("published").toObject();
+    for (int position = 0; position < items.size(); ++position) {
+        const auto item = items.at(position).toObject();
+        const auto names = item.value("outputs").toArray();
+        if (item.contains("error"))
+            continue;
+        const QString source = item.value("source").toString();
+        const auto past = handled.value(QString::number(position)).toArray();
+        if (progress)
+            progress(position, items.size());
+        QJsonObject work;
+        if (past.size() == names.size())
+            continue;
+        Staging staging(destination.fd);
+        if (cancel)
+            work = failure("cancelled");
+        else if (pauseDirectory || directoryIdentity(directory) != identity)
+            work = failure("destination-unavailable");
+        else if (QString::fromLatin1(QvFile::version(source)) != item.value("version").toString())
+            work = failure("source-changed");
+        else if (!staging.prepare(directory, identity, names.size()))
+            work = failure("destination-unavailable");
+        else
+            work = callWorker({ { "source", source },
+                                { "version", item.value("version") },
+                                { "options", options },
+                                { "plan", item },
+                                { "stageFiles", staging.files } },
+                              cancel, staging.stage.fd, staging.journal.fd);
+        bool sourceFailed = work.contains("error");
+        if (!sourceFailed && past.size() < names.size()
+            && work.value("written").toInt() != names.size()) {
+            work = failure("incomplete-output");
+            sourceFailed = true;
+        }
+        for (int output = 0; output < names.size(); ++output) {
+            if (past.contains(output))
+                continue;
+            QJsonObject result;
+            if (cancel || work.value("error") == "cancelled")
+                result.insert("status", "cancelled");
+            else if (sourceFailed)
+                result = work;
+            else if (pauseDirectory)
+                result = failure("destination-changed");
+            else
+                result = commit(staging.stage.fd, destination.fd, directory, identity, output,
+                                names.at(output).toString(), staging.files.at(output).toString(),
+                                options.value("conflict").toString(), cancel);
+            if (result.value("error").toString().startsWith("destination-"))
+                pauseDirectory = true;
+            if (!result.contains("status"))
+                result.insert("status", "failed");
+            result.insert("item", position);
+            result.insert("output", output);
+            if (!result.contains("name"))
+                result.insert("name", names.at(output));
+            results.append(result);
+        }
+    }
+    if (progress)
+        progress(items.size(), items.size());
+    return { { "results", results } };
+}
+
+int runCommand(int argc, char *argv[])
+{
+    QCoreApplication app(argc, argv);
+    QFile input;
+    if (!input.open(stdin, QIODevice::ReadOnly))
+        return 1;
+    const QByteArray payload = input.read(MaxMessage + 1);
+    const auto request = QJsonDocument::fromJson(payload).object();
+    if (payload.size() > MaxMessage || request.isEmpty())
+        return 1;
+    QJsonObject result;
+    if (QByteArray(argv[1]) == "--conversion-worker") {
+        if (request.value("protocol").toInt() != Protocol || getpgrp() != getpid()
+            || fcntl(SupervisorDescriptor, F_GETFD) < 0)
+            return 1;
+        std::thread([] {
+            char byte;
+            while (read(SupervisorDescriptor, &byte, 1) < 0 && errno == EINTR) { }
+            kill(-getpid(), SIGKILL);
+        }).detach();
+        result = worker(request);
+        result.insert("protocol", Protocol);
+    } else {
+        cleanAbandoned();
+        const std::atomic_bool cancel{ false };
+        const auto plan = preflight(request, cancel);
+        result = request.value("probe").toBool() ? plan : execute(plan, cancel);
+    }
+    const QByteArray output = QJsonDocument(result).toJson(QJsonDocument::Compact);
+    return fwrite(output.constData(), 1, output.size(), stdout) == size_t(output.size()) ? 0 : 1;
+}
+} // namespace ImageConversion

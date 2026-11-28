@@ -1,3 +1,41 @@
+# 图片格式转换测试完成报告
+
+2026-11-28 在 Apple Silicon Mac15,7、macOS 27.0.1（26A434）、Qt 6.12.0 的 arm64 Release 构建执行。转换专项共 **19 个用例全部通过**，包括 14 个 Python 用例与 5 个 Cocoa QtTest 用例。原有历史报告保留在下方。 [专项日志](../build-thumbnail-release/test-results/conversion/ctest-conversion.log) · [构建日志](../build-thumbnail-release/test-results/conversion/build.log)
+
+| 验收项 | 结果 | 核验 |
+| --- | --- | --- |
+| CV01 | 通过 | 三个文件菜单入口、工作进程模式、构建和独占发布接口均已接线。 |
+| CV02 | 通过 | JPG、PNG、WebP、GIF、BMP、TIFF 均独立回读，BMP 为 24 位，源文件字节保持一致。 |
+| CV03 | 通过 | 半透明源预检列出铺底，未确认时无写入，确认后为线性白底合成。 |
+| CV04 | 通过 | WebP 原始 16,384×32 被拒绝，目标 16,383×32 可正确回读。 |
+| CV05 | 通过 | 已有文件与悬空符号链接未被改写；换号生成第三个候选名，跳过无写入。 |
+| CV06 | 通过 | 双页 TIFF 保留异尺寸页，拆分 PNG 名称及页序一致。 |
+| CV07 | 通过 | Pillow 回读 GIF 与 WebP 的两帧、30/120 ms、无限循环及交替透明区域。 |
+| CV08 | 通过 | SVG 和 SVGZ 按 16×12 栅格化，外部引用被拒绝，Bayer DNG 输出为 512×512。 |
+| CV09 | 通过 | 源被换入后，携带原版本的请求无法发布。 |
+| CV10 | 通过 | 混合输入只有在明确接受排除时发布有效项。 |
+| CV11 | 通过 | JPG 和 PNG 默认去除 GPS，单独授权后可回读经纬度，EXIF 方向应用一次。 |
+| CV12 | 通过 | 用 PNG 行数据及 TIFF 无压缩像素条带独立核对 256、20002、60000，JPG 和 PNG 的 sRGB ICC 可回读。 |
+| CV13 | 通过 | 第一项提交后登记取消，保留首项。重试只新增第二项。 |
+| CV14 | 通过 | 首项提交后换掉目的路径，旧目录保留首项，替代目录保持空。 |
+| CV15 | 通过 | 空窗可进批量面板，单图动作冻结源，切图后仍发布初始图，Esc 收起后可从任务入口重开。 |
+| CV16 | 通过 | alpha 为 1、17、128、255 的可见 RGB 和 alpha 值逐样相等。 |
+| CV17 | 通过 | 启动清理删除身份匹配的暂存，保留已被替换的文件及其记录。 |
+| CV18 | 通过 | 6,000×4,000 JPEG 转 JPG 90 并独立回读成功。30 次 CLI 端到端 P95 为 0.237 s。 |
+| CV19 | 通过 | 同名失败后拒绝父路径，纠正后缀并以新名称发布，原占名文件字节保持一致。 |
+
+## 回归与本地包
+
+首轮完整回归发现转换对话框绕过统一消息框约定，以及新增 CTest 条目违反仓库时限规则。确认和退出决策已改用主题一致的专用对话框，CTest 条目恢复仓库的无固定时限配置。最终完整 CTest 回归 **15/15 组通过**，用时 100.55 秒。 [最终回归日志](../build-thumbnail-release/test-results/conversion/ctest-regression.log) · [首轮回归日志](../build-thumbnail-release/test-results/conversion/ctest-regression-initial.log)
+
+本地 Release 应用副本装入仓库已有的固定版本 Ghostscript 后，产物冒烟通过 Cocoa 启动、PNG/SVG/EPS 浏览解码及六种实际转换输出的签名检查。qmake 6.12 首次构建暴露出生成的表单头文件缺少源码包含路径，补上该路径后完整构建成功，其应用通过 14 个 Python 转换用例。 [qmake 日志](../build-thumbnail-release/test-results/conversion/qmake.log) · [本地包冒烟](../build-thumbnail-release/test-results/conversion/local-artifact-smoke.log) · [24 MP 基准](../build-thumbnail-release/test-results/conversion/benchmark.log)
+
+## 发布验证余项
+
+当前实测覆盖本机 arm64。Homebrew QtSvg 链接时报告其构建目标为 macOS 27.0，因此 macOS 15、x86_64、Qt 5 全量回退、签名公证和 Gatekeeper 仍需在对应环境运行。CLI 基准包含进程启动与预检。面板 P95、浏览并发延迟、父子进程合计内存峰值、旁白（VoiceOver），以及卷掉线和系统更新中断尚未完成发布矩阵。动画独立回读覆盖所列夹具，跨浏览器短延时与有限循环矩阵仍待验证。当前同时执行一个活动批次，受限 SVG/SVGZ 之外的矢量内容与条件 HDR、HEIF、APNG、EPS 转换入口尚未启用。
+
+---
+
 # 设置页悬浮提示验收结果
 
 2026-11-25 在 macOS 27.0.1、Qt 6.12.0 的 ARM64 Release 构建验证。设置专项 **3/3 通过**，耗时 7.56 秒。 [构建日志](../build-thumbnail-release/test-results/settings-hover/build.log) · [设置专项日志](../build-thumbnail-release/test-results/settings-hover/ctest-settings.log)

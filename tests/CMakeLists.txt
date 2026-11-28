@@ -10,6 +10,9 @@ set(FOVELLE_TEST_SOURCES
     native_titlebar_probe.mm
     native_color_fixtures.mm
     ../src/mainwindow.cpp
+    ../src/conversiondialog.cpp
+    ../src/imageconversion.cpp
+    ../src/imageconversioncodecs.mm
     ../src/openwith.cpp
     ../src/qvfileenumerator.cpp
     ../src/qvgraphicsview.cpp
@@ -45,6 +48,8 @@ set(FOVELLE_TEST_SOURCES
 
 set(FOVELLE_TEST_HEADERS
     ../src/mainwindow.h
+    ../src/conversiondialog.h
+    ../src/imageconversion.h
     ../src/openwith.h
     ../src/qvfileenumerator.h
     ../src/qvgraphicsview.h
@@ -94,12 +99,14 @@ add_executable(fovelle_tests
     ../resources/resources.qrc
 )
 fovelle_link_sparkle(fovelle_tests)
+set_source_files_properties(../src/imageconversioncodecs.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 target_include_directories(fovelle_tests PRIVATE ../src)
 target_link_libraries(fovelle_tests PRIVATE
     Qt${QT_VERSION_MAJOR}::Core
     ZLIB::ZLIB
     png_static
-    webpdecoder
+    webpdemux
+    libwebpmux
     Qt${QT_VERSION_MAJOR}::Gui
     Qt${QT_VERSION_MAJOR}::Network
     Qt${QT_VERSION_MAJOR}::Widgets
@@ -800,3 +807,18 @@ add_test(NAME FovelleSettingsDataModel COMMAND fovelle_tests
     testSettingsRenamedLabelsAndRemovedMouseOptions testPreferencesDefaultsAndRemovedControls)
 set_tests_properties(FovelleSettingsDataModel PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "settings"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=FeatureTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
+execute_process(COMMAND ${Python3_EXECUTABLE} -c "import PIL"
+                RESULT_VARIABLE FOVELLE_CONVERSION_PILLOW OUTPUT_QUIET ERROR_QUIET)
+if(FOVELLE_CONVERSION_PILLOW EQUAL 0)
+    add_test(NAME FovelleConversion
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/conversion_tests.py
+                $<TARGET_FILE:Fovelle>)
+    set_tests_properties(FovelleConversion PROPERTIES TIMEOUT 0)
+endif()
+
+add_test(NAME FovelleConversionLifecycle COMMAND fovelle_tests
+    testConversionCancellation testConversionDestinationReplaced testConversionMenu
+    testConversionRecovery testConversionRename)
+set_tests_properties(FovelleConversionLifecycle PROPERTIES
+    ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests" TIMEOUT 0)

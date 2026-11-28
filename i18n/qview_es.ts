@@ -4,6 +4,18 @@
 <context>
     <name>ActionManager</name>
     <message>
+        <source>Convert Format…</source>
+        <translation>Convertir formato…</translation>
+    </message>
+    <message>
+        <source>Batch Convert…</source>
+        <translation>Convertir por lotes…</translation>
+    </message>
+    <message>
+        <source>Conversion Tasks</source>
+        <translation>Tareas de conversión</translation>
+    </message>
+    <message>
         <source>Fovelle</source>
         <translation>Fovelle</translation>
     </message>
@@ -1642,6 +1654,18 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
 <context>
     <name>ShortcutManager</name>
     <message>
+        <source>Convert Format…</source>
+        <translation>Convertir formato…</translation>
+    </message>
+    <message>
+        <source>Batch Convert…</source>
+        <translation>Convertir por lotes…</translation>
+    </message>
+    <message>
+        <source>Conversion Tasks</source>
+        <translation>Tareas de conversión</translation>
+    </message>
+    <message>
         <source>Open</source>
         <translation>Abrir</translation>
     </message>
@@ -2156,6 +2180,409 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>The image is no longer available.</source>
         <translation>La imagen ya no está disponible.</translation>
+    </message>
+</context>
+<context>
+    <name>ConversionDialog</name>
+    <message>
+        <source>%1 output(s) saved.</source>
+        <translation>Se guardaron %1 archivos.</translation>
+    </message>
+    <message>
+        <source>%1 planned output(s).</source>
+        <translation>Se prevén %1 archivos.</translation>
+    </message>
+    <message>
+        <source>%1 source(s) will be excluded.</source>
+        <translation>Se excluirán %1 archivos de origen.</translation>
+    </message>
+    <message>
+        <source>%1 possible name conflict(s)</source>
+        <translation>%1 posibles conflictos de nombre</translation>
+    </message>
+    <message>
+        <source>%1 — %2 × %3 · %4 output(s) · %5</source>
+        <translation>%1 — %2 × %3 · %4 archivos · %5</translation>
+    </message>
+    <message>
+        <source>16 bits</source>
+        <translation>16 bits</translation>
+    </message>
+    <message>
+        <source>8 bits</source>
+        <translation>8 bits</translation>
+    </message>
+    <message>
+        <source>Add Files…</source>
+        <translation>Añadir archivos…</translation>
+    </message>
+    <message>
+        <source>Add a number</source>
+        <translation>Añadir un número</translation>
+    </message>
+    <message>
+        <source>Advanced Options</source>
+        <translation>Opciones avanzadas</translation>
+    </message>
+    <message>
+        <source>Auto height</source>
+        <translation>Altura automática</translation>
+    </message>
+    <message>
+        <source>Auto width</source>
+        <translation>Anchura automática</translation>
+    </message>
+    <message>
+        <source>Background Color</source>
+        <translation>Color de fondo</translation>
+    </message>
+    <message>
+        <source>Background Color…</source>
+        <translation>Color de fondo…</translation>
+    </message>
+    <message>
+        <source>Cancel Conversion</source>
+        <translation>Cancelar conversión</translation>
+    </message>
+    <message>
+        <source>Cancel Task</source>
+        <translation>Cancelar tarea</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Cancelado</translation>
+    </message>
+    <message>
+        <source>Choose Images</source>
+        <translation>Elegir imágenes</translation>
+    </message>
+    <message>
+        <source>Choose Output Folder</source>
+        <translation>Elegir carpeta de salida</translation>
+    </message>
+    <message>
+        <source>Choose another output name or a different conflict policy.</source>
+        <translation>Elige otro nombre o una política de conflictos distinta.</translation>
+    </message>
+    <message>
+        <source>Choose frame or page number</source>
+        <translation>Indicar número de fotograma o página</translation>
+    </message>
+    <message>
+        <source>Choose image files to convert.</source>
+        <translation>Elige las imágenes que quieres convertir.</translation>
+    </message>
+    <message>
+        <source>Choose the first frame or page, or separate files.</source>
+        <translation>Elige el primer fotograma, la primera página o archivos separados.</translation>
+    </message>
+    <message>
+        <source>Choose…</source>
+        <translation>Elegir…</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Cerrar</translation>
+    </message>
+    <message>
+        <source>Color depth</source>
+        <translation>Profundidad de color</translation>
+    </message>
+    <message>
+        <source>Color precision is reduced to 8 bits per channel.</source>
+        <translation>La precisión de color se reduce a 8 bits por canal.</translation>
+    </message>
+    <message>
+        <source>Confirm Format Conversion</source>
+        <translation>Confirmar conversión de formato</translation>
+    </message>
+    <message>
+        <source>Conversion failed (%1).</source>
+        <translation>No se pudo convertir (%1).</translation>
+    </message>
+    <message>
+        <source>Conversion in Progress</source>
+        <translation>Conversión en curso</translation>
+    </message>
+    <message>
+        <source>Conversion results</source>
+        <translation>Resultados de conversión</translation>
+    </message>
+    <message>
+        <source>Converting images…</source>
+        <translation>Convirtiendo imágenes…</translation>
+    </message>
+    <message>
+        <source>Convert…</source>
+        <translation>Convertir…</translation>
+    </message>
+    <message>
+        <source>Current frame</source>
+        <translation>Fotograma actual</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Personalizado</translation>
+    </message>
+    <message>
+        <source>Excluded files:</source>
+        <translation>Archivos excluidos</translation>
+    </message>
+    <message>
+        <source>Excluded or duplicate</source>
+        <translation>Excluido o duplicado</translation>
+    </message>
+    <message>
+        <source>Failed</source>
+        <translation>Error</translation>
+    </message>
+    <message>
+        <source>First frame or page</source>
+        <translation>Primer fotograma o página</translation>
+    </message>
+    <message>
+        <source>Format</source>
+        <translation>Formato</translation>
+    </message>
+    <message>
+        <source>Format Conversion</source>
+        <translation>Conversión de formato</translation>
+    </message>
+    <message>
+        <source>Frame or page number</source>
+        <translation>Número de fotograma o página</translation>
+    </message>
+    <message>
+        <source>Frames and pages</source>
+        <translation>Fotogramas y páginas</translation>
+    </message>
+    <message>
+        <source>GIF limits colors and uses binary transparency.</source>
+        <translation>GIF limita los colores y usa transparencia binaria.</translation>
+    </message>
+    <message>
+        <source>Height in pixels</source>
+        <translation>Altura en píxeles</translation>
+    </message>
+    <message>
+        <source>Image quality</source>
+        <translation>Calidad de la imagen</translation>
+    </message>
+    <message>
+        <source>Include GPS for this task</source>
+        <translation>Incluir GPS en esta tarea</translation>
+    </message>
+    <message>
+        <source>Index</source>
+        <translation>Número</translation>
+    </message>
+    <message>
+        <source>Inspecting sources…</source>
+        <translation>Inspeccionando archivos de origen…</translation>
+    </message>
+    <message>
+        <source>Limit enlargement</source>
+        <translation>Limitar ampliación</translation>
+    </message>
+    <message>
+        <source>Lock aspect ratio</source>
+        <translation>Bloquear relación de aspecto</translation>
+    </message>
+    <message>
+        <source>Lossless WebP</source>
+        <translation>WebP sin pérdida</translation>
+    </message>
+    <message>
+        <source>Match source</source>
+        <translation>Igual al original</translation>
+    </message>
+    <message>
+        <source>Name conflicts</source>
+        <translation>Conflictos de nombres</translation>
+    </message>
+    <message>
+        <source>Name or batch suffix</source>
+        <translation>Nombre o sufijo del lote</translation>
+    </message>
+    <message>
+        <source>Needs review</source>
+        <translation>Requiere revisión</translation>
+    </message>
+    <message>
+        <source>Open Output</source>
+        <translation>Abrir archivo generado</translation>
+    </message>
+    <message>
+        <source>Original size</source>
+        <translation>Tamaño original</translation>
+    </message>
+    <message>
+        <source>PNG compression</source>
+        <translation>Compresión PNG</translation>
+    </message>
+    <message>
+        <source>Pages are selected or saved as separate files.</source>
+        <translation>Se guardan las páginas elegidas o se separan en archivos.</translation>
+    </message>
+    <message>
+        <source>Pause for a new name</source>
+        <translation>Pausar para cambiar el nombre</translation>
+    </message>
+    <message>
+        <source>Percentage</source>
+        <translation>Porcentaje</translation>
+    </message>
+    <message>
+        <source>Preserve compatible ICC profile</source>
+        <translation>Conservar perfil ICC compatible</translation>
+    </message>
+    <message>
+        <source>Preserve supported camera metadata</source>
+        <translation>Conservar metadatos de cámara compatibles</translation>
+    </message>
+    <message>
+        <source>Preserve when supported</source>
+        <translation>Conservar si es compatible</translation>
+    </message>
+    <message>
+        <source>Quality</source>
+        <translation>Calidad</translation>
+    </message>
+    <message>
+        <source>Remove Selected</source>
+        <translation>Quitar selección</translation>
+    </message>
+    <message>
+        <source>Retry Remaining</source>
+        <translation>Reintentar pendientes</translation>
+    </message>
+    <message>
+        <source>Return</source>
+        <translation>Volver</translation>
+    </message>
+    <message>
+        <source>Save to</source>
+        <translation>Guardar en</translation>
+    </message>
+    <message>
+        <source>Saved</source>
+        <translation>Guardado</translation>
+    </message>
+    <message>
+        <source>Saved · Sync pending</source>
+        <translation>Guardado · Sincronización pendiente</translation>
+    </message>
+    <message>
+        <source>Scale percentage</source>
+        <translation>Porcentaje de escala</translation>
+    </message>
+    <message>
+        <source>Separate files</source>
+        <translation>Archivos separados</translation>
+    </message>
+    <message>
+        <source>Show in Finder</source>
+        <translation>Mostrar en Finder</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Tamaño</translation>
+    </message>
+    <message>
+        <source>Skip</source>
+        <translation>Omitir</translation>
+    </message>
+    <message>
+        <source>Skipped</source>
+        <translation>Omitido</translation>
+    </message>
+    <message>
+        <source>Source files</source>
+        <translation>Archivos de origen</translation>
+    </message>
+    <message>
+        <source>The RAW image is developed with the system defaults.</source>
+        <translation>Se revela el RAW con los ajustes del sistema.</translation>
+    </message>
+    <message>
+        <source>The color space is assumed to be sRGB.</source>
+        <translation>Se interpreta el espacio de color como sRGB.</translation>
+    </message>
+    <message>
+        <source>The destination moved or is unavailable. Choose it again.</source>
+        <translation>El destino se movió o no está disponible. Vuelve a elegirlo.</translation>
+    </message>
+    <message>
+        <source>The image exceeds a conversion limit. Adjust the size or format.</source>
+        <translation>La imagen supera un límite de conversión. Ajusta el tamaño o el formato.</translation>
+    </message>
+    <message>
+        <source>The image may stretch to the chosen dimensions.</source>
+        <translation>La imagen puede deformarse para ajustarse al tamaño elegido.</translation>
+    </message>
+    <message>
+        <source>The selected frames are saved without their animation timeline.</source>
+        <translation>Los fotogramas se guardan como imágenes estáticas, sin la temporización.</translation>
+    </message>
+    <message>
+        <source>The source changed. Run the preview again.</source>
+        <translation>El archivo de origen cambió. Vuelve a ejecutar la vista previa.</translation>
+    </message>
+    <message>
+        <source>The source colors are converted to sRGB.</source>
+        <translation>Los colores del original se convierten a sRGB.</translation>
+    </message>
+    <message>
+        <source>The target cannot represent this timeline. Export separate frames.</source>
+        <translation>El formato de destino no admite esta temporización. Exporta los fotogramas por separado.</translation>
+    </message>
+    <message>
+        <source>The vector image is rasterized at the chosen size.</source>
+        <translation>La imagen vectorial se rasteriza al tamaño elegido.</translation>
+    </message>
+    <message>
+        <source>This SVG uses content outside the supported static subset.</source>
+        <translation>El SVG contiene elementos no compatibles con la conversión estática.</translation>
+    </message>
+    <message>
+        <source>This source representation cannot be converted.</source>
+        <translation>No se puede convertir esta representación del archivo de origen.</translation>
+    </message>
+    <message>
+        <source>Transparent pixels are composited on the selected background.</source>
+        <translation>Los píxeles transparentes se componen sobre el fondo seleccionado.</translation>
+    </message>
+    <message>
+        <source>Uncompressed TIFF</source>
+        <translation>TIFF sin comprimir</translation>
+    </message>
+    <message>
+        <source>Wait</source>
+        <translation>Esperar</translation>
+    </message>
+    <message>
+        <source>Wait for conversion to finish, or cancel the remaining work?</source>
+        <translation>¿Esperar a que termine la conversión o cancelar lo que queda?</translation>
+    </message>
+    <message>
+        <source>WebP effort</source>
+        <translation>Nivel de compresión WebP</translation>
+    </message>
+    <message>
+        <source>WebP encoding effort</source>
+        <translation>Nivel de compresión WebP</translation>
+    </message>
+    <message>
+        <source>Width in pixels</source>
+        <translation>Anchura en píxeles</translation>
+    </message>
+    <message>
+        <source>Write %1 output(s) to %2?</source>
+        <translation>¿Guardar %1 archivos en %2?</translation>
+    </message>
+    <message>
+        <source>Rename Output…</source>
+        <translation>Cambiar nombre de salida…</translation>
     </message>
 </context>
 </TS>
