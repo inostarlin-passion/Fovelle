@@ -13,7 +13,9 @@
 #include <QDateTime>
 #include <QTimeZone>
 #include <QDir>
+#include <QDragEnterEvent>
 #include <QFileOpenEvent>
+#include <QMimeData>
 #include <QImage>
 #include <QImageReader>
 #include <QImageWriter>
@@ -29,6 +31,7 @@
 #include <QJsonObject>
 #include <QPropertyAnimation>
 #include <QCursor>
+#include <QSlider>
 #include <QStyleOptionSlider>
 #include <QStyleOptionSpinBox>
 #include <QMouseEvent>
@@ -472,7 +475,11 @@ private slots:
     void testConversionPanelControls();
     void testConversionChooserFocus();
     void testConversionRecovery();
-    void testConversionRename();
+    void testConversionCustomInteraction();
+    void testConversionCustomContext();
+    void testConversionCustomInvalidInput();
+    void testConversionQuality();
+    void testConversionOpenOutput();
     void testCompareEntry();
     void testCompareLoad();
     void testCompareZoom();

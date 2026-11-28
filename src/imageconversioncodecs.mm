@@ -253,13 +253,18 @@ struct Source
             sizes.append(dimensions(properties(image.get(), 0)));
             return;
         }
-        if (!raster.contains(format)) {
+        const bool avif = format == "public.avif";
+        if (!avif && !raster.contains(format)) {
             error = "unsupported-source";
             return;
         }
         const size_t count = CGImageSourceGetCount(image.get());
         if (count == 0 || count > MaxFrames) {
             error = "source-count";
+            return;
+        }
+        if (avif && count != 1) {
+            error = "unsupported-source";
             return;
         }
         if (format == "public.png") {
@@ -316,7 +321,8 @@ struct Source
             highDepth |= [props[(__bridge NSString *)kCGImagePropertyDepth] intValue] > 8;
             const CFObject<CFDictionaryRef> gainMap(CGImageSourceCopyAuxiliaryDataInfoAtIndex(
                     image.get(), i, kCGImageAuxiliaryDataTypeHDRGainMap));
-            hdr |= hasHdr(props) || bool(gainMap);
+            hdr |= hasHdr(props) || bool(gainMap)
+                    || (avif && [props[@"Headroom"] doubleValue] > 1.0);
             NSString *profile = props[(__bridge NSString *)kCGImagePropertyProfileName];
             if ([profile localizedCaseInsensitiveContainsString:@"Display P3"] ||
                 [profile localizedCaseInsensitiveContainsString:@"Adobe RGB"] ||
@@ -349,7 +355,10 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
     for (const auto size : source.sizes) {
         if (!validSize(size))
             return failure("source-dimensions");
+        sizes.append(QJsonArray{ size.width(), size.height() });
         const QSize output = plannedSize(size, options, source.type == "vector");
+        if (!validSize(output, target))
+            continue; // The planner reports dimension limits for the selected frames.
         const bool flatten = source.alpha && (target == "jpg" || target == "bmp");
         const bool transform = size != output || flatten || source.wide;
         if (!decodeBound(size, output, source.highDepth, transform, source.type == "animation"))
@@ -361,7 +370,6 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
             if (retainedBytes > 192LL * 1024 * 1024)
                 return failure("memory-budget");
         }
-        sizes.append(QJsonArray{ size.width(), size.height() });
     }
     if (source.type == "vector")
         impacts.append("rasterize");

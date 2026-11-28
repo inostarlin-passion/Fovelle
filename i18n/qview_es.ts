@@ -2189,14 +2189,6 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Añadir archivos…</translation>
     </message>
     <message>
-        <source>Auto height</source>
-        <translation>Altura automática</translation>
-    </message>
-    <message>
-        <source>Auto width</source>
-        <translation>Anchura automática</translation>
-    </message>
-    <message>
         <source>Cancel Conversion</source>
         <translation>Cancelar conversión</translation>
     </message>
@@ -2433,10 +2425,6 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>¿Esperar a que termine la conversión o cancelar lo que queda?</translation>
     </message>
     <message>
-        <source>Rename Output…</source>
-        <translation>Cambiar nombre de salida…</translation>
-    </message>
-    <message>
         <source>%1 — %2 × %3 · %4 · %5</source>
         <translation>%1 — %2 × %3 · %4 · %5</translation>
     </message>
@@ -2467,10 +2455,6 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>Could not write to the output folder.</source>
         <translation>No se pudo escribir en la carpeta de salida.</translation>
-    </message>
-    <message>
-        <source>Enter a custom width or height.</source>
-        <translation>Introduce una anchura o altura personalizada.</translation>
     </message>
     <message>
         <source>Estimated %1</source>
@@ -2539,6 +2523,26 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>Width</source>
         <translation>Anchura</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Automático</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <translation>Restablecer</translation>
+    </message>
+    <message>
+        <source>Enter a positive whole number of pixels, or leave it blank for Auto.</source>
+        <translation>Introduce un número entero positivo de píxeles o deja el campo vacío para usar el tamaño automático.</translation>
+    </message>
+    <message>
+        <source>Enter a positive size, or leave it blank for Auto.</source>
+        <translation>Introduce un tamaño positivo o deja el campo vacío para usar el tamaño automático.</translation>
+    </message>
+    <message>
+        <source>The output exceeds a size limit. Maximum: %1 px per side and %2 pixels.</source>
+        <translation>La salida supera el límite de tamaño. Máximo de %1 px por lado y %2 píxeles en total.</translation>
     </message>
 </context>
 </TS>

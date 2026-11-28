@@ -2562,14 +2562,6 @@ You can reenable it in Preferences.</source>
         <translation>加入檔案…</translation>
     </message>
     <message>
-        <source>Auto height</source>
-        <translation>自動高度</translation>
-    </message>
-    <message>
-        <source>Auto width</source>
-        <translation>自動寬度</translation>
-    </message>
-    <message>
         <source>Cancel Conversion</source>
         <translation>取消轉換</translation>
     </message>
@@ -2806,10 +2798,6 @@ You can reenable it in Preferences.</source>
         <translation>要等待轉換完成，還是取消剩餘工作？</translation>
     </message>
     <message>
-        <source>Rename Output…</source>
-        <translation>重新命名輸出…</translation>
-    </message>
-    <message>
         <source>%1 — %2 × %3 · %4 · %5</source>
         <translation>%1 — %2 × %3 · %4 · %5</translation>
     </message>
@@ -2840,10 +2828,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Could not write to the output folder.</source>
         <translation>無法寫入輸出資料夾。</translation>
-    </message>
-    <message>
-        <source>Enter a custom width or height.</source>
-        <translation>請輸入自訂寬度或高度。</translation>
     </message>
     <message>
         <source>Estimated %1</source>
@@ -2912,6 +2896,26 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Width</source>
         <translation>寬度</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>自動</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <translation>重設</translation>
+    </message>
+    <message>
+        <source>Enter a positive whole number of pixels, or leave it blank for Auto.</source>
+        <translation>請輸入正整數像素值，或留空使用自動尺寸。</translation>
+    </message>
+    <message>
+        <source>Enter a positive size, or leave it blank for Auto.</source>
+        <translation>請輸入正數尺寸，或留空使用自動尺寸。</translation>
+    </message>
+    <message>
+        <source>The output exceeds a size limit. Maximum: %1 px per side and %2 pixels.</source>
+        <translation>輸出超過尺寸限制。每邊最多 %1 像素，總計最多 %2 像素。</translation>
     </message>
 </context>
 </TS>

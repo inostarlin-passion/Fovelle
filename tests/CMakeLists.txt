@@ -820,6 +820,7 @@ endif()
 add_test(NAME FovelleConversionLifecycle COMMAND fovelle_tests
     testConversionCancellation testConversionDestinationReplaced testConversionMenu
     testConversionPanelControls testConversionChooserFocus
-    testConversionRecovery testConversionRename)
+    testConversionRecovery testConversionCustomInteraction testConversionCustomContext
+    testConversionCustomInvalidInput testConversionQuality testConversionOpenOutput)
 set_tests_properties(FovelleConversionLifecycle PROPERTIES
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests" TIMEOUT 0)

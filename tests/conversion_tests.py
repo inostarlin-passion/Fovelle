@@ -14,7 +14,7 @@ import time
 import unittest
 import zlib
 
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, features
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = Path(sys.argv.pop(1)).resolve()
@@ -127,22 +127,141 @@ class ConversionTests(unittest.TestCase):
                              ["destination-write"] * 2, blocked)
             self.assertEqual(list(read_only.iterdir()), [])
 
-    def test_cr06_custom_geometry(self):
-        portrait = self.image("portrait.png", (6, 8))
-        landscape = self.image("landscape.png")
-        options = dict(sizeMode="custom", unit="px", approved=True)
-        result = self.conversion([landscape], "png", width=16, limitEnlarge=False, **options)
+    def test_fc01_removed_rename_output(self):
+        for filename in ("conversiondialog.cpp", "imageconversion.cpp", "imageconversion.h"):
+            source = (ROOT / "src" / filename).read_text()
+            for token in ("Rename Output", "renameOutput(", "renameResult("):
+                self.assertNotIn(token, source)
+        for translations in (ROOT / "i18n").glob("*.ts"):
+            self.assertNotIn("<source>Rename Output", translations.read_text())
+
+    def test_fc02_preflight_naming_and_conflicts(self):
+        source = self.image()
+        existing = self.output / "selected.png"
+        existing.write_bytes(b"keep")
+        result = self.conversion([source], "png", name="selected.jpeg", approved=True)
+        self.assertEqual([path.name for path in self.outputs(result)], ["selected-2.png"])
+        self.assertEqual(existing.read_bytes(), b"keep")
+        plan = self.conversion([source], "png", name="../escape", probe=True)
+        self.assertEqual(plan["items"][0]["error"], "output-name")
+        result = self.conversion([source], "png", name="selected", conflict="ask")
+        self.assertEqual(result["results"][0]["error"], "name-conflict")
+        self.assertEqual(existing.read_bytes(), b"keep")
+        self.assertFalse((self.root / "escape.png").exists())
+
+    def assert_custom_sizes(self, width, height, locks, expected):
+        sources = [self.image(name, size) for name, size in (
+            ("landscape.png", (12, 8)), ("portrait.png", (8, 12)), ("square.png", (10, 10)),
+        )]
+        for lock in locks:
+            for batch in (False, True):
+                groups = [(sources, expected)] if batch else [
+                    ([source], [size]) for source, size in zip(sources, expected)
+                ]
+                for inputs, sizes in groups:
+                    with self.subTest(lock=lock, batch=batch, inputs=inputs):
+                        options = dict(sizeMode="custom", width=width, height=height,
+                                       lock=lock, batch=batch, approved=True)
+                        plan = self.conversion(inputs, "png", probe=True, **options)
+                        self.assertEqual([item.get("dimensions") for item in plan["items"]],
+                                         [[list(size)] for size in sizes], plan)
+                        if not lock and width and height:
+                            for item in plan["items"]:
+                                src_w, src_h = item["sizes"][0]
+                                self.assertEqual("stretch" in item["impacts"],
+                                                 src_w * height != src_h * width)
+                        result = self.conversion(inputs, "png", **options)
+                        self.assertEqual(len(self.outputs(result)), len(inputs), result)
+                        for path, size in zip(self.outputs(result), sizes):
+                            with Image.open(path) as decoded:
+                                self.assertEqual(decoded.size, size)
+
+    def test_fc03_custom_auto(self):
+        self.assert_custom_sizes(0, 0, (False, True), [(12, 8), (8, 12), (10, 10)])
+
+    def test_fc04_custom_width(self):
+        self.assert_custom_sizes(18, 0, (False, True), [(18, 12), (18, 27), (18, 18)])
+
+    def test_fc05_custom_height(self):
+        self.assert_custom_sizes(0, 18, (False, True), [(27, 18), (12, 18), (18, 18)])
+
+    def test_fc06_custom_fit(self):
+        self.assert_custom_sizes(18, 18, (True,), [(18, 12), (12, 18), (18, 18)])
+
+    def test_fc07_custom_stretch(self):
+        self.assert_custom_sizes(18, 18, (False,), [(18, 18)] * 3)
+
+    def test_fc08_custom_orientation_rounding_and_limits(self):
+        rotated = self.root / "rotated.jpg"
+        exif = Image.Exif()
+        exif[274] = 6
+        Image.new("RGB", (8, 6), "red").save(rotated, exif=exif)
+        slim = self.image("slim.png", (32, 1))
+        half = self.image("half.png", (6, 15))
+        for source, width, expected in ((rotated, 4, (4, 5)), (slim, 1, (1, 1)),
+                                        (half, 49, (49, 123))):
+            result = self.conversion([source], "png", sizeMode="custom", width=width,
+                                     approved=True)
+            self.assertEqual(len(self.outputs(result)), 1, result)
+            with Image.open(self.outputs(result)[0]) as decoded:
+                self.assertEqual(decoded.size, expected)
+        result = self.conversion([slim], "png", sizeMode="custom", width=64,
+                                 batch=True, limitEnlarge=True, approved=True)
         with Image.open(self.outputs(result)[0]) as decoded:
-            self.assertEqual(decoded.size, (16, 12))
-        result = self.conversion([landscape], "png", width=16, height=7, lock=False,
-                                 limitEnlarge=False, **options)
-        with Image.open(self.outputs(result)[0]) as decoded:
-            self.assertEqual(decoded.size, (16, 7))
-        plan = self.conversion([landscape, portrait], "png", width=10, height=6,
-                               batch=True, probe=True, **options)
-        self.assertEqual([item["dimensions"][0] for item in plan["items"]], [[8, 6], [5, 6]])
-        empty = self.conversion([landscape], "png", probe=True, **options)
-        self.assertEqual(empty["items"][0].get("error"), "custom-size-required")
+            self.assertEqual(decoded.size, (32, 1))
+        for target, width, height in (("webp", 16384, 1), ("png", 8001, 8000)):
+            plan = self.conversion([slim], target, sizeMode="custom", width=width,
+                                   height=height, lock=False, probe=True)
+            self.assertEqual(plan["items"][0]["error"], "dimension-limit", plan)
+
+    @unittest.skipUnless(features.check("avif"), "Pillow AVIF encoder unavailable")
+    def test_fc14_avif(self):
+        portable = self.image("alpha.avif", (12, 8), "RGBA", (200, 40, 65, 92))
+        sources = [(portable, (12, 8), (6, 4))]
+        if sample := os.environ.get("FOVELLE_CONVERSION_AVIF"):
+            sources.append((Path(sample), (1200, 1085), (600, 543)))
+        for source, original, resized in sources:
+            original_hash = hashlib.sha256(source.read_bytes()).digest()
+            for mode, width, expected in (("original", 0, original),
+                                          ("custom", original[0] // 2, resized)):
+                with self.subTest(source=source, mode=mode):
+                    result = self.conversion([source], "png", sizeMode=mode, width=width,
+                                             approved=True)
+                    self.assertEqual(len(self.outputs(result)), 1, result)
+                    with Image.open(self.outputs(result)[0]) as decoded:
+                        self.assertEqual(decoded.size, expected)
+                        if source == portable:
+                            self.assertAlmostEqual(decoded.convert("RGBA").getpixel((0, 0))[3],
+                                                   92, delta=1)
+            if source != portable:
+                result = self.conversion([source], "jpg", sizeMode="custom", width=600,
+                                         standardDefaults=True, approved=True)
+                self.assertEqual(len(self.outputs(result)), 1, result)
+                with Image.open(self.outputs(result)[0]) as decoded:
+                    self.assertEqual((decoded.format, decoded.size), ("JPEG", resized))
+            self.assertEqual(hashlib.sha256(source.read_bytes()).digest(), original_hash)
+
+    @unittest.skipUnless(os.environ.get("FOVELLE_CONVERSION_EXFAT"), "ExFAT mount unavailable")
+    def test_fc15_exfat_preflight_and_apfs_publication(self):
+        source = self.image()
+        with tempfile.TemporaryDirectory(prefix="fovelle-conversion-test-",
+                                         dir=os.environ["FOVELLE_CONVERSION_EXFAT"]) as folder:
+            sentinel = Path(folder) / "source-converted.png"
+            sentinel.write_bytes(b"keep")
+            for mode, width, expected in (("original", 0, (8, 6)), ("custom", 4, (4, 3))):
+                for probe in (False, True):
+                    result = self.conversion([source], "png", directory=folder, sizeMode=mode,
+                                             width=width, probe=probe, approved=True)
+                    self.assertEqual(result.get("error"), "destination-no-exclusive-rename",
+                                     result)
+                    self.assertEqual(result["items"][0]["dimensions"], [list(expected)])
+                self.assertEqual(list(Path(folder).iterdir()), [sentinel])
+                self.assertEqual(sentinel.read_bytes(), b"keep")
+                result = self.conversion([source], "png", sizeMode=mode, width=width,
+                                         approved=True)
+                self.assertEqual(len(self.outputs(result)), 1, result)
+                with Image.open(self.outputs(result)[0]) as decoded:
+                    self.assertEqual(decoded.size, expected)
 
     def test_cr07_custom_units(self):
         path = self.image()

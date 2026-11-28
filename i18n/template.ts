@@ -2035,14 +2035,6 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Auto height</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Auto width</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Cancel Conversion</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2279,10 +2271,6 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Rename Output…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>%1 — %2 × %3 · %4 · %5</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2312,10 +2300,6 @@ You can reenable them in the options dialog.</source>
     </message>
     <message>
         <source>Could not write to the output folder.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Enter a custom width or height.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2384,6 +2368,26 @@ You can reenable them in the options dialog.</source>
     </message>
     <message>
         <source>Width</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enter a positive whole number of pixels, or leave it blank for Auto.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enter a positive size, or leave it blank for Auto.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The output exceeds a size limit. Maximum: %1 px per side and %2 pixels.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

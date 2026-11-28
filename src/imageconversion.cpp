@@ -19,6 +19,7 @@
 #include <libproc.h>
 #include <poll.h>
 #include <spawn.h>
+#include <sys/attr.h>
 #include <sys/resource.h>
 #include <sys/file.h>
 #include <sys/socket.h>
@@ -68,6 +69,24 @@ QString directoryIdentity(const QString &path)
 {
     const Descriptor directory(open(QFile::encodeName(path), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     return directoryIdentity(directory.fd);
+}
+
+bool lacksExclusiveRename(int directory)
+{
+    struct attrlist attributes{ };
+    attributes.bitmapcount = ATTR_BIT_MAP_COUNT;
+    attributes.volattr = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES;
+    struct
+    {
+        uint32_t length;
+        vol_capabilities_attr_t volume;
+    } result{ };
+    constexpr int interfaces = VOL_CAPABILITIES_INTERFACES;
+    return directory >= 0
+            && fgetattrlist(directory, &attributes, &result, sizeof(result), 0) == 0
+            && result.length == sizeof(result)
+            && (result.volume.valid[interfaces] & VOL_CAP_INT_RENAME_EXCL)
+            && !(result.volume.capabilities[interfaces] & VOL_CAP_INT_RENAME_EXCL);
 }
 
 QJsonObject callWorker(QJsonObject request, const std::atomic_bool &cancel, int stage = -1,
@@ -417,6 +436,17 @@ QString outputDirectory(const QJsonObject &request, const QJsonArray &sources)
     return folder;
 }
 
+QString sizeMode(const QJsonObject &options)
+{
+    const auto mode = options.value("sizeMode");
+    if (!mode.isUndefined())
+        return mode.toString();
+    // Older conversion requests could supply dimensions or a percentage without a mode.
+    if (options.value("width").toDouble() != 0 || options.value("height").toDouble() != 0)
+        return QStringLiteral("custom");
+    return QStringLiteral("percent");
+}
+
 QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceCount,
                     const std::atomic_bool &cancel)
 {
@@ -461,23 +491,27 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceC
             : 0;
     if (first < 0 || first >= count)
         return failure("frame-index");
-    if (request.value("sizeMode") == "custom" && request.value("width").toDouble() == 0
-        && request.value("height").toDouble() == 0) {
-        item.insert("error", "custom-size-required");
-        return item;
-    }
     QJsonArray outputNames;
     QJsonArray dimensions;
     qint64 estimatedBytes = 0;
+    bool stretches = false;
+    const bool explicitStretch = sizeMode(request) == "custom"
+            && !request.value("lock").toBool(true) && request.value("width").toDouble() > 0
+            && request.value("height").toDouble() > 0;
     const bool lossless = request.value("lossless").toBool()
             || (request.value("standardDefaults").toBool() && target == "webp" && animation
                 && preserve);
     for (int i = first; i < ((split || preserve) ? count : first + 1); ++i) {
         const auto sourceSize = sizes.at(i).toArray();
-        const QSize size = plannedSize(QSize(sourceSize.at(0).toInt(), sourceSize.at(1).toInt()),
-                                       request, type == "vector");
+        const QSize original(sourceSize.at(0).toInt(), sourceSize.at(1).toInt());
+        const QSize size = plannedSize(original, request, type == "vector");
         if (!validSize(size, target))
             return failure("dimension-limit");
+        if (explicitStretch
+            && qint64(original.width()) * size.height()
+                    != qint64(original.height()) * size.width()) {
+            stretches = true;
+        }
         dimensions.append(QJsonArray{ size.width(), size.height() });
         estimatedBytes += estimateFrameBytes(size, target, request, item, lossless);
         if (preserve && i != first)
@@ -495,8 +529,7 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceC
     QJsonArray impacts = item.value("impacts").toArray();
     if (!preserve && (animation || pages))
         impacts.append(animation ? "animation-timeline" : "page-structure");
-    if (!request.value("lock").toBool(true) && request.value("width").toDouble() > 0
-        && request.value("height").toDouble() > 0)
+    if (stretches)
         impacts.append("stretch");
     item.insert("version", version);
     item.insert("outputs", outputNames);
@@ -592,30 +625,6 @@ QStringList formats()
     return { "jpg", "png", "webp", "gif", "bmp", "tiff" };
 }
 
-bool renameOutput(QJsonObject &plan, int source, int output, const QString &filename)
-{
-    const QString target = plan.value("options").toObject().value("target").toString();
-    QString name = filename.trimmed();
-    if (name.isEmpty() || !formats().contains(target))
-        return false;
-    const QString extension = QFileInfo(name).suffix();
-    if ((formats() + QStringList{ "jpeg", "tif" }).contains(extension.toLower()))
-        name.chop(extension.size() + 1);
-    name += '.' + target;
-    auto items = plan.value("items").toArray();
-    if (source < 0 || source >= items.size() || !validName(name))
-        return false;
-    auto item = items.at(source).toObject();
-    auto names = item.value("outputs").toArray();
-    if (output < 0 || output >= names.size())
-        return false;
-    names.replace(output, name);
-    item.insert("outputs", names);
-    items.replace(source, item);
-    plan.insert("items", items);
-    return true;
-}
-
 bool accessibleOutput(const QString &path, const QString &identity)
 {
     struct stat info{ };
@@ -623,11 +632,16 @@ bool accessibleOutput(const QString &path, const QString &identity)
             && S_ISREG(info.st_mode) && inodeIdentity(info) == identity;
 }
 
+int sideLimit(const QString &target)
+{
+    return target == "webp" ? 16383 : MaxSide;
+}
+
 bool validSize(QSize size, const QString &target)
 {
-    const int side = target == "webp" ? 16383 : MaxSide;
+    const int side = sideLimit(target);
     return size.width() > 0 && size.height() > 0 && size.width() <= side && size.height() <= side
-            && qint64(size.width()) * size.height() <= 64000000;
+            && qint64(size.width()) * size.height() <= MaxPixels;
 }
 
 double pixelsPerUnit(const QString &unit, int originalAxis)
@@ -647,29 +661,60 @@ double pixelsPerUnit(const QString &unit, int originalAxis)
 
 QSize plannedSize(QSize original, const QJsonObject &options, bool vector)
 {
-    const QString unit = options.value("unit").toString("px");
-    const double width = options.value("width").toDouble() * pixelsPerUnit(unit, original.width());
-    const double height =
-            options.value("height").toDouble() * pixelsPerUnit(unit, original.height());
-    const double ratio = options.value("percent").toInt(100) / 100.0;
-    if (original.isEmpty() || pixelsPerUnit(unit, original.width()) <= 0 || !std::isfinite(width)
-        || !std::isfinite(height) || width < 0 || height < 0 || qMax(width, height) > MaxSide + 0.5
-        || ratio <= 0 || ratio > 100) {
-        return { };
-    }
-    if (options.value("sizeMode") == "custom" && width == 0 && height == 0)
+    if (original.isEmpty())
         return { };
 
-    const double x = width > 0 ? width / original.width() : ratio;
-    const double y = height > 0 ? height / original.height() : ratio;
-    const double scale = width == 0 ? y : (height == 0 ? x : qMin(x, y));
-    const bool lock = options.value("lock").toBool(true);
-    const bool cap = !vector && options.value("limitEnlarge").toBool(true);
-    const auto pixels = [cap](int side, double factor) {
-        return qMax(1, qRound(side * (cap ? qMin(factor, 1.0) : factor)));
-    };
-    return { pixels(original.width(), lock || width == 0 ? scale : x),
-             pixels(original.height(), lock || height == 0 ? scale : y) };
+    const QString mode = sizeMode(options);
+    double w = original.width();
+    double h = original.height();
+    if (mode == "percent") {
+        const int percent = options.value("percent").toInt(100);
+        if (percent <= 0 || percent > 10000)
+            return { };
+        w = w * percent / 100.0;
+        h = h * percent / 100.0;
+    } else if (mode == "custom") {
+        const auto width = options.value("width");
+        const auto height = options.value("height");
+        if ((!width.isUndefined() && !width.isDouble())
+            || (!height.isUndefined() && !height.isDouble()))
+            return { };
+        const QString unit = options.value("unit").toString("px");
+        const double widthFactor = pixelsPerUnit(unit, original.width());
+        const double heightFactor = pixelsPerUnit(unit, original.height());
+        if (widthFactor <= 0 || heightFactor <= 0)
+            return { };
+        const double requestedWidth = width.toDouble() * widthFactor;
+        const double requestedHeight = height.toDouble() * heightFactor;
+        if (!std::isfinite(requestedWidth) || !std::isfinite(requestedHeight)
+            || requestedWidth < 0 || requestedHeight < 0
+            || qMax(requestedWidth, requestedHeight) > MaxSide
+            || (unit == "px" && (requestedWidth != std::floor(requestedWidth)
+                                 || requestedHeight != std::floor(requestedHeight)))) {
+            return { };
+        }
+        if (requestedWidth || requestedHeight) {
+            const bool fit = options.value("lock").toBool(true);
+            if (requestedHeight == 0
+                || (requestedWidth > 0 && fit && requestedWidth * h <= requestedHeight * w)) {
+                h = h * requestedWidth / w;
+                w = requestedWidth;
+            } else if (requestedWidth == 0 || fit) {
+                w = w * requestedHeight / h;
+                h = requestedHeight;
+            } else {
+                w = requestedWidth;
+                h = requestedHeight;
+            }
+        }
+    }
+    const bool limitEnlarge =
+            options.value("limitEnlarge").toBool(options.value("sizeMode") != "custom");
+    if (!vector && limitEnlarge) {
+        w = qMin(w, double(original.width()));
+        h = qMin(h, double(original.height()));
+    }
+    return { qMax(1, qRound(w)), qMax(1, qRound(h)) };
 }
 
 QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel)
@@ -679,7 +724,10 @@ QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel
         || !formats().contains(request.value("target").toString()))
         return failure("input-options");
     const QString directory = outputDirectory(request, sources);
-    const QString identity = directoryIdentity(directory);
+    const Descriptor destination(
+            open(QFile::encodeName(directory), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    const QString identity = directoryIdentity(destination.fd);
+    const bool unsupportedDestination = lacksExclusiveRename(destination.fd);
     QJsonObject result{ { "directory", directory },
                         { "directoryIdentity", identity },
                         { "options", request } };
@@ -721,6 +769,8 @@ QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel
     if (identity.isEmpty())
         result.insert("error",
                       directory.isEmpty() ? "destination-required" : "destination-unavailable");
+    else if (unsupportedDestination)
+        result.insert("error", "destination-no-exclusive-rename");
     return result;
 }
 
@@ -750,6 +800,8 @@ QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
         return failure("destination-unavailable");
     if (identity.isEmpty() || directoryIdentity(destination.fd) != identity)
         return failure("destination-changed");
+    if (lacksExclusiveRename(destination.fd))
+        return failure("destination-no-exclusive-rename");
 
     QJsonArray results;
     QString pausedDirectoryError;

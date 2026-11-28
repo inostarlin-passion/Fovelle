@@ -9,6 +9,7 @@
 namespace ImageConversion {
 constexpr double PixelsPerInch = 96;
 constexpr int MaxSide = 32768;
+constexpr int MaxPixels = 64000000;
 constexpr int MaxFrames = 1000;
 constexpr int SourceDescriptor = 198;
 constexpr int StageDescriptor = 199;
@@ -17,10 +18,10 @@ constexpr qint64 MaxFileBytes = 1024LL * 1024 * 1024;
 
 void cleanAbandoned();
 QStringList formats();
-bool renameOutput(QJsonObject &plan, int source, int output, const QString &filename);
 bool accessibleOutput(const QString &path, const QString &identity);
 double pixelsPerUnit(const QString &unit, int originalAxis);
 QSize plannedSize(QSize original, const QJsonObject &options, bool vector);
+int sideLimit(const QString &target);
 bool validSize(QSize size, const QString &target = { });
 QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel);
 QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,

@@ -1,3 +1,32 @@
+# 格式转换交互与保存修复测试完成报告
+
+2026-11-28，在 Apple Silicon arm64、macOS 27.0.1、Qt 6.12.0 Release 上执行。**16 条原子验收全部通过。** 转换专项共 29 个 Python 用例和 11 个 Cocoa QtTest 用例。已配置的 CTest 回归 **15/15 组通过**。 [完整回归日志](../build-thumbnail-release/test-results/conversion-fit/ctest-regression.log) · [构建日志](../build-thumbnail-release/test-results/conversion-fit/build.log)
+
+| 验收项 | 结果 | 实测依据 |
+| --- | --- | --- |
+| FC01 | 通过 | 静态断言覆盖面板、规划器接口及全部翻译目录，结果区的 Rename Output 已移除。 |
+| FC02 | 通过 | 事前设置名称时校正后缀并按需编号，原有文件字节一致，非法路径及显式 ask 冲突被拒绝。 |
+| FC03 | 通过 | 单图和批量中，两种锁定状态的双 Auto 均保留每张图的原尺寸。 |
+| FC04 | 通过 | 固定宽度时，两种模式和锁定状态均根据横、竖、方图各自比例计算高度。 |
+| FC05 | 通过 | 固定高度时，两种模式和锁定状态均根据各自比例计算宽度。 |
+| FC06 | 通过 | 同一边界分别得到 18×12、12×18 和 18×18，预检与独立回读一致。 |
+| FC07 | 通过 | 解锁后各图均为 18×18。改变比例的源列出拉伸影响。 |
+| FC08 | 通过 | EXIF 定向后计算尺寸，半像素进位为 123，极窄结果最小为 1 px。超 WebP 单边和总像素限制时拒绝，显式放大限制有效。 |
+| FC09 | 通过 | 可见的 Width、Height 标签对应各自 Auto 字段，编辑和清空相互独立，切换锁定只更新预览。 |
+| FC10 | 通过 | 从 8×6 源切至 6×8 源、切换预设、转为批量、增加和删除源时保留 Custom 参数。批量剩一张仍使用批量模式，Reset 恢复双 Auto、Lock ON。 |
+| FC11 | 通过 | 零、负数、小数、字母及超限尺寸均阻止提交。带空格和前导零的合法像素输入失焦后显示为 4，无源时仍能预设。 |
+| FC12 | 通过 | Cocoa 鼠标拖动更新数值框和预计体积，实际 JPEG 字节与同画质参考转换一致。数值框反向驱动滑块，JPEG 和 WebP 分别记忆画质，PNG 禁用画质控件。 |
+| FC13 | 通过 | 结果移走时，打开请求被拦截并保留面板。有效结果发出正确的文件 URL 后收起面板，Fovelle 查看窗口收到一次 Esc 即关闭。 |
+| FC14 | 通过 | 指定路径的 AVIF 在原尺寸和 Custom 模式分别回读为 1200×1085、600×543，Custom 的 PNG 和 JPEG 均可回读。便携 AVIF 夹具保留 alpha，原件通过 SHA-256 比较。 |
+| FC15 | 通过 | 在真实 CRYSTAL 卷上，两种尺寸模式均在预检返回换目录提示，测试目录只含原先占名文件。在 APFS 上两种模式均发布并可回读。 |
+| FC16 | 通过 | 在实际面板使用 Custom 4×4 和锁定执行转换，结果显示 Saved，输出回读为 4×3。 |
+
+**复现与交叉核验。** 改动前，AVIF 被识别为不支持的源，同源 PNG 在 CRYSTAL 上的原尺寸与 Custom 转换都返回 `staged-file`。独立探针观察到 exFAT 暂存 inode 在首次写入时变化，`RENAME_EXCL` 返回 ENOTSUP。第一轮回归额外发现旧命令行调用可以省略尺寸模式，保留兼容后，WebP 边界及 SVG/SVGZ 历史用例复验通过。 [基线用例](../build-thumbnail-release/test-results/conversion-fit/baseline-python.log) · [系统探针](../build-thumbnail-release/test-results/conversion-fit/darwin-storage.log) · [第一轮回归](../build-thumbnail-release/test-results/conversion-fit/ctest-first-pass.log)
+
+**验证范围。** Open Output 测试拦截 Qt 文件 URL 请求，并在实际 Fovelle 查看窗口送入 Esc。正式发布的 Intel 与 macOS 15 矩阵需要单独验证，本机 QtSvg 依赖带有 macOS 27 链接提示。对 CRYSTAL，输入可直接读取，输出使用支持独占改名的目录。
+
+---
+
 # 格式转换面板调整测试完成报告
 
 2026-11-28 在 macOS 27.0.1、arm64、Qt 6.12.0 的 Release 构建执行。9 条本轮验收全部通过，转换专项含历史回归共运行 20 个 Python 用例及 7 个 Cocoa QtTest 用例。 [构建日志](../build-thumbnail-release/test-results/conversion-refinement/build.log) · [专项日志](../build-thumbnail-release/test-results/conversion-refinement/ctest-conversion.log)

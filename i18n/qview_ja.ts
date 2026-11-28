@@ -2189,14 +2189,6 @@ You can reenable it in Preferences.</source>
         <translation>ファイルを追加…</translation>
     </message>
     <message>
-        <source>Auto height</source>
-        <translation>高さを自動設定</translation>
-    </message>
-    <message>
-        <source>Auto width</source>
-        <translation>幅を自動設定</translation>
-    </message>
-    <message>
         <source>Cancel Conversion</source>
         <translation>変換をキャンセル</translation>
     </message>
@@ -2433,10 +2425,6 @@ You can reenable it in Preferences.</source>
         <translation>変換が終わるまで待ちますか、それとも残りをキャンセルしますか？</translation>
     </message>
     <message>
-        <source>Rename Output…</source>
-        <translation>出力名を変更…</translation>
-    </message>
-    <message>
         <source>%1 — %2 × %3 · %4 · %5</source>
         <translation>%1 — %2 × %3 · %4 · %5</translation>
     </message>
@@ -2467,10 +2455,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Could not write to the output folder.</source>
         <translation>出力フォルダに書き込めませんでした。</translation>
-    </message>
-    <message>
-        <source>Enter a custom width or height.</source>
-        <translation>幅または高さを入力してください。</translation>
     </message>
     <message>
         <source>Estimated %1</source>
@@ -2539,6 +2523,26 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Width</source>
         <translation>幅</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>自動</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <translation>リセット</translation>
+    </message>
+    <message>
+        <source>Enter a positive whole number of pixels, or leave it blank for Auto.</source>
+        <translation>正の整数でピクセル数を入力するか、自動にするには空欄にしてください。</translation>
+    </message>
+    <message>
+        <source>Enter a positive size, or leave it blank for Auto.</source>
+        <translation>正の値を入力するか、自動にするには空欄にしてください。</translation>
+    </message>
+    <message>
+        <source>The output exceeds a size limit. Maximum: %1 px per side and %2 pixels.</source>
+        <translation>出力がサイズ制限を超えています。各辺は最大 %1 px、全体は最大 %2 ピクセルです。</translation>
     </message>
 </context>
 </TS>
