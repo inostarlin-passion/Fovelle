@@ -481,6 +481,9 @@ private slots:
     void testConversionCustomInteraction();
     void testConversionLatestAxis();
     void testConversionSharedLayout();
+    void testConversionPresetLayout();
+    void testConversionBatchSuffix();
+    void testConversionWindowScreenshots();
     void testConversionReview();
     void testConversionCustomContext();
     void testConversionCustomInvalidInput();

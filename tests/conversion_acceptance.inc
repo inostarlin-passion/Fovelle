@@ -217,13 +217,13 @@ void WindowBehaviorTests::testConversionPanelControls()
         QVERIFY(!button->isVisible() || !button->text().contains("batch", Qt::CaseInsensitive));
     for (auto *group : panel->findChildren<QGroupBox *>())
         QVERIFY(group->title() != "Advanced Options");
-    QTRY_VERIFY(!sources->topLevelItem(0)->text(2).isEmpty());
-    QVERIFY(!sources->topLevelItem(0)->text(1).contains("output(s)"));
+    QTRY_VERIFY(!sources->topLevelItem(0)->text(3).isEmpty());
+    QVERIFY(!sources->topLevelItem(0)->text(2).contains("output(s)"));
 
     auto *format = panel->findChild<QComboBox *>("conversionFormat");
     QVERIFY(format);
     format->setCurrentIndex(format->findData("bmp"));
-    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains(QLocale().formattedDataSize(198, 1)));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(3).contains(QLocale().formattedDataSize(198, 1)));
 
     auto *size = panel->findChild<QComboBox *>("conversionSize");
     auto *unit = panel->findChild<QComboBox *>("conversionUnit");
@@ -241,13 +241,13 @@ void WindowBehaviorTests::testConversionPanelControls()
     QTRY_COMPARE(width->text(), QString("1"));
     QVERIFY(height->text().isEmpty());
     width->setText("48");
-    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains(QLocale().formattedDataSize(5238, 1)));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(3).contains(QLocale().formattedDataSize(5238, 1)));
 
     ActionManager::actionTriggered(manager.getAction("batchconvert"), &window);
     QTRY_COMPARE(name->accessibleName(), QString("File Name Suffix"));
     QVERIFY(limit->isVisible());
     QVERIFY(sources->isVisible());
-    QCOMPARE(sources->columnCount(), 3);
+    QCOMPARE(sources->columnCount(), 4);
     QVERIFY(!results->isVisible());
 }
 
@@ -312,28 +312,28 @@ void WindowBehaviorTests::testConversionCustomInteraction()
         QVERIFY(labelled);
     }
     QVERIFY(width->text().isEmpty() && height->text().isEmpty() && lock->isChecked());
-    QTRY_VERIFY(sources->topLevelItem(0)->text(1).contains("8 × 6"));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("8 × 6"));
 
     QTest::keyClicks(width, "4");
     QCOMPARE(height->placeholderText(), QString("3"));
-    QTRY_VERIFY(sources->topLevelItem(0)->text(1).contains("4 × 3"));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("4 × 3"));
     QTest::keyClicks(height, "4");
     QVERIFY(width->text().isEmpty());
     QCOMPARE(width->placeholderText(), QString("5"));
-    QTRY_VERIFY(sources->topLevelItem(0)->text(1).contains("5 × 4"));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("5 × 4"));
 
     lock->click();
     QCOMPARE(width->text(), QString("5"));
     QCOMPARE(height->text(), QString("4"));
     width->setText("7");
-    QTRY_VERIFY(sources->topLevelItem(0)->text(1).contains("7 × 4"));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("7 × 4"));
     lock->click();
     QCOMPARE(width->text(), QString("7"));
     QCOMPARE(height->placeholderText(), QString("5"));
     width->selectAll();
     QTest::keyClick(width, Qt::Key_Backspace);
     QCOMPARE(height->placeholderText(), QString("Auto"));
-    QTRY_VERIFY(sources->topLevelItem(0)->text(1).contains("8 × 6"));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("8 × 6"));
 
     QTest::keyClicks(width, "4");
     QTRY_VERIFY(convert->isEnabled());
@@ -448,8 +448,8 @@ void WindowBehaviorTests::testConversionSharedLayout()
     QVERIFY(directory->isReadOnly() && !name->isReadOnly());
     QCOMPARE(directory->font(), singleFont);
     QVERIFY(panel->width() > singleSize.width());
-    QCOMPARE(sources->headerItem()->text(1), QString("Output size"));
-    QVERIFY(!sources->topLevelItem(0)->text(2).isEmpty());
+    QCOMPARE(sources->headerItem()->text(2), QString("Output size"));
+    QVERIFY(!sources->topLevelItem(0)->text(3).isEmpty());
     QTRY_VERIFY(sources->verticalScrollBar()->maximum() > 0);
     const int originalHeight = sources->height();
     panel->resize(panel->width(), panel->height() + 100);
@@ -466,6 +466,7 @@ void WindowBehaviorTests::testConversionSharedLayout()
     QCOMPARE(directory->accessibleDescription(), root.path());
     convert->click();
     QVERIFY(progress->isVisible());
+    QCOMPARE(current->text(), QString("Preparing files…"));
     QCOMPARE(progress->maximum(), BatchSize);
     QVERIFY(panel->height() <= 250);
     QTRY_VERIFY(current->text().contains(".png"));
@@ -478,6 +479,7 @@ void WindowBehaviorTests::testConversionSharedLayout()
     hide->click();
     QVERIFY(!panel->isVisible());
     QTRY_COMPARE_WITH_TIMEOUT(results->count(), BatchSize, 10000);
+    QCOMPARE(current->text(), QString("Finishing conversion…"));
     ConversionDialog::showBatch();
     QVERIFY(panel->isVisible());
     QVERIFY(headline->isVisible());
@@ -485,9 +487,16 @@ void WindowBehaviorTests::testConversionSharedLayout()
     QVERIFY(stats->text().contains(QString("Saved %1").arg(BatchSize)));
     QVERIFY(!details->isChecked() && !results->isVisible());
     QVERIFY(panel->height() <= 300);
-    details->click();
-    QTRY_VERIFY(results->isVisible() && results->verticalScrollBar()->maximum() > 0);
-    QVERIFY(!results->item(0)->text().contains("Saved"));
+    const int collapsedHeight = panel->height();
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        details->click();
+        QTRY_VERIFY(results->isVisible() && results->verticalScrollBar()->maximum() > 0);
+        QTRY_VERIFY(panel->height() >= collapsedHeight + results->minimumHeight() - 16);
+        QVERIFY(!results->item(0)->text().contains("Saved"));
+        details->click();
+        QTRY_COMPARE(panel->height(), collapsedHeight);
+        QVERIFY(!results->isVisible() && stats->isVisible());
+    }
 }
 
 void WindowBehaviorTests::testConversionCustomContext()
@@ -515,17 +524,17 @@ void WindowBehaviorTests::testConversionCustomContext()
     QVERIFY(unit);
     size->setCurrentIndex(size->findData("custom"));
     width->setText("12");
-    QTRY_VERIFY(sources->topLevelItem(0)->text(1).contains("12 × 9"));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("12 × 9"));
     QCOMPARE(height->placeholderText(), QString("9"));
     size->setCurrentIndex(size->findData("original"));
-    QTRY_VERIFY(sources->topLevelItem(0)->text(1).contains("8 × 6"));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("8 × 6"));
     size->setCurrentIndex(size->findData("percent"));
-    QTRY_VERIFY(sources->topLevelItem(0)->text(1).contains("8 × 6"));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("8 × 6"));
     size->setCurrentIndex(size->findData("custom"));
-    QTRY_VERIFY(sources->topLevelItem(0)->text(1).contains("12 × 9"));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("12 × 9"));
 
     ConversionDialog::showSingle(root.filePath("portrait.png"), { }, -1);
-    QTRY_VERIFY(sources->topLevelItem(0)->text(1).contains("12 × 16"));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("12 × 16"));
     QCOMPARE(height->placeholderText(), QString("16"));
 
     QImage landscape(16, 12, QImage::Format_RGB32);
@@ -541,21 +550,21 @@ void WindowBehaviorTests::testConversionCustomContext()
     width->setText("16");
     QCOMPARE(height->placeholderText(), QString("12"));
     QVERIFY(dropConversionSources(panel, { root.filePath("portrait.png") }));
-    QTRY_VERIFY(sources->topLevelItem(2)->text(1).contains("16 × 21"));
+    QTRY_VERIFY(sources->topLevelItem(2)->text(2).contains("16 × 21"));
     QCOMPARE(height->placeholderText(), QString("Auto"));
     height->setText("12");
-    QTRY_VERIFY(sources->topLevelItem(0)->text(1).contains("16 × 12"));
-    QTRY_VERIFY(sources->topLevelItem(2)->text(1).contains("9 × 12"));
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("16 × 12"));
+    QTRY_VERIFY(sources->topLevelItem(2)->text(2).contains("9 × 12"));
     QCOMPARE(width->placeholderText(), QString("Auto"));
     unit->setCurrentIndex(unit->findData("percent"));
     height->setText("150");
     QCOMPARE(QLocale().toDouble(width->placeholderText()), 150.0);
-    QTRY_VERIFY(sources->topLevelItem(2)->text(1).contains("9 × 12"));
+    QTRY_VERIFY(sources->topLevelItem(2)->text(2).contains("9 × 12"));
 
     reset->click();
     QVERIFY(width->text().isEmpty() && height->text().isEmpty() && lock->isChecked());
     QCOMPARE(width->placeholderText(), QString("Auto"));
-    QTRY_VERIFY(sources->topLevelItem(2)->text(1).contains("6 × 8"));
+    QTRY_VERIFY(sources->topLevelItem(2)->text(2).contains("6 × 8"));
 }
 
 void WindowBehaviorTests::testConversionCustomInvalidInput()
@@ -593,8 +602,8 @@ void WindowBehaviorTests::testConversionCustomInvalidInput()
         QVERIFY(!convert->isEnabled());
         QVERIFY(hasMessage("positive whole number"));
     }
-    width->setText("40000");
-    QTRY_VERIFY(sources->topLevelItem(0)->toolTip(0).contains("limit"));
+    width->setText("2147483648");
+    QTRY_VERIFY(sources->topLevelItem(0)->toolTip(1).contains("cannot be represented"));
     QVERIFY(!convert->isEnabled());
 
     width->setFocus();
@@ -630,7 +639,7 @@ void WindowBehaviorTests::testConversionQuality()
     QVERIFY(format && slider && quality && sources && convert && results);
     QTRY_COMPARE(format->currentData().toString(), QString("jpg"));
     QTRY_VERIFY(slider->isEnabled() && convert->isEnabled());
-    const QString initial = sources->topLevelItem(0)->text(2);
+    const QString initial = sources->topLevelItem(0)->text(3);
     QCOMPARE(quality->value(), 90);
 
     QStyleOptionSlider option;
@@ -651,7 +660,7 @@ void WindowBehaviorTests::testConversionQuality()
     QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, end);
     QVERIFY(slider->value() < 90);
     QTRY_COMPARE(quality->value(), slider->value());
-    QTRY_VERIFY(!sources->topLevelItem(0)->text(2).isEmpty() && sources->topLevelItem(0)->text(2) != initial);
+    QTRY_VERIFY(!sources->topLevelItem(0)->text(3).isEmpty() && sources->topLevelItem(0)->text(3) != initial);
     const int dragged = slider->value();
 
     format->setCurrentIndex(format->findData("webp"));
@@ -800,4 +809,246 @@ void WindowBehaviorTests::testConversionReview()
     QTRY_COMPARE(panel->windowTitle(), QString("Conversion Results"));
     auto *stats = panel->findChild<QLabel *>("conversionResultSummary");
     QVERIFY(stats && stats->text().contains("Saved 1") && stats->text().contains("Skipped 1"));
+}
+
+void WindowBehaviorTests::testConversionPresetLayout()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QDir root(temporary.path());
+    QVERIFY(!conversionRequest(root, root.path()).isEmpty());
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    auto *panel = visibleConversionPanel();
+    QVERIFY(panel);
+    auto *format = panel->findChild<QComboBox *>("conversionFormat");
+    auto *size = panel->findChild<QComboBox *>("conversionSize");
+    auto *submit = panel->findChild<QPushButton *>("submitConversion");
+    QVERIFY(format && size && submit);
+    const auto horizontalBounds = [panel](const QWidget *widget) {
+        return qMakePair(widget->mapTo(panel, QPoint()).x(), widget->width());
+    };
+    const auto select = [size](const char *mode) { size->setCurrentIndex(size->findData(mode)); };
+    for (bool batch : { false, true }) {
+        if (batch) {
+            ConversionDialog::showBatch();
+            QVERIFY(dropConversionSources(panel, { root.filePath("first.png"),
+                                                   root.filePath("second.png") }));
+        }
+        select("original");
+        panel->resize(panel->width() + 80, panel->height());
+        QTRY_VERIFY(submit->isEnabled());
+        QTest::qWait(120);
+        const int originalHeight = panel->height();
+        const int manualWidth = panel->width();
+        QCOMPARE(horizontalBounds(size), horizontalBounds(format));
+
+        for (int cycle = 0; cycle < 2; ++cycle) {
+            select("percent");
+            QTRY_VERIFY(submit->isEnabled());
+            QCOMPARE(horizontalBounds(size), horizontalBounds(format));
+            select("custom");
+            QTRY_VERIFY(submit->isEnabled());
+            QCOMPARE(horizontalBounds(size), horizontalBounds(format));
+            if (!batch)
+                QVERIFY(panel->height() > originalHeight);
+            select("original");
+            QTRY_VERIFY(submit->isEnabled());
+            QTRY_COMPARE(panel->height(), originalHeight);
+            QCOMPARE(panel->width(), manualWidth);
+        }
+    }
+}
+
+void WindowBehaviorTests::testConversionBatchSuffix()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QDir root(temporary.path());
+    const QString landscape = root.filePath("landscape.png");
+    const QString portrait = root.filePath("portrait.png");
+    const QString square = root.filePath("square.png");
+    for (const auto &imageSpec : { qMakePair(landscape, QSize(120, 80)),
+                                  qMakePair(portrait, QSize(80, 120)),
+                                  qMakePair(square, QSize(100, 100)) }) {
+        QImage image(imageSpec.second, QImage::Format_RGBA8888);
+        image.fill(Qt::transparent);
+        QVERIFY(image.save(imageSpec.first));
+    }
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    ConversionDialog::showBatch();
+    auto *panel = visibleConversionPanel();
+    QVERIFY(panel);
+    auto *suffix = panel->findChild<QLineEdit *>("conversionName");
+    auto *sources = panel->findChild<QTreeWidget *>("conversionSources");
+    auto *submit = panel->findChild<QPushButton *>("submitConversion");
+    auto *inlineInfo = panel->findChild<QLabel *>("conversionInlineInformation");
+    auto *summary = panel->findChild<QLabel *>("conversionSummary");
+    QVERIFY(suffix && sources && submit && inlineInfo && summary);
+    QVERIFY(dropConversionSources(panel, { landscape, portrait, square }));
+    suffix->setText("-first");
+    QTRY_COMPARE(summary->text(), QString("Inspecting sources…"));
+    QTest::qWait(190);
+    suffix->setText("-second");
+    QTRY_VERIFY(submit->isEnabled());
+    QCOMPARE(sources->columnCount(), 4);
+    QCOMPARE(sources->headerItem()->text(1), QString("Name"));
+    for (int i = 0; i < sources->topLevelItemCount(); ++i) {
+        const auto *row = sources->topLevelItem(i);
+        QVERIFY(!row->icon(0).isNull() && row->icon(1).isNull());
+        QVERIFY(row->textAlignment(1) & Qt::AlignLeft);
+        QVERIFY(!row->text(2).isEmpty() && !row->text(3).isEmpty());
+        QVERIFY(!row->toolTip(1).contains("-second"));
+    }
+    for (auto *label : panel->findChildren<QLabel *>())
+        QVERIFY(!label->isVisible() || !label->text().startsWith("Output:"));
+
+    QFile occupied(root.filePath("landscape-final.png"));
+    QVERIFY(occupied.open(QIODevice::WriteOnly));
+    QCOMPARE(occupied.write("occupied"), 8);
+    occupied.close();
+
+    auto *selected = sources->topLevelItem(1);
+    sources->setCurrentItem(selected);
+    const QString geometry = selected->text(2);
+    const QString estimate = selected->text(3);
+    QTest::qWait(250);
+    QSignalSpy changed(sources->model(), &QAbstractItemModel::dataChanged);
+    QSignalSpy removed(sources->model(), &QAbstractItemModel::rowsRemoved);
+    suffix->setText("-bad/name");
+    QVERIFY(!submit->isEnabled());
+    QTRY_VERIFY(summary->text().contains("file name suffix"));
+    QCOMPARE(sources->currentItem(), selected);
+    QCOMPARE(selected->text(2), geometry);
+    QCOMPARE(selected->text(3), estimate);
+    suffix->setText("-transient");
+    suffix->setText("-final");
+    QVERIFY(!submit->isEnabled());
+    QTRY_VERIFY(submit->isEnabled());
+    QVERIFY(inlineInfo->text().contains("numbered suffix"));
+    QCOMPARE(changed.count(), 0);
+    QCOMPARE(removed.count(), 0);
+    QCOMPARE(sources->currentItem(), selected);
+    QCOMPARE(selected->text(2), geometry);
+    QCOMPARE(selected->text(3), estimate);
+    submit->click();
+    QTRY_COMPARE(panel->windowTitle(), QString("Conversion Results"));
+    QTRY_VERIFY(QFileInfo::exists(root.filePath("landscape-final-2.png")));
+    QVERIFY(QFileInfo::exists(root.filePath("portrait-final.png")));
+    QVERIFY(QFileInfo::exists(root.filePath("square-final.png")));
+    QVERIFY(!QFileInfo::exists(root.filePath("portrait-transient.png")));
+    QVERIFY(occupied.open(QIODevice::ReadOnly));
+    QCOMPARE(occupied.readAll(), QByteArray("occupied"));
+}
+
+void WindowBehaviorTests::testConversionWindowScreenshots()
+{
+    const auto destination = qEnvironmentVariable("FOVELLE_CONVERSION_SCREENSHOTS");
+    if (destination.isEmpty())
+        QSKIP("Set FOVELLE_CONVERSION_SCREENSHOTS to a fresh capture directory.");
+    QVERIFY(QDir().mkpath(destination));
+    const QDir screenshots(destination);
+    const auto capture = [&screenshots](QWidget *window, const QString &name) {
+        if (!window->windowHandle())
+            return false;
+        const int number = nativeWindowNumber(window->windowHandle());
+        const auto path = screenshots.filePath(name);
+        if (number <= 0 || QFileInfo::exists(path))
+            return false;
+        const int status = QProcess::execute("/usr/sbin/screencapture",
+                    { "-x", "-o", "-a", "-l", QString::number(number), path });
+        QImageReader image(path);
+        const auto captured = image.read();
+        if (status != 0 || captured.width() < 300 || captured.height() < 120)
+            return false;
+        qInfo().noquote() << name << captured.size();
+        return true;
+    };
+
+    ScopedOptionValues display({ { "language", "zh_Hans" }, { "theme", int(Qv::Theme::Dark) } });
+    QTranslator screenshotLanguage;
+    const QString catalog = QDir(QCoreApplication::applicationDirPath())
+                                    .filePath("../qview_zh_Hans.qm");
+    QVERIFY(screenshotLanguage.load(catalog));
+    QCoreApplication::installTranslator(&screenshotLanguage);
+    const auto clearLanguage =
+            qScopeGuard([&] { QCoreApplication::removeTranslator(&screenshotLanguage); });
+    QTemporaryDir temporary(QDir::temp().filePath("Conversions-XXXXXX"));
+    QVERIFY(temporary.isValid());
+    const QDir root(temporary.path());
+    QVERIFY(root.mkdir("Samples"));
+    QImage artwork(1200, 800, QImage::Format_RGBA8888);
+    artwork.fill(Qt::transparent);
+    QPainter painter(&artwork);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor("#51438c"));
+    painter.drawRoundedRect(QRectF(110, 106, 980, 588), 106, 106);
+    painter.setBrush(QColor("#ffb777"));
+    painter.drawEllipse(QRectF(400, 200, 400, 400));
+    painter.end();
+    const QString original = root.filePath("Transparent artwork.png");
+    QVERIFY(artwork.save(original));
+    QStringList batch;
+    for (int row = 1; row <= 36; ++row) {
+        QImage sample(1200, 800, QImage::Format_RGB32);
+        sample.fill(QColor::fromHsv(190 + row, 105, 172));
+        QPainter shape(&sample);
+        shape.fillRect(QRect(75, 95, 370, 290), QColor("#e6b07a"));
+        shape.end();
+        const QString path = root.filePath(QString("Samples/Photo %1.png").arg(row, 2, 10, QChar('0')));
+        QVERIFY(sample.save(path));
+        batch.append(path);
+    }
+    QFile broken(root.filePath("Samples/Unreadable.png"));
+    QVERIFY(broken.open(QIODevice::WriteOnly));
+    QVERIFY(broken.write("not an image") > 0);
+    broken.close();
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+
+    ConversionDialog::showSingle(original, { }, -1);
+    auto *panel = visibleConversionPanel();
+    QVERIFY(panel);
+    auto *submit = panel->findChild<QPushButton *>("submitConversion");
+    auto *progress = panel->findChild<QProgressBar *>("conversionProgress");
+    auto *headline = panel->findChild<QLabel *>("conversionResultTitle");
+    auto *stats = panel->findChild<QLabel *>("conversionResultSummary");
+    QVERIFY(submit && progress && headline && stats);
+    QTRY_VERIFY(submit->isEnabled());
+    QCOMPARE(panel->windowTitle(), QString("格式转换"));
+    QTest::qWait(180);
+    QVERIFY(capture(panel, "01-单图转换.png"));
+
+    ConversionDialog::showBatch();
+    QVERIFY(dropConversionSources(panel, batch));
+    QTRY_VERIFY_WITH_TIMEOUT(submit->isEnabled(), 10000);
+    QTest::qWait(180);
+    QCOMPARE(panel->windowTitle(), QString("批量转换"));
+    QVERIFY(capture(panel, "02-批量转换.png"));
+    submit->click();
+    QTRY_VERIFY(progress->isVisible() && progress->value() >= 4 && progress->value() < progress->maximum());
+    QTest::qWait(90);
+    QVERIFY(progress->isVisible());
+    QVERIFY(capture(panel, "03-转换进度.png"));
+    QTRY_VERIFY_WITH_TIMEOUT(headline->isVisible() && stats->text().contains("36"), 12000);
+    QTest::qWait(180);
+    QCOMPARE(panel->windowTitle(), QString("转换结果"));
+    QVERIFY(capture(panel, "04-转换结果.png"));
+
+    ConversionDialog::showBatch();
+    QVERIFY(dropConversionSources(panel, { batch.first(), broken.fileName() }));
+    QTRY_VERIFY(submit->isEnabled());
+    bool photographed = false;
+    QTimer response;
+    response.setSingleShot(true);
+    connect(&response, &QTimer::timeout, panel, [&] {
+        if (auto *review = panel->findChild<QDialog *>("conversionReview")) {
+            photographed = review->windowTitle() == "确认格式转换"
+                    && capture(review, "05-转换确认.png");
+            review->reject();
+        }
+    });
+    response.start(350);
+    submit->click();
+    QVERIFY(photographed);
 }

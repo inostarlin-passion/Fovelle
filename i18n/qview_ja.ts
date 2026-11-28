@@ -2740,5 +2740,29 @@ You can reenable it in Preferences.</source>
         <source>Conversion Details (%1)</source>
         <translation>変換の詳細 (%1)</translation>
     </message>
+    <message>
+        <source>Finishing conversion…</source>
+        <translation>変換を完了しています…</translation>
+    </message>
+    <message>
+        <source>Some output names are invalid. Edit the file name suffix.</source>
+        <translation>無効な出力ファイル名があります。ファイル名の接尾辞を編集してください。</translation>
+    </message>
+    <message>
+        <source>The requested image dimensions cannot be represented.</source>
+        <translation>指定された画像サイズを表現できません。</translation>
+    </message>
+    <message>
+        <source>%1 supports up to %2 pixels per side.</source>
+        <translation>%1 は各辺 %2 ピクセルまで対応します。</translation>
+    </message>
+    <message>
+        <source>The source dimensions cannot be read.</source>
+        <translation>元の画像サイズを読み取れません。</translation>
+    </message>
+    <message>
+        <source>This conversion needs more memory than the worker can use.</source>
+        <translation>変換に必要なメモリが処理プロセスの使用可能量を超えています。</translation>
+    </message>
 </context>
 </TS>

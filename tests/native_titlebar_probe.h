@@ -12,6 +12,7 @@ struct NativeTitlebarSnapshot
 };
 NativeTitlebarSnapshot nativeTitlebarSnapshot(QWindow *window);
 QSize nativeWindowContentSize(QWindow *window);
+int nativeWindowNumber(QWindow *window);
 void nativeActivateTestWindow(QWindow *window);
 QStringList nativeSettingsPaneLabels(QWindow *window);
 bool nativeSelectSettingsPane(QWindow *window, int pane);

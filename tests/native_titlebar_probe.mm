@@ -69,6 +69,12 @@ QSize nativeWindowContentSize(QWindow *window)
     return QSize(qRound(size.width), qRound(size.height));
 }
 
+int nativeWindowNumber(QWindow *window)
+{
+    NSView *view = reinterpret_cast<NSView *>(window->winId());
+    return static_cast<int>(view.window.windowNumber);
+}
+
 static NSSegmentedControl *nativeSettingsTabs(QWindow *window)
 {
     auto *view = reinterpret_cast<NSView *>(window->winId());

@@ -18,6 +18,7 @@
 #include <QtEndian>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <fcntl.h>
 #include <unistd.h>
@@ -61,10 +62,13 @@ NSDictionary *properties(CGImageSourceRef source, int index)
 
 QSize dimensions(NSDictionary *props)
 {
-    const int width = [props[(__bridge NSString *)kCGImagePropertyPixelWidth] intValue];
-    const int height = [props[(__bridge NSString *)kCGImagePropertyPixelHeight] intValue];
+    const qint64 width = [props[(__bridge NSString *)kCGImagePropertyPixelWidth] longLongValue];
+    const qint64 height = [props[(__bridge NSString *)kCGImagePropertyPixelHeight] longLongValue];
+    if (width <= 0 || height <= 0 || qMax(width, height) > std::numeric_limits<int>::max())
+        return { };
     const int orientation = [props[(__bridge NSString *)kCGImagePropertyOrientation] intValue];
-    return orientation >= 5 && orientation <= 8 ? QSize(height, width) : QSize(width, height);
+    const QSize size{ int(width), int(height) };
+    return orientation >= 5 && orientation <= 8 ? size.transposed() : size;
 }
 
 bool hasHdr(NSDictionary *props)
@@ -80,12 +84,13 @@ bool hasHdr(NSDictionary *props)
 
 bool decodeBound(QSize source, QSize output, bool high, bool transform, bool animation)
 {
-    constexpr qint64 budget = 448LL * 1024 * 1024;
+    const qint64 budget = conversionMemoryBudget() / 8 * 7;
     const int inputBytes = high ? 16 : 8;
     const int outputBytes = (transform ? 16 : (high ? 10 : 6)) + (animation ? 8 : 0);
-    return qint64(source.width()) * source.height() * inputBytes
-            + qint64(output.width()) * output.height() * outputBytes
-            <= budget;
+    const qint64 inputPixels = qint64(source.width()) * source.height();
+    const qint64 outputPixels = qint64(output.width()) * output.height();
+    return inputPixels <= budget / inputBytes
+            && outputPixels <= (budget - inputPixels * inputBytes) / outputBytes;
 }
 
 QByteArray svgData(const uchar *bytes, qsizetype length)
@@ -361,13 +366,15 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
             continue; // The planner reports dimension limits for the selected frames.
         const bool flatten = source.alpha && (target == "jpg" || target == "bmp");
         const bool transform = size != output || flatten || source.wide;
-        if (!decodeBound(size, output, source.highDepth, transform, source.type == "animation"))
+        const QSize decodedInput = source.type == "vector" ? QSize(0, 0) : size;
+        if (!decodeBound(decodedInput, output, source.highDepth, transform,
+                         source.type == "animation"))
             return failure("memory-budget");
         if (preserve
             && ((source.type == "pages" && target == "tiff")
                 || (source.type == "animation" && (target == "gif" || target == "webp")))) {
             retainedBytes += qint64(output.width()) * output.height() * (source.highDepth ? 8 : 4);
-            if (retainedBytes > 192LL * 1024 * 1024)
+            if (retainedBytes > conversionMemoryBudget() / 8 * 3)
                 return failure("memory-budget");
         }
     }
@@ -434,7 +441,11 @@ QImage pixels(CGImageRef source, bool highDepth)
 {
     if (!source)
         return { };
-    const QSize size(int(CGImageGetWidth(source)), int(CGImageGetHeight(source)));
+    const auto width = CGImageGetWidth(source);
+    const auto height = CGImageGetHeight(source);
+    if (qMax(width, height) > size_t(std::numeric_limits<int>::max()))
+        return { };
+    const QSize size{ int(width), int(height) };
     if (!validSize(size))
         return { };
     QImage result(size,
@@ -500,7 +511,7 @@ QImage readPng(const Source &source, CGColorSpaceRef profile)
         png_destroy_read_struct(&png, &info, nullptr);
         return { };
     }
-    png_set_user_limits(png, MaxSide, MaxSide);
+    png_set_user_limits(png, rawSize.width(), rawSize.height());
     png_set_chunk_malloc_max(png, 4 * 1024 * 1024);
     png_set_chunk_cache_max(png, 128);
     png_set_read_fn(png, &input, readPngBytes);

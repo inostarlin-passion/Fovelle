@@ -60,6 +60,89 @@ class ConversionTests(unittest.TestCase):
         for path in ("CMakeLists.txt", "src/src.pri"):
             self.assertIn("imageconversion.cpp", (ROOT / path).read_text())
 
+    def test_cl01_batch_naming_reuses_preflight_geometry(self):
+        engine = (ROOT / "src/imageconversion.cpp").read_text()
+        self.assertIn("QJsonObject replanBatchNames(", engine)
+        naming = engine.split("QJsonObject replanBatchNames(", 1)[1].split(
+            "int pendingSources(", 1)[0]
+        self.assertIn("applyOutputNames", naming)
+        for worker in ("preflight(", "prepare(", "callWorker(", "plannedSize("):
+            self.assertNotIn(worker, naming)
+        preflight = engine.split("QJsonObject preflight(", 1)[1].split(
+            "QJsonObject replanBatchNames(", 1)[0]
+        self.assertIn("applyOutputNames", preflight)
+        panel = (ROOT / "src/conversiondialog.cpp").read_text()
+        self.assertIn("ImageConversion::replanBatchNames", panel)
+        self.assertIn("connect(name, &QLineEdit::textChanged, this, [this] { nameEdited(); });",
+                      panel)
+        feedback = panel.split("void updatePreviewFeedback()", 1)[1].split(
+            "void updateControls()", 1)[0]
+        self.assertNotIn("sourceList", feedback)
+
+    def test_cl10_no_uniform_dimension_ceiling(self):
+        for name in ("imageconversion.h", "imageconversion.cpp", "imageconversioncodecs.mm",
+                     "conversiondialog.cpp"):
+            text = (ROOT / "src" / name).read_text()
+            for token in ("MaxSide", "MaxPixels", "64000000"):
+                self.assertNotIn(token, text, name)
+        codecs = (ROOT / "src/imageconversioncodecs.mm").read_text()
+        self.assertIn("png_set_user_limits(png, rawSize.width(), rawSize.height())", codecs)
+        self.assertIn("conversionMemoryBudget()", codecs)
+
+    def test_cl11_wide_png_and_percentage(self):
+        wide = self.image("wide.png", (40000, 16))
+        slim = self.image("narrow.png", (32, 1))
+        configs = (
+            (wide, {"sizeMode": "original"}, (40000, 16)),
+            (slim, {"sizeMode": "custom", "width": 40000, "height": 16, "lock": False},
+             (40000, 16)),
+            (slim, {"sizeMode": "percent", "percent": 2000, "limitEnlarge": False},
+             (640, 20)),
+        )
+        for source, options, expected in configs:
+            with self.subTest(options=options):
+                result = self.conversion([source], "png", approved=True, **options)
+                self.assertEqual(len(self.outputs(result)), 1, result)
+                with Image.open(self.outputs(result)[0]) as decoded:
+                    decoded.load()
+                    self.assertEqual(decoded.size, expected)
+
+    def test_cl12_output_above_old_pixel_ceiling(self):
+        physical_memory = int(subprocess.check_output(
+            ["/usr/sbin/sysctl", "-n", "hw.memsize"], text=True).strip())
+        if physical_memory < 12 * 1024 ** 3:
+            self.skipTest("The large-image fixture needs the corresponding worker memory budget")
+        source = self.image("large.png", (8200, 8000))
+        result = self.conversion([source], "png", approved=True)
+        self.assertEqual(len(self.outputs(result)), 1, result)
+        with Image.open(self.outputs(result)[0]) as decoded:
+            decoded.load()
+            self.assertEqual(decoded.size, (8200, 8000))
+            self.assertEqual(decoded.getpixel((8199, 7999)), (100, 20, 40))
+
+    def test_cl13_encoder_number_and_memory_limits(self):
+        source = self.image()
+        for target, width, height, error in (
+            ("webp", 16384, 1, "dimension-limit"),
+            ("png", 2147483648, 1, "dimension-invalid"),
+            ("png", 2000000000, 2000000000, "memory-budget"),
+        ):
+            with self.subTest(error=error):
+                plan = self.conversion([source], target, sizeMode="custom", width=width,
+                                       height=height, lock=False, probe=True)
+                self.assertEqual(plan["items"][0]["error"], error, plan)
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_cl14_large_vector_viewport_at_small_output(self):
+        source = self.root / "large-vector.svg"
+        source.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="80000" height="80000">'
+                          '<rect width="80000" height="80000" fill="red"/></svg>')
+        result = self.conversion([source], "png", sizeMode="custom", width=16, approved=True)
+        self.assertEqual(len(self.outputs(result)), 1, result)
+        with Image.open(self.outputs(result)[0]) as decoded:
+            decoded.load()
+            self.assertEqual(decoded.size, (16, 16))
+
     def test_cr01_removed_task_entry(self):
         for filename in ("actionmanager.cpp", "shortcutmanager.cpp", "conversiondialog.cpp",
                          "conversiondialog.h"):
@@ -211,10 +294,9 @@ class ConversionTests(unittest.TestCase):
                                  batch=True, limitEnlarge=True, approved=True)
         with Image.open(self.outputs(result)[0]) as decoded:
             self.assertEqual(decoded.size, (32, 1))
-        for target, width, height in (("webp", 16384, 1), ("png", 8001, 8000)):
-            plan = self.conversion([slim], target, sizeMode="custom", width=width,
-                                   height=height, lock=False, probe=True)
-            self.assertEqual(plan["items"][0]["error"], "dimension-limit", plan)
+        plan = self.conversion([slim], "webp", sizeMode="custom", width=16384,
+                               height=1, lock=False, probe=True)
+        self.assertEqual(plan["items"][0]["error"], "dimension-limit", plan)
 
     @unittest.skipUnless(features.check("avif"), "Pillow AVIF encoder unavailable")
     def test_fc14_avif(self):

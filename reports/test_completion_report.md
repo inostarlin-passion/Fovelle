@@ -1,3 +1,42 @@
+# 格式转换布局、批量命名与尺寸测试完成报告
+
+2026-11-28，在 Apple Silicon arm64、macOS 27.0.1、Qt 6.12.0 Release、36 GiB 物理内存环境验收。14 条原子验收全部通过。转换专项通过 38 个 Python 用例和 16 个 Cocoa QtTest 用例，另行运行的五种窗口截图用例通过。完整 CTest 回归 15/15 组通过，耗时 139.39 秒。 [构建日志](../build-thumbnail-release/test-results/conversion-v2/build-final.log) · [转换专项日志](../build-thumbnail-release/test-results/conversion-v2/conversion-final.log) · [完整回归日志](../build-thumbnail-release/test-results/conversion-v2/regression-final.log) · [原生截图日志](../build-thumbnail-release/test-results/conversion-v2/screenshots-final.log)
+
+| 验收项 | 结果 | 实测依据 |
+| --- | --- | --- |
+| CL01 | 通过 | 静态检查确认完整预检和后缀重算调用同一个命名函数，后缀路径不重新探测源规格，批量不渲染 `Output:` 示例。 |
+| CL02 | 通过 | Cocoa 在单图、批量和三个尺寸预设之间比较了两个下拉框的左右边界，均对齐。 |
+| CL03 | 通过 | 两种模式均反复切换 Custom 与 Original size。收起恢复各自初始高度，保留调整后的窗口宽度。 |
+| CL04 | 通过 | 24 项转换成功后反复展开和折叠详情。展开时列表可滚动，折叠恢复初始高度并显示汇总。 |
+| CL05 | 通过 | 批量缩略图和名称占独立列，横图、竖图和方图的名称使用同一左对齐列。 |
+| CL06 | 通过 | 包含等待源预检期间的连续编辑，模型未发出列表更新信号，选中行保持，实际文件名使用最后输入的后缀。 |
+| CL07 | 通过 | 带斜杠的后缀禁用转换。修正后显示冲突提示，生成编号文件，已占名文件字节保持一致。 |
+| CL08 | 通过 | 转换开始显示准备状态，处理中显示文件名，最终回调显示正在完成。 |
+| CL09 | 通过 | 从 Cocoa 原生窗口截取单图、批量、活动进度、结果和确认。五张 PNG 经 Qt 与 Pillow 验证，交付文件与生成文件逐一匹配，原五张截图的 SHA-256 均一致。 |
+| CL10 | 通过 | 静态检查确认旧统一边长、总像素和百分比限制已从转换路径移除，数值范围、编解码和资源检查仍有接线。 |
+| CL11 | 通过 | Pillow 回读原尺寸和 Custom 实际输出为 40,000×16，2000% 实际输出为 640×20。 |
+| CL12 | 通过 | Pillow 回读 8,200×8,000 的 PNG，共 65,600,000 像素。 |
+| CL13 | 通过 | 宽 16,384 的 WebP、超出整数表示范围的输入和超工作内存预算的输入返回各自错误，无文件发布。 |
+| CL14 | 通过 | 80,000×80,000 的 SVG 视口实际栅格化为 16×16，Pillow 成功回读。 |
+
+### 截图交付
+
+| 文件 | PNG 像素 |
+| --- | --- |
+| [01-单图转换.png](/Users/inostarlin/Downloads/test/v2/01-单图转换.png) | 1020×774 |
+| [02-批量转换.png](/Users/inostarlin/Downloads/test/v2/02-批量转换.png) | 1660×1064 |
+| [03-转换进度.png](/Users/inostarlin/Downloads/test/v2/03-转换进度.png) | 940×420 |
+| [04-转换结果.png](/Users/inostarlin/Downloads/test/v2/04-转换结果.png) | 940×450 |
+| [05-转换确认.png](/Users/inostarlin/Downloads/test/v2/05-转换确认.png) | 740×292 |
+
+### 证据与边界
+
+- **依据。** 旧构建触发统一像素尺寸的回归断言。布局首轮测试发现窗口初始与恢复高度不一致，修正后通过。最终构建通过规划、写入和独立解码检查，并继续覆盖 CRYSTAL exFAT 保存和指定 AVIF。 [旧版尺寸测试](../build-thumbnail-release/test-results/conversion-v2/dimensions-baseline.log) · [首轮布局测试](../build-thumbnail-release/test-results/conversion-v2/initial-ui.log)
+- **推断。** 大图可以转换的实际范围取决于所选编解码器及机器资源。当前工作进程预算按物理内存计算，WebP 写入边长由所用 libwebp 决定。
+- **未知。** 其他 macOS 或 Image I/O 版本的尺寸行为未经本轮实测。原生截图内嵌色彩配置产生 Qt libpng 警告，五张截图均可独立解码。 [截图记录](../build-thumbnail-release/test-results/conversion-v2/screenshots-final.log)
+
+---
+
 # 格式转换保存、尺寸联动与布局测试完成报告
 
 2026-11-28，在 Apple Silicon arm64、macOS 27.0.1、Qt 6.12.0 Release 上执行。**11 条原子验收全部通过**，转换专项包含 32 个 Python 用例和 13 个 Cocoa QtTest 用例。已配置的 **CTest 回归 15/15 组通过**。 [完整回归日志](../build-thumbnail-release/test-results/conversion-followup/regression.log) · [构建日志](../build-thumbnail-release/test-results/conversion-followup/build.log)

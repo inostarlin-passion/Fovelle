@@ -2885,5 +2885,29 @@ You can reenable it in Preferences.</source>
         <source>Conversion Details (%1)</source>
         <translation>查看转换详情（%1）</translation>
     </message>
+    <message>
+        <source>Finishing conversion…</source>
+        <translation>正在完成转换…</translation>
+    </message>
+    <message>
+        <source>Some output names are invalid. Edit the file name suffix.</source>
+        <translation>部分输出文件名无效，请修改文件名后缀。</translation>
+    </message>
+    <message>
+        <source>The requested image dimensions cannot be represented.</source>
+        <translation>请求的图像尺寸超出可表示范围。</translation>
+    </message>
+    <message>
+        <source>%1 supports up to %2 pixels per side.</source>
+        <translation>%1 每边最多支持 %2 像素。</translation>
+    </message>
+    <message>
+        <source>The source dimensions cannot be read.</source>
+        <translation>无法读取原图尺寸。</translation>
+    </message>
+    <message>
+        <source>This conversion needs more memory than the worker can use.</source>
+        <translation>这次转换需要的内存超出工作进程预算。</translation>
+    </message>
 </context>
 </TS>

@@ -2740,5 +2740,29 @@ Puedes volver a activarla en Configuración.</translation>
         <source>Conversion Details (%1)</source>
         <translation>Detalles de conversión (%1)</translation>
     </message>
+    <message>
+        <source>Finishing conversion…</source>
+        <translation>Finalizando la conversión…</translation>
+    </message>
+    <message>
+        <source>Some output names are invalid. Edit the file name suffix.</source>
+        <translation>Hay nombres de salida no válidos. Edita el sufijo de los archivos.</translation>
+    </message>
+    <message>
+        <source>The requested image dimensions cannot be represented.</source>
+        <translation>No se pueden representar las dimensiones solicitadas.</translation>
+    </message>
+    <message>
+        <source>%1 supports up to %2 pixels per side.</source>
+        <translation>%1 admite hasta %2 píxeles por lado.</translation>
+    </message>
+    <message>
+        <source>The source dimensions cannot be read.</source>
+        <translation>No se pueden leer las dimensiones del original.</translation>
+    </message>
+    <message>
+        <source>This conversion needs more memory than the worker can use.</source>
+        <translation>La conversión requiere más memoria de la que puede usar el proceso.</translation>
+    </message>
 </context>
 </TS>

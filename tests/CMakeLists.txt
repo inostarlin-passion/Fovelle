@@ -822,6 +822,7 @@ add_test(NAME FovelleConversionLifecycle COMMAND fovelle_tests
     testConversionPanelControls testConversionChooserFocus
     testConversionRecovery testConversionCustomInteraction testConversionCustomContext
     testConversionCustomInvalidInput testConversionLatestAxis testConversionSharedLayout testConversionReview
+    testConversionPresetLayout testConversionBatchSuffix
     testConversionQuality testConversionOpenOutput)
 set_tests_properties(FovelleConversionLifecycle PROPERTIES
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests" TIMEOUT 0)

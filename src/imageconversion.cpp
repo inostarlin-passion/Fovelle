@@ -12,6 +12,9 @@
 #include <QStandardPaths>
 #include <QUuid>
 #include <QtMath>
+#include <limits>
+#include <sys/sysctl.h>
+#include <webp/encode.h>
 #include <cerrno>
 #include <cmath>
 #include <csignal>
@@ -180,7 +183,7 @@ QJsonObject callWorker(QJsonObject request, const std::atomic_bool &cancel, int 
         }
         rusage_info_v4 usage{ };
         if (proc_pid_rusage(pid, RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t *>(&usage)) == 0
-            && usage.ri_phys_footprint > 512ULL * 1024 * 1024) {
+            && usage.ri_phys_footprint > quint64(conversionMemoryBudget())) {
             kill(-pid, SIGKILL);
             while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
             return failure("memory-budget");
@@ -452,8 +455,7 @@ QString sizeMode(const QJsonObject &options)
     return QStringLiteral("percent");
 }
 
-QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceCount,
-                    const std::atomic_bool &cancel)
+QJsonObject prepare(const QString &path, const QJsonObject &request, const std::atomic_bool &cancel)
 {
     const QString version = QString::fromLatin1(QvFile::version(path));
     if (version.isEmpty())
@@ -462,7 +464,6 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceC
                            cancel);
     if (item.contains("error"))
         return item;
-    const QString base = outputBase(request, path, sourceCount);
     const QString target = request.value("target").toString();
     const QString type = item.value("type").toString();
     const auto sizes = item.value("sizes").toArray();
@@ -496,7 +497,6 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceC
             : 0;
     if (first < 0 || first >= count)
         return failure("frame-index");
-    QJsonArray outputNames;
     QJsonArray dimensions;
     qint64 estimatedBytes = 0;
     bool stretches = false;
@@ -513,7 +513,7 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceC
         if (!validSize(size, target)) {
             item.insert("first", first);
             item.insert("sequence", sequence);
-            item.insert("error", "dimension-limit");
+            item.insert("error", size.isEmpty() ? "dimension-invalid" : "dimension-limit");
             return item;
         }
         if (explicitStretch
@@ -523,16 +523,6 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceC
         }
         dimensions.append(QJsonArray{ size.width(), size.height() });
         estimatedBytes += estimateFrameBytes(size, target, request, item, lossless);
-        if (preserve && i != first)
-            continue;
-        QString name = base;
-        if (split)
-            name += (animation ? "-frame-" : "-page-")
-                    + QString("%1").arg(i + 1, 4, 10, QChar('0'));
-        name += '.' + target;
-        if (!validName(name))
-            return failure("output-name");
-        outputNames.append(name);
     }
 
     QJsonArray impacts = item.value("impacts").toArray();
@@ -541,7 +531,6 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceC
     if (stretches)
         impacts.append("stretch");
     item.insert("version", version);
-    item.insert("outputs", outputNames);
     item.insert("dimensions", dimensions);
     item.insert("sequence", sequence);
     item.insert("estimatedBytes", double(estimatedBytes));
@@ -549,6 +538,73 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, int sourceC
     item.insert("first", first);
     item.insert("impacts", impacts);
     return item;
+}
+
+QJsonArray outputNames(const QJsonObject &options, const QJsonObject &item)
+{
+    const auto base = outputBase(options, item.value("source").toString(),
+                                 options.value("sources").toArray().size());
+    const auto target = options.value("target").toString();
+    const bool split = item.value("sequence") == "split";
+    const int count = split ? item.value("dimensions").toArray().size() : 1;
+    QJsonArray names;
+    for (int i = 0; i < count; ++i) {
+        QString name = base;
+        if (split) {
+            name += item.value("type") == "animation" ? "-frame-" : "-page-";
+            name += QString("%1").arg(item.value("first").toInt() + i + 1, 4, 10, QChar('0'));
+        }
+        name += '.' + target;
+        if (!validName(name))
+            return { };
+        names.append(name);
+    }
+    return names;
+}
+
+QJsonObject applyOutputNames(QJsonObject plan, const std::atomic_bool &cancel)
+{
+    const auto options = plan.value("options").toObject();
+    const auto directory = QDir(plan.value("directory").toString());
+    const bool hasDirectory = !plan.value("directoryIdentity").toString().isEmpty();
+    QSet<QString> destinations;
+    QJsonArray namedItems;
+    int outputCount = 0;
+    for (const auto &entry : plan.value("items").toArray()) {
+        if (cancel)
+            return failure("cancelled");
+        auto item = entry.toObject();
+        if (item.value("error") == "output-name")
+            item.remove("error");
+        if (item.contains("error")) {
+            namedItems.append(item);
+            continue;
+        }
+        const auto names = outputNames(options, item);
+        if (names.isEmpty())
+            item.insert("error", "output-name");
+        int conflicts = 0;
+        for (const auto &entry : names) {
+            const auto name = entry.toString();
+            const QFileInfo candidate(directory.filePath(name));
+            const auto key = name.normalized(QString::NormalizationForm_C).toCaseFolded();
+            if (destinations.contains(key)
+                || (hasDirectory && (candidate.exists() || candidate.isSymLink())))
+                ++conflicts;
+            destinations.insert(key);
+        }
+        item.insert("outputs", names);
+        item.insert("conflicts", conflicts);
+        outputCount += names.size();
+        namedItems.append(item);
+    }
+    plan.insert("items", namedItems);
+    plan.insert("outputCount", outputCount);
+    if (plan.value("error") == "batch-output-limit")
+        plan.remove("error");
+    if (!plan.contains("error") && outputCount > MaxOutputs)
+        plan.insert("error", "batch-output-limit");
+    return plan;
 }
 
 QString numberedName(const QString &name, int attempt)
@@ -703,16 +759,28 @@ bool accessibleOutput(const QString &path, const QString &identity)
             && S_ISREG(info.st_mode) && inodeIdentity(info) == identity;
 }
 
-int sideLimit(const QString &target)
+int encoderSideLimit(const QString &target)
 {
-    return target == "webp" ? 16383 : MaxSide;
+    return target == "webp" ? WEBP_MAX_DIMENSION : 0;
+}
+
+qint64 conversionMemoryBudget()
+{
+    static const qint64 budget = []() -> qint64 {
+        quint64 physicalMemory = 0;
+        size_t length = sizeof(physicalMemory);
+        if (sysctlbyname("hw.memsize", &physicalMemory, &length, nullptr, 0) == 0
+            && length == sizeof(physicalMemory) && physicalMemory > 0)
+            return physicalMemory / 8;
+        return 512LL * 1024 * 1024;
+    }();
+    return budget;
 }
 
 bool validSize(QSize size, const QString &target)
 {
-    const int side = sideLimit(target);
-    return size.width() > 0 && size.height() > 0 && size.width() <= side && size.height() <= side
-            && qint64(size.width()) * size.height() <= MaxPixels;
+    const int side = encoderSideLimit(target);
+    return !size.isEmpty() && (!side || (size.width() <= side && size.height() <= side));
 }
 
 double pixelsPerUnit(const QString &unit, int originalAxis)
@@ -739,8 +807,9 @@ QSize plannedSize(QSize original, const QJsonObject &options, bool vector)
     double w = original.width();
     double h = original.height();
     if (mode == "percent") {
-        const int percent = options.value("percent").toInt(100);
-        if (percent <= 0 || percent > 10000)
+        const auto requestedPercent = options.value("percent");
+        const int percent = requestedPercent.isUndefined() ? 100 : requestedPercent.toInt();
+        if (percent <= 0)
             return { };
         w = w * percent / 100.0;
         h = h * percent / 100.0;
@@ -759,7 +828,7 @@ QSize plannedSize(QSize original, const QJsonObject &options, bool vector)
         const double requestedHeight = height.toDouble() * heightFactor;
         if (!std::isfinite(requestedWidth) || !std::isfinite(requestedHeight)
             || requestedWidth < 0 || requestedHeight < 0
-            || qMax(requestedWidth, requestedHeight) > MaxSide
+            || qMax(requestedWidth, requestedHeight) > std::numeric_limits<int>::max()
             || (unit == "px" && (requestedWidth != std::floor(requestedWidth)
                                  || requestedHeight != std::floor(requestedHeight)))) {
             return { };
@@ -785,7 +854,12 @@ QSize plannedSize(QSize original, const QJsonObject &options, bool vector)
         w = qMin(w, double(original.width()));
         h = qMin(h, double(original.height()));
     }
-    return { qMax(1, qRound(w)), qMax(1, qRound(h)) };
+    w = std::round(w);
+    h = std::round(h);
+    if (!std::isfinite(w) || !std::isfinite(h)
+        || qMax(w, h) > std::numeric_limits<int>::max())
+        return { };
+    return { qMax(1, int(w)), qMax(1, int(h)) };
 }
 
 QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel)
@@ -803,8 +877,6 @@ QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel
                         { "options", request } };
     QJsonArray items;
     QSet<QString> seen;
-    QSet<QString> destinations;
-    int outputs = 0;
     for (const auto source : sources) {
         if (cancel)
             return failure("cancelled");
@@ -814,32 +886,23 @@ QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel
             continue;
         if (!version.isEmpty())
             seen.insert(version);
-        auto item = prepare(path, request, sources.size(), cancel);
+        auto item = prepare(path, request, cancel);
         item.insert("source", path);
-        const auto names = item.value("outputs").toArray();
-        int conflicts = 0;
-        for (const auto &entry : names) {
-            const QString name = entry.toString();
-            const QFileInfo candidate(QDir(directory).filePath(name));
-            const QString key = name.normalized(QString::NormalizationForm_C).toCaseFolded();
-            if (destinations.contains(key)
-                || (!identity.isEmpty() && (candidate.exists() || candidate.isSymLink()))) {
-                ++conflicts;
-            }
-            destinations.insert(key);
-        }
-        item.insert("conflicts", conflicts);
-        outputs += names.size();
         items.append(item);
     }
     result.insert("items", items);
-    result.insert("outputCount", outputs);
-    if (outputs > MaxOutputs)
-        result.insert("error", "batch-output-limit");
     if (identity.isEmpty())
         result.insert("error",
                       directory.isEmpty() ? "destination-required" : "destination-unavailable");
-    return result;
+    return applyOutputNames(result, cancel);
+}
+
+QJsonObject replanBatchNames(QJsonObject plan, const QString &suffix, const std::atomic_bool &cancel)
+{
+    auto options = plan.value("options").toObject();
+    options.insert("suffix", suffix);
+    plan.insert("options", options);
+    return applyOutputNames(plan, cancel);
 }
 
 int pendingSources(const QJsonObject &plan)

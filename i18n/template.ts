@@ -2586,5 +2586,29 @@ You can reenable them in the options dialog.</source>
         <source>Conversion Details (%1)</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Finishing conversion…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Some output names are invalid. Edit the file name suffix.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The requested image dimensions cannot be represented.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 supports up to %2 pixels per side.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The source dimensions cannot be read.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This conversion needs more memory than the worker can use.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 </TS>
