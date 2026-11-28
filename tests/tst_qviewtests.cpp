@@ -485,6 +485,7 @@ private slots:
     void testConversionSharedLayout();
     void testConversionPresetLayout();
     void testConversionStableGeometry();
+    void testConversionOpeningPlacement();
     void testConversionFormatAndBatchOptions();
     void testUiCatalogsAtRuntime();
     void testConversionBatchSuffix();
@@ -497,6 +498,9 @@ private slots:
     void testCompareEntry();
     void testCompareToolbarAndPaneRoles();
     void testCompareActualSizeClick();
+    void testCompareActualSizeRepeat_data();
+    void testCompareActualSizeRepeat();
+    void testCompareActualSizeLeavesFitMode();
     void testCompareLoad();
     void testCompareZoom();
     void testCompareIndependent();
@@ -664,6 +668,7 @@ private slots:
     void testSettingsDefaultViewerSwitchActivation();
     void testSettingsEveryTabFitsEveryLanguage();
     void testSettingsNativeAppearance();
+    void testSettingsShortcutsThemeChange();
     void testSettingsHoverDoesNotShowTooltips();
     void testSettingsControlsKeepBindingsAndKeyboard();
     void testNewWindowStartsMaximized();
@@ -13619,6 +13624,100 @@ void WindowBehaviorTests::testSettingsEveryTabFitsEveryLanguage()
         QVERIFY(QCoreApplication::removeTranslator(translator));
     }
 #endif
+}
+
+void WindowBehaviorTests::testSettingsShortcutsThemeChange()
+{
+    const ScopedOptionValues options({ { "theme", int(Qv::Theme::Dark) } });
+    const QByteArray previousSystem = qgetenv("FOVELLE_SYSTEM_THEME");
+    const auto restoreEnvironment = qScopeGuard([&] {
+        if (previousSystem.isNull())
+            qunsetenv("FOVELLE_SYSTEM_THEME");
+        else
+            qputenv("FOVELLE_SYSTEM_THEME", previousSystem);
+    });
+    QVOptionsDialog dialog;
+    dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    auto *tabs = dialog.findChild<QTabBar *>("categoryTabs");
+    auto *appearance = dialog.findChild<QComboBox *>("themeComboBox");
+    auto *table = dialog.findChild<QTableWidget *>("shortcutsTable");
+    auto *search = dialog.findChild<QLineEdit *>("shortcutSearch");
+    auto *edit = dialog.findChild<QPushButton *>("editShortcutButton");
+    QVERIFY(tabs && appearance && table && search && edit);
+    const auto sample = [](QWidget *widget, QPoint point) {
+        const auto image = widget->grab().toImage();
+        return image.pixelColor(qRound(point.x() * image.devicePixelRatio()),
+                                qRound(point.y() * image.devicePixelRatio()));
+    };
+    const auto verifyColors = [&](bool dark) {
+        auto *header = table->horizontalHeader();
+        const auto renderedAs = [dark](const QColor &color) {
+            return color.isValid() && color.alpha() == 255 && (color.lightness() < 128) == dark;
+        };
+        const auto tableFill = [&](int row) {
+            const int y = table->rowViewportPosition(row) + table->rowHeight(row) / 2;
+            return sample(table->viewport(), QPoint(table->viewport()->width() / 3, y));
+        };
+        QTRY_VERIFY2(renderedAs(sample(search, QPoint(search->width() - 14, search->height() / 2))),
+                     "The shortcut search field uses the previous appearance");
+        QTRY_VERIFY2(renderedAs(sample(header, QPoint(header->width() / 3, header->height() / 2))),
+                     "The shortcut header uses the previous appearance");
+        QTRY_VERIFY2(renderedAs(tableFill(1)) && renderedAs(tableFill(2)),
+                     "The shortcut viewport uses the previous appearance");
+    };
+    const auto setPage = [&](int index) {
+        tabs->setCurrentIndex(index);
+        QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
+    };
+    tabs->setCurrentIndex(0);
+    dialog.show();
+    for (const auto theme : { Qv::Theme::Dark, Qv::Theme::Light, Qv::Theme::Dark, Qv::Theme::System }) {
+        setPage(0);
+        if (theme == Qv::Theme::System)
+            qputenv("FOVELLE_SYSTEM_THEME", "light");
+        appearance->setCurrentIndex(appearance->findData(int(theme)));
+        const bool dark = theme == Qv::Theme::Dark;
+        QTRY_COMPARE(QVCocoaFunctions::getWindowAppearanceName(dialog.windowHandle()),
+                     dark ? QString("DarkAqua") : QString("Aqua"));
+        setPage(1);
+        verifyColors(dark);
+        const auto evidence = qEnvironmentVariable("FOVELLE_THEME_EVIDENCE_DIR");
+        if (!evidence.isEmpty())
+            QVERIFY(dialog.grab().save(QDir(evidence).filePath(dark ? "shortcuts-dark.png" : "shortcuts-light.png")));
+        setPage(2);
+        QTRY_COMPARE(dialog.palette().color(QPalette::Window).lightness() < 128, dark);
+    }
+
+    setPage(1);
+    search->setText(table->item(1, 0)->text());
+    QTRY_VERIFY(!table->isRowHidden(1));
+    table->setCurrentCell(1, 0);
+    QVERIFY(edit->isEnabled());
+    const QString query = search->text();
+    const auto *selected = table->currentItem();
+    const QRect geometry = dialog.frameGeometry();
+    const auto changeTheme = [](Qv::Theme theme) {
+        QSettings settings;
+        settings.setValue("options/theme", int(theme));
+        settings.sync();
+        qvApp->getSettingsManager().loadSettings();
+    };
+    changeTheme(Qv::Theme::Dark);
+    QTRY_VERIFY(table->viewport()->palette().color(QPalette::Base).lightness() < 128);
+    QCOMPARE(search->text(), query);
+    QCOMPARE(table->currentItem(), selected);
+    QCOMPARE(dialog.frameGeometry(), geometry);
+    QVERIFY(edit->isEnabled());
+
+    search->clear();
+    auto *scrollbar = table->verticalScrollBar();
+    QTRY_VERIFY(scrollbar->maximum() > 1);
+    scrollbar->setValue(scrollbar->maximum() / 2);
+    const int scroll = scrollbar->value();
+    QVERIFY(scroll > 0);
+    changeTheme(Qv::Theme::Light);
+    QTRY_VERIFY(table->viewport()->palette().color(QPalette::Base).lightness() >= 128);
+    QCOMPARE(scrollbar->value(), scroll);
 }
 
 void WindowBehaviorTests::testSettingsNativeAppearance()

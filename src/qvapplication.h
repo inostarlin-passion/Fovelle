@@ -48,6 +48,7 @@ public:
     static MainWindow *newWindow(const QJsonObject &windowSessionState = { });
 
     MainWindow *getMainWindow(bool shouldBeEmpty);
+    MainWindow *findMainWindow(bool shouldBeEmpty) const;
 
     void recentsMenuUpdated();
 

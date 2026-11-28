@@ -7,6 +7,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QCursor>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -31,6 +32,7 @@
 #include <QMimeData>
 #include <QProgressBar>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QProcess>
 #include <QSignalBlocker>
 #include <QShortcut>
@@ -44,6 +46,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <QtConcurrentRun>
 #include <cmath>
 #include <limits>
@@ -503,6 +506,8 @@ public:
             const bool preserveWidth = !fitInitialWidth;
             fitInitialWidth = false;
             fitWindow(preserveWidth);
+            if (!fitOnPreview || !sourceList->topLevelItemCount())
+                openingPlacement.reset();
         });
         connect(&preview, &QFutureWatcher<QJsonObject>::finished, this,
                 [this] { finishPreview(); });
@@ -657,8 +662,8 @@ public:
         thumbnails.waitForDone();
     }
 
-    void configure(bool singleMode, const QString &path = { }, std::shared_ptr<void> token = { },
-                   int selectedFrame = -1)
+    void configure(QWidget *owner, bool singleMode, const QString &path = { },
+                   std::shared_ptr<void> token = { }, int selectedFrame = -1)
     {
         if (running || reviewVisible || (showingResult && backgroundJob && singleMode == single)) {
             if (!running)
@@ -690,6 +695,22 @@ public:
             append({ path });
         else
             sourcesChanged();
+        openingPlacement.reset();
+        if (!isVisible()) {
+            auto *ownerWindow = owner ? owner->window() : nullptr;
+            const auto *display = ownerWindow ? ownerWindow->screen()
+                                             : QGuiApplication::screenAt(QCursor::pos());
+            if (!display)
+                display = QGuiApplication::primaryScreen();
+            if (display) {
+                const QRect available = display->availableGeometry();
+                const QPoint anchor = ownerWindow ? ownerWindow->frameGeometry().center()
+                                                  : available.center();
+                openingPlacement = OpeningPlacement{ available, anchor, { } };
+                // Create the native peer before showing to measure its title bar.
+                (void)winId();
+            }
+        }
         fitWindow();
         bringForward();
         fitInitialWidth = true;
@@ -745,6 +766,7 @@ public:
 protected:
     void reject() override
     {
+        openingPlacement.reset();
         if (running)
             backgroundJob = true;
         QDialog::reject();
@@ -802,6 +824,11 @@ private:
 
     void fitWindow(bool preserveWidth = false)
     {
+        // The first asynchronous preflight can add rows. Follow the opening
+        // anchor unless the user moved the window. The layout itself can grow
+        // the frame before this callback without moving its top-left corner.
+        if (openingPlacement && isVisible() && frameGeometry().topLeft() != openingPlacement->position)
+            openingPlacement.reset();
         layout()->invalidate();
         layout()->activate();
         const int defaultWidth = running || showingResult ? 470 : (single ? 510 : 830);
@@ -810,6 +837,16 @@ private:
         const int naturalHeight = qMax(layout()->sizeHint().height(), layout()->totalHeightForWidth(width));
         const int height = running ? 175 : (showingResult || single ? naturalHeight : 500);
         resize(width, qMax(minimum.height(), height));
+        if (openingPlacement) {
+            auto &[available, anchor, position] = *openingPlacement;
+            QRect frame = QRect(QPoint(), size()).marginsAdded(windowHandle()->frameMargins());
+            frame.moveCenter(anchor);
+            const int maxX = qMax(available.left(), available.right() - frame.width() + 1);
+            const int maxY = qMax(available.top(), available.bottom() - frame.height() + 1);
+            move(qBound(available.left(), frame.left(), maxX),
+                 qBound(available.top(), frame.top(), maxY));
+            position = frameGeometry().topLeft();
+        }
     }
 
     QString editorTitle() const
@@ -1509,6 +1546,7 @@ private:
 
     void startJob()
     {
+        openingPlacement.reset();
         autoPreview.stop();
         probeCancelled = true;
         ++revision;
@@ -1722,6 +1760,12 @@ private:
     QToolButton *details;
     QProgressBar *progress;
     QTimer autoPreview, windowFit;
+    struct OpeningPlacement {
+        QRect available;
+        QPoint anchor;
+        QPoint position;
+    };
+    std::optional<OpeningPlacement> openingPlacement;
     QThreadPool pool, thumbnails;
     QFutureWatcher<QJsonObject> preview, job;
     QJsonObject plan;
@@ -1758,15 +1802,15 @@ Panel &ensurePanel()
 } // namespace
 
 void ConversionDialog::showSingle(const QString &path, std::shared_ptr<void> lifetime,
-                                  int currentFrame)
+                                  int currentFrame, QWidget *owner)
 {
     if (!path.isEmpty())
-        ensurePanel().configure(true, path, std::move(lifetime), currentFrame);
+        ensurePanel().configure(owner, true, path, std::move(lifetime), currentFrame);
 }
 
-void ConversionDialog::showBatch()
+void ConversionDialog::showBatch(QWidget *owner)
 {
-    ensurePanel().configure(false);
+    ensurePanel().configure(owner, false);
 }
 
 bool ConversionDialog::deferExit(const std::function<void(bool)> &continuation)

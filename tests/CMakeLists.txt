@@ -793,7 +793,7 @@ add_test(NAME FovelleSettingsLayout COMMAND fovelle_tests
     testLocalizedSettingsFormsUseSharedLabelColumns testSettingsSpacingUsesNativeStyle
     testSettingsDefaultViewerSwitchLayout testSettingsDefaultViewerSwitchActivation
     testSettingsEveryTabFitsEveryLanguage
-    testSettingsNativeAppearance testSettingsHoverDoesNotShowTooltips
+    testSettingsNativeAppearance testSettingsShortcutsThemeChange testSettingsHoverDoesNotShowTooltips
     testSettingsControlsKeepBindingsAndKeyboard)
 set_tests_properties(FovelleSettingsLayout PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "settings"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
@@ -823,7 +823,7 @@ add_test(NAME FovelleConversionLifecycle COMMAND fovelle_tests
     testConversionRecovery testConversionCustomInteraction testConversionCustomContext
     testConversionCustomInvalidInput testConversionLatestAxis testConversionSharedLayout testConversionReview
     testConversionPresetLayout testConversionBatchSuffix testConversionFormatAndBatchOptions
-    testConversionStableGeometry
+    testConversionStableGeometry testConversionOpeningPlacement
     testConversionQuality testConversionOpenOutput)
 set_tests_properties(FovelleConversionLifecycle PROPERTIES
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests" TIMEOUT 0)
@@ -834,11 +834,15 @@ set_tests_properties(FovelleFileInfoPresentation PROPERTIES
 add_test(NAME FovelleAboutPresentation COMMAND fovelle_tests testAboutDialogIdentity)
 set_tests_properties(FovelleAboutPresentation PROPERTIES
     ENVIRONMENT "FOVELLE_TEST_SUITE=ActionManagerTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
-add_test(NAME FovelleComparisonPresentation COMMAND fovelle_tests testCompareToolbarAndPaneRoles testCompareActualSizeClick)
+add_test(NAME FovelleComparisonPresentation COMMAND fovelle_tests
+    testCompareToolbarAndPaneRoles testCompareActualSizeClick testCompareActualSizeRepeat
+    testCompareActualSizeLeavesFitMode)
 set_tests_properties(FovelleComparisonPresentation PROPERTIES
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovelleInspectorStatic COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/window_inspector_static.py)
+add_test(NAME FovelleThemeZoomPlacementStatic COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/theme_zoom_placement_static.py)
 if(FOVELLE_BUILD_TRANSLATIONS)
     add_test(NAME FovelleUiCatalogAudit COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/ui_catalog_audit.py $<TARGET_FILE:Qt${QT_VERSION_MAJOR}::lupdate>)

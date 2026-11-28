@@ -22,6 +22,7 @@
 #include <QPropertyAnimation>
 #include <QScrollBar>
 #include <QStyle>
+#include <QStyleHints>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QAbstractButton>
@@ -337,16 +338,7 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
     table->setWordWrap(false);
     table->setAlternatingRowColors(true);
     table->horizontalHeader()->setSectionsClickable(false);
-    table->horizontalHeader()->setStyleSheet(QStringLiteral(
-            "QHeaderView::section { background: palette(window); border: 0; padding: 4px; }"));
     ui->shortcutSearch->setAttribute(Qt::WA_MacSmallSize);
-    const QString inputStyle =
-            QStringLiteral("QLineEdit, QDoubleSpinBox { border: 1px solid palette(mid);"
-                           " border-radius: 6px;"
-                           " background: palette(base); padding: 2px 6px; }"
-                           " QLineEdit:focus, QDoubleSpinBox:focus {"
-                           " border-color: palette(highlight); }");
-    ui->shortcutSearch->setStyleSheet(inputStyle);
     auto *closeShortcut = new QShortcut(QKeySequence::Close, this);
     connect(closeShortcut, &QShortcut::activated, this, &QDialog::close);
     connect(ui->shortcutSearch, &QLineEdit::textChanged, this, &QVOptionsDialog::filterShortcuts);
@@ -384,6 +376,7 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
     connect(ui->categoryTabs, &QTabBar::currentChanged, this, [this](int currentIndex) {
         ui->stackedWidget->setCurrentIndex(currentIndex);
         resizeForCategory(currentIndex);
+        scheduleAppearanceRefresh();
 
         // AppKit may move first-responder status back to the first focusable
         // Qt control after the native Settings toolbar changes panes.  The
@@ -394,6 +387,10 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
                 focused->clearFocus();
         });
     });
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this,
+            &QVOptionsDialog::scheduleAppearanceRefresh);
+#endif
     connect(table, &QTableWidget::cellDoubleClicked, this,
             [this](int row, int) { editShortcut(row); });
     connect(table, &QTableWidget::currentCellChanged, this, [this, table](int row, int, int, int) {
@@ -461,26 +458,17 @@ QVOptionsDialog::~QVOptionsDialog()
     delete ui;
 }
 
-void QVOptionsDialog::updateNaturalPageSizes()
+void QVOptionsDialog::refreshAppearance()
 {
     ui->slideshowTimerSpinBox->refreshAppearance();
     const bool contrast = QVCocoaFunctions::increaseSettingsContrast();
-    QPalette inputPalette;
-    inputPalette.setColor(QPalette::Mid, settingsTint(palette(), contrast ? 0.55 : 0.20));
-    ui->shortcutSearch->setPalette(inputPalette);
     const QColor secondaryColor = settingsTint(palette(), contrast ? 0.95 : 0.68);
+    QPalette labelPalette;
+    labelPalette.setColor(QPalette::WindowText, secondaryColor);
     for (auto *label : ui->stackedWidget->findChildren<QLabel *>()) {
-        if (!label->objectName().endsWith(QStringLiteral("Heading"))
-            && label != ui->shortcutEditHint)
-            continue;
-        QFont font = this->font();
-        font.setPointSizeF(qMax(11.0, font.pointSizeF() - 2.0));
-        if (label->objectName().endsWith(QStringLiteral("Heading")))
-            font.setWeight(QFont::Medium);
-        label->setFont(font);
-        QPalette labelPalette;
-        labelPalette.setColor(QPalette::WindowText, secondaryColor);
-        label->setPalette(labelPalette);
+        if (label->objectName().endsWith(QStringLiteral("Heading"))
+            || label == ui->shortcutEditHint)
+            label->setPalette(labelPalette);
     }
 
     auto *shortcutTable = ui->shortcutsTable;
@@ -498,6 +486,34 @@ void QVOptionsDialog::updateNaturalPageSizes()
     for (auto *separator : ui->stackedWidget->findChildren<QFrame *>()) {
         if (separator->objectName().endsWith(QStringLiteral("Separator")))
             separator->setPalette(separatorPalette);
+    }
+    for (auto *control : ui->stackedWidget->findChildren<QWidget *>())
+        control->update();
+}
+
+void QVOptionsDialog::scheduleAppearanceRefresh()
+{
+    if (appearanceRefreshPending)
+        return;
+    appearanceRefreshPending = true;
+    QTimer::singleShot(0, this, [this] {
+        appearanceRefreshPending = false;
+        refreshAppearance();
+    });
+}
+
+void QVOptionsDialog::updateNaturalPageSizes()
+{
+    refreshAppearance();
+    for (auto *label : ui->stackedWidget->findChildren<QLabel *>()) {
+        const bool heading = label->objectName().endsWith(QStringLiteral("Heading"));
+        if (!heading && label != ui->shortcutEditHint)
+            continue;
+        QFont font = this->font();
+        font.setPointSizeF(qMax(11.0, font.pointSizeF() - 2.0));
+        if (heading)
+            font.setWeight(QFont::Medium);
+        label->setFont(font);
     }
 
     const QMargins margins = ui->verticalLayout->contentsMargins();
@@ -643,16 +659,15 @@ void QVOptionsDialog::changeEvent(QEvent *event)
         ui->retranslateUi(this);
         ui->slideshowTimerSpinBox->setUnitLabel(ui->slideshowIntervalUnit);
     }
-    if (event->type() == QEvent::LanguageChange || event->type() == QEvent::PaletteChange
-        || event->type() == QEvent::ApplicationPaletteChange
-        || event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange) {
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange)
+        scheduleAppearanceRefresh();
+    if (event->type() == QEvent::LanguageChange || event->type() == QEvent::StyleChange
+        || event->type() == QEvent::FontChange) {
         QTimer::singleShot(0, this, [this]() {
             if (!ui || !pageMetricsReady)
                 return;
             pageMetricsReady = false;
             updateNaturalPageSizes();
-            for (auto *control : ui->stackedWidget->findChildren<QWidget *>())
-                control->update();
             resizeForCategory(ui->categoryTabs->currentIndex());
             finishCategoryTransition();
         });
@@ -669,6 +684,7 @@ void QVOptionsDialog::modifySetting(QString key, QVariant value)
     qvApp->getSettingsManager().loadSettings();
     if (key == QStringLiteral("theme")) {
         NativeDialogs::applyTheme(this);
+        scheduleAppearanceRefresh();
     }
 }
 
@@ -944,18 +960,14 @@ void QVOptionsDialog::languageComboBoxCurrentIndexChanged(int index)
 
 bool QVOptionsDialog::eventFilter(QObject *object, QEvent *event)
 {
+    if (object == qApp && event->type() == QEvent::ApplicationPaletteChange)
+        scheduleAppearanceRefresh();
     if (object == qApp && event->type() == QEvent::DynamicPropertyChange) {
         const auto name = static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName();
         if (name == "fovelleFileAssociationInProgress" && isVisible())
             refreshFileAssociations();
-        if (name == "fovelleAccessibilityDisplayRevision") {
-            if (pageMetricsReady) {
-                updateNaturalPageSizes();
-                resizeForCategory(ui->categoryTabs->currentIndex());
-            }
-            for (auto *control : ui->stackedWidget->findChildren<QWidget *>())
-                control->update();
-        }
+        if (name == "fovelleAccessibilityDisplayRevision")
+            scheduleAppearanceRefresh();
     }
     return QDialog::eventFilter(object, event);
 }

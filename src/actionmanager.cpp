@@ -625,7 +625,7 @@ void ActionManager::actionTriggered(QAction *triggeredAction, MainWindow *releva
     if (key == "quit") {
         QCoreApplication::quit();
     } else if (key == "batchconvert") {
-        ConversionDialog::showBatch();
+        ConversionDialog::showBatch(relevantWindow ? relevantWindow : qvApp->findMainWindow(false));
     } else if (key == "newwindow") {
         qvApp->newWindow();
     } else if (key == "open") {

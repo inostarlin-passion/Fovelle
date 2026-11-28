@@ -2636,7 +2636,7 @@ void MainWindow::convertImage()
             ? view->getLoadedMovie().currentFrameNumber()
             : -1;
     ConversionDialog::showSingle(details.fileInfo.absoluteFilePath(), view->getSourceLifetime(),
-                                 frame);
+                                 frame, this);
 }
 
 void MainWindow::saveFrameAs()

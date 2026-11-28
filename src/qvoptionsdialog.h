@@ -58,6 +58,8 @@ protected:
     void filterShortcuts();
     void refreshFileAssociations();
     void editShortcut(int row);
+    void refreshAppearance();
+    void scheduleAppearanceRefresh();
     void updateNaturalPageSizes();
     void resizeForCategory(int categoryIndex);
     void finishCategoryTransition();
@@ -94,6 +96,7 @@ private:
     bool displayPrepared{ false };
 
     bool pageMetricsReady{ false };
+    bool appearanceRefreshPending{ false };
 
     QPropertyAnimation *categorySizeAnimation{ nullptr };
 

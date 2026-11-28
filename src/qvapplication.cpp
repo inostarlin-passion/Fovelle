@@ -259,6 +259,12 @@ MainWindow *QVApplication::newWindow(const QJsonObject &windowSessionState)
 
 MainWindow *QVApplication::getMainWindow(bool shouldBeEmpty)
 {
+    auto *foundWindow = findMainWindow(shouldBeEmpty);
+    return foundWindow ? foundWindow : newWindow();
+}
+
+MainWindow *QVApplication::findMainWindow(bool shouldBeEmpty) const
+{
     MainWindow *foundWindow = nullptr;
 
     for (MainWindow *window : std::as_const(activeWindows)) {
@@ -273,7 +279,7 @@ MainWindow *QVApplication::getMainWindow(bool shouldBeEmpty)
         foundWindow = window;
     }
 
-    return foundWindow ? foundWindow : newWindow();
+    return foundWindow;
 }
 
 void QVApplication::recentsMenuUpdated()

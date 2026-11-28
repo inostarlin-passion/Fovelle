@@ -2,6 +2,7 @@
 #include <QSplitter>
 #include <sys/sysctl.h>
 #include "native_color_fixtures.h"
+#include "qvcomparison.h"
 
 namespace {
 struct CompareFixture
@@ -154,6 +155,106 @@ void WindowBehaviorTests::testCompareActualSizeClick()
     QApplication::sendEvent(viewport, &drag);
     QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, destination);
     QVERIFY(position(fixture.candidate()) != candidate);
+}
+
+void WindowBehaviorTests::testCompareActualSizeRepeat_data()
+{
+    QTest::addColumn<QString>("firstPath");
+    QTest::addColumn<QString>("secondPath");
+    QTest::newRow("portable") << QString() << QString();
+    const auto avif = qEnvironmentVariable("FOVELLE_COMPARE_AVIF");
+    const auto jpeg = qEnvironmentVariable("FOVELLE_COMPARE_JPEG");
+    if (!avif.isEmpty() || !jpeg.isEmpty())
+        QTest::newRow("CRYSTAL") << avif << jpeg;
+}
+
+void WindowBehaviorTests::testCompareActualSizeRepeat()
+{
+    QFETCH(QString, firstPath);
+    QFETCH(QString, secondPath);
+    CompareFixture fixture;
+    const bool supplied = !firstPath.isEmpty() || !secondPath.isEmpty();
+    if (supplied) {
+        QVERIFY(QFileInfo(firstPath).isFile() && QFileInfo(secondPath).isFile());
+        fixture.first = firstPath;
+        fixture.second = secondPath;
+    }
+    const auto read = [](const QString &path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    const auto sourceA = read(fixture.first);
+    const auto sourceB = read(fixture.second);
+    QVERIFY(!sourceA.isEmpty() && !sourceB.isEmpty());
+    PREPARE_PAIR(fixture);
+    auto *a = fixture.reference();
+    auto *b = fixture.candidate();
+    auto *actual = fixture.window.findChild<QPushButton *>("comparisonActualSizeBoth");
+    auto *sync = fixture.window.findChild<QCheckBox *>("comparisonSyncZoom");
+    QVERIFY(actual && actual->isEnabled() && sync);
+    const auto geometry = [](const QVGraphicsView *view) {
+        return std::make_tuple(view->viewportTransform(), view->horizontalScrollBar()->value(),
+                               view->verticalScrollBar()->value());
+    };
+    const auto checkRepeat = [&] {
+        QTest::mouseClick(actual, Qt::LeftButton);
+        QTRY_COMPARE(a->getZoomLevel(), qreal(1));
+        QTRY_COMPARE(b->getZoomLevel(), qreal(1));
+        QTest::qWait(100);
+        const auto first = geometry(a);
+        const auto second = geometry(b);
+        QTest::mouseClick(actual, Qt::LeftButton);
+        QTest::qWait(100);
+        QVERIFY2(geometry(a) == first && geometry(b) == second,
+                 "A second 100% Both command moved at least one image");
+    };
+    checkRepeat();
+    sync->setChecked(false);
+    a->zoomAbsolute(1.8, QPoint(47, 91));
+    b->zoomAbsolute(1.5, QPoint(28, 67));
+    checkRepeat();
+    b->zoomAbsolute(1.5, QPoint(27, 52));
+    QTRY_COMPARE(b->getZoomLevel(), qreal(1.5));
+    QTest::qWait(100);
+    auto *comparison = qobject_cast<QVComparison *>(fixture.splitter()->parentWidget());
+    QVERIFY(comparison);
+    comparison->setSyncPan(false);
+    const auto beforePan = geometry(a);
+    comparison->pan(a, QPointF(37, 29));
+    const auto panned = geometry(a);
+    QVERIFY(panned != beforePan);
+    QTest::mouseClick(actual, Qt::LeftButton);
+    QTRY_COMPARE(b->getZoomLevel(), qreal(1));
+    QTest::qWait(100);
+    QVERIFY(geometry(a) == panned);
+    QCOMPARE(read(fixture.first), sourceA);
+    QCOMPARE(read(fixture.second), sourceB);
+}
+
+void WindowBehaviorTests::testCompareActualSizeLeavesFitMode()
+{
+    ScopedOptionValues options({ { "smallimageoneone", true },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    CompareFixture fixture;
+    fixture.first = fixture.writeImage("small.bmp", { 90, 70 }, Qt::red);
+    fixture.second = fixture.writeImage("other/small.bmp", { 80, 110 }, Qt::blue);
+    PREPARE_PAIR(fixture);
+    auto *fit = fixture.window.findChild<QPushButton *>("comparisonFitBoth");
+    auto *actual = fixture.window.findChild<QPushButton *>("comparisonActualSizeBoth");
+    QVERIFY(fit && actual);
+    QTest::mouseClick(fit, Qt::LeftButton);
+    for (auto *view : { fixture.reference(), fixture.candidate() }) {
+        QTRY_COMPARE(view->getZoomLevel(), qreal(1));
+        QCOMPARE(view->getCalculatedZoomMode(), Qv::CalculatedZoomMode::ZoomToFit);
+    }
+    const QTransform first = fixture.reference()->viewportTransform();
+    const QTransform second = fixture.candidate()->viewportTransform();
+    QTest::mouseClick(actual, Qt::LeftButton);
+    QTest::qWait(100);
+    QVERIFY(!fixture.reference()->getCalculatedZoomMode().has_value());
+    QVERIFY(!fixture.candidate()->getCalculatedZoomMode().has_value());
+    QCOMPARE(fixture.reference()->viewportTransform(), first);
+    QCOMPARE(fixture.candidate()->viewportTransform(), second);
 }
 
 void WindowBehaviorTests::testCompareToolbarAndPaneRoles()

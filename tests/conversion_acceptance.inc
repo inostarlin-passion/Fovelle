@@ -189,6 +189,83 @@ QDialog *visibleConversionPanel()
 }
 } // namespace
 
+void WindowBehaviorTests::testConversionOpeningPlacement()
+{
+    QTemporaryDir temporary;
+    const QString path = temporary.filePath("alpha.png");
+    QImage image(QSize(64, 32), QImage::Format_ARGB32);
+    image.fill(QColor(24, 69, 82, 150));
+    QVERIFY(image.save(path));
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    MainWindow owner(nullptr, { }, true);
+    owner.setAttribute(Qt::WA_DeleteOnClose, false);
+    owner.show();
+    owner.openFile(path);
+    QTRY_VERIFY(owner.canConvertImage());
+    owner.showNormal();
+    owner.resize(800, 600);
+    auto *screen = owner.screen();
+    QVERIFY(screen);
+    const QRect available = screen->availableGeometry();
+    owner.move(available.center() - QPoint(510, 350));
+    owner.raise();
+    owner.activateWindow();
+    QCoreApplication::processEvents();
+    auto &manager = qvApp->getActionManager();
+    const auto closeEditor = [](QDialog *panel) { QTest::keyClick(panel, Qt::Key_Escape); };
+    const auto isCentered = [](const QRect &frame, QPoint center) {
+        return (frame.center() - center).manhattanLength() <= 2;
+    };
+    // The application menu dispatches without an explicit main window.
+    ActionManager::actionTriggered(manager.getAction("batchconvert"));
+    auto *panel = visibleConversionPanel();
+    QVERIFY(panel);
+    QVERIFY2(isCentered(panel->frameGeometry(), owner.frameGeometry().center()),
+             qPrintable(QString("batch center %1,%2 vs owner center %3,%4")
+                 .arg(panel->frameGeometry().center().x()).arg(panel->frameGeometry().center().y())
+                 .arg(owner.frameGeometry().center().x()).arg(owner.frameGeometry().center().y())));
+    closeEditor(panel);
+    QTRY_VERIFY(!panel->isVisible());
+
+    ActionManager::actionTriggered(manager.getAction("convertformat"), &owner);
+    QVERIFY(panel->isVisible());
+    QVERIFY(isCentered(panel->frameGeometry(), owner.frameGeometry().center()));
+    auto *submit = panel->findChild<QPushButton *>("submitConversion");
+    QVERIFY(submit);
+    QTRY_VERIFY(submit->isEnabled());
+    QTRY_VERIFY2(isCentered(panel->frameGeometry(), owner.frameGeometry().center()),
+                 "Single conversion lost its center after preflight updated the layout");
+    closeEditor(panel);
+    QTRY_VERIFY(!panel->isVisible());
+
+    owner.move(available.left() - 235, available.top() + 30);
+    ActionManager::actionTriggered(manager.getAction("batchconvert"), &owner);
+    QVERIFY(panel->isVisible());
+    QTRY_VERIFY(available.contains(panel->frameGeometry()));
+    QCOMPARE(panel->frameGeometry().left(), available.left());
+    closeEditor(panel);
+    QTRY_VERIFY(!panel->isVisible());
+
+    const auto *pointerScreen = QGuiApplication::screenAt(QCursor::pos());
+    if (!pointerScreen)
+        pointerScreen = QGuiApplication::primaryScreen();
+    QVERIFY(pointerScreen);
+    ConversionDialog::showBatch();
+    QTRY_VERIFY(isCentered(panel->frameGeometry(), pointerScreen->availableGeometry().center()));
+    closeEditor(panel);
+    QTRY_VERIFY(!panel->isVisible());
+
+    ActionManager::actionTriggered(manager.getAction("convertformat"), &owner);
+    QVERIFY(panel->isVisible());
+    QCoreApplication::processEvents();
+    QVERIFY(!submit->isEnabled());
+    panel->move(available.center() - QPoint(280, 140));
+    const auto chosen = panel->frameGeometry().topLeft();
+    QTRY_VERIFY(submit->isEnabled());
+    QCoreApplication::processEvents();
+    QCOMPARE(panel->frameGeometry().topLeft(), chosen);
+}
+
 void WindowBehaviorTests::testConversionPanelControls()
 {
     QTemporaryDir temporary;

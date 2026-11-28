@@ -676,6 +676,9 @@ void QVComparison::zoomBoth(Qv::CalculatedZoomMode mode)
         return;
     for (auto *view : { reference, candidate }) {
         if (mode == Qv::CalculatedZoomMode::OriginalSize) {
+            view->setCalculatedZoomMode(std::nullopt);
+            if (view->getZoomLevel() == 1.0)
+                continue;
             view->zoomAbsolute(1.0, Qv::CalculateViewportCenterPos);
             rememberCenter(view);
         } else {

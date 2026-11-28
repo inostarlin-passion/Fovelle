@@ -1,3 +1,45 @@
+# 设置换肤、双图 100% 与转换窗口定位测试完成报告
+
+2026-11-29，使用 macOS 27.0.1 arm64 和 Qt 6.12.0 Release 在一台 Retina 显示器上验证。**13 项原子验收全部通过，CTest 全量回归 22/22 组通过，耗时 161.28 秒。** QtTest 的 5 个专项用例实例和 3 个静态检查通过。 [构建日志](../build-thumbnail-release/test-results/theme-zoom-placement/build-final.log) · [专项动态日志](../build-thumbnail-release/test-results/theme-zoom-placement/targeted-retry.log) · [静态日志](../build-thumbnail-release/test-results/theme-zoom-placement/final-static-contracts.log) · [全量回归日志](../build-thumbnail-release/test-results/theme-zoom-placement/regression.log)
+
+## 设置换肤
+
+| 验收项 | 结果 | 实测依据 |
+| --- | --- | --- |
+| STC01 | 通过 | 静态检查确认颜色刷新更新表体调色板，搜索框和表头由原生样式绘制，刷新入口保留现有模型与布局。 |
+| STC02 | 通过 | 同一窗口中切换 Dark、Light、Dark 和受控的浅色 System。检查搜索框、表头、普通行和交替行的绘制像素，以及 Mouse & Trackpad 的调色板。 |
+| STC03 | 通过 | Shortcuts 保持可见时切换外观，保留搜索词、选中条目、Edit 按钮的可用状态及窗口外框。取消过滤并滚动到中部后切换外观，非零滚动值保持一致。 |
+
+浅色与深色截图均由同一设置窗口在换肤后实际绘制。 [浅色 Shortcuts](../build-thumbnail-release/test-results/theme-zoom-placement/evidence/shortcuts-light.png) · [深色 Shortcuts](../build-thumbnail-release/test-results/theme-zoom-placement/evidence/shortcuts-dark.png)
+
+## 双图 100%
+
+| 验收项 | 结果 | 实测依据 |
+| --- | --- | --- |
+| STC04 | 通过 | 静态检查确认 100% 守卫先于绝对缩放和中心记录。 |
+| STC05 | 通过 | 可移植图对与 CRYSTAL 卷上的原始 1.avif、2.jpeg 均通过真实按钮的连续点击回归。两侧变换和滚动值一致，文件前后字节相同。 |
+| STC06 | 通过 | 混合倍率下，已平移的 100% 窗格保持位置，另一窗格从 150% 回到 100%。 |
+| STC07 | 通过 | 两张小图以 100% 适应窗口后，点击 100% Both 解除计算模式，当前视口变换保持一致。 |
+
+## 转换窗口定位
+
+| 验收项 | 结果 | 实测依据 |
+| --- | --- | --- |
+| STC08 | 通过 | 静态检查确认单图入口传入自身，批量入口使用显式发起窗口或最近活跃的现有主窗口。 |
+| STC09 | 通过 | 从偏离屏幕中心的主窗口分别走批量全局菜单和单图命令路径，首帧外框中心与主窗口对齐。 |
+| STC10 | 通过 | 首次异步预检后，单图编辑器按确定后的自然高度保持在原中心。 |
+| STC11 | 通过 | 从贴边的主窗口打开批量编辑器，左边缘夹取到目标屏幕可用区，整个外框可见。 |
+| STC12 | 通过 | 无发起窗口时，批量窗口按指针所在屏幕的可用区居中。 |
+| STC13 | 通过 | 在预检返回前主动移动面板，预检完成后保留所选位置。 |
+
+## 基线与验证边界
+
+- **修复前。** 三项静态检查均发现旧路径。动态验证复现了 Shortcuts 搜索框颜色错误、两张指定原图的第二次 100% 位移，以及批量首帧偏离主窗口。中间诊断另确认了预检自动增加外框高度的行为。 [静态基线](../build-thumbnail-release/test-results/theme-zoom-placement/baseline-static-contracts.log) · [动态基线](../build-thumbnail-release/test-results/theme-zoom-placement/baseline-dynamic.log) · [几何诊断](../build-thumbnail-release/test-results/theme-zoom-placement/diagnosis.log)
+- **运行记录。** 首次运行最终专项时，Cocoa 与 Carbon 的键映射告警在测试的告警即失败配置下终止进程。同一构建、同一告警配置的重跑通过。 [首次专项](../build-thumbnail-release/test-results/theme-zoom-placement/targeted-final.log) · [重跑日志](../build-thumbnail-release/test-results/theme-zoom-placement/targeted-retry.log)
+- **验证边界。** 测试覆盖单台显示器的可用区域和边缘约束。多显示器、其他 macOS 与 Qt 版本仍待实测。
+
+---
+
 # 信息检查器及窗口交互测试完成报告
 
 2026-11-29，使用 macOS 27.0.1 arm64、Qt 6.12.0 Release 执行。**8 条原子验收全部通过，交付构建的 CTest 全量回归 21/21 组通过，耗时 156.79 秒。** 相机信息、多语言、真实增益图和 RAW 的呈现以及 About 原生更新的补充回归也通过。 [交付构建日志](../build-thumbnail-release/test-results/inspector-layout/build-delivery.log) · [全量回归日志](../build-thumbnail-release/test-results/inspector-layout/regression-delivery.log) · [相机信息与语言回归](../build-thumbnail-release/test-results/inspector-layout/camera-info-final.log) · [HDR 补充回归](../build-thumbnail-release/test-results/inspector-layout/hdr-info-delivery.log) · [About 原生更新回归](../build-thumbnail-release/test-results/inspector-layout/about-update.log)
