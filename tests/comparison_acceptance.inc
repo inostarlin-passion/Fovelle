@@ -325,6 +325,9 @@ void WindowBehaviorTests::testCompareActualSizeLeavesFitMode()
         QTRY_COMPARE(view->getZoomLevel(), qreal(1));
         QCOMPARE(view->getCalculatedZoomMode(), Qv::CalculatedZoomMode::ZoomToFit);
     }
+    // The candidate can be ready before its viewport reclaims the loading row.
+    QTRY_COMPARE(fixture.candidate()->viewport()->height(),
+                 fixture.reference()->viewport()->height());
     const QTransform first = fixture.reference()->viewportTransform();
     const QTransform second = fixture.candidate()->viewportTransform();
     QTest::mouseClick(actual, Qt::LeftButton);
