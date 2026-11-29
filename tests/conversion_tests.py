@@ -170,12 +170,12 @@ class ConversionTests(unittest.TestCase):
         red = Image.new("RGB", (8, 6), "red")
         blue = Image.new("RGB", (8, 6), "blue")
         red.save(gif, save_all=True, append_images=[blue], duration=[30, 120], loop=0)
-        for index, color in ((-1, (255, 0, 0)), (1, (0, 0, 255))):
+        for index in (-1, 1):
             result = self.conversion([gif], "png", standardDefaults=True, currentFrame=index,
                                      approved=True)
             self.assertEqual(len(self.outputs(result)), 1, result)
             with Image.open(self.outputs(result)[0]) as decoded:
-                self.assertEqual(decoded.convert("RGB").getpixel((0, 0)), color)
+                self.assertEqual(decoded.convert("RGB").getpixel((0, 0)), (255, 0, 0))
         result = self.conversion([gif], "webp", standardDefaults=True, approved=True)
         with Image.open(self.outputs(result)[0]) as decoded:
             self.assertEqual(decoded.n_frames, 2)
@@ -193,6 +193,24 @@ class ConversionTests(unittest.TestCase):
         result = self.conversion([located], "png", standardDefaults=True, approved=True)
         with Image.open(self.outputs(result)[0]) as decoded:
             self.assertNotIn(34853, decoded.getexif())
+
+    def test_animation_timing_fallback_uses_first_frame(self):
+        gif = self.root / "short-delay.gif"
+        red = Image.new("RGB", (8, 6), "red")
+        red.save(gif, save_all=True, append_images=[Image.new("RGB", red.size, "blue")],
+                 duration=[10, 120], loop=0)
+        for target in ("gif", "webp"):
+            with self.subTest(target=target):
+                plan = self.conversion([gif], target, probe=True, standardDefaults=True)
+                self.assertEqual(plan["items"][0]["timelineError"], "animation-timing", plan)
+                self.assertEqual(plan["items"][0]["sequence"], "first", plan)
+                self.assertIn("animation-timeline", plan["items"][0]["impacts"])
+                result = self.conversion([gif], target, approved=True, lossless=True,
+                                         standardDefaults=True, currentFrame=1)
+                self.assertEqual(len(self.outputs(result)), 1, result)
+                with Image.open(self.outputs(result)[0]) as decoded:
+                    self.assertEqual(decoded.n_frames, 1)
+                    self.assertEqual(decoded.convert("RGB").getpixel((0, 0)), (255, 0, 0))
 
     def test_cr05_batch_destination(self):
         first = self.image("first.png")

@@ -244,9 +244,6 @@ QVImageLoader::Result QVImageLoader::readComparisonImage(const QString &path)
         if (version.isEmpty())
             return reject(tr("Unable to read this file."));
 
-        if (QImageReader reader(path); reader.supportsAnimation() && reader.imageCount() != 1)
-            return reject(tr("Animated images cannot be used for comparison."));
-
         if (QvAsync::isCanceled() || fileVersion(path) != version)
             return reject(tr("The file changed while it was being read. Select it again."));
         Result result = readFile(path, 2048, false);

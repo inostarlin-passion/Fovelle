@@ -351,8 +351,8 @@ void WindowBehaviorTests::testSingleConversionOpeningFallback()
     for (const bool broken : { false, true }) {
         SingleConversionOpeningProbe probe;
         if (!broken)
-            ConversionDialog::showSingle(alphaPath, { }, -1);
-        ConversionDialog::showSingle(broken ? corruptPath : jpegPath, { }, -1);
+            ConversionDialog::showSingle(alphaPath, { });
+        ConversionDialog::showSingle(broken ? corruptPath : jpegPath, { });
         QTRY_VERIFY(probe.shown && probe.painted);
         QTest::qWait(120);
         QCOMPARE(probe.shows, 1);
@@ -480,7 +480,7 @@ void WindowBehaviorTests::testConversionEditorFocus()
         if (batch)
             ConversionDialog::showBatch();
         else
-            ConversionDialog::showSingle(source, { }, -1);
+            ConversionDialog::showSingle(source, { });
         QTRY_VERIFY(visibleConversionPanel());
         panel = visibleConversionPanel();
         QTRY_VERIFY(panel->isActiveWindow());
@@ -640,7 +640,7 @@ void WindowBehaviorTests::testConversionCustomInteraction()
     const auto request = conversionRequest(root, root.path());
     QVERIFY(!request.isEmpty());
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
-    ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    ConversionDialog::showSingle(root.filePath("first.png"), { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
     auto *size = panel->findChild<QComboBox *>("conversionSize");
@@ -706,7 +706,7 @@ void WindowBehaviorTests::testConversionLatestAxis()
     const QString path = temporary.filePath("reference.png");
     QVERIFY(input.save(path));
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
-    ConversionDialog::showSingle(path, { }, -1);
+    ConversionDialog::showSingle(path, { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 
@@ -758,7 +758,7 @@ void WindowBehaviorTests::testConversionSharedLayout()
     QVERIFY(!conversionRequest(root, root.path()).isEmpty());
     QVERIFY(!conversionRequest(QDir(other.path()), other.path()).isEmpty());
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
-    ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    ConversionDialog::showSingle(root.filePath("first.png"), { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 
@@ -859,6 +859,9 @@ void WindowBehaviorTests::testConversionSharedLayout()
         QTRY_VERIFY(results->isVisible() && results->verticalScrollBar()->maximum() > 0);
         QTRY_VERIFY(panel->height() >= collapsedHeight + results->minimumHeight() - 16);
         QVERIFY(!results->item(0)->text().contains("Saved"));
+        auto *last = results->item(results->count() - 1);
+        results->scrollToItem(last);
+        QTRY_VERIFY(results->viewport()->rect().contains(results->visualItemRect(last).center()));
         QCOMPARE(upperGeometry(), collapsedUpper);
         details->click();
         QCOMPARE(upperGeometry(), collapsedUpper);
@@ -878,7 +881,7 @@ void WindowBehaviorTests::testConversionCustomContext()
     portrait.fill(Qt::red);
     QVERIFY(portrait.save(root.filePath("portrait.png")));
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
-    ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    ConversionDialog::showSingle(root.filePath("first.png"), { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 
@@ -903,7 +906,7 @@ void WindowBehaviorTests::testConversionCustomContext()
     size->setCurrentIndex(size->findData("custom"));
     QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("12 × 9"));
 
-    ConversionDialog::showSingle(root.filePath("portrait.png"), { }, -1);
+    ConversionDialog::showSingle(root.filePath("portrait.png"), { });
     QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("12 × 16"));
     QCOMPARE(height->placeholderText(), QString("16"));
 
@@ -958,7 +961,7 @@ void WindowBehaviorTests::testConversionCustomInvalidInput()
     QCOMPARE(sources->topLevelItemCount(), 0);
     QVERIFY(width->isEnabled() && !convert->isEnabled());
 
-    ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    ConversionDialog::showSingle(root.filePath("first.png"), { });
     QTRY_VERIFY(convert->isEnabled());
     const auto hasMessage = [panel](const QString &message) {
         for (auto *label : panel->findChildren<QLabel *>()) {
@@ -1004,7 +1007,7 @@ void WindowBehaviorTests::testConversionQuality()
     const QString source = root.filePath("quality.png");
     QVERIFY(sample.save(source));
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
-    ConversionDialog::showSingle(source, { }, -1);
+    ConversionDialog::showSingle(source, { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 
@@ -1079,7 +1082,7 @@ void WindowBehaviorTests::testConversionOpenOutput()
     const QDir root(temporary.path());
     QVERIFY(!conversionRequest(root, root.path()).isEmpty());
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
-    ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    ConversionDialog::showSingle(root.filePath("first.png"), { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 
@@ -1134,7 +1137,7 @@ void WindowBehaviorTests::testConversionReview()
     broken.write("invalid image");
     broken.close();
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
-    ConversionDialog::showSingle(svg.fileName(), { }, -1);
+    ConversionDialog::showSingle(svg.fileName(), { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 
@@ -1191,6 +1194,26 @@ void WindowBehaviorTests::testConversionReview()
     QVERIFY(headline && rows && rows->isVisible());
     QCOMPARE(headline->text(), QString("Conversion Completed with Skipped Files"));
     QVERIFY(rows->item(0)->text().contains("Excluded"));
+
+    const auto portable = QFINDTESTDATA("data/portable-hdr/gain-map.jpg");
+    const auto hdr = root.filePath("hdr.jpg");
+    QVERIFY(QFile::copy(portable, hdr));
+    ConversionDialog::showSingle(hdr, { });
+    QTRY_VERIFY(submit->isEnabled() && information->text().contains("HDR brightness"));
+    bool hdrReviewed = false;
+    QTimer hdrResponse;
+    hdrResponse.setSingleShot(true);
+    connect(&hdrResponse, &QTimer::timeout, panel, [&] {
+        if (auto *review = panel->findChild<QDialog *>("conversionReview")) {
+            for (const auto *label : review->findChildren<QLabel *>())
+                hdrReviewed |= label->text().contains("HDR brightness");
+            review->reject();
+        }
+    });
+    hdrResponse.start(120);
+    submit->click();
+    QVERIFY(hdrReviewed);
+    QVERIFY(root.entryList({ "hdr-converted.*" }, QDir::Files).isEmpty());
 }
 
 void WindowBehaviorTests::testConversionFormatAndBatchOptions()
@@ -1200,7 +1223,7 @@ void WindowBehaviorTests::testConversionFormatAndBatchOptions()
     const QDir root(temporary.path());
     QVERIFY(!conversionRequest(root, root.path()).isEmpty());
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
-    ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    ConversionDialog::showSingle(root.filePath("first.png"), { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 
@@ -1212,6 +1235,8 @@ void WindowBehaviorTests::testConversionFormatAndBatchOptions()
     auto *sources = panel->findChild<QTreeWidget *>("conversionSources");
     auto *submit = panel->findChild<QPushButton *>("submitConversion");
     QVERIFY(format && preset && quality && percent && limit && sources && submit);
+    auto *outputName = panel->findChild<QLineEdit *>("conversionName");
+    QVERIFY(outputName);
     QTRY_VERIFY(submit->isEnabled());
     for (const auto &mode : { "original", "percent", "custom" }) {
         preset->setCurrentIndex(preset->findData(mode));
@@ -1242,6 +1267,8 @@ void WindowBehaviorTests::testConversionFormatAndBatchOptions()
         QVERIFY(panel->rect().contains(QRect(submit->mapTo(panel, QPoint()), submit->size())));
     }
     format->setCurrentIndex(format->findData("png"));
+    const QString longName = QStringLiteral("Conversion Detail ").repeated(10).trimmed();
+    outputName->setText(longName);
     QTRY_VERIFY(submit->isEnabled());
     const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
     if (!evidence.isEmpty())
@@ -1258,7 +1285,12 @@ void WindowBehaviorTests::testConversionFormatAndBatchOptions()
     QTRY_VERIFY(results->isVisible() && panel->height() > collapsed);
     QVERIFY(results->height() < 70);
     QCOMPARE(results->count(), 1);
+    QVERIFY(results->item(0)->text().startsWith(longName));
     QVERIFY(results->item(0)->text().contains("8 × 6 px"));
+    QVERIFY(!results->horizontalScrollBar()->isVisible());
+    const auto firstRow = results->visualItemRect(results->item(0));
+    QVERIFY(firstRow.isValid());
+    QCOMPARE(firstRow.intersected(results->viewport()->rect()).height(), firstRow.height());
     if (!evidence.isEmpty())
         QVERIFY(panel->grab().save(QDir(evidence).filePath("conversion-result.png")));
     for (const auto *widget : panel->findChildren<QWidget *>()) {
@@ -1301,7 +1333,7 @@ void WindowBehaviorTests::testConversionFormatAndBatchOptions()
     QCOMPARE(sources->topLevelItem(0)->text(2), QString("8 × 6"));
 
     const auto input = root.filePath("second.png");
-    ConversionDialog::showSingle(input, { }, -1);
+    ConversionDialog::showSingle(input, { });
     QTRY_VERIFY(submit->isEnabled());
     QFile changedSource(input);
     QVERIFY(changedSource.open(QIODevice::Append));
@@ -1414,7 +1446,7 @@ void WindowBehaviorTests::testConversionPresetLayout()
     const QDir root(temporary.path());
     QVERIFY(!conversionRequest(root, root.path()).isEmpty());
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
-    ConversionDialog::showSingle(root.filePath("first.png"), { }, -1);
+    ConversionDialog::showSingle(root.filePath("first.png"), { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 
@@ -1603,7 +1635,7 @@ void WindowBehaviorTests::testConversionWindowScreenshots()
     broken.close();
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
 
-    ConversionDialog::showSingle(original, { }, -1);
+    ConversionDialog::showSingle(original, { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 

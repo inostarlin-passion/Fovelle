@@ -346,15 +346,15 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
     // Vector documents own their repaint lifecycle. In particular, do not
     // probe a DOS EPS through QImageReader after the native loader has already
     // supplied the authoritative PDF result.
-    const bool isVectorDocument = loadedVectorImage.isValid();
-    loadedMovie.setFileName(isVectorDocument || comparisonImage
-                                    ? QString()
-                                    : currentFileDetails.fileInfo.absoluteFilePath(),
+    const bool staticImage = loadedVectorImage.isValid() || readData.sourceColor.isRaw
+            || readData.isMultiFrameImage || comparisonImage;
+    loadedMovie.setFileName(staticImage ? QString()
+                                        : currentFileDetails.fileInfo.absoluteFilePath(),
                             readData.sourceLifetime);
     loadedSourceLifetime = readData.sourceLifetime;
 
-    if (!comparisonImage && !isVectorDocument && !readData.isMultiFrameImage
-        && loadedMovie.isValid() && loadedMovie.frameCount() != 1)
+    if (!staticImage && loadedMovie.supportsAnimation() && loadedMovie.isValid()
+        && loadedMovie.frameCount() != 1)
         loadedMovie.start();
 
     currentFileDetails.isMovieLoaded = loadedMovie.state() == QVMovie::Running;

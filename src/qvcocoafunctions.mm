@@ -6248,8 +6248,8 @@ QList<QByteArray> QVCocoaFunctions::getAdditionalImageFormats()
     // current macOS releases. The native bridge renders its PostScript program
     // through Ghostscript, so expose the conventional filename aliases through
     // the same registry consumed by Settings and folder enumeration.
-    for (const QByteArray &format :
-         { QByteArrayLiteral("eps"), QByteArrayLiteral("epsf"), QByteArrayLiteral("epsi") }) {
+    for (const QByteArray &format : { QByteArrayLiteral("eps"), QByteArrayLiteral("epsf"),
+                                      QByteArrayLiteral("epsi"), QByteArrayLiteral("pfm") }) {
         if (!formats.contains(format))
             formats.append(format);
     }
@@ -6275,7 +6275,7 @@ bool QVCocoaFunctions::supportsAdditionalImageFormat(const QByteArray &format)
     QByteArray normalized = normalizedExtension(format);
     if (normalized == "avifs")
         normalized = "avif";
-    if (normalized == "eps" || normalized == "epsf" || normalized == "epsi")
+    if (normalized == "eps" || normalized == "epsf" || normalized == "epsi" || normalized == "pfm")
         return true;
     for (const auto identifier : imageIOTypeIdentifiers()) {
         const bool supported =
@@ -6552,7 +6552,18 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
         }
 
         QFile pnmFile(filePath);
-        if (pnmFile.open(QIODevice::ReadOnly) && QvColor::isStandardNetpbm(pnmFile.peek(16))) {
+        if (pnmFile.open(QIODevice::ReadOnly) && QvColor::isPortableFloatmap(pnmFile.peek(16))) {
+            result.isImageIOType = true;
+            result.allowsQtFallback = false;
+            result.typeIdentifier = QStringLiteral("public.pfm");
+            result.intrinsicSize = QvColor::readPortableFloatmap(pnmFile, &result.image);
+            if (result.image.isNull())
+                result.errorString = QStringLiteral("Invalid or oversized Portable FloatMap");
+            else
+                result.sdrImage = createSDRImage(result.image, false);
+            return result;
+        }
+        if (pnmFile.isOpen() && QvColor::isStandardNetpbm(pnmFile.peek(16))) {
             QImage decoded = QvColor::readStandardNetpbm(filePath, &result.errorString);
             result.isImageIOType = true;
             result.allowsQtFallback = false;

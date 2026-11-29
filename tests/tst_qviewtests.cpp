@@ -525,6 +525,9 @@ private slots:
     void testCompareLargeCandidate();
     void testCompareLargeReference();
     void testCompareAnimatedCandidate();
+    void testCompareAnimatedReference();
+    void testCompareFormatCoverage_data();
+    void testCompareFormatCoverage();
     void testCompareNativeLayout();
     void testCompareGestureOwnership();
     void testCompareZoomCommands();

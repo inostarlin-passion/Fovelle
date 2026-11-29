@@ -1602,7 +1602,7 @@ void MainWindow::disableActions()
                 } else if (cloneData.last() == "conversiondisable") {
                     clone->setEnabled(canConvertImage());
                 } else if (cloneData.last() == "gifdisable") {
-                    clone->setEnabled(getIsMovieLoaded());
+                    clone->setEnabled(!isComparing() && getIsMovieLoaded());
                 } else if (cloneData.last() == "undodisable") {
                     clone->setEnabled(!lastDeletedFiles.isEmpty()
                                       && !lastDeletedFiles.top().pathInTrash.isEmpty());
@@ -2631,12 +2631,8 @@ void MainWindow::convertImage()
         return;
     auto *view = viewForZoom();
     const auto &details = view->getCurrentFileDetails();
-    const QString suffix = details.fileInfo.suffix().toLower();
-    const int frame = details.isMovieLoaded && (suffix == "gif" || suffix == "webp")
-            ? view->getLoadedMovie().currentFrameNumber()
-            : -1;
     ConversionDialog::showSingle(details.fileInfo.absoluteFilePath(), view->getSourceLifetime(),
-                                 frame, this);
+                                 this);
 }
 
 void MainWindow::saveFrameAs()

@@ -693,9 +693,77 @@ void WindowBehaviorTests::testCompareAnimatedCandidate()
     QVERIFY(reader.supportsAnimation());
     QCOMPARE(reader.imageCount(), 4);
     QVERIFY(fixture.select(path));
-    QTRY_COMPARE(fixture.feedback(),
-                 QStringLiteral("Animated images cannot be used for comparison."));
-    QVERIFY(fixture.ready(fixture.second));
+    QTRY_VERIFY2(fixture.ready(path), qPrintable(fixture.feedback()));
+    QVERIFY(!fixture.candidate()->getCurrentFileDetails().isMovieLoaded);
+    QCOMPARE(fixture.candidate()->getLoadedMovie().state(), QVMovie::NotRunning);
+}
+
+void WindowBehaviorTests::testCompareAnimatedReference()
+{
+    CompareFixture fixture;
+    fixture.first = QFINDTESTDATA("data/remediation.gif");
+    QVERIFY(!fixture.first.isEmpty());
+    fixture.window.openFile(fixture.first);
+    auto *view = fixture.reference();
+    auto &movie = view->getLoadedMovie();
+    QTRY_VERIFY(movie.currentFrameNumber() >= 0);
+    for (bool paused : { false, true }) {
+        if (paused)
+            view->setPaused(true);
+        const auto previous = paused ? QVMovie::Paused : QVMovie::Running;
+        QTRY_COMPARE(movie.state(), previous);
+        QTRY_VERIFY(fixture.action("compare")->isEnabled());
+        fixture.action("compare")->trigger();
+        QTRY_VERIFY(fixture.candidate());
+        QCOMPARE(movie.state(), QVMovie::Paused);
+        const int frame = movie.currentFrameNumber();
+        QVERIFY(!fixture.action("nextframe")->isEnabled());
+        QVERIFY(fixture.select(fixture.second));
+        QTRY_VERIFY(fixture.ready(fixture.second));
+        QCOMPARE(movie.currentFrameNumber(), frame);
+        fixture.action("compare")->trigger();
+        QTRY_VERIFY(!fixture.candidate());
+        QCOMPARE(movie.state(), previous);
+    }
+}
+
+void WindowBehaviorTests::testCompareFormatCoverage_data()
+{
+    QTest::addColumn<QString>("path");
+    QTest::addColumn<bool>("asReference");
+    const auto manifest = qEnvironmentVariable("FOVELLE_FORMAT_FIXTURES");
+    if (manifest.isEmpty())
+        QSKIP("The format coverage driver supplies representative file fixtures.");
+    QFile file(manifest);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto entries = QJsonDocument::fromJson(file.readAll()).object();
+    QVERIFY(!entries.isEmpty());
+    for (auto it = entries.begin(); it != entries.end(); ++it) {
+        QTest::newRow(qPrintable(it.key() + " reference")) << it.value().toString() << true;
+        QTest::newRow(qPrintable(it.key() + " candidate")) << it.value().toString() << false;
+    }
+}
+
+void WindowBehaviorTests::testCompareFormatCoverage()
+{
+    QFETCH(QString, path);
+    QFETCH(bool, asReference);
+    CompareFixture fixture;
+    const auto control = fixture.first;
+    if (asReference)
+        fixture.first = path;
+    OPEN_COMPARISON(fixture);
+    const auto &reference = fixture.reference()->getCurrentFileDetails();
+    QCOMPARE(reference.fileInfo.absoluteFilePath(), fixture.first);
+    QVERIFY(reference.loadedPixmapSize.isValid());
+    if (reference.sourceColor.isRaw)
+        QVERIFY(!reference.isMovieLoaded);
+    const auto candidatePath = asReference ? control : path;
+    QVERIFY(fixture.select(candidatePath));
+    QTRY_VERIFY2(fixture.ready(candidatePath), qPrintable(fixture.feedback()));
+    const auto &candidate = fixture.candidate()->getCurrentFileDetails();
+    QVERIFY(candidate.loadedPixmapSize.isValid());
+    QVERIFY(!candidate.isMovieLoaded);
 }
 
 void WindowBehaviorTests::testCompareNativeLayout()

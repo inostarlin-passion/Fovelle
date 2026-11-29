@@ -1,9 +1,11 @@
 #include "imageconversion.h"
 #include "colorinformation.h"
 #include "fileversion.h"
+#include "qvcocoafunctions.h"
 
 #include <QBuffer>
 #include <QColorSpace>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -14,6 +16,7 @@
 #include <QPainter>
 #include <QRegularExpression>
 #include <QSvgRenderer>
+#include <QTemporaryFile>
 #include <QXmlStreamReader>
 #include <QtMath>
 #include <QtEndian>
@@ -27,6 +30,7 @@
 
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <png.h>
 #include <webp/demux.h>
 #include <webp/encode.h>
@@ -152,10 +156,12 @@ bool allowedSvg(const QByteArray &data)
     return !reader.hasError() && nodes > 0;
 }
 
-bool pngAnimationOrHDR(const uchar *bytes, qsizetype length, bool *animated, bool *hdr)
+bool pngAnimationOrHDR(const uchar *bytes, qsizetype length, bool *animated, bool *poster,
+                       bool *hdr)
 {
     if (length < 8 || png_sig_cmp(bytes, 0, 8) != 0)
         return false;
+    bool frameControl = false;
     for (qsizetype offset = 8; offset <= length - 12;) {
         const auto size = qFromBigEndian<quint32>(bytes + offset);
         if (size > length - offset - 12)
@@ -163,22 +169,90 @@ bool pngAnimationOrHDR(const uchar *bytes, qsizetype length, bool *animated, boo
         const auto *name = bytes + offset + 4;
         if (!memcmp(name, "acTL", 4))
             *animated = true;
+        if (!memcmp(name, "fcTL", 4))
+            frameControl = true;
         if (!memcmp(name, "cICP", 4) && size == 4)
             *hdr = bytes[offset + 9] == 16 || bytes[offset + 9] == 18;
-        if (!memcmp(name, "IDAT", 4))
+        if (!memcmp(name, "IDAT", 4)) {
+            *poster = *animated && !frameControl;
             return true;
+        }
         offset += 12 + size;
     }
     return false;
+}
+
+QByteArray apngIncludingPoster(const uchar *bytes, qsizetype length)
+{
+    // Image I/O can return the wrong image at index zero when the default PNG
+    // image is outside the timeline. Insert it as a disposable frame, then
+    // exclude that frame from all logical indices and timing.
+    constexpr int controlSize = 26;
+    constexpr int chunkOverhead = 12;
+    constexpr int extraBytes = controlSize + chunkOverhead;
+    if (length < 33 || memcmp(bytes + 12, "IHDR", 4) || qFromBigEndian<quint32>(bytes + 8) != 13
+        || length > qMin(MaxFileBytes, conversionMemoryBudget() / 8) - extraBytes)
+        return { };
+    QByteArray normalized(reinterpret_cast<const char *>(bytes), 8);
+    normalized.reserve(length + extraBytes);
+    const auto writeChecksum = [](uchar *chunk, quint32 size) {
+        qToBigEndian(quint32(crc32(0, chunk + 4, size + 4)), chunk + 8 + size);
+    };
+    quint32 nextSequence = 0;
+    bool added = false;
+    for (qsizetype offset = 8; offset <= length - chunkOverhead;) {
+        const auto *chunk = bytes + offset;
+        const auto size = qFromBigEndian<quint32>(chunk);
+        if (size > length - offset - chunkOverhead)
+            return { };
+        const auto *name = chunk + 4;
+        if (!added && !memcmp(name, "IDAT", 4)) {
+            uchar control[extraBytes] = { };
+            qToBigEndian(quint32(controlSize), control);
+            memcpy(control + 4, "fcTL", 4);
+            memcpy(control + 12, bytes + 16, 8); // Canvas width and height.
+            qToBigEndian(quint16(1), control + 28);
+            qToBigEndian(quint16(10), control + 30);
+            control[32] = 1; // Clear the poster before blending the first real frame.
+            writeChecksum(control, controlSize);
+            normalized.append(reinterpret_cast<const char *>(control), extraBytes);
+            added = true;
+        }
+        const auto position = normalized.size();
+        normalized.append(reinterpret_cast<const char *>(chunk), size + chunkOverhead);
+        const bool animationControl = !memcmp(name, "acTL", 4);
+        const bool frameControl = !memcmp(name, "fcTL", 4);
+        const bool frameData = !memcmp(name, "fdAT", 4);
+        if (animationControl || frameControl || frameData) {
+            if ((animationControl && size != 8) || (frameControl && size != controlSize)
+                || (frameData && size < 4))
+                return { };
+            const auto original = qFromBigEndian<quint32>(chunk + 8);
+            const bool invalid = animationControl ? original == 0 || original > MaxFrames
+                                                  : original != nextSequence++;
+            if (invalid || crc32(0, name, size + 4) != qFromBigEndian<quint32>(chunk + 8 + size))
+                return { };
+            auto *updated = reinterpret_cast<uchar *>(normalized.data() + position);
+            qToBigEndian(original + 1, updated + 8);
+            writeChecksum(updated, size);
+        }
+        offset += size + chunkOverhead;
+        if (!memcmp(name, "IEND", 4))
+            return added && nextSequence > 0 ? normalized : QByteArray();
+    }
+    return { };
 }
 
 struct Source
 {
     QFile file;
     QString path;
+    QByteArray normalizedPng;
     CFObject<CFDataRef> data;
     CFObject<CGImageSourceRef> image;
+    CFObject<CGImageRef> rawPreview;
     QSvgRenderer svg;
+    Qv::VectorImageData pdf;
     CIRAWFilter *raw = nil;
     QList<QSize> sizes;
     QList<int> delays;
@@ -190,9 +264,159 @@ struct Source
     bool wide = false;
     bool untagged = false;
     bool hdr = false;
+    bool qtRaster = false;
+    bool portableFloatmap = false;
+    bool animatedPng = false;
+    int imageIndex = 0;
+    int rawPreviewOrientation = 1;
     int repeats = -1;
     struct stat original{ };
     const uchar *bytes = nullptr;
+
+    QByteArray content() const
+    {
+        return QByteArray::fromRawData(reinterpret_cast<const char *>(bytes), file.size());
+    }
+
+    void loadSvg()
+    {
+        const QByteArray markup = svgData(bytes, file.size());
+        if (markup.isEmpty() || !allowedSvg(markup) || !svg.load(markup) || svg.animated()) {
+            error = "vector-restricted";
+            return;
+        }
+        type = "vector";
+        alpha = true;
+        sizes.append(svg.defaultSize());
+    }
+
+    void loadEps()
+    {
+        QTemporaryFile snapshot(QDir::tempPath() + "/fovelle-conversion-XXXXXX.eps");
+        if (!snapshot.open() || snapshot.write(content()) != file.size() || !snapshot.flush()) {
+            error = "source-unreadable";
+            return;
+        }
+        auto decoded = QVCocoaFunctions::readImageWithImageIO(snapshot.fileName(), 64);
+        if (!decoded.vectorImage.isValid()) {
+            error = "eps-unavailable";
+            return;
+        }
+        pdf = std::move(decoded.vectorImage);
+        type = "vector";
+        alpha = true;
+        wide = true;
+        sizes.append(decoded.intrinsicSize);
+    }
+
+    void loadQtRaster(const QByteArray &suffix)
+    {
+        QBuffer buffer;
+        buffer.setData(content());
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer);
+        if (!reader.canRead() && QImageReader::supportedImageFormats().contains(suffix)) {
+            reader.setFormat(suffix);
+            buffer.seek(0);
+        }
+        const auto detected = reader.format();
+        if (detected == "svg" || detected == "svgz") {
+            loadSvg();
+            return;
+        }
+        if (detected.isEmpty() || detected == "pdf" || !reader.canRead()) {
+            error = "unsupported-source";
+            return;
+        }
+        QSize size = reader.size();
+        if (reader.transformation() & QImageIOHandler::TransformationRotate90)
+            size.transpose();
+        type = "still";
+        qtRaster = true;
+        format = QString::fromLatin1(detected);
+        alpha = detected != "xbm" && detected != "pbm" && detected != "pgm" && detected != "ppm";
+        sizes.append(size);
+    }
+
+    bool loadRaw(UTType *detected, const QString &suffix)
+    {
+        NSMutableOrderedSet<UTType *> *candidates = [NSMutableOrderedSet orderedSet];
+        if ([detected conformsToType:UTTypeRAWImage])
+            [candidates addObject:detected];
+        // Several camera files begin with a valid TIFF preview. A RAW filename
+        // supplies a decoder hint, while the decoder still checks the bytes.
+        if (!suffix.isEmpty()
+            && (!detected || [detected conformsToType:UTTypeTIFF] || candidates.count)
+            && suffix != "tif" && suffix != "tiff") {
+            for (UTType *hint in [UTType typesWithTag:suffix.toNSString()
+                                             tagClass:UTTagClassFilenameExtension
+                                     conformingToType:UTTypeRAWImage]) {
+                if (!hint.dynamic)
+                    [candidates addObject:hint];
+            }
+        }
+        if (!candidates.count)
+            return false;
+        for (UTType *hint in candidates) {
+            auto *filter = [CIRAWFilter filterWithImageData:(__bridge NSData *)data.get()
+                                             identifierHint:hint.identifier];
+            filter.draftModeEnabled = NO;
+            filter.scaleFactor = 1.0f;
+            filter.extendedDynamicRangeAmount = 0.0f;
+            CIImage *developed = filter.outputImage;
+            if (!developed)
+                continue;
+            const CGRect extent = developed.extent;
+            if (CGRectIsEmpty(extent) || CGRectIsInfinite(extent) || extent.size.width > INT_MAX
+                || extent.size.height > INT_MAX)
+                continue;
+            raw = filter;
+            type = "raw";
+            highDepth = true;
+            sizes.append(QSize(qRound(extent.size.width), qRound(extent.size.height)));
+            return true;
+        }
+        const auto preview = [this](CGImageSourceRef source) {
+            if (source && CGImageSourceGetCount(source))
+                rawPreview.reset(CGImageSourceCreateThumbnailAtIndex(
+                        source, 0, (__bridge CFDictionaryRef) @{
+                            (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize : @2048,
+                            (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform : @YES
+                        }));
+        };
+        for (UTType *hint in candidates) {
+            const CFObject<CGImageSourceRef> hinted(
+                    CGImageSourceCreateWithData(data.get(), (__bridge CFDictionaryRef) @{
+                        (__bridge NSString *)kCGImageSourceTypeIdentifierHint : hint.identifier
+                    }));
+            preview(hinted.get());
+            if (rawPreview)
+                break;
+        }
+        if (!rawPreview)
+            preview(image.get());
+        // A TIFF header can expose a small, readable preview as its first image.
+        if (!rawPreview && [detected conformsToType:UTTypeTIFF]
+            && CGImageSourceGetCount(image.get()) > 0) {
+            const auto props = properties(image.get(), 0);
+            const auto size = dimensions(props);
+            if (size.isValid() && size.width() <= 2048 && size.height() <= 2048) {
+                rawPreview.reset(CGImageSourceCreateImageAtIndex(image.get(), 0, nullptr));
+                rawPreviewOrientation =
+                        [props[(__bridge NSString *)kCGImagePropertyOrientation] intValue];
+            }
+        }
+        if (!rawPreview) {
+            error = "raw-unavailable";
+            return true;
+        }
+        type = "still";
+        QSize size(int(CGImageGetWidth(rawPreview.get())), int(CGImageGetHeight(rawPreview.get())));
+        if (rawPreviewOrientation >= 5 && rawPreviewOrientation <= 8)
+            size.transpose();
+        sizes.append(size);
+        return true;
+    }
 
     bool checkVersion(const QString &version) const
     {
@@ -223,76 +447,103 @@ struct Source
             error = "source-unreadable";
             return;
         }
-        data.reset(CFDataCreateWithBytesNoCopy(nullptr, bytes, file.size(), kCFAllocatorNull));
         const QString suffix = QFileInfo(path).suffix().toLower();
         if (suffix == "svg" || suffix == "svgz") {
-            const QByteArray markup = svgData(bytes, file.size());
-            if (markup.isEmpty() || !allowedSvg(markup) || !svg.load(markup) || svg.animated()) {
-                error = "vector-restricted";
-                return;
-            }
-            type = "vector";
-            alpha = true;
-            sizes.append(svg.defaultSize());
+            loadSvg();
+            return;
+        }
+        if (suffix == "eps" || suffix == "epsf" || suffix == "epsi") {
+            loadEps();
+            return;
+        }
+        if (QvColor::isPortableFloatmap(content().left(16))) {
+            QBuffer buffer;
+            buffer.setData(content());
+            buffer.open(QIODevice::ReadOnly);
+            sizes.append(QvColor::readPortableFloatmap(buffer));
+            type = "still";
+            portableFloatmap = highDepth = hdr = true;
+            return;
+        }
+        data.reset(CFDataCreateWithBytesNoCopy(nullptr, bytes, file.size(), kCFAllocatorNull));
+        if (!data) {
+            error = "source-unreadable";
             return;
         }
         image.reset(CGImageSourceCreateWithData(data.get(), nullptr));
-        if (!image) {
+        const CFStringRef identifier = image ? CGImageSourceGetType(image.get()) : nullptr;
+        UTType *nativeType =
+                identifier ? [UTType typeWithIdentifier:(__bridge NSString *)identifier] : nil;
+        if (loadRaw(nativeType, suffix))
+            return;
+        if (![nativeType conformsToType:UTTypeImage]) {
+            loadQtRaster(suffix.toLatin1());
+            return;
+        }
+        format = string(identifier);
+        if (format == "public.svg-image") {
+            loadSvg();
+            return;
+        }
+        bool poster = false;
+        if (format == "public.png"
+            && !pngAnimationOrHDR(bytes, file.size(), &animatedPng, &poster, &hdr)) {
             error = "unsupported-source";
             return;
         }
-        format = string(CGImageSourceGetType(image.get()));
-        const QStringList raster{ "public.jpeg", "public.png",        "com.compuserve.gif",
-                                  "public.tiff", "com.microsoft.bmp", "org.webmproject.webp" };
-        if (format == "com.adobe.raw-image" || suffix == "dng") {
-            raw = [CIRAWFilter filterWithImageData:(__bridge NSData *)data.get()
-                                    identifierHint:nil];
-            if (!raw) {
-                error = "raw-unavailable";
+        if (poster) {
+            normalizedPng = apngIncludingPoster(bytes, file.size());
+            if (normalizedPng.isEmpty()) {
+                error = "animated-source";
                 return;
             }
-            raw.draftModeEnabled = NO;
-            raw.scaleFactor = 1.0f;
-            raw.extendedDynamicRangeAmount = 0.0f;
-            type = "raw";
-            highDepth = true;
-            sizes.append(dimensions(properties(image.get(), 0)));
-            return;
+            const CFObject<CFDataRef> normalized(CFDataCreateWithBytesNoCopy(
+                    nullptr, reinterpret_cast<const uchar *>(normalizedPng.constData()),
+                    normalizedPng.size(), kCFAllocatorNull));
+            image.reset(normalized ? CGImageSourceCreateWithData(normalized.get(), nullptr)
+                                   : nullptr);
+            if (!image || CGImageSourceGetCount(image.get()) < 2) {
+                error = "animated-source";
+                return;
+            }
+            imageIndex = 1;
         }
-        const bool avif = format == "public.avif";
-        if (!avif && !raster.contains(format)) {
-            error = "unsupported-source";
-            return;
-        }
-        const size_t count = CGImageSourceGetCount(image.get());
+        const size_t count = CGImageSourceGetCount(image.get()) - imageIndex;
         if (count == 0 || count > MaxFrames) {
             error = "source-count";
             return;
         }
-        if (avif && count != 1) {
-            error = "unsupported-source";
-            return;
-        }
-        if (format == "public.png") {
-            bool animated = count > 1;
-            if (!pngAnimationOrHDR(bytes, file.size(), &animated, &hdr)) {
-                error = "unsupported-source";
-                return;
+        hdr |= format == "com.ilm.openexr-image" || format == "public.radiance";
+        const bool icon = format == "com.apple.icns" || format == "com.microsoft.ico"
+                || format == "com.microsoft.cur";
+        if (icon) {
+            qint64 largestArea = 0;
+            for (size_t index = 0; index < count; ++index) {
+                const auto size = dimensions(properties(image.get(), int(index)));
+                const qint64 area = qint64(size.width()) * size.height();
+                if (size.isValid() && area > largestArea) {
+                    largestArea = area;
+                    imageIndex = int(index);
+                }
             }
-            if (animated) {
-                error = "apng-unavailable";
-                return;
-            }
         }
-        if (format == "org.webmproject.webp" && count > 1)
-            type = "animation";
-        else if (format == "com.compuserve.gif" && count > 1)
-            type = "animation";
-        else if (format == "public.tiff" && count > 1)
-            type = "pages";
-        else
-            type = "still";
-
+        const bool animated = animatedPng || format == "org.webmproject.webp"
+                || format == "com.compuserve.gif" || format == "public.heics"
+                || format == "public.avis";
+        type = !icon && count > 1 ? (animated ? "animation" : "pages") : "still";
+        const CFStringRef animationDictionary = animatedPng ? kCGImagePropertyPNGDictionary
+                : format == "public.heics"                  ? kCGImagePropertyHEICSDictionary
+                                                            : nullptr;
+        if (type == "animation" && animationDictionary) {
+            const NSDictionary *root =
+                    CFBridgingRelease(CGImageSourceCopyProperties(image.get(), nullptr));
+            NSNumber *loop =
+                    root[(__bridge NSString *)animationDictionary]
+                        [(__bridge NSString *)(animatedPng ? kCGImagePropertyAPNGLoopCount
+                                                           : kCGImagePropertyHEICSLoopCount)];
+            if (loop)
+                repeats = loop.intValue == 0 ? 0 : qMax(0, loop.intValue - 1);
+        }
         if (type == "animation" && format == "org.webmproject.webp") {
             const WebPData encoded{ bytes, size_t(file.size()) };
             std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(WebPDemux(&encoded),
@@ -312,7 +563,7 @@ struct Source
                 delays.append(iterator.duration);
                 WebPDemuxReleaseIterator(&iterator);
             }
-        } else if (type == "animation") {
+        } else if (type == "animation" && format == "com.compuserve.gif") {
             NSDictionary *root =
                     CFBridgingRelease(CGImageSourceCopyProperties(image.get(), nullptr));
             NSDictionary *gif = root[(__bridge NSString *)kCGImagePropertyGIFDictionary];
@@ -320,15 +571,18 @@ struct Source
             if (loop)
                 repeats = loop.intValue;
         }
-        for (size_t i = 0; i < count; ++i) {
-            NSDictionary *props = properties(image.get(), int(i));
+        for (size_t i = 0; i < (icon ? 1 : count); ++i) {
+            const int index = imageIndex + int(i);
+            NSDictionary *props = properties(image.get(), index);
             sizes.append(dimensions(props));
             alpha |= [props[(__bridge NSString *)kCGImagePropertyHasAlpha] boolValue];
             highDepth |= [props[(__bridge NSString *)kCGImagePropertyDepth] intValue] > 8;
             const CFObject<CFDictionaryRef> gainMap(CGImageSourceCopyAuxiliaryDataInfoAtIndex(
-                    image.get(), i, kCGImageAuxiliaryDataTypeHDRGainMap));
-            hdr |= hasHdr(props) || bool(gainMap)
-                    || (avif && [props[@"Headroom"] doubleValue] > 1.0);
+                    image.get(), index, kCGImageAuxiliaryDataTypeHDRGainMap));
+            const CFObject<CFDictionaryRef> isoGainMap(CGImageSourceCopyAuxiliaryDataInfoAtIndex(
+                    image.get(), index, kCGImageAuxiliaryDataTypeISOGainMap));
+            hdr |= hasHdr(props) || bool(gainMap) || bool(isoGainMap) ||
+                    [props[@"Headroom"] doubleValue] > 1.0;
             NSString *profile = props[(__bridge NSString *)kCGImagePropertyProfileName];
             if ([profile localizedCaseInsensitiveContainsString:@"Display P3"] ||
                 [profile localizedCaseInsensitiveContainsString:@"Adobe RGB"] ||
@@ -341,10 +595,27 @@ struct Source
                 NSDictionary *gif = props[(__bridge NSString *)kCGImagePropertyGIFDictionary];
                 NSNumber *delay = gif[(__bridge NSString *)kCGImagePropertyGIFUnclampedDelayTime];
                 delays.append(delay ? qRound(delay.doubleValue * 1000) : 0);
+            } else if (type == "animation" && animationDictionary) {
+                NSDictionary *timing = props[(__bridge NSString *)animationDictionary];
+                NSNumber *delay =
+                        timing[(__bridge NSString
+                                        *)(animatedPng ? kCGImagePropertyAPNGUnclampedDelayTime
+                                                       : kCGImagePropertyHEICSUnclampedDelayTime)];
+                if (!delay)
+                    delay = timing[(__bridge NSString *)(animatedPng
+                                                                 ? kCGImagePropertyAPNGDelayTime
+                                                                 : kCGImagePropertyHEICSDelayTime)];
+                const double seconds = delay ? delay.doubleValue : 0.1;
+                delays.append(std::isfinite(seconds)
+                                      ? qRound(qBound(0.0, seconds, 16777.216) * 1000)
+                                      : 0);
             }
         }
-        if (type == "animation")
+        if (type == "animation") {
             alpha = true;
+            if (delays.size() != sizes.size())
+                delays = QList<int>(sizes.size(), 0);
+        }
     }
 };
 
@@ -353,8 +624,6 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
     const QString target = options.value("target").toString();
     QJsonArray sizes;
     QJsonArray impacts;
-    if (source.hdr)
-        return failure("hdr-unavailable");
     qint64 retainedBytes = 0;
     const bool preserve = options.value("sequence").toString().isEmpty()
             || options.value("sequence") == "preserve";
@@ -366,7 +635,7 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
         if (!validSize(output, target))
             continue; // The planner reports dimension limits for the selected frames.
         const bool flatten = source.alpha && (target == "jpg" || target == "bmp");
-        const bool transform = size != output || flatten || source.wide;
+        const bool transform = size != output || flatten || source.wide || source.hdr;
         const QSize decodedInput = source.type == "vector" ? QSize(0, 0) : size;
         if (!decodeBound(decodedInput, output, source.highDepth, transform,
                          source.type == "animation"))
@@ -383,6 +652,10 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
         impacts.append("rasterize");
     if (source.type == "raw")
         impacts.append("raw-develop");
+    if (source.rawPreview)
+        impacts.append("raw-preview");
+    if (source.hdr)
+        impacts.append("hdr-to-sdr");
     if (source.alpha && (target == "jpg" || target == "bmp"))
         impacts.append("flatten");
     if (target == "gif")
@@ -397,30 +670,31 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
     if (source.untagged)
         impacts.append("assume-srgb");
     const QString sequence = options.value("sequence").toString();
+    QString timelineError;
     if (source.type == "animation" && (target == "gif" || target == "webp")
         && (sequence.isEmpty() || sequence == "preserve")) {
         qint64 time = 0;
         for (const int delay : source.delays) {
-            if (delay <= 10)
-                return failure("animation-timing");
-            if (target == "gif") {
-                const qint64 ticks = (time + delay + 5) / 10 - (time + 5) / 10;
-                if (ticks < 2 || ticks > 65535)
-                    return failure("animation-timing");
-            } else if (delay > 0xffffff) {
-                return failure("animation-timing");
-            }
+            const qint64 ticks = (time + delay + 5) / 10 - (time + 5) / 10;
+            if (delay <= 10 || (target == "gif" && (ticks < 2 || ticks > 65535))
+                || (target == "webp" && delay > 0xffffff))
+                timelineError = "animation-timing";
             time += delay;
             if (time > INT_MAX)
-                return failure("animation-timing");
+                timelineError = "animation-timing";
         }
         if (source.repeats >= 65535 && target == "webp")
-            return failure("animation-loops");
+            timelineError = "animation-loops";
+        if (sequence == "preserve" && !timelineError.isEmpty())
+            return failure(timelineError);
     }
-    return {
+    QJsonObject info{
         { "type", source.type }, { "sizes", sizes },        { "count", int(source.sizes.size()) },
         { "impacts", impacts },  { "alpha", source.alpha }, { "highDepth", source.highDepth }
     };
+    if (!timelineError.isEmpty())
+        info.insert("timelineError", timelineError);
+    return info;
 }
 
 QColorSpace pixelSpace(CGColorSpaceRef space)
@@ -438,7 +712,7 @@ QColorSpace pixelSpace(CGColorSpaceRef space)
     return QColorSpace(QColorSpace::SRgb);
 }
 
-QImage pixels(CGImageRef source, bool highDepth)
+QImage pixels(CGImageRef source, bool highDepth, bool forceSRgb = false)
 {
     if (!source)
         return { };
@@ -454,7 +728,8 @@ QImage pixels(CGImageRef source, bool highDepth)
                             : QImage::Format_RGBA8888_Premultiplied);
     if (result.isNull())
         return { };
-    const auto profile = pixelSpace(CGImageGetColorSpace(source));
+    const auto profile =
+            forceSRgb ? QColorSpace(QColorSpace::SRgb) : pixelSpace(CGImageGetColorSpace(source));
     const QByteArray icc = profile.iccProfile();
     const CFObject<CFDataRef> data(
             CFDataCreate(nullptr, reinterpret_cast<const UInt8 *>(icc.constData()), icc.size()));
@@ -602,6 +877,10 @@ struct Frames
     QImage read(int index, QSize size)
     {
         if (source.type == "vector") {
+            if (source.pdf.isValid())
+                return QVCocoaFunctions::renderPDFVectorTile(
+                        source.pdf.encodedData, source.pdf.logicalSize,
+                        QRectF(QPointF(), source.pdf.logicalSize), size);
             QImage canvas(size, QImage::Format_RGBA8888_Premultiplied);
             if (canvas.isNull())
                 return { };
@@ -611,6 +890,23 @@ struct Frames
             painter.end();
             canvas.setColorSpace(QColorSpace(QColorSpace::SRgb));
             return canvas;
+        }
+        if (source.portableFloatmap || source.qtRaster) {
+            QBuffer buffer;
+            buffer.setData(source.content());
+            buffer.open(QIODevice::ReadOnly);
+            if (source.portableFloatmap) {
+                QImage decoded;
+                if (QvColor::readPortableFloatmap(buffer, &decoded).isValid())
+                    decoded.convertToColorSpace(QColorSpace(QColorSpace::SRgb));
+                return decoded;
+            }
+            QImageReader reader(&buffer, source.format.toLatin1());
+            reader.setAutoTransform(true);
+            QImage decoded = reader.read();
+            if (!decoded.isNull() && !decoded.colorSpace().isValid())
+                decoded.setColorSpace(QColorSpace(QColorSpace::SRgb));
+            return decoded;
         }
         if (source.raw) {
             CIImage *image = source.raw.outputImage;
@@ -624,7 +920,9 @@ struct Frames
                                                        : nullptr);
             return pixels(developed.get(), true);
         }
-        if (source.type == "animation") {
+        if (source.rawPreview)
+            return oriented(pixels(source.rawPreview.get(), false), source.rawPreviewOrientation);
+        if (source.type == "animation" && (webp || gifBytes.isOpen())) {
             QImage canvas;
             while (animationIndex <= index) {
                 if (webp) {
@@ -646,19 +944,24 @@ struct Frames
             canvas.setColorSpace(QColorSpace(QColorSpace::SRgb));
             return canvas;
         }
+        index += source.imageIndex;
+        NSMutableDictionary *decodeOptions = [NSMutableDictionary
+                dictionaryWithObject:@NO
+                              forKey:(__bridge NSString *)kCGImageSourceShouldCache];
+        if (source.hdr)
+            decodeOptions[(__bridge NSString *)kCGImageSourceDecodeRequest] =
+                    (__bridge NSString *)kCGImageSourceDecodeToSDR;
         const CFObject<CGImageRef> decoded(CGImageSourceCreateImageAtIndex(
-                source.image.get(), index,
-                (__bridge CFDictionaryRef)
-                        @{(__bridge NSString *)kCGImageSourceShouldCache : @NO}));
+                source.image.get(), index, (__bridge CFDictionaryRef)decodeOptions));
         if (!decoded
             || CGImageSourceGetStatusAtIndex(source.image.get(), index) != kCGImageStatusComplete)
             return { };
         const int orientation =
                 [properties(source.image.get(),
                             index)[(__bridge NSString *)kCGImagePropertyOrientation] intValue];
-        if (source.format == "public.png")
+        if (source.format == "public.png" && !source.animatedPng && !source.hdr)
             return oriented(readPng(source, CGImageGetColorSpace(decoded.get())), orientation);
-        return oriented(pixels(decoded.get(), source.highDepth), orientation);
+        return oriented(pixels(decoded.get(), source.highDepth, source.hdr), orientation);
     }
 };
 

@@ -444,6 +444,81 @@ bool isStandardNetpbm(const QByteArray &header)
             && (header[1] == '2' || header[1] == '3' || header[1] == '5' || header[1] == '6')
             && (header[2] == ' ' || header[2] == '\n' || header[2] == '\r' || header[2] == '\t');
 }
+
+bool isPortableFloatmap(const QByteArray &header)
+{
+    return header.size() >= 3 && header[0] == 'P' && (header[1] == 'F' || header[1] == 'f')
+            && (header[2] == ' ' || header[2] == '\n' || header[2] == '\r' || header[2] == '\t');
+}
+
+QSize readPortableFloatmap(QIODevice &file, QImage *pixels)
+{
+    const auto magic = file.readLine(32).trimmed();
+    if (magic != "PF" && magic != "Pf")
+        return { };
+    const auto headerLine = [&file] {
+        // Bound comments and reject an unterminated line before the binary raster.
+        for (int line = 0; line < 32; ++line) {
+            auto data = file.readLine(4096);
+            if (!data.endsWith('\n'))
+                return QByteArray();
+            const auto comment = data.indexOf('#');
+            if (comment >= 0)
+                data.truncate(comment);
+            data = data.simplified();
+            if (!data.isEmpty())
+                return data;
+        }
+        return QByteArray();
+    };
+    const auto dimensions = headerLine().split(' ');
+    bool widthOk = false, heightOk = false, scaleOk = false;
+    const int width = dimensions.value(0).toInt(&widthOk);
+    const int height = dimensions.value(1).toInt(&heightOk);
+    const double scale = headerLine().toDouble(&scaleOk);
+    const int channels = magic == "PF" ? 3 : 1;
+    const qint64 rowBytes = qint64(width) * channels * 4;
+    constexpr qint64 fallbackAllocationLimit = 256LL * 1024 * 1024;
+    const qint64 allocationLimit = QImageReader::allocationLimit() > 0
+            ? qint64(QImageReader::allocationLimit()) * 1024 * 1024
+            : fallbackAllocationLimit;
+    if (dimensions.size() != 2 || !widthOk || !heightOk || !scaleOk || width < 1 || height < 1
+        || !std::isfinite(scale) || scale == 0 || rowBytes > (file.size() - file.pos()) / height
+        || qint64(width) > allocationLimit / height / 8)
+        return { };
+    const QSize size(width, height);
+    if (!pixels)
+        return size;
+    QImage image(size, QImage::Format_RGBX64);
+    if (image.isNull())
+        return { };
+    for (int y = height - 1; y >= 0; --y) {
+        const auto row = file.read(rowBytes);
+        if (row.size() != rowBytes)
+            return { };
+        auto *destination = reinterpret_cast<QRgba64 *>(image.scanLine(y));
+        const char *input = row.constData();
+        for (int x = 0; x < width; ++x) {
+            quint16 color[3]{ };
+            for (int channel = 0; channel < channels; ++channel, input += 4) {
+                const quint32 bits = scale < 0 ? qFromLittleEndian<quint32>(input)
+                                               : qFromBigEndian<quint32>(input);
+                float sample;
+                memcpy(&sample, &bits, sizeof sample);
+                if (!std::isfinite(sample))
+                    return { };
+                color[channel] =
+                        quint16(qRound(qBound(0.0, sample * std::abs(scale), 1.0) * 65535.0));
+            }
+            if (channels == 1)
+                color[1] = color[2] = color[0];
+            destination[x] = QRgba64::fromRgba64(color[0], color[1], color[2], 65535);
+        }
+    }
+    image.setColorSpace(QColorSpace(QColorSpace::SRgbLinear));
+    *pixels = std::move(image);
+    return size;
+}
 QColorSpace bt709ColorSpace()
 {
     static const QColorSpace space = [] {
@@ -597,6 +672,15 @@ SourceInfo readSource(const QString &path)
     if (!file.open(QIODevice::ReadOnly))
         return { };
     const auto header = file.peek(16);
+    if (isPortableFloatmap(header)) {
+        SourceInfo info;
+        info.iccState = ICCState::Absent;
+        info.origin = Origin::Container;
+        info.spaceName = QStringLiteral("Linear sRGB (PFM)");
+        info.primaries = QStringLiteral("sRGB / BT.709");
+        info.transfer = QStringLiteral("linear");
+        return info;
+    }
     if (isStandardNetpbm(header)) {
         SourceInfo info;
         info.iccState = ICCState::Absent;

@@ -25,6 +25,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <cmath>
+#include <utility>
 
 namespace {
 constexpr int ComparisonHandleWidth = 8;
@@ -265,7 +266,7 @@ QVComparison::~QVComparison()
 bool QVComparison::canStart() const
 {
     const auto &details = reference->getCurrentFileDetails();
-    return details.isPixmapLoaded && details.sourceIsFile && !details.isMovieLoaded
+    return details.isPixmapLoaded && details.sourceIsFile && !details.errorData
             && !reference->thumbnailImageCore().thumbnailNavigationBusy()
             && !reference->getSourceLifetime();
 }
@@ -296,6 +297,9 @@ void QVComparison::enter()
 {
     if (isActive() || !canStart())
         return;
+    resumeReferenceAnimation = reference->getLoadedMovie().state() == QVMovie::Running;
+    if (resumeReferenceAnimation)
+        reference->setPaused(true);
     referenceSession = reference->getSessionState();
     referenceInitialCenter = reference->comparisonImageCenter();
     referenceCenter = referenceInitialCenter;
@@ -405,6 +409,8 @@ void QVComparison::leave()
     reference->restoreComparisonCenter(referenceInitialCenter);
     reference->refreshComparisonPresentation();
     reference->thumbnailImageCore().setComparisonPreloadsSuspended(false);
+    if (std::exchange(resumeReferenceAnimation, false))
+        reference->setPaused(false);
     reference->setFocus();
     emit stateChanged();
 }

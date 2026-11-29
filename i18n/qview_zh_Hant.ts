@@ -3050,6 +3050,14 @@ You can reenable it in Preferences.</source>
         <translation>使用系統預設參數演算 RAW。</translation>
     </message>
     <message>
+        <source>The camera's embedded RAW preview is used for this output.</source>
+        <translation>此輸出使用相機內嵌的 RAW 預覽。</translation>
+    </message>
+    <message>
+        <source>HDR brightness is mapped to SDR for this output.</source>
+        <translation>此輸出會將 HDR 亮度映射為 SDR。</translation>
+    </message>
+    <message>
         <source>The color space is assumed to be sRGB.</source>
         <translation>以 sRGB 解讀來源色彩。</translation>
     </message>
@@ -3062,8 +3070,8 @@ You can reenable it in Preferences.</source>
         <translation>影像可能拉伸至所選尺寸。</translation>
     </message>
     <message>
-        <source>The selected frames are saved without their animation timeline.</source>
-        <translation>所選影格將儲存成靜態影像，省略動畫時序。</translation>
+        <source>Only the first animation frame is saved.</source>
+        <translation>只儲存動畫的第一幀。</translation>
     </message>
     <message>
         <source>The source changed. Run the preview again.</source>

@@ -14,12 +14,13 @@ LOCAL_TESTS = {
     "FovelleConversionOpening", "FovelleConversionOpeningStatic", "FovelleLocalWindows",
     "FovelleLocalGraphics", "FovelleLocalImageCore", "FovelleLocalFileInfo",
     "FovelleLocalAbout", "FovelleLocalContracts", "FovelleHDRNavigationStatic",
-    "FovelleComparisonStability",
+    "FovelleComparisonStability", "FovelleFormatContracts",
 }
 REGRESSION_TESTS = {
     "FovelleFastTests", "FovelleComparison16KHDR", "FovelleThumbnailDynamic",
     "FovelleSettingsLayout", "FovelleConversionLifecycle", "FovelleRegressionContracts",
     "FovelleHDRNavigation", "FovelleHDRNavigationStatic", "FovelleComparisonStability",
+    "FovelleFormatContracts",
 }
 COMPARISON_CASES = {
     "testCompareCommandSpacing", "testCompareFileSpacing", "testCompareFirstLoadKeepsReference",

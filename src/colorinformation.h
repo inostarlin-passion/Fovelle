@@ -8,6 +8,7 @@
 #include <optional>
 
 class QFile;
+class QIODevice;
 
 namespace QvColor {
 enum class ICCState { Unknown, Absent, Embedded, Invalid, Unsupported };
@@ -51,6 +52,8 @@ struct Information
 bool isStandardNetpbm(const QByteArray &header);
 QColorSpace bt709ColorSpace();
 QImage readStandardNetpbm(const QString &path, QString *error);
+bool isPortableFloatmap(const QByteArray &header);
+QSize readPortableFloatmap(QIODevice &file, QImage *pixels = nullptr);
 SourceInfo readSource(const QString &path);
 bool ensureJpegIccProfile(QFile &file, const QByteArray &icc, qint64 sizeLimit);
 QString spaceName(const QColorSpace &space);

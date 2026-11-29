@@ -807,6 +807,12 @@ bool QVMovie::isValid() const
     return d->isValid();
 }
 
+bool QVMovie::supportsAnimation() const
+{
+    Q_D(const QVMovie);
+    return d->nativeAnimation || d->reader->supportsAnimation();
+}
+
 QImageReader::ImageReaderError QVMovie::lastError() const
 {
     Q_D(const QVMovie);

@@ -12,28 +12,20 @@ macOS 15.0 or later.
 
 ## Key Features
 
-- Supports most common RAW image formats.
-- upports HDR rendering and display for both RAW and non-RAW images, with smooth brightness transitions.
-- Supports vector rendering for EPS and SVG images, with zoom levels up to 6400%.
-- Provides smooth zooming and panning for all images.
-- Supports side-by-side comparison of two images.
-- Provides fast cold-start image loading.
-- Preloads images for faster navigation.
-- Supports light, dark, and system appearance modes.
-- Provides rich, customizable keyboard and mouse shortcuts.
-- Provides a thumbnail strip that appears and hides automatically and scrolls horizontally with the mouse wheel or a horizontal swipe.
+- Single-image and batch format conversion to BMP, GIF, JPEG, PNG, TIFF, and WebP, with resizing and quality controls. Still exports of animations use the first frame. GIF and WebP retain animation when the source timeline can be represented.
+- Side-by-side comparison with linked or independent zoom and pan. Animated reference images pause during comparison, and animated candidates are shown as still frames.
+- RAW and HDR viewing with smooth brightness transitions on supported displays.
+- Vector rendering for EPS and SVG, with zoom up to 6400%.
+- Smooth zoom and pan, with optional actual-size display and zoom retention between images.
+- Adjacent-image preloading and an auto-hiding thumbnail strip for folder navigation.
 
 ## Additional Features
 
-- Displays small images at their actual size (1:1).
-- Supports keeping the same zoom level when switching between images.
-- Supports pressing Esc to close the window or quit the app.
-- Provides floating navigation buttons on the left and right sides of the window that automatically appear and disappear as needed.
-- Displays vertical and horizontal scrollbars only when needed.
-- Uses the AGPL Ghostscript runtime bundled with release builds for EPS decoding.
-- Supports opening images directly from URLs.
-- Supports frame-by-frame playback of animated images (e.g. GIFs), playback speed adjustment, and saving the current frame.
-- Supports slideshow mode.
+- Customizable keyboard and mouse shortcuts, including configurable Escape behavior.
+- Light, dark, and system appearance modes, plus on-demand navigation buttons and scrollbars.
+- Animation playback controls, frame stepping, and saving the current frame.
+- Slideshow playback and opening images directly from URLs.
+- Release builds include the AGPL Ghostscript runtime for EPS rendering.
 
 ## Light Appearance
 
@@ -44,6 +36,8 @@ macOS 15.0 or later.
 ![](docs/snapshot2.jpg)
 
 ## Supported Formats
+
+Available decoders depend on the macOS version, and RAW camera variants follow [Apple’s RAW support](https://support.apple.com/en-ie/120534). Conversion can rasterize vector files, export still frames or pages, and render HDR sources for SDR output.
 
 - Adobe Photoshop
 - APNG
@@ -62,15 +56,15 @@ macOS 15.0 or later.
 - Epson RAW
 - Fuji RAW
 - GIF
-- HEIF
-- HEIF Image Sequence
 - Hasselblad 3FR RAW
 - Hasselblad FFF RAW
+- HEIF
+- HEIF Image Sequence
 - JPEG
 - JPEG 2000
 - JPEG XL
-- KTX Textures
 - Kodak RAW
+- KTX Textures
 - Leaf RAW
 - Leica RAW
 - Leica RWL RAW
@@ -79,18 +73,18 @@ macOS 15.0 or later.
 - Nikon NEF RAW
 - Nikon NEFX RAW
 - Nikon NRW RAW
-- OpenEXR
 - Olympus ORF RAW
+- OpenEXR
 - Panasonic RAW
 - Panasonic RW2 RAW
-- Portable Bitmap
-- Portable Graymap
-- PNG
-- Portable Pixmap
-- PVRTC Textures
 - Pentax RAW
 - Phase One RAW
+- PNG
+- Portable Bitmap
 - Portable FloatMap
+- Portable Graymap
+- Portable Pixmap
+- PVRTC Textures
 - QuickDraw Picture
 - Radiance HDR
 - Samsung RAW

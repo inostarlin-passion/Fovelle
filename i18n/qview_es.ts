@@ -2665,6 +2665,14 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Se revela el RAW con los ajustes del sistema.</translation>
     </message>
     <message>
+        <source>The camera's embedded RAW preview is used for this output.</source>
+        <translation>Esta salida usa la vista previa RAW incrustada por la cámara.</translation>
+    </message>
+    <message>
+        <source>HDR brightness is mapped to SDR for this output.</source>
+        <translation>El brillo HDR se adapta a SDR para esta salida.</translation>
+    </message>
+    <message>
         <source>The color space is assumed to be sRGB.</source>
         <translation>Se interpreta el espacio de color como sRGB.</translation>
     </message>
@@ -2677,8 +2685,8 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>La imagen puede deformarse para ajustarse al tamaño elegido.</translation>
     </message>
     <message>
-        <source>The selected frames are saved without their animation timeline.</source>
-        <translation>Los fotogramas se guardan como imágenes estáticas, sin la temporización.</translation>
+        <source>Only the first animation frame is saved.</source>
+        <translation>Solo se guarda el primer fotograma de la animación.</translation>
     </message>
     <message>
         <source>The source changed. Run the preview again.</source>

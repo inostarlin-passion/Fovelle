@@ -210,6 +210,9 @@ add_test(NAME FovelleConversionOpeningStatic COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/conversion_opening_static.py)
 set_tests_properties(FovelleConversionOpeningStatic PROPERTIES TIMEOUT 0 LABELS "conversion-opening")
 
+add_test(NAME FovelleFormatContracts COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/format_coverage.py --static)
+
 add_test(NAME FovelleHDRNavigationStatic COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/hdr_navigation_static.py)
 set_tests_properties(FovelleHDRNavigationStatic PROPERTIES TIMEOUT 0)
@@ -889,6 +892,10 @@ if(FOVELLE_CONVERSION_PILLOW EQUAL 0)
                 $<TARGET_FILE:Fovelle>)
     # The app already has its packaged RPATH, but CI deploys Qt after testing.
     set_tests_properties(FovelleConversion PROPERTIES TIMEOUT 0
+        ENVIRONMENT "FOVELLE_TEST_QT_CORE=$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Core>")
+    add_test(NAME FovelleFormatCoverage COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/format_coverage.py $<TARGET_FILE:Fovelle> $<TARGET_FILE:fovelle_tests>)
+    set_tests_properties(FovelleFormatCoverage PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE
         ENVIRONMENT "FOVELLE_TEST_QT_CORE=$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Core>")
 endif()
 

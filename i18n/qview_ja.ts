@@ -2665,6 +2665,14 @@ You can reenable it in Preferences.</source>
         <translation>システムの初期設定で RAW を現像します。</translation>
     </message>
     <message>
+        <source>The camera's embedded RAW preview is used for this output.</source>
+        <translation>この出力にはカメラが埋め込んだ RAW プレビューが使われます。</translation>
+    </message>
+    <message>
+        <source>HDR brightness is mapped to SDR for this output.</source>
+        <translation>この出力では HDR の明るさが SDR に変換されます。</translation>
+    </message>
+    <message>
         <source>The color space is assumed to be sRGB.</source>
         <translation>色空間を sRGB として扱います。</translation>
     </message>
@@ -2677,8 +2685,8 @@ You can reenable it in Preferences.</source>
         <translation>指定したサイズに合わせて画像が引き伸ばされる場合があります。</translation>
     </message>
     <message>
-        <source>The selected frames are saved without their animation timeline.</source>
-        <translation>選択したフレームを静止画として保存します。</translation>
+        <source>Only the first animation frame is saved.</source>
+        <translation>アニメーションの最初のフレームのみが保存されます。</translation>
     </message>
     <message>
         <source>The source changed. Run the preview again.</source>

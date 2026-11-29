@@ -471,17 +471,20 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, const std::
     const bool animation = type == "animation";
     const bool pages = type == "pages";
     const bool canPreserve =
-            (animation && (target == "gif" || target == "webp")) || (pages && target == "tiff");
+            (animation && (target == "gif" || target == "webp") && !item.contains("timelineError"))
+            || (pages && target == "tiff");
     if (count < 1 || count > MaxFrames || sizes.size() != count)
         return failure("source-count");
     if (!animation && !pages)
         sequence = "first";
+    else if (animation && (target != "gif" && target != "webp"))
+        sequence = "first";
     else if (sequence.isEmpty() && canPreserve)
         sequence = "preserve";
-    else if (sequence.isEmpty() && request.value("standardDefaults").toBool()) {
-        const int current = request.value("currentFrame").toInt(-1);
-        sequence = animation && current >= 0 && current < count ? "selected" : "first";
-    }
+    else if (animation && (sequence.isEmpty() || sequence == "selected" || sequence == "split"))
+        sequence = "first";
+    else if (sequence.isEmpty() && request.value("standardDefaults").toBool())
+        sequence = "first";
     if (sequence == "preserve" && !canPreserve)
         return failure("sequence-unavailable");
     if (sequence != "preserve" && sequence != "split" && sequence != "first"
@@ -491,9 +494,7 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, const std::
     }
     const bool split = sequence == "split";
     const bool preserve = sequence == "preserve";
-    const int first = sequence == "selected"
-            ? request.value("index").toInt(request.value("currentFrame").toInt(-1))
-            : 0;
+    const int first = sequence == "selected" ? request.value("index").toInt(-1) : 0;
     if (first < 0 || first >= count)
         return failure("frame-index");
     QJsonArray dimensions;

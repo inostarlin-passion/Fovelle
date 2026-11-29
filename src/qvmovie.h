@@ -67,6 +67,7 @@ public:
     QPixmap currentPixmap() const;
 
     bool isValid() const;
+    bool supportsAnimation() const;
     QImageReader::ImageReaderError lastError() const;
     QString lastErrorString() const;
 

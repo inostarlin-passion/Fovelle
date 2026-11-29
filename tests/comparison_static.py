@@ -78,7 +78,7 @@ class ComparisonSourceTests(unittest.TestCase):
         self.assertRegex(
             loader,
             r"(?s)const QByteArray version = fileVersion\(path\).*?"
-            r"reader.supportsAnimation\(\).*?QvAsync::isCanceled\(\) \|\| "
+            r"QvAsync::isCanceled\(\) \|\| "
             r"fileVersion\(path\) != version.*?readFile\(path, 2048, false\).*?"
             r"QvAsync::isCanceled\(\) \|\| fileVersion\(path\) != version.*?"
             r"if \(result.errorData.*?return reject\(tr\(\"Unable to display this image\.\"\)\)"

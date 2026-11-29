@@ -66,6 +66,10 @@ QString impactLabel(const QString &code)
         return localized("The vector image is rasterized at the chosen size.");
     if (code == "raw-develop")
         return localized("The RAW image is developed with the system defaults.");
+    if (code == "raw-preview")
+        return localized("The camera's embedded RAW preview is used for this output.");
+    if (code == "hdr-to-sdr")
+        return localized("HDR brightness is mapped to SDR for this output.");
     if (code == "reduce-depth")
         return localized("Color precision is reduced to 8 bits per channel.");
     if (code == "color-conversion")
@@ -73,7 +77,7 @@ QString impactLabel(const QString &code)
     if (code == "palette")
         return localized("GIF limits colors and uses binary transparency.");
     if (code == "animation-timeline")
-        return localized("The selected frames are saved without their animation timeline.");
+        return localized("Only the first animation frame is saved.");
     if (code == "page-structure")
         return localized("Pages are selected or saved as separate files.");
     if (code == "stretch")
@@ -87,7 +91,7 @@ QString errorLabel(const QString &code, const QString &target)
         return localized("Choose the first frame or page, or separate files.");
     if (code == "source-changed")
         return localized("The source changed. Run the preview again.");
-    if (code == "unsupported-source" || code == "apng-unavailable" || code == "hdr-unavailable")
+    if (code == "unsupported-source" || code == "raw-unavailable" || code == "eps-unavailable")
         return localized("This source representation cannot be converted.");
     if (code == "dimension-invalid")
         return localized("The requested image dimensions cannot be represented.");
@@ -144,7 +148,7 @@ QString folderName(const QString &path)
 bool requiresConfirmation(const QString &impact)
 {
     return impact == "animation-timeline" || impact == "page-structure" || impact == "reduce-depth"
-            || impact == "palette";
+            || impact == "palette" || impact == "hdr-to-sdr" || impact == "raw-preview";
 }
 
 enum SourceColumn { ThumbnailColumn, NameColumn, SizeColumn, EstimateColumn };
@@ -473,6 +477,8 @@ public:
         resultList->setAccessibleName(localized("Conversion results"));
         resultList->setObjectName("conversionResults");
         resultList->setTextElideMode(Qt::ElideMiddle);
+        resultList->setResizeMode(QListView::Adjust);
+        resultList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         resultList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
         resultLayout->addWidget(resultList);
         resultLayout->addStretch(1);
@@ -676,7 +682,7 @@ public:
     }
 
     void configure(QWidget *owner, bool singleMode, const QString &path = { },
-                   std::shared_ptr<void> token = { }, int selectedFrame = -1)
+                   std::shared_ptr<void> token = { })
     {
         if (running || reviewVisible || (showingResult && backgroundJob && singleMode == single)) {
             if (!running)
@@ -697,7 +703,6 @@ public:
         userTarget = false;
         losslessOnly = false;
         lifetime = std::move(token);
-        currentFrame = selectedFrame;
         ++thumbnailGeneration;
         thumbnails.clear();
         sourceList->clear();
@@ -1261,8 +1266,7 @@ private:
                  { "percent", size == "percent" ? percent->value() : 100 },
                  { "limitEnlarge", offersEnlargementLimit() && noEnlarge->isChecked() },
                  { "lock", size != "custom" || lock->isChecked() },
-                 { "quality", quality->value() },
-                 { "currentFrame", currentFrame } };
+                 { "quality", quality->value() } };
     }
 
     void startPreview()
@@ -1918,7 +1922,6 @@ private:
     int savedOutputs = 0;
     bool reviewVisible = false, destinationError = false, backgroundJob = false;
     bool namesOnlyPreview = false, fitOnPreview = false;
-    int currentFrame = -1;
     bool single = false, userTarget = false, probing = false, running = false;
     bool showingResult = false, retryable = false, heldQuit = true;
 };
@@ -1934,10 +1937,10 @@ Panel &ensurePanel()
 } // namespace
 
 void ConversionDialog::showSingle(const QString &path, std::shared_ptr<void> lifetime,
-                                  int currentFrame, QWidget *owner)
+                                  QWidget *owner)
 {
     if (!path.isEmpty())
-        ensurePanel().configure(owner, true, path, std::move(lifetime), currentFrame);
+        ensurePanel().configure(owner, true, path, std::move(lifetime));
 }
 
 void ConversionDialog::showBatch(QWidget *owner)

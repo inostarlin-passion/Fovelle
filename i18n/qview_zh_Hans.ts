@@ -2810,6 +2810,14 @@ You can reenable it in Preferences.</source>
         <translation>使用系统默认参数显影 RAW。</translation>
     </message>
     <message>
+        <source>The camera's embedded RAW preview is used for this output.</source>
+        <translation>此输出使用相机内嵌的 RAW 预览。</translation>
+    </message>
+    <message>
+        <source>HDR brightness is mapped to SDR for this output.</source>
+        <translation>此输出会将 HDR 亮度映射为 SDR。</translation>
+    </message>
+    <message>
         <source>The color space is assumed to be sRGB.</source>
         <translation>按 sRGB 解释源色彩。</translation>
     </message>
@@ -2822,8 +2830,8 @@ You can reenable it in Preferences.</source>
         <translation>图像可能拉伸至所选尺寸。</translation>
     </message>
     <message>
-        <source>The selected frames are saved without their animation timeline.</source>
-        <translation>所选帧将保存为静态图，省略动画时序。</translation>
+        <source>Only the first animation frame is saved.</source>
+        <translation>只保存动画的第一帧。</translation>
     </message>
     <message>
         <source>The source changed. Run the preview again.</source>

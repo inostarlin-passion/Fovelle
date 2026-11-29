@@ -108,6 +108,7 @@ private:
     QSplitter *splitter;
     QTimer *layoutTimer;
     QJsonObject referenceSession;
+    bool resumeReferenceAnimation = false;
     QPointF referenceInitialCenter;
     QPointF referenceCenter;
     QPointF candidateCenter;

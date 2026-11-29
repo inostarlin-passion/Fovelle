@@ -1,3 +1,125 @@
+# 格式支持、双图比较与转换结果验证
+
+## 复现与取证
+
+- 基线为 `v1.5.0` 对应的 `70332eba`。发布包中的 Qt 6.11.2 TIFF 插件对用户的 Sony ARW 返回 `canRead = true`、`supportsAnimation = false` 和 `imageCount = 0`。Image I/O 将同一原件识别为可读 Sony RAW。基线以帧数不等于 1 推断动画，因此将 ARW 排除在双图参考入口之外。 [发布版原生探针](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-thumbnail-ci.BjoEQi/format-arw-release-probe.log)
+- 转换基线对已停在第二帧的双色 GIF 写出了第二帧。带独立封面的三色 APNG 用原生探针读取两个索引时返回了同一张后续帧。修复后以独立解码器复核首帧、动画时序和部分透明画布。 [W3C APNG 规范](https://www.w3.org/TR/png-3/#apng-frame-based-animation)
+- Details 截图中的单行空间被横向滚动条占用。新构建的长文件名单行显示名称、尺寸和文件大小，展开 24 行后可沿纵向滚动至末行。 [原截图](/Users/inostarlin/Downloads/Snipaste_2026-11-29_15-48-34.jpg) · [修复后截图](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-thumbnail-ci.BjoEQi/format-evidence/conversion-result.png)
+
+## 环境和复验命令
+
+Apple Silicon、macOS 27.0.1、Qt 6.12.0、Pillow 12.3.0、系统 Ghostscript。真实 RAW 使用公开相机样本及用户的 Sony ARW，公开样本按发布方的 SHA-256 校验。其他样本来自仓库或测试生成工具。代表文件仅用于本机验证。 [raw.pixls.us 样本目录](https://raw.pixls.us/) · [Khronos KTX 1.0 规范](https://registry.khronos.org/KTX/specs/1.0/ktxspec.v1.html)
+
+在启用 `BUILD_TESTS` 与 `FOVELLE_REGRESSION_TESTS`、且 CMake 的 Python 已安装 `tests/requirements.txt` 的构建目录运行下方命令。
+
+```bash
+ctest --test-dir build --output-on-failure -R '^Fovelle(FormatContracts|FormatCoverage|Conversion|ConversionLifecycle|ComparisonDynamic)$'
+```
+
+设置 `FOVELLE_FORMAT_SAMPLE_MANIFEST` 可扩大矩阵。清单为 README 格式名称到样本路径的 JSON 对象，相对路径以清单所在目录为基准。设置 `FOVELLE_REQUIRE_ALL_FORMAT_FIXTURES=1` 后，任何缺样本的格式均会使矩阵失败。
+
+## 原子验收结果
+
+| 验收项 | 结果 | 实测依据 |
+| --- | --- | --- |
+| FCOV01 | 通过 | README 63 个名称与基线条目集合一致，顺序正确，单图及批量转换、六种输出和首帧规则均有说明。 |
+| FCOV02 | 通过 | 静态核对系统及 Qt 分派、EPS/PFM 入口、身份检查、动画识别和明细滚动策略。 |
+| FCOV03 | 60/63 个格式通过 | 360/378 个转换组合完成预检、编码与 Pillow 回读。校验输出容器、尺寸及像素，复核源文件 SHA-256。矩阵中超过 2 MiB 的样本按原尺寸的 20% 转换。另按 Sony ARW 原始尺寸 4672×7008 逐一验证六种输出。 |
+| FCOV04a | 通过 | 56 个首帧检查覆盖 GIF、WebP、常规 APNG 和独立封面 APNG，包含默认、单图、批量及旧的任意帧参数。 |
+| FCOV04b | 通过 | 8 个动画输出回读核对帧次序、颜色与 80/160 ms 时长。10 ms 延时对 GIF 和 WebP 回退到首帧。TIFF 多页保留、逐页命名及尺寸回归通过。 |
+| FCOV04c | 通过 | 带独立封面的 4×4 APNG 转为 PNG，首帧 2×2 色块内像素正确，色块外透明。 |
+| FCOV05 | 通过 | HDR JPEG、PFM 均经六种目标回读。独立确认面板告知 HDR 转 SDR，取消后没有输出。PFM 大端、反向行序和错误数据用例一并覆盖。 |
+| FCOV06 | 60/63 个格式通过 | 120/126 次角色测试各自验证来源、尺寸、可见图像已加载和候选静态状态。仓库 HDR JPEG 另作为两个角色验证。 |
+| FCOV07 | 通过 | 仓库 DNG 和原始 Sony ARW 双角色就绪。新构建加载发布包原始 TIFF 插件时，也通过了 Sony ARW 两个角色的复验。 |
+| FCOV08 | 通过 | GIF 参考在比较期间保持进入时的帧号，退出后恢复原播放或暂停状态，GIF 候选保持静态。 |
+| FCOV09 | 通过 | 单条明细整行可见，无横向滚动条，原始完整文本可访问，折叠后回到原尺寸。 |
+| FCOV10 | 通过 | 24 条明细两轮展开及折叠，顶部布局稳定，末条可滚动到达。 |
+| FCOV11 | 通过 | 非法 PFM、含外链的 SVG、预检后源被替换及输出同名冲突均通过保护用例。 |
+
+独立转换回归 39 项通过，比较布局和缩略图回归通过，本机与回归模式的 CTest 注册检查通过。 [矩阵与双图日志](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-thumbnail-ci.BjoEQi/format-regression-rerun.log) · [转换与静态回归](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-thumbnail-ci.BjoEQi/format-focused-regression.log) · [本机注册](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-thumbnail-ci.BjoEQi/format-local-contracts.log) · [首帧规则基线](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-thumbnail-ci.BjoEQi/format-first-frame-baseline.log) · [实际样本清单](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-format-samples.dGuZtu/matrix.json)
+
+已单独复验 Sony ARW 的发布 TIFF 插件场景。快速回归曾出现一次 Cocoa 窗口激活超时，单独重跑已通过。 [ARW 双图专项](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-thumbnail-ci.BjoEQi/format-arw-with-release-tiff.log) · [ARW 原尺寸转换](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-thumbnail-ci.BjoEQi/format-arw-original-size.log) · [快速回归重跑](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-thumbnail-ci.BjoEQi/format-fast-final.log)
+
+最终本机回归以默认便携样本运行，32 组 CTest 全部通过，耗时 226.03 秒。扩展矩阵单独使用上文清单，录得 60/63 格式。代码格式检查、plist 校验和变更文件的 clang-tidy 检查已通过。 [完整回归日志](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-thumbnail-ci.BjoEQi/format-complete-final.log)
+
+## 逐格式矩阵
+
+“通过”表示本机样本已在对应入口实测通过。Phase One 的 IQ3 100MP IIQ Sv2 仅能从系统解码器获得 640×480 内嵌预览，六种输出采用该预览。另有两枚 Leaf 样本无法从本机系统取得可用图像，表中的通过结果来自可全量显影的 Aptus 22 样本。不同机型、压缩模式和操作系统版本的覆盖以实际样本为准。
+
+| README 输入格式 | BMP | GIF | JPEG | PNG | TIFF | WebP | 双图参考 | 双图候选 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Adobe Photoshop | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| APNG | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Apple Icon | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| ASTC Textures | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| AVIF | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Canon CR2 RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Canon CR3 RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Canon CRW RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Canon TIF RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Compressed SVG | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| DDS Textures | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| DNG | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| DxO RAW | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 |
+| EPS | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Epson RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Fuji RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| GIF | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Hasselblad 3FR RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Hasselblad FFF RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| HEIF | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| HEIF Image Sequence | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| JPEG | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| JPEG 2000 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| JPEG XL | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Kodak RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| KTX Textures | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Leaf RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Leica RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Leica RWL RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Minolta RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Multiple Picture Object | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Nikon NEF RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Nikon NEFX RAW | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 |
+| Nikon NRW RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Olympus ORF RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| OpenEXR | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Panasonic RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Panasonic RW2 RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Pentax RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Phase One RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| PNG | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Portable Bitmap | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Portable FloatMap | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Portable Graymap | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Portable Pixmap | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| PVRTC Textures | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| QuickDraw Picture | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Radiance HDR | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Samsung RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Silicon Graphics | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Sony ARW RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Sony AXR RAW | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 | 缺样本 |
+| Sony SR2 RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Sony SRF RAW | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| SVG | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| TGA | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| TIFF | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| WebP | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Windows Bitmap | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Windows Cursor | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| Windows Icon | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| X11 Bitmap | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| X11 Pixmap | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
+
+## 验证边界
+
+**未知。** DxO RAW（.dxo）、Nikon NEFX RAW（.nefx）、Sony AXR RAW（.axr）缺少有效原件，尚未完成 18 个转换组合及 6 个双图角色验收。本机 Image I/O 列出三个已声明的格式标识，这能证明系统提供入口，原件的解码结果仍需实测。 [本机格式探针](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-thumbnail-ci.BjoEQi/format-rare-type-identifiers.log) · [Nikon NEFX 生成说明](https://nikonimglib.com/nxstdo/onlinehelp/en/merge_pixel_shift_pictures_53.html) · [Sony AXR 生成说明](https://support.d-imaging.sony.co.jp/app/imagingedge/en/instruction/1_6_extended_raw.php)
+
+**环境范围。** 实测在 macOS 27.0.1 arm64 完成。macOS 15、Intel、签名产物及 GitHub Actions 运行结果没有纳入本轮证据。
+
+---
+
 # 转换编辑器焦点、HDR 切图与本机默认测试完成报告
 
 2026-11-29，在 macOS 27.0.1 arm64、Qt 6.12.0 Release 与 Cocoa/Metal 下执行。**12 项原子验收通过。** 默认 CTest 的全部 9 组连续通过两次，整条命令墙钟为 **11.49 秒和 11.07 秒**。 [Release 构建](../build-thumbnail-release/test-results/hdr-navigation/build-delivery.log) · [本机测试第一轮](../build-thumbnail-release/test-results/conversion-focus/local-delivery-1.log) · [本机测试第二轮](../build-thumbnail-release/test-results/conversion-focus/local-delivery-2.log)

@@ -2571,6 +2571,14 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>The camera's embedded RAW preview is used for this output.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HDR brightness is mapped to SDR for this output.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The color space is assumed to be sRGB.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2583,7 +2591,7 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The selected frames are saved without their animation timeline.</source>
+        <source>Only the first animation frame is saved.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

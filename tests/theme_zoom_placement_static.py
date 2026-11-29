@@ -32,7 +32,8 @@ class ThemeZoomPlacementContracts(unittest.TestCase):
             actions)
         single_entry = (root / "mainwindow.cpp").read_text().split(
             "void MainWindow::convertImage()", 1)[1].split("void MainWindow::saveFrameAs()", 1)[0]
-        self.assertIn("frame, this);", single_entry)
+        self.assertRegex(single_entry, r"ConversionDialog::showSingle\(details\.fileInfo\.absoluteFilePath\(\),"
+                         r"\s*view->getSourceLifetime\(\),\s*this\);")
 
 
 if __name__ == "__main__":
