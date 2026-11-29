@@ -40,7 +40,11 @@ FetchContent_Declare(fovelle_libwebp
     ${fovelle_webp_exclusion}
     URL https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz
     URL_HASH SHA256=e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564
-    TLS_VERIFY ON)
+    TLS_VERIFY ON
+    # Backport the per-architecture SIMD probes so Universal builds keep SSE2 on x86_64.
+    PATCH_COMMAND ${CMAKE_COMMAND}
+        "-DWEBP_PATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/patches/libwebp-1.6.0-macos-universal.patch"
+        -P "${CMAKE_CURRENT_LIST_DIR}/PatchLibwebp.cmake")
 
 function(fovelle_add_libwebp)
     set(BUILD_SHARED_LIBS OFF)
