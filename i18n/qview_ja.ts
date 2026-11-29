@@ -2689,6 +2689,10 @@ You can reenable it in Preferences.</source>
         <translation>アニメーションの最初のフレームのみが保存されます。</translation>
     </message>
     <message>
+        <source>Animation frames without a positive delay use 100 ms.</source>
+        <translation>表示時間が正の値でないアニメーションフレームには 100 ms を使用します。</translation>
+    </message>
+    <message>
         <source>The source changed. Run the preview again.</source>
         <translation>入力ファイルが変更されました。もう一度プレビューしてください。</translation>
     </message>
@@ -3087,6 +3091,14 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Est. file size: %1</source>
         <translation>推定ファイルサイズ：%1</translation>
+    </message>
+    <message>
+        <source>File size estimate unavailable.</source>
+        <translation>ファイルサイズを見積もれません。</translation>
+    </message>
+    <message>
+        <source>Estimating file size…</source>
+        <translation>ファイルサイズを見積もっています…</translation>
     </message>
     <message>
         <source>Higher quality usually produces larger files.</source>

@@ -6,6 +6,8 @@ import hashlib
 import io
 import json
 import os
+import random
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -15,7 +17,7 @@ import time
 import unittest
 import zlib
 
-from PIL import Image, ImageCms, features
+from PIL import Image, ImageCms, ImageSequence, features
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = Path(sys.argv.pop(1)).resolve()
@@ -194,7 +196,7 @@ class ConversionTests(unittest.TestCase):
         with Image.open(self.outputs(result)[0]) as decoded:
             self.assertNotIn(34853, decoded.getexif())
 
-    def test_animation_timing_fallback_uses_first_frame(self):
+    def test_short_gif_timing_in_webp_and_static_gif_fallback(self):
         gif = self.root / "short-delay.gif"
         red = Image.new("RGB", (8, 6), "red")
         red.save(gif, save_all=True, append_images=[Image.new("RGB", red.size, "blue")],
@@ -202,15 +204,167 @@ class ConversionTests(unittest.TestCase):
         for target in ("gif", "webp"):
             with self.subTest(target=target):
                 plan = self.conversion([gif], target, probe=True, standardDefaults=True)
-                self.assertEqual(plan["items"][0]["timelineError"], "animation-timing", plan)
-                self.assertEqual(plan["items"][0]["sequence"], "first", plan)
-                self.assertIn("animation-timeline", plan["items"][0]["impacts"])
+                self.assertEqual(plan["items"][0]["sequence"],
+                                 "first" if target == "gif" else "preserve", plan)
                 result = self.conversion([gif], target, approved=True, lossless=True,
                                          standardDefaults=True, currentFrame=1)
                 self.assertEqual(len(self.outputs(result)), 1, result)
                 with Image.open(self.outputs(result)[0]) as decoded:
-                    self.assertEqual(decoded.n_frames, 1)
+                    self.assertEqual(decoded.n_frames, 1 if target == "gif" else 2)
                     self.assertEqual(decoded.convert("RGB").getpixel((0, 0)), (255, 0, 0))
+
+    def test_cw01_preview_measurement_contract(self):
+        parent = (ROOT / "src/imageconversion.cpp").read_text()
+        worker = (ROOT / "src/imageconversioncodecs.mm").read_text()
+        panel = (ROOT / "src/conversiondialog.cpp").read_text()
+        self.assertIn('request.value("probe").toBool()', parent)
+        self.assertIn('QJsonObject measureSizes(', parent)
+        self.assertIn("openMeasurement()", worker)
+        self.assertIn("unlink(", worker.split("openMeasurement()", 1)[1].split("bool add(", 1)[0])
+        self.assertIn("File size estimate unavailable.", panel)
+        self.assertNotIn("bytesPerPixel", parent)
+        self.assertIn("startSizeMeasurement(items);", panel)
+        self.assertIn("sizeMeasurementRevision != revision", panel)
+        self.assertIn("sizeMeasureCancel->store(true)", panel)
+
+    def test_cw03_webp_timeline_and_loop(self):
+        path = self.root / "short.gif"
+        frames = [Image.new("RGB", (10, 8), color) for color in ("red", "blue", "green")]
+        frames[0].save(path, save_all=True, append_images=frames[1:], duration=[10, 30, 120], loop=2)
+        result = self.conversion([path], "webp", approved=True, standardDefaults=True)
+        self.assertEqual(len(self.outputs(result)), 1, result)
+        with Image.open(self.outputs(result)[0]) as decoded:
+            self.assertEqual(decoded.n_frames, 3)
+            self.assertEqual(decoded.info["loop"], 3)
+            for index, duration in enumerate((10, 30, 120)):
+                decoded.seek(index)
+                self.assertEqual(decoded.convert("RGB").getpixel((4, 4)), frames[index].getpixel((4, 4)))
+                self.assertEqual(decoded.info["duration"], duration)
+
+    def test_cw03_single_play_and_loop_limit(self):
+        first = Image.new("RGB", (8, 6), "red")
+        second = Image.new("RGB", first.size, "blue")
+        for container, loop in (("GIF", None), ("GIF", 0), ("GIF", 2), ("PNG", 1)):
+            with self.subTest(container=container, loop=loop):
+                path = self.root / ("play.gif" if container == "GIF" else "play.apng")
+                timing = dict(loop=loop) if loop is not None else {}
+                first.save(path, container, save_all=True, append_images=[second],
+                           duration=[40, 80], **timing)
+                result = self.conversion([path], "webp", standardDefaults=True, approved=True)
+                with Image.open(self.outputs(result)[0]) as decoded:
+                    expected = (1 if loop is None else 0 if loop == 0 else loop + 1) if container == "GIF" else loop
+                    self.assertEqual(decoded.info["loop"], expected)
+                if container == "GIF":
+                    gif = self.conversion([path], "gif", standardDefaults=True, approved=True)
+                    with Image.open(self.outputs(gif)[0]) as decoded:
+                        self.assertEqual(decoded.info.get("loop"), loop)
+        path = self.root / "large-loop.gif"
+        first.save(path, save_all=True, append_images=[second], duration=[40, 80], loop=65535)
+        for target in ("gif", "webp"):
+            plan = self.conversion([path], target, standardDefaults=True, probe=True)
+            self.assertEqual(plan["items"][0].get("error"), "animation-loops", plan)
+        still = self.conversion([path], "png", standardDefaults=True, approved=True)
+        with Image.open(self.outputs(still)[0]) as decoded:
+            self.assertEqual(decoded.n_frames, 1)
+
+    def test_cw04_repeated_visible_frames(self):
+        for transparent in (False, True):
+            with self.subTest(transparent=transparent):
+                self.check_repeated_gif_frames(transparent)
+
+    def check_repeated_gif_frames(self, transparent):
+        path = self.root / "repeated.gif"
+        if transparent:
+            first = Image.new("RGBA", (12, 8))
+            first.putpixel((2, 2), (255, 0, 0, 255))
+            second = Image.new("RGBA", first.size)
+            second.putpixel((3, 2), (0, 0, 255, 255))
+        else:
+            first = Image.new("RGB", (12, 8), "red")
+            second = Image.new("RGB", first.size, "blue")
+        first.save(path, save_all=True, append_images=[second], duration=[40, 80], loop=0,
+                   disposal=2, optimize=False)
+        data = path.read_bytes()
+        start, next_frame = [m.start() for m in re.finditer(b"\x21\xf9\x04", data)]
+        path.write_bytes(data[:next_frame] + data[start:next_frame] + data[next_frame:])
+        def visible_pixels(frame):
+            return Image.alpha_composite(Image.new("RGBA", frame.size), frame.convert("RGBA")).tobytes()
+
+        with Image.open(path) as original:
+            expected = [visible_pixels(frame) for frame in ImageSequence.Iterator(original)]
+        self.assertEqual(len(expected), 3)
+        self.assertEqual(expected[0], expected[1])
+        for target, count in (("webp", 3), ("png", 1)):
+            result = self.conversion([path], target, standardDefaults=True, approved=True)
+            self.assertEqual(len(self.outputs(result)), 1, result)
+            with Image.open(self.outputs(result)[0]) as decoded:
+                self.assertEqual(decoded.n_frames, count)
+                for index in range(count):
+                    decoded.seek(index)
+                    self.assertEqual(visible_pixels(decoded), expected[index])
+                    if target == "webp":
+                        self.assertEqual(decoded.info["duration"], (40, 40, 80)[index])
+
+    def test_cw05_zero_gif_delay(self):
+        path = self.root / "zero.gif"
+        first = Image.new("RGB", (8, 6), "red")
+        first.save(path, save_all=True, append_images=[Image.new("RGB", first.size, "blue")],
+                   duration=[0, 50], loop=0)
+        plan = self.conversion([path], "webp", standardDefaults=True, probe=True)
+        self.assertIn("animation-delay-default", plan["items"][0]["impacts"])
+        result = self.conversion([path], "webp", standardDefaults=True, approved=True)
+        self.assertEqual(len(self.outputs(result)), 1, result)
+        with Image.open(self.outputs(result)[0]) as decoded:
+            self.assertEqual(decoded.n_frames, 2)
+            decoded.load()
+            self.assertEqual(decoded.info["duration"], 100)
+
+    def test_cw06_measured_output_bytes(self):
+        size = (160, 100)
+        flat = self.image("flat.png", size)
+        noise = self.root / "noise.png"
+        Image.frombytes("RGB", size, random.Random(17).randbytes(size[0] * size[1] * 3)).save(noise)
+        gif = ROOT / "tests/data/remediation.gif"
+        tiff = self.root / "pages.tiff"
+        with Image.open(flat) as first, Image.open(noise) as second:
+            first.save(tiff, save_all=True, append_images=[second])
+        for target, sources in (("bmp", [flat]), ("png", [flat, noise]),
+                                ("jpg", [flat, noise]), ("webp", [flat, noise, gif]),
+                                ("gif", [gif]), ("tiff", [tiff])):
+            for source in sources:
+                with self.subTest(target=target, source=source.name):
+                    options = dict(quality=71, sizeMode="percent", percent=85,
+                                   standardDefaults=True, approved=True)
+                    before = set(self.output.iterdir())
+                    estimate = self.conversion([source], target, probe=True, **options)
+                    self.assertEqual(set(self.output.iterdir()), before)
+                    result = self.conversion([source], target, **options)
+                    actual = [path.stat().st_size for path in self.outputs(result)]
+                    self.assertTrue(actual, result)
+                    self.assertEqual(estimate["items"][0].get("estimatedBytes"), sum(actual), estimate)
+        estimates = []
+        for quality in (35, 94):
+            options = dict(quality=quality, width=96, sizeMode="custom", approved=True)
+            plan = self.conversion([noise], "jpg", probe=True, **options)
+            result = self.conversion([noise], "jpg", **options)
+            actual = self.outputs(result)[0].stat().st_size
+            self.assertEqual(plan["items"][0]["estimatedBytes"], actual)
+            estimates.append(actual)
+        self.assertLess(*estimates)
+
+    def test_cw07_estimate_limit_is_nonfatal(self):
+        small = self.image()
+        huge = self.root / "wide.svg"
+        huge.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="7400" height="7400">'
+                        '<rect width="7400" height="7400" fill="red"/></svg>')
+        plan = self.conversion([small, huge], "png", probe=True, batch=True)
+        self.assertEqual(plan["outputCount"], 2, plan)
+        self.assertGreater(plan["items"][0]["estimatedBytes"], 0)
+        self.assertNotIn("estimatedBytes", plan["items"][1])
+        self.assertNotIn("error", plan["items"][1])
+        self.assertEqual(list(self.output.iterdir()), [])
+        result = self.conversion([huge], "png", sizeMode="custom", width=8, approved=True)
+        self.assertEqual(len(self.outputs(result)), 1, result)
 
     def test_cr05_batch_destination(self):
         first = self.image("first.png")

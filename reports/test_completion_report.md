@@ -1,3 +1,54 @@
+# 转换结果布局、WebP 动画与大小预估完成报告
+
+2026-11-29，基线 `4f8382e`，测试环境为 macOS 27.0.1 arm64、Qt 6.12.0、Pillow 12.3.0。对照使用实际转换入口和 Cocoa 窗口。
+
+## 依据、推断与未知
+
+- **依据。** 使用长目录时，基线折叠 Details 后在明细按钮与底部按钮之间留下 45 个逻辑点。通用高度提示压过了按当前宽度计算的高度。基线 Reference 角色标签坐标为 34 点，包含前置活动标记和间距。 [原生基线](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/baseline-native.log)
+- **依据。** 10 ms 帧令 GIF→WebP 计划改为静态。连续相同的全不透明画面会被 libwebp 合并，旧校验收到比源计划更少的帧后拒绝发布。Image I/O 对 GIF 返回总播放次数，旧 WebP 转换又加了一次。APNG 的单次播放也曾被误写为无限播放。 [动画基线](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/baseline-conversion.log) · [重复帧基线](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/baseline-reconfirmed.log) · [循环基线](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/loop-baseline.log)
+- **依据。** 同尺寸的纯色和噪声图，原 PNG 预估都为 15,734 字节，实测分别为 2,896 和 35,542 字节。固定像素系数忽略了内容。 [预估基线](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/baseline-conversion.log)
+- **推断与未知。** 原报告中的具体 GIF、窗口宽度和目录未知。本轮用可重复夹具验证修复，用真实本机样本交叉验证。实际播放器对极短帧的显示速度取决于播放器。 [WebP 文件格式](https://www.rfc-editor.org/rfc/rfc9649.html)
+
+## 原子验收
+
+| 编号 | 验收结果 | 实测依据 |
+| --- | --- | --- |
+| CW01 | 通过 | 源码检查覆盖同一生产编码路径、匿名临时文件、限额与不可用反馈。 |
+| CW02 | 通过 | 长目录下的 470、630 逻辑点两种宽度均通过。展开增高，折叠恢复，公共文本坐标稳定，底部空隙控制在 25 点内。现有 24 行明细回归也纳入复验。 |
+| CW03 | 通过 | 三帧 GIF→WebP 回读得到 10/30/120 ms、原帧颜色及 3 次总播放。 |
+| CW03b | 通过 | 无循环扩展、无限、有限 GIF 和单次 APNG 回读正确。65,536 次总播放在 WebP 和现有 GIF 编码器中给出预检错误，转 PNG 仍得到首帧。 |
+| CW04 | 通过 | 连续相同的全不透明画面及含透明度的 GIF 均保留三帧和 40/40/80 ms。比较可见像素和透明度。PNG 只包含首帧。 |
+| CW05 | 通过 | 零时长在预检中提示并写为 100 ms。移除测试进程的 Qt 插件搜索路径后，原生 WebP 读取两个不同画面，核对 30/90 ms 和有限循环。 |
+| CW06 | 通过 | 六种输出核对试编码字节和正式文件，覆盖纯色、噪声、动画、多页、缩放以及两档 JPEG 质量。预检期间目标目录无新增文件。 |
+| CW07 | 通过 | 7400×7400 SVG 仍为可转换项，超出试编码像素限额时没有预估值。混合批次中的小图仍有独立预估，SVG 缩小后可发布。 |
+| CW08 | 通过 | 两个角色文字均位于各自窗格左沿 14 个逻辑点。切换活动窗格、交换和改变分隔位置后保持一致。 |
+| CW09 | 通过 | 交替更换尺寸及格式，提交就绪时摘要对应最终 50% BMP，较早的 PNG 结果没有覆盖它。静态核查独立后台任务、取消与修订守卫。 |
+
+[转换专项](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/focused-final.log) · [原生窗口专项](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/focused-native.log)
+
+## 真实文件复核
+
+| 输入与输出 | 旧预估 | 新预估 | 实际产物 |
+| --- | ---: | ---: | ---: |
+| Sony ARW 原尺寸转 JPEG | 15,715,988 B | 5,290,066 B | 5,290,066 B |
+| 250 帧 GIF 转 WebP | 35,782,500 B | 11,075,452 B | 11,075,452 B |
+
+250 帧样本逐帧回读核对帧数与时长。完整试编码约 6.9 秒，因此较重的估算由后台任务更新。超过限额时，显示无法预估并保留转换入口。 [ARW 实测](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/real-samples.log) · [长 GIF 实测](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/final-long-gif.log)
+
+## 回归与复验
+
+可以在启用 `BUILD_TESTS` 和 `FOVELLE_REGRESSION_TESTS` 的构建目录运行下方命令。
+
+```bash
+FOVELLE_TEST_PROFILE=ci ctest --test-dir build --output-on-failure
+```
+
+独立转换回归共 46 项通过。最终界面专项、转换生命周期、首次打开状态和语言目录均通过，本机默认配置登记检查也通过。 [最终专项](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/focused-async.log) · [本机默认登记](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/local-final.log)
+
+最终本机回归 33 组 CTest 全部通过，耗时 247.78 秒。变更源码的 clang-format、clang-tidy 和 `git diff --check` 同时通过。 [完整回归日志](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-followup.CAJkkm/complete-final.log)
+
+---
+
 # 格式支持、双图比较与转换结果验证
 
 ## 复现与取证

@@ -236,6 +236,12 @@ add_test(NAME FovelleSettingsGeneralScrollbarStatic
 set_tests_properties(FovelleSettingsGeneralScrollbarStatic PROPERTIES TIMEOUT 0
     LABELS "settings;static")
 
+add_test(NAME FovelleConversionAndComparisonFollowup COMMAND fovelle_tests
+    testConversionResultDisclosureHeight testConversionSizeMeasurementFeedback
+    testNativeWebpAnimation testCompareRoleInsets)
+set_tests_properties(FovelleConversionAndComparisonFollowup PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 if(NOT FOVELLE_REGRESSION_TESTS AND NOT FOVELLE_EXTENDED_TESTS)
     set(local_window_cases testStartupMenusReadyBeforeEvents testCompareActualSizeRepeat:portable
         testSettingsShortcutsThemeChange testThumbnailContent:jpeg

@@ -246,8 +246,8 @@ QVComparison::PaneHeader QVComparison::makePaneHeader(QWidget *parent, const QSt
     filename->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto *zoom = new QLabel(header);
     zoom->setForegroundRole(QPalette::PlaceholderText);
-    identity->addWidget(activity);
     identity->addWidget(roleLabel);
+    identity->addWidget(activity);
     identity->addWidget(filename, 1);
     identity->addWidget(zoom);
     column->addStretch();

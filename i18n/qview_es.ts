@@ -2689,6 +2689,10 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Solo se guarda el primer fotograma de la animación.</translation>
     </message>
     <message>
+        <source>Animation frames without a positive delay use 100 ms.</source>
+        <translation>Los fotogramas sin una duración positiva usan 100 ms.</translation>
+    </message>
+    <message>
         <source>The source changed. Run the preview again.</source>
         <translation>El archivo de origen cambió. Vuelve a ejecutar la vista previa.</translation>
     </message>
@@ -3087,6 +3091,14 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>Est. file size: %1</source>
         <translation>Tamaño estimado: %1</translation>
+    </message>
+    <message>
+        <source>File size estimate unavailable.</source>
+        <translation>No se puede estimar el tamaño del archivo.</translation>
+    </message>
+    <message>
+        <source>Estimating file size…</source>
+        <translation>Estimando el tamaño del archivo…</translation>
     </message>
     <message>
         <source>Higher quality usually produces larger files.</source>

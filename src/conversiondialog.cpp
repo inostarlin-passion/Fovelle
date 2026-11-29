@@ -48,6 +48,7 @@
 #include <QVBoxLayout>
 #include <QWindow>
 #include <QtConcurrentRun>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -78,6 +79,8 @@ QString impactLabel(const QString &code)
         return localized("GIF limits colors and uses binary transparency.");
     if (code == "animation-timeline")
         return localized("Only the first animation frame is saved.");
+    if (code == "animation-delay-default")
+        return localized("Animation frames without a positive delay use 100 ms.");
     if (code == "page-structure")
         return localized("Pages are selected or saved as separate files.");
     if (code == "stretch")
@@ -147,8 +150,9 @@ QString folderName(const QString &path)
 
 bool requiresConfirmation(const QString &impact)
 {
-    return impact == "animation-timeline" || impact == "page-structure" || impact == "reduce-depth"
-            || impact == "palette" || impact == "hdr-to-sdr" || impact == "raw-preview";
+    return impact == "animation-timeline" || impact == "animation-delay-default"
+            || impact == "page-structure" || impact == "reduce-depth" || impact == "palette"
+            || impact == "hdr-to-sdr" || impact == "raw-preview";
 }
 
 enum SourceColumn { ThumbnailColumn, NameColumn, SizeColumn, EstimateColumn };
@@ -196,6 +200,7 @@ public:
         setAcceptDrops(true);
         pool.setMaxThreadCount(1);
         thumbnails.setMaxThreadCount(1);
+        estimates.setMaxThreadCount(1);
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(20, 18, 20, 16);
         layout->setSpacing(13);
@@ -529,6 +534,8 @@ public:
         });
         connect(&preview, &QFutureWatcher<QJsonObject>::finished, this,
                 [this] { finishPreview(); });
+        connect(&sizeMeasurement, &QFutureWatcher<QJsonObject>::finished, this,
+                [this] { finishSizeMeasurement(); });
         connect(&job, &QFutureWatcher<QJsonObject>::finished, this, [this] { finishJob(); });
         connect(add, &QPushButton::clicked, this, [this] {
             append(QFileDialog::getOpenFileNames(this, localized("Choose Images")));
@@ -676,7 +683,9 @@ public:
     {
         cancelled = true;
         probeCancelled = true;
+        cancelSizeMeasurement();
         pool.waitForDone();
+        estimates.waitForDone();
         thumbnails.clear();
         thumbnails.waitForDone();
     }
@@ -785,6 +794,7 @@ protected:
     {
         singleOpening.reset();
         openingPlacement.reset();
+        cancelSizeMeasurement();
         if (running)
             backgroundJob = true;
         QDialog::reject();
@@ -899,8 +909,10 @@ private:
         const int defaultWidth = running || showingResult ? 470 : (single ? 510 : 830);
         const QSize minimum = layout()->totalMinimumSize();
         const int width = qMax(preserveWidth ? size().width() : defaultWidth, minimum.width());
-        const int naturalHeight =
-                qMax(layout()->sizeHint().height(), layout()->totalHeightForWidth(width));
+        const int widthHeight = layout()->totalHeightForWidth(width);
+        const int naturalHeight = showingResult && widthHeight >= 0
+                ? widthHeight
+                : qMax(layout()->sizeHint().height(), widthHeight);
         const int height = running ? 175 : (showingResult || single ? naturalHeight : 500);
         resize(width, qMax(minimum.height(), height));
         if (openingPlacement) {
@@ -1173,6 +1185,8 @@ private:
     {
         ++revision;
         probeCancelled = true;
+        cancelSizeMeasurement();
+        measuredSizes.clear();
         losslessOnly = false;
         const bool hadPreview = !plan.isEmpty();
         plan = { };
@@ -1288,7 +1302,8 @@ private:
             const auto draft = request();
             const auto token = lifetime;
             preview.setFuture(QtConcurrent::run(&pool, [this, draft, token] {
-                return ImageConversion::preflight(draft, probeCancelled);
+                auto inspected = ImageConversion::preflight(draft, probeCancelled);
+                return ImageConversion::measureSizes(std::move(inspected), probeCancelled, true);
             }));
         }
     }
@@ -1382,12 +1397,60 @@ private:
                 continue;
             }
             const auto size = dimensions.first().toArray();
-            const auto bytes =
-                    locale.formattedDataSize(qRound64(item.value("estimatedBytes").toDouble()), 1);
+            const auto estimate = qRound64(item.value("estimatedBytes").toDouble());
             row->setText(SizeColumn,
                          localized("%1 × %2").arg(size.at(0).toInt()).arg(size.at(1).toInt()));
-            row->setText(EstimateColumn, bytes);
+            row->setText(EstimateColumn,
+                         estimate > 0 ? locale.formattedDataSize(estimate, 1)
+                                      : QStringLiteral("—"));
             row->setToolTip(NameColumn, path.toHtmlEscaped());
+        }
+        startSizeMeasurement(items);
+        updatePreviewFeedback();
+    }
+
+    void cancelSizeMeasurement()
+    {
+        if (sizeMeasureCancel)
+            sizeMeasureCancel->store(true);
+        sizeMeasureCancel.reset();
+    }
+
+    void startSizeMeasurement(const QJsonArray &items)
+    {
+        const auto needsMeasurement =
+                std::any_of(items.begin(), items.end(), [](const auto &entry) {
+                    const auto item = entry.toObject();
+                    return !item.contains("error") && !item.contains("estimatedBytes");
+                });
+        if (!needsMeasurement || plan.contains("error") || (!isVisible() && !singleOpening))
+            return;
+        cancelSizeMeasurement();
+        sizeMeasurementRevision = revision;
+        sizeMeasureCancel = std::make_shared<std::atomic_bool>(false);
+        sizeMeasurement.setFuture(QtConcurrent::run(
+                &estimates, [draft = plan, cancel = sizeMeasureCancel, token = lifetime]() mutable {
+                    return ImageConversion::measureSizes(std::move(draft), *cancel);
+                }));
+    }
+
+    void finishSizeMeasurement()
+    {
+        if (!sizeMeasureCancel || sizeMeasurementRevision != revision || running || showingResult)
+            return;
+        sizeMeasureCancel.reset();
+        const auto measured = sizeMeasurement.result().value("items").toArray();
+        for (const auto &entry : measured) {
+            const auto item = entry.toObject();
+            const auto estimate = qRound64(item.value("estimatedBytes").toDouble());
+            if (estimate > 0)
+                measuredSizes.insert(item.value("source").toString(), estimate);
+        }
+        for (int i = 0; i < sourceList->topLevelItemCount(); ++i) {
+            auto *row = sourceList->topLevelItem(i);
+            const auto path = row->data(NameColumn, Qt::UserRole).toString();
+            if (const qint64 bytes = measuredSizes.value(path); bytes > 0)
+                row->setText(EstimateColumn, QLocale().formattedDataSize(bytes, 1));
         }
         updatePreviewFeedback();
     }
@@ -1402,6 +1465,7 @@ private:
         qint64 totalBytes = 0;
         int conflicts = 0;
         bool hasGeometry = false;
+        bool allSizesKnown = true;
         losslessOnly = true;
         for (const auto &entry : items) {
             const auto item = entry.toObject();
@@ -1411,7 +1475,11 @@ private:
                 continue;
             }
             hasGeometry = true;
-            totalBytes += qRound64(item.value("estimatedBytes").toDouble());
+            const auto estimate =
+                    measuredSizes.value(item.value("source").toString(),
+                                        qRound64(item.value("estimatedBytes").toDouble()));
+            allSizesKnown &= estimate > 0;
+            totalBytes += estimate;
             losslessOnly &= item.value("lossless").toBool();
             conflicts += item.value("conflicts").toInt();
             for (const auto &impact : item.value("impacts").toArray()) {
@@ -1446,6 +1514,9 @@ private:
         else if (current && invalidBatchNames())
             summary->setText(
                     localized("Some output names are invalid. Edit the file name suffix."));
+        else if (hasGeometry && !allSizesKnown)
+            summary->setText(sizeMeasureCancel ? localized("Estimating file size…")
+                                               : localized("File size estimate unavailable."));
         else if (totalBytes > 0)
             summary->setText(localized("Est. file size: %1")
                                      .arg(QLocale().formattedDataSize(totalBytes, 1)));
@@ -1657,6 +1728,7 @@ private:
         openingPlacement.reset();
         autoPreview.stop();
         probeCancelled = true;
+        cancelSizeMeasurement();
         ++revision;
         cancelled = false;
         backgroundJob = false;
@@ -1902,12 +1974,14 @@ private:
         bool thumbnailReady = false;
     };
     std::optional<SingleOpening> singleOpening;
-    QThreadPool pool, thumbnails;
-    QFutureWatcher<QJsonObject> preview, job;
+    QThreadPool pool, thumbnails, estimates;
+    QFutureWatcher<QJsonObject> preview, sizeMeasurement, job;
     QJsonObject plan;
     QJsonArray records;
     QHash<QString, int> qualityByFormat;
+    QHash<QString, qint64> measuredSizes;
     std::shared_ptr<void> lifetime;
+    std::shared_ptr<std::atomic_bool> sizeMeasureCancel;
     std::atomic_bool cancelled{ false }, probeCancelled{ false };
     std::function<void(bool)> exitDecision;
     QPointer<QDialog> exitPrompt;
@@ -1918,7 +1992,7 @@ private:
     bool mixedRatios = false;
     std::optional<bool> limitEnlargement;
     bool losslessOnly = false;
-    quint64 revision = 0, probeRevision = 0, thumbnailGeneration = 0;
+    quint64 revision = 0, probeRevision = 0, sizeMeasurementRevision = 0, thumbnailGeneration = 0;
     int savedOutputs = 0;
     bool reviewVisible = false, destinationError = false, backgroundJob = false;
     bool namesOnlyPreview = false, fitOnPreview = false;

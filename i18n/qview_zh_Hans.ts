@@ -2834,6 +2834,10 @@ You can reenable it in Preferences.</source>
         <translation>只保存动画的第一帧。</translation>
     </message>
     <message>
+        <source>Animation frames without a positive delay use 100 ms.</source>
+        <translation>缺少正数帧时长的动画帧使用 100 毫秒。</translation>
+    </message>
+    <message>
         <source>The source changed. Run the preview again.</source>
         <translation>源文件已变化，请重新预检。</translation>
     </message>
@@ -3232,6 +3236,14 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Est. file size: %1</source>
         <translation>预计文件大小：%1</translation>
+    </message>
+    <message>
+        <source>File size estimate unavailable.</source>
+        <translation>无法预估文件大小。</translation>
+    </message>
+    <message>
+        <source>Estimating file size…</source>
+        <translation>正在预估文件大小…</translation>
     </message>
     <message>
         <source>Higher quality usually produces larger files.</source>

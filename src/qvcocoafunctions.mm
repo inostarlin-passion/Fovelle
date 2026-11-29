@@ -824,21 +824,23 @@ QvColor::FileProperties sourceFileProperties(CGImageSourceRef source, size_t ind
     return result;
 }
 
-CFDictionaryRef pngPropertiesForFrame(CGImageSourceRef source, const size_t frameNumber)
+CFDictionaryRef animationProperties(CGImageSourceRef source, CFStringRef key, int frameNumber)
 {
-    CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(source, frameNumber, nullptr);
+    CFDictionaryRef properties = frameNumber < 0
+            ? CGImageSourceCopyProperties(source, nullptr)
+            : CGImageSourceCopyPropertiesAtIndex(source, size_t(frameNumber), nullptr);
     if (!properties)
         return nullptr;
 
-    const CFTypeRef pngProperties = CFDictionaryGetValue(properties, kCGImagePropertyPNGDictionary);
-    if (!pngProperties || CFGetTypeID(pngProperties) != CFDictionaryGetTypeID()) {
+    const CFTypeRef animation = CFDictionaryGetValue(properties, key);
+    if (!animation || CFGetTypeID(animation) != CFDictionaryGetTypeID()) {
         CFRelease(properties);
         return nullptr;
     }
 
-    CFRetain(pngProperties);
+    CFRetain(animation);
     CFRelease(properties);
-    return static_cast<CFDictionaryRef>(pngProperties);
+    return static_cast<CFDictionaryRef>(animation);
 }
 
 QImage imageFromCGImage(CGImageRef cgImage, const int largestDimension = 0,
@@ -2062,14 +2064,26 @@ public:
         if (!source)
             return;
 
-        frameTotal = static_cast<int>(CGImageSourceGetCount(source));
-        if (frameTotal <= 1)
+        const auto type = CGImageSourceGetType(source);
+        if (!type)
             return;
+        webp = CFEqual(type, CFSTR("org.webmproject.webp"));
+        if (!webp && !CFEqual(type, CFSTR("public.png")))
+            return;
+        const auto count = CGImageSourceGetCount(source);
+        if (count <= 1 || count > size_t(INT_MAX))
+            return;
+        frameTotal = int(count);
 
-        if (const CFDictionaryRef properties = pngPropertiesForFrame(source, 0)) {
+        if (const CFDictionaryRef properties =
+                    animationProperties(source, dictionary(), webp ? -1 : 0)) {
             double loopValue = 0;
-            if (numberFromDictionary(properties, kCGImagePropertyAPNGLoopCount, loopValue))
-                loops = loopValue == 0 ? -1 : std::max(0, static_cast<int>(std::lround(loopValue)));
+            const auto loopKey =
+                    webp ? kCGImagePropertyWebPLoopCount : kCGImagePropertyAPNGLoopCount;
+            if (numberFromDictionary(properties, loopKey, loopValue) && std::isfinite(loopValue)
+                && loopValue >= 0 && loopValue <= INT_MAX) {
+                loops = loopValue == 0 ? -1 : qMax(0, qRound(loopValue) - (webp ? 1 : 0));
+            }
             CFRelease(properties);
         }
 
@@ -2110,25 +2124,34 @@ public:
 
         int delay = 100;
         if (const CFDictionaryRef properties =
-                    pngPropertiesForFrame(source, static_cast<size_t>(frameNumber))) {
+                    animationProperties(source, dictionary(), frameNumber)) {
             double seconds = 0;
-            if (!numberFromDictionary(properties, kCGImagePropertyAPNGUnclampedDelayTime, seconds)
-                && !numberFromDictionary(properties, kCGImagePropertyAPNGDelayTime, seconds)) {
+            const auto exact = webp ? kCGImagePropertyWebPUnclampedDelayTime
+                                    : kCGImagePropertyAPNGUnclampedDelayTime;
+            const auto fallback =
+                    webp ? kCGImagePropertyWebPDelayTime : kCGImagePropertyAPNGDelayTime;
+            if (!numberFromDictionary(properties, exact, seconds)
+                && !numberFromDictionary(properties, fallback, seconds)) {
                 seconds = 0.1;
             }
 
-            if (std::isfinite(seconds))
-                delay = std::max(0, static_cast<int>(std::lround(seconds * 1000.0)));
+            if (std::isfinite(seconds) && seconds <= INT_MAX / 1000.0)
+                delay = qRound(qMax(0.0, seconds) * 1000.0);
             CFRelease(properties);
         }
         return delay;
     }
 
 private:
+    CFStringRef dictionary() const
+    {
+        return webp ? kCGImagePropertyWebPDictionary : kCGImagePropertyPNGDictionary;
+    }
     CGImageSourceRef source{ nullptr };
     int frameTotal{ 0 };
     int loops{ -1 };
     bool valid{ false };
+    bool webp{ false };
 };
 
 struct HDRFrameFlowState
@@ -7123,8 +7146,12 @@ std::unique_ptr<QVCocoaFunctions::AnimatedImage>
 QVCocoaFunctions::createAnimatedImage(const QString &filePath)
 {
     const QString suffix = QFileInfo(filePath).suffix().toLower();
-    if (suffix != QStringLiteral("png") && suffix != QStringLiteral("apng"))
+    if (suffix == QStringLiteral("webp")) {
+        if (QImageReader::supportedImageFormats().contains("webp"))
+            return nullptr;
+    } else if (suffix != QStringLiteral("png") && suffix != QStringLiteral("apng")) {
         return nullptr;
+    }
 
     auto animatedImage = std::make_unique<NativeAnimatedImage>(filePath);
     if (!animatedImage->isValid())

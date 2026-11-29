@@ -2595,6 +2595,10 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Animation frames without a positive delay use 100 ms.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The source changed. Run the preview again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2992,6 +2996,14 @@ You can reenable them in the options dialog.</source>
     </message>
     <message>
         <source>Est. file size: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File size estimate unavailable.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Estimating file size…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

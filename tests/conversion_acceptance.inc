@@ -1399,6 +1399,117 @@ void WindowBehaviorTests::testUiCatalogsAtRuntime()
 #endif
 }
 
+void WindowBehaviorTests::testConversionResultDisclosureHeight()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QDir root(temporary.path());
+    const QString destination = QStringList(6, QString("Long conversion destination ").repeated(3)
+                                                      .trimmed()).join('/');
+    QVERIFY(root.mkpath(destination));
+    const QDir output(root.filePath(destination));
+    QVERIFY(!conversionRequest(output, output.path()).isEmpty());
+    const auto cleanup = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    ConversionDialog::showSingle(output.filePath("first.png"), { });
+    QTRY_VERIFY(visibleConversionPanel());
+    auto *panel = visibleConversionPanel();
+    auto *submit = panel->findChild<QPushButton *>("submitConversion");
+    QVERIFY(submit);
+    QTRY_VERIFY(submit->isEnabled());
+    submit->click();
+    QTRY_COMPARE(panel->windowTitle(), QString("Conversion Results"));
+    auto *details = panel->findChild<QToolButton *>("conversionResultDetails");
+    auto *results = panel->findChild<QListWidget *>("conversionResults");
+    auto *location = panel->findChild<QLabel *>("conversionResultLocation");
+    QVERIFY(details && results && location);
+    QVERIFY(location->text().contains(destination));
+    QPushButton *done = nullptr;
+    for (auto *button : panel->findChildren<QPushButton *>()) {
+        if (button->isVisible() && button->text() == "Done")
+            done = button;
+    }
+    QVERIFY(done);
+    for (int width : { 470, 630 }) {
+        panel->resize(width, panel->height());
+        details->click();
+        QTRY_VERIFY(results->isVisible());
+        QCoreApplication::processEvents();
+        const int expanded = panel->height();
+        const int listHeight = results->height();
+        const int titleY = location->mapTo(panel, QPoint()).y();
+        details->click();
+        QTRY_VERIFY(panel->height() < expanded);
+        QVERIFY(expanded - panel->height() >= listHeight);
+        QCOMPARE(location->mapTo(panel, QPoint()).y(), titleY);
+        const int footerGap = done->mapTo(panel, QPoint()).y()
+                - details->mapTo(panel, QPoint(0, details->height())).y();
+        QVERIFY2(footerGap >= 0 && footerGap <= 25, qPrintable(QString::number(footerGap)));
+        const QSize collapsed = panel->size();
+        details->click();
+        QTRY_COMPARE(panel->height(), expanded);
+        details->click();
+        QTRY_COMPARE(panel->size(), collapsed);
+    }
+}
+
+void WindowBehaviorTests::testConversionSizeMeasurementFeedback()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QImage image(2100, 1200, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    const auto path = temporary.filePath("measure.png");
+    QVERIFY(image.save(path));
+    const auto cleanup = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    ConversionDialog::showSingle(path, { });
+    QTRY_VERIFY(visibleConversionPanel());
+    auto *panel = visibleConversionPanel();
+    auto *target = panel->findChild<QComboBox *>("conversionFormat");
+    auto *submit = panel->findChild<QPushButton *>("submitConversion");
+    auto *summary = panel->findChild<QLabel *>("conversionSummary");
+    QVERIFY(target && submit && summary);
+    const int png = target->findData("png");
+    target->setCurrentIndex(png);
+    QMetaObject::invokeMethod(target, "activated", Q_ARG(int, png));
+    QTRY_VERIFY(submit->isEnabled());
+    target->setCurrentIndex(target->findData("bmp"));
+    auto *size = panel->findChild<QComboBox *>("conversionSize");
+    auto *percent = panel->findChild<QSpinBox *>("conversionPercentage");
+    QVERIFY(size && percent);
+    size->setCurrentIndex(size->findData("percent"));
+    percent->setValue(50);
+    const qint64 bytes = 54 + 3152 * 600;
+    const QString expected = QString("Est. file size: %1").arg(QLocale().formattedDataSize(bytes, 1));
+    QTRY_VERIFY(submit->isEnabled());
+    QTRY_COMPARE(summary->text(), expected);
+    QTest::qWait(250);
+    QCOMPARE(summary->text(), expected);
+    QCOMPARE(QDir(temporary.path()).entryList(QDir::Files), QStringList{ "measure.png" });
+}
+
+void WindowBehaviorTests::testNativeWebpAnimation()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QFile file(temporary.filePath("two.webp"));
+    const QByteArray bytes = QByteArray::fromBase64(
+            "UklGRoQAAABXRUJQVlA4WAoAAAACAAAABwAABQAAQU5JTQYAAAAAAAAAAwBBTk1GKAAAAAAAAAAAAAcAAAUAAB4AAAJWUDhMDwAAAC8HQAEABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAcAAAUAAFoAAABWUDhMDwAAAC8HQAEABxDR//4HIqL/AQA=");
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(bytes), bytes.size());
+    file.close();
+    const auto paths = QCoreApplication::libraryPaths();
+    const auto restore = qScopeGuard([&] { QCoreApplication::setLibraryPaths(paths); });
+    QCoreApplication::setLibraryPaths({ });
+    auto animation = QVCocoaFunctions::createAnimatedImage(file.fileName());
+    QVERIFY(animation);
+    QCOMPARE(animation->frameCount(), 2);
+    QCOMPARE(animation->loopCount(), 2);
+    QCOMPARE(animation->frameDelay(0), 30);
+    QCOMPARE(animation->frameDelay(1), 90);
+    QCOMPARE(animation->frame(0).pixelColor(4, 3), QColor(Qt::red));
+    QCOMPARE(animation->frame(1).pixelColor(4, 3), QColor(Qt::blue));
+}
+
 void WindowBehaviorTests::testConversionStableGeometry()
 {
     QTemporaryDir temporary;

@@ -65,6 +65,16 @@ NSDictionary *properties(CGImageSourceRef source, int index)
     return CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, index, nullptr));
 }
 
+int repeatsForPlayCount(int plays)
+{
+    return plays == 0 ? 0 : (plays > 1 ? plays - 1 : -1);
+}
+
+int playCountForRepeats(int repeats)
+{
+    return repeats < 0 ? 1 : (repeats == 0 ? 0 : repeats + 1);
+}
+
 QSize dimensions(NSDictionary *props)
 {
     const qint64 width = [props[(__bridge NSString *)kCGImagePropertyPixelWidth] longLongValue];
@@ -542,7 +552,7 @@ struct Source
                         [(__bridge NSString *)(animatedPng ? kCGImagePropertyAPNGLoopCount
                                                            : kCGImagePropertyHEICSLoopCount)];
             if (loop)
-                repeats = loop.intValue == 0 ? 0 : qMax(0, loop.intValue - 1);
+                repeats = repeatsForPlayCount(loop.intValue);
         }
         if (type == "animation" && format == "org.webmproject.webp") {
             const WebPData encoded{ bytes, size_t(file.size()) };
@@ -553,7 +563,7 @@ struct Source
                 return;
             }
             const int loops = WebPDemuxGetI(demux.get(), WEBP_FF_LOOP_COUNT);
-            repeats = loops == 0 ? 0 : (loops == 1 ? -1 : loops - 1);
+            repeats = repeatsForPlayCount(loops);
             for (size_t index = 1; index <= count; ++index) {
                 WebPIterator iterator{ };
                 if (!WebPDemuxGetFrame(demux.get(), int(index), &iterator)) {
@@ -569,7 +579,7 @@ struct Source
             NSDictionary *gif = root[(__bridge NSString *)kCGImagePropertyGIFDictionary];
             NSNumber *loop = gif[(__bridge NSString *)kCGImagePropertyGIFLoopCount];
             if (loop)
-                repeats = loop.intValue;
+                repeats = repeatsForPlayCount(loop.intValue);
         }
         for (size_t i = 0; i < (icon ? 1 : count); ++i) {
             const int index = imageIndex + int(i);
@@ -618,6 +628,11 @@ struct Source
         }
     }
 };
+
+int webpDelay(int sourceDelay)
+{
+    return sourceDelay > 0 ? sourceDelay : 100;
+}
 
 QJsonObject inspect(const Source &source, const QJsonObject &options)
 {
@@ -674,19 +689,26 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
     if (source.type == "animation" && (target == "gif" || target == "webp")
         && (sequence.isEmpty() || sequence == "preserve")) {
         qint64 time = 0;
-        for (const int delay : source.delays) {
+        bool defaultedDelay = false;
+        for (const int original : source.delays) {
+            const int delay = target == "webp" ? webpDelay(original) : original;
+            defaultedDelay |= target == "webp" && delay != original;
             const qint64 ticks = (time + delay + 5) / 10 - (time + 5) / 10;
-            if (delay <= 10 || (target == "gif" && (ticks < 2 || ticks > 65535))
+            if ((target == "gif" && (delay <= 10 || ticks < 2 || ticks > 65535))
                 || (target == "webp" && delay > 0xffffff))
                 timelineError = "animation-timing";
             time += delay;
             if (time > INT_MAX)
                 timelineError = "animation-timing";
         }
-        if (source.repeats >= 65535 && target == "webp")
-            timelineError = "animation-loops";
-        if (sequence == "preserve" && !timelineError.isEmpty())
+        // A WebP loop field uses total plays. Image I/O's GIF writer also
+        // takes total plays and cannot encode 65536 without wrapping.
+        if (source.repeats >= 65535)
+            return failure("animation-loops");
+        if ((sequence == "preserve" || target == "webp") && !timelineError.isEmpty())
             return failure(timelineError);
+        if (defaultedDelay)
+            impacts.append("animation-delay-default");
     }
     QJsonObject info{
         { "type", source.type }, { "sizes", sizes },        { "count", int(source.sizes.size()) },
@@ -1185,7 +1207,8 @@ int appendWebP(const uint8_t *data, size_t size, const WebPPicture *picture)
 class Encoder
 {
 public:
-    Encoder(const QJsonObject &options, Source &source, int count, QSize size, qint64 bytes)
+    Encoder(const QJsonObject &options, Source &source, int count, QSize size, qint64 bytes,
+            bool keepEveryFrame)
         : config(options),
           input(source),
           target(options.value("target").toString()),
@@ -1199,10 +1222,20 @@ public:
           sink{ QFile(), bytes }
     {
         if (target == "webp" && count > 1) {
+            const int loops = playCountForRepeats(source.repeats);
+            if (keepEveryFrame) {
+                mux.reset(WebPMuxNew());
+                const WebPMuxAnimParams params{ 0, loops };
+                if (mux
+                    && (WebPMuxSetAnimationParams(mux.get(), &params) != WEBP_MUX_OK
+                        || WebPMuxSetCanvasSize(mux.get(), size.width(), size.height())
+                                != WEBP_MUX_OK))
+                    mux.reset();
+                return;
+            }
             WebPAnimEncoderOptions opts{ };
             if (WebPAnimEncoderOptionsInit(&opts)) {
-                opts.anim_params.loop_count =
-                        source.repeats < 0 ? 1 : (source.repeats == 0 ? 0 : source.repeats + 1);
+                opts.anim_params.loop_count = loops;
                 animation.reset(WebPAnimEncoderNew(size.width(), size.height(), &opts));
             }
         }
@@ -1222,7 +1255,24 @@ public:
             close(fd);
             return false;
         }
-        const auto mode = retainJpegProfile ? QIODevice::ReadWrite : QIODevice::WriteOnly;
+        return openDescriptor(fd, retainJpegProfile ? QIODevice::ReadWrite : QIODevice::WriteOnly);
+    }
+
+    bool openMeasurement()
+    {
+        QTemporaryFile temporary(QDir::tempPath() + "/fovelle-measure-XXXXXX");
+        if (!temporary.open() || unlink(QFile::encodeName(temporary.fileName()).constData()) != 0)
+            return false;
+        temporary.setAutoRemove(false);
+        const int fd = dup(temporary.handle());
+        return fd >= 0 && openDescriptor(fd, QIODevice::ReadWrite);
+    }
+
+    bool needsIndividualFrames() const { return retryAnimation; }
+    qint64 encodedSize() const { return fileBytes; }
+
+    bool openDescriptor(int fd, QIODevice::OpenMode mode)
+    {
         if (!sink.file.open(fd, mode, QFileDevice::AutoCloseHandle)) {
             close(fd);
             return false;
@@ -1240,7 +1290,8 @@ public:
             CGImageDestinationSetProperties(
                     destination.get(), (__bridge CFDictionaryRef) @{
                         (__bridge NSString *)kCGImagePropertyGIFDictionary : @{
-                            (__bridge NSString *)kCGImagePropertyGIFLoopCount : @(input.repeats)
+                            (__bridge NSString *)
+                            kCGImagePropertyGIFLoopCount : @(playCountForRepeats(input.repeats))
                         }
                     });
         }
@@ -1325,17 +1376,28 @@ public:
             && (!sink.file.flush()
                 || !QvColor::ensureJpegIccProfile(sink.file, jpegProfile, sink.limit)))
             return false;
-        if (animation) {
+        if (animation || mux) {
             WebPData data;
             WebPDataInit(&data);
-            const bool ok = WebPAnimEncoderAdd(animation.get(), nullptr, timeline, nullptr)
-                    && WebPAnimEncoderAssemble(animation.get(), &data)
-                    && appendImageData(&sink, data.bytes, data.size) == data.size;
+            bool ok = mux ? WebPMuxAssemble(mux.get(), &data) == WEBP_MUX_OK
+                          : WebPAnimEncoderAdd(animation.get(), nullptr, timeline, nullptr)
+                            && WebPAnimEncoderAssemble(animation.get(), &data);
+            if (ok && animation) {
+                std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> frames(WebPDemux(&data),
+                                                                                WebPDemuxDelete);
+                retryAnimation =
+                        frames && WebPDemuxGetI(frames.get(), WEBP_FF_FRAME_COUNT) != count;
+                ok = frames && !retryAnimation;
+            }
+            ok = ok && appendImageData(&sink, data.bytes, data.size) == data.size;
             WebPDataClear(&data);
             if (!ok)
                 return false;
         }
-        if (!sink.file.flush() || sink.file.size() <= 0 || sink.file.size() > sink.limit)
+        if (!sink.file.flush())
+            return false;
+        fileBytes = sink.file.size();
+        if (fileBytes <= 0 || fileBytes > sink.limit)
             return false;
         sink.file.close();
         return sink.file.error() == QFileDevice::NoError;
@@ -1358,9 +1420,28 @@ private:
         picture.writer = appendWebP;
         picture.custom_ptr = &sink;
         bool ok = WebPPictureImportRGBA(&picture, image.constBits(), image.bytesPerLine());
-        if (ok && count > 1) {
+        if (ok && mux) {
+            WebPMemoryWriter buffer;
+            WebPMemoryWriterInit(&buffer);
+            picture.writer = WebPMemoryWrite;
+            picture.custom_ptr = &buffer;
+            ok = WebPEncode(&options, &picture) && buffer.size <= size_t(sink.limit - muxBytes);
+            if (ok) {
+                const WebPMuxFrameInfo frame{ { buffer.mem, buffer.size },
+                                              0,
+                                              0,
+                                              webpDelay(input.delays.at(index)),
+                                              WEBP_CHUNK_ANMF,
+                                              WEBP_MUX_DISPOSE_NONE,
+                                              WEBP_MUX_NO_BLEND,
+                                              { 0 } };
+                ok = WebPMuxPushFrame(mux.get(), &frame, 1) == WEBP_MUX_OK;
+                muxBytes += qint64(buffer.size);
+            }
+            WebPMemoryWriterClear(&buffer);
+        } else if (ok && count > 1) {
             ok = animation && WebPAnimEncoderAdd(animation.get(), &picture, timeline, &options);
-            timeline += input.delays.at(index);
+            timeline += webpDelay(input.delays.at(index));
         } else if (ok) {
             ok = WebPEncode(&options, &picture);
         }
@@ -1376,6 +1457,9 @@ private:
     bool opaque;
     bool keepICC;
     int timeline = 0;
+    qint64 fileBytes = 0;
+    qint64 muxBytes = 0;
+    bool retryAnimation = false;
     QByteArray jpegProfile;
     OutputSink sink;
     CFObject<CGDataConsumerRef> consumer;
@@ -1383,6 +1467,7 @@ private:
     std::unique_ptr<WebPAnimEncoder, decltype(&WebPAnimEncoderDelete)> animation{
         nullptr, WebPAnimEncoderDelete
     };
+    std::unique_ptr<WebPMux, decltype(&WebPMuxDelete)> mux{ nullptr, WebPMuxDelete };
 };
 
 bool verify(const QByteArray &name, const QJsonArray &dimensions, const QJsonObject &options,
@@ -1443,6 +1528,7 @@ QJsonObject worker(const QJsonObject &request)
 {
     @autoreleasepool {
         const auto options = request.value("options").toObject();
+        const bool measure = request.value("measure").toBool();
         if (!formats().contains(options.value("target").toString()))
             return failure("output-format");
         const QString version = request.value("version").toString();
@@ -1465,12 +1551,13 @@ QJsonObject worker(const QJsonObject &request)
         const auto outputs = plan.value("outputs").toArray();
         const auto stageFiles = request.value("stageFiles").toArray();
         const int first = plan.value("first").toInt(-1);
-        if (outputs.size() != stageFiles.size() || first < 0 || sizes.isEmpty()
+        if ((!measure && outputs.size() != stageFiles.size()) || first < 0 || sizes.isEmpty()
             || first + sizes.size() > input.sizes.size()
             || (outputs.size() != sizes.size() && outputs.size() != 1))
             return failure("output-plan");
         const bool together = outputs.size() == 1;
         Frames frames(input);
+        const qint64 limit = measure ? 64LL * 1024 * 1024 : MaxFileBytes;
         qint64 stagingBytes = 0;
         for (int output = 0; output < outputs.size(); ++output) {
             const QByteArray path = QByteArray::number(output) + ".part";
@@ -1478,33 +1565,51 @@ QJsonObject worker(const QJsonObject &request)
             const int count = together ? sizes.size() : 1;
             const auto geometry = sizes.at(begin).toArray();
             QJsonArray verifySizes;
-            {
+            for (int j = begin; j < begin + count; ++j)
+                verifySizes.append(sizes.at(j));
+            const auto encode = [&](Frames &sourceFrames, bool keepEveryFrame, bool &retry) {
                 Encoder encoder(options, input, count,
                                 { geometry.at(0).toInt(), geometry.at(1).toInt() },
-                                MaxFileBytes - stagingBytes);
-                if (!encoder.open(path, stageFiles.at(output).toString()))
-                    return failure("encoder-open");
+                                limit - stagingBytes, keepEveryFrame);
+                const bool opened = measure ? encoder.openMeasurement()
+                                            : encoder.open(path, stageFiles.at(output).toString());
+                if (!opened)
+                    return QStringLiteral("encoder-open");
                 for (int j = begin; j < begin + count; ++j) {
                     @autoreleasepool {
                         const auto pair = sizes.at(j).toArray();
                         const QSize size(pair.at(0).toInt(), pair.at(1).toInt());
                         const int index = first + j;
                         if (!validSize(size, options.value("target").toString())) {
-                            return failure("memory-budget");
+                            return QStringLiteral("memory-budget");
                         }
-                        if (!encoder.add(frames.read(index, size), size, index))
-                            return failure("encode");
-                        verifySizes.append(pair);
+                        if (!encoder.add(sourceFrames.read(index, size), size, index))
+                            return QStringLiteral("encode");
                     }
                 }
-                if (!encoder.finish())
-                    return failure("encoder-finish");
+                if (!encoder.finish()) {
+                    retry = encoder.needsIndividualFrames();
+                    return QStringLiteral("encoder-finish");
+                }
+                if (measure)
+                    stagingBytes += encoder.encodedSize();
+                return QString();
+            };
+            bool retry = false;
+            QString error = encode(frames, false, retry);
+            if (retry) {
+                Frames replay(input);
+                error = encode(replay, true, retry);
             }
-            if (!verify(path, verifySizes, options, input, &stagingBytes))
+            if (!error.isEmpty())
+                return failure(error);
+            if (!measure && !verify(path, verifySizes, options, input, &stagingBytes))
                 return failure("verify");
         }
-        return input.checkVersion(version) ? QJsonObject{ { "written", int(outputs.size()) } }
-                                           : failure("source-changed");
+        if (!input.checkVersion(version))
+            return failure("source-changed");
+        return measure ? QJsonObject{ { "bytes", double(stagingBytes) } }
+                       : QJsonObject{ { "written", int(outputs.size()) } };
     }
 }
 } // namespace ImageConversion

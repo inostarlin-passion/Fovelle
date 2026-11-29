@@ -23,7 +23,9 @@ QSize plannedSize(QSize original, const QJsonObject &options, bool vector);
 int encoderSideLimit(const QString &target);
 qint64 conversionMemoryBudget();
 bool validSize(QSize size, const QString &target = { });
-QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel);
+QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel,
+                      bool measure = false);
+QJsonObject measureSizes(QJsonObject plan, const std::atomic_bool &cancel, bool quick = false);
 QJsonObject replanBatchNames(QJsonObject plan, const QString &suffix,
                              const std::atomic_bool &cancel);
 int pendingSources(const QJsonObject &plan);

@@ -485,6 +485,9 @@ private slots:
     void testConversionSharedLayout();
     void testConversionPresetLayout();
     void testConversionStableGeometry();
+    void testConversionResultDisclosureHeight();
+    void testConversionSizeMeasurementFeedback();
+    void testNativeWebpAnimation();
     void testConversionOpeningPlacement();
     void testConversionEditorFocus();
     void testHDRNavigationContinuity_data();
@@ -507,6 +510,7 @@ private slots:
     void testCompareToolbarAndPaneRoles();
     void testCompareCommandSpacing();
     void testCompareFileSpacing();
+    void testCompareRoleInsets();
     void testCompareFirstLoadKeepsReference_data();
     void testCompareFirstLoadKeepsReference();
     void testCompareReplacementKeepsReference();

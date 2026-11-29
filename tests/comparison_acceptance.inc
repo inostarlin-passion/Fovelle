@@ -437,6 +437,28 @@ void WindowBehaviorTests::testCompareFileSpacing()
     verifyComparisonButtonGaps({ choose, remove });
 }
 
+void WindowBehaviorTests::testCompareRoleInsets()
+{
+    CompareFixture fixture;
+    PREPARE_PAIR(fixture);
+    auto *reference = fixture.window.findChild<QLabel *>("comparisonReferenceRole");
+    auto *candidate = fixture.window.findChild<QLabel *>("comparisonCandidateRole");
+    QVERIFY(reference && candidate);
+    const auto inset = [](const QLabel *label) {
+        return label->mapTo(label->parentWidget()->parentWidget(), label->contentsRect().topLeft())
+                .x();
+    };
+    for (auto *view : { fixture.reference(), fixture.candidate() }) {
+        QTest::mouseClick(view->viewport(), Qt::LeftButton);
+        QTRY_COMPARE(inset(reference), 14);
+        QCOMPARE(inset(candidate), 14);
+        fixture.action("compareswap")->trigger();
+        fixture.splitter()->setSizes({ 380, 555 });
+        QTRY_COMPARE(inset(reference), 14);
+        QCOMPARE(inset(candidate), 14);
+    }
+}
+
 void WindowBehaviorTests::testCompareFirstLoadKeepsReference_data()
 {
     QTest::addColumn<bool>("panned");

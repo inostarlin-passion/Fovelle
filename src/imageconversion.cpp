@@ -92,7 +92,7 @@ bool lacksExclusiveRename(int directory)
 }
 
 QJsonObject callWorker(QJsonObject request, const std::atomic_bool &cancel, int stage = -1,
-                       int lease = -1)
+                       int lease = -1, qint64 timeLimit = 120000)
 {
     if (cancel)
         return failure("cancelled");
@@ -175,7 +175,7 @@ QJsonObject callWorker(QJsonObject request, const std::atomic_bool &cancel, int 
     QByteArray response;
     int status = 0;
     for (;;) {
-        if (cancel || elapsed.elapsed() > 120000 || response.size() > MaxMessage) {
+        if (cancel || elapsed.elapsed() >= timeLimit || response.size() > MaxMessage) {
             kill(-pid, SIGKILL);
             while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
             return failure(cancel ? "cancelled" : "worker-limit");
@@ -398,35 +398,6 @@ bool validName(const QString &name)
             && !name.contains(QChar('\r')) && name.toUtf8().size() <= 255;
 }
 
-qint64 estimateFrameBytes(QSize size, const QString &target, const QJsonObject &options,
-                          const QJsonObject &source, bool lossless)
-{
-    const qint64 pixels = qint64(size.width()) * size.height();
-    if (target == "bmp")
-        return 54 + ((qint64(size.width()) * 3 + 3) & ~3LL) * size.height();
-
-    const bool alpha = source.value("alpha").toBool();
-    const double quality =
-            qBound(1, options.value("quality").toInt(target == "jpg" ? 90 : 85), 100);
-    double bytesPerPixel;
-    if (target == "jpg")
-        bytesPerPixel = 0.12 + quality * 0.004;
-    else if (target == "webp")
-        bytesPerPixel =
-                lossless ? (alpha ? 0.95 : 0.75) : 0.10 + quality * 0.003 + (alpha ? 0.10 : 0);
-    else if (target == "gif")
-        bytesPerPixel = 0.65;
-    else {
-        const int depth = options.value("depth").toInt();
-        const bool highDepth = depth == 16 || (depth != 8 && source.value("highDepth").toBool());
-        const int stride = (alpha ? 4 : 3) * (highDepth ? 2 : 1);
-        bytesPerPixel = target == "tiff" && options.value("uncompressed").toBool()
-                ? stride
-                : stride * (target == "tiff" ? 0.65 : 0.45);
-    }
-    return 128 + qRound64(pixels * bytesPerPixel);
-}
-
 QString outputDirectory(const QJsonObject &request, const QJsonArray &sources)
 {
     const QString chosen = request.value("directory").toString();
@@ -522,7 +493,8 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, const std::
             stretches = true;
         }
         dimensions.append(QJsonArray{ size.width(), size.height() });
-        estimatedBytes += estimateFrameBytes(size, target, request, item, lossless);
+        if (target == "bmp")
+            estimatedBytes += 54 + ((qint64(size.width()) * 3 + 3) & ~3LL) * size.height();
     }
 
     QJsonArray impacts = item.value("impacts").toArray();
@@ -533,7 +505,8 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, const std::
     item.insert("version", version);
     item.insert("dimensions", dimensions);
     item.insert("sequence", sequence);
-    item.insert("estimatedBytes", double(estimatedBytes));
+    if (estimatedBytes > 0)
+        item.insert("estimatedBytes", double(estimatedBytes));
     item.insert("lossless", lossless);
     item.insert("first", first);
     item.insert("impacts", impacts);
@@ -864,7 +837,60 @@ QSize plannedSize(QSize original, const QJsonObject &options, bool vector)
     return { qMax(1, int(w)), qMax(1, int(h)) };
 }
 
-QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel)
+QJsonObject measureSizes(QJsonObject plan, const std::atomic_bool &cancel, bool quick)
+{
+    constexpr qint64 maxOutputPixels = 48 * 1000 * 1000;
+    const qint64 maxPreviewPixels = quick ? 4 * 1000 * 1000 : 96 * 1000 * 1000;
+    const qint64 maxSourcePixels = quick ? 1500 * 1000 : maxPreviewPixels;
+    const qint64 maxPreviewTime = quick ? 350 : 12000;
+    const qint64 maxSourceTime = quick ? 250 : 10000;
+    QElapsedTimer clock;
+    clock.start();
+    qint64 remainingPixels = maxPreviewPixels;
+    auto items = plan.value("items").toArray();
+    for (qsizetype index = 0; index < items.size(); ++index) {
+        const qint64 remainingTime = maxPreviewTime - clock.elapsed();
+        if (cancel || remainingTime <= 0 || remainingPixels <= 0)
+            break;
+        auto item = items.at(index).toObject();
+        if (item.contains("estimatedBytes") || item.contains("error"))
+            continue;
+        const auto dimensions = item.value("dimensions").toArray();
+        const auto sources = item.value("sizes").toArray();
+        const int first = item.value("first").toInt();
+        qint64 decodePixels = 0;
+        qint64 outputPixels = 0;
+        for (qsizetype frame = 0; frame < dimensions.size(); ++frame) {
+            const auto output = dimensions.at(frame).toArray();
+            const auto source = sources.at(first + frame).toArray();
+            outputPixels += qint64(output.at(0).toInt()) * output.at(1).toInt();
+            if (item.value("type") != "vector")
+                decodePixels += qint64(source.at(0).toInt()) * source.at(1).toInt();
+            if (outputPixels > maxOutputPixels || decodePixels > remainingPixels)
+                break;
+        }
+        if (outputPixels <= 0 || outputPixels > maxOutputPixels
+            || decodePixels > qMin(remainingPixels, maxSourcePixels) - outputPixels)
+            continue;
+        remainingPixels -= decodePixels + outputPixels;
+        auto options = plan.value("options").toObject();
+        options.insert("lossless", item.value("lossless"));
+        const auto measurement = callWorker({ { "source", item.value("source") },
+                                              { "version", item.value("version") },
+                                              { "options", options },
+                                              { "plan", item },
+                                              { "measure", true } },
+                                            cancel, -1, -1, qMin(remainingTime, maxSourceTime));
+        if (measurement.value("bytes").toDouble() > 0) {
+            item.insert("estimatedBytes", measurement.value("bytes"));
+            items.replace(index, item);
+        }
+    }
+    plan.insert("items", items);
+    return plan;
+}
+
+QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel, bool measure)
 {
     const auto sources = request.value("sources").toArray();
     if (sources.isEmpty() || sources.size() > MaxSources
@@ -896,7 +922,8 @@ QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel
     if (identity.isEmpty())
         result.insert("error",
                       directory.isEmpty() ? "destination-required" : "destination-unavailable");
-    return applyOutputNames(result, cancel);
+    result = applyOutputNames(result, cancel);
+    return measure ? measureSizes(result, cancel) : result;
 }
 
 QJsonObject replanBatchNames(QJsonObject plan, const QString &suffix,
@@ -1052,7 +1079,7 @@ int runCommand(int argc, char *argv[])
     } else {
         cleanAbandoned();
         const std::atomic_bool cancel{ false };
-        const auto plan = preflight(request, cancel);
+        const auto plan = preflight(request, cancel, request.value("probe").toBool());
         result = request.value("probe").toBool() ? plan : execute(plan, cancel);
     }
     const QByteArray output = QJsonDocument(result).toJson(QJsonDocument::Compact);
