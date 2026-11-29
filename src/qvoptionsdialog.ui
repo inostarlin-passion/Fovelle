@@ -52,6 +52,9 @@
       <property name="horizontalScrollBarPolicy">
        <enum>Qt::ScrollBarPolicy::ScrollBarAlwaysOff</enum>
       </property>
+      <property name="verticalScrollBarPolicy">
+       <enum>Qt::ScrollBarPolicy::ScrollBarAlwaysOff</enum>
+      </property>
       <widget class="QWidget" name="generalContent">
        <layout name="generalContentLayout" class="QVBoxLayout">
         <property name="leftMargin">

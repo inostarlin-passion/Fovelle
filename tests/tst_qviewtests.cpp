@@ -655,6 +655,10 @@ private slots:
     void testThemeSettingsReplaceRemovedColorControls();
     void testSettingsDialogUsesNativeTabContractAndImmediatePersistence();
     void testSettingsDialogUsesFixedWidthAndTabHeights();
+    void testSettingsGeneralScrollbarOnOpen_data();
+    void testSettingsGeneralScrollbarOnOpen();
+    void testSettingsGeneralScrollbarOnTabReturn();
+    void testSettingsGeneralScrollbarWithOverflow();
     void testSettingsTabTransitionAndMouseReopen();
     void testSettingsTabSwitchDoesNotFocusAppearance();
     void testLocalizedSettingsFormsUseSharedLabelColumns();
@@ -13259,6 +13263,142 @@ void WindowBehaviorTests::testSettingsDialogUsesFixedWidthAndTabHeights()
             QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
     }
     QCOMPARE(contentHeights.size(), 3);
+    dialog.close();
+}
+
+namespace {
+class ScrollbarShowRecorder final : public QObject
+{
+public:
+    int showCount = 0;
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() == QEvent::Show)
+            ++showCount;
+        return false;
+    }
+};
+
+void selectGeneralOnSettingsOpen()
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("optionstab"), 0);
+    settings.setValue(QStringLiteral("optionstabversion"), 2);
+    settings.sync();
+}
+} // namespace
+
+void WindowBehaviorTests::testSettingsGeneralScrollbarOnOpen_data()
+{
+    QTest::addColumn<bool>("prepareBeforeShow");
+    QTest::newRow("prepared") << true;
+    QTest::newRow("direct") << false;
+}
+
+void WindowBehaviorTests::testSettingsGeneralScrollbarOnOpen()
+{
+    QFETCH(bool, prepareBeforeShow);
+    ScopedSettingPreserver tab(QStringLiteral("optionstab"));
+    ScopedSettingPreserver version(QStringLiteral("optionstabversion"));
+    ScopedSettingPreserver geometry(QStringLiteral("optionsgeometry"));
+    selectGeneralOnSettingsOpen();
+
+    QSize initialSize;
+    for (int opening = 0; opening < 2; ++opening) {
+        QVOptionsDialog dialog;
+        dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+        auto *area = dialog.findChild<QScrollArea *>(QStringLiteral("generalScrollArea"));
+        QVERIFY(area);
+        auto *bar = area->verticalScrollBar();
+        ScrollbarShowRecorder recorder;
+        bar->installEventFilter(&recorder);
+        if (prepareBeforeShow)
+            dialog.prepareForDisplay();
+        dialog.show();
+        QVERIFY(area->isVisible());
+        QVERIFY(!bar->isVisible());
+        QCOMPARE(bar->maximum(), 0);
+        QVERIFY(area->viewport()->height() >= area->widget()->layout()->minimumSize().height());
+
+        QTest::qWait(60);
+        QCOMPARE(recorder.showCount, 0);
+        QCOMPARE(bar->maximum(), 0);
+        if (opening == 0)
+            initialSize = area->viewport()->size();
+        else
+            QCOMPARE(area->viewport()->size(), initialSize);
+        dialog.close();
+    }
+}
+
+void WindowBehaviorTests::testSettingsGeneralScrollbarOnTabReturn()
+{
+    ScopedSettingPreserver tab(QStringLiteral("optionstab"));
+    ScopedSettingPreserver version(QStringLiteral("optionstabversion"));
+    ScopedSettingPreserver geometry(QStringLiteral("optionsgeometry"));
+    selectGeneralOnSettingsOpen();
+    QVOptionsDialog dialog;
+    dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    auto *area = dialog.findChild<QScrollArea *>(QStringLiteral("generalScrollArea"));
+    auto *tabs = dialog.findChild<QTabBar *>(QStringLiteral("categoryTabs"));
+    QVERIFY(area && tabs);
+    dialog.show();
+    auto *bar = area->verticalScrollBar();
+    QTRY_COMPARE(bar->maximum(), 0);
+    const QSize initialSize = area->viewport()->size();
+    ScrollbarShowRecorder recorder;
+    bar->installEventFilter(&recorder);
+
+    for (int category : { 1, 2 }) {
+        QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), category));
+        QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
+        QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), 0));
+        QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
+        QTRY_COMPARE(bar->maximum(), 0);
+        QCOMPARE(area->viewport()->size(), initialSize);
+        QCOMPARE(recorder.showCount, 0);
+        QVERIFY(!bar->isVisible());
+    }
+    dialog.close();
+}
+
+void WindowBehaviorTests::testSettingsGeneralScrollbarWithOverflow()
+{
+    ScopedSettingPreserver tab(QStringLiteral("optionstab"));
+    ScopedSettingPreserver version(QStringLiteral("optionstabversion"));
+    ScopedSettingPreserver geometry(QStringLiteral("optionsgeometry"));
+    selectGeneralOnSettingsOpen();
+    QVOptionsDialog dialog;
+    dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    auto *area = dialog.findChild<QScrollArea *>(QStringLiteral("generalScrollArea"));
+    QVERIFY(area);
+    auto *content = area->widget();
+    auto *gap = new QWidget(content);
+    gap->setFixedHeight(dialog.screen()->availableGeometry().height());
+    auto *last = new QLabel(QStringLiteral("Bottom of the General form"), content);
+    content->layout()->addWidget(gap);
+    content->layout()->addWidget(last);
+    dialog.prepareForDisplay();
+    dialog.show();
+
+    auto *bar = area->verticalScrollBar();
+    QTRY_VERIFY(bar->isVisible());
+    QVERIFY(bar->maximum() > 0);
+    QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
+    bar->setValue(bar->maximum());
+    const QRect lastRect(last->mapTo(area->viewport(), QPoint()), last->size());
+    QVERIFY(area->viewport()->rect().contains(lastRect));
+
+    gap->hide();
+    last->hide();
+    QEvent metricsChanged(QEvent::FontChange);
+    QApplication::sendEvent(&dialog, &metricsChanged);
+    QTRY_COMPARE(bar->maximum(), 0);
+    QTRY_VERIFY(!bar->isVisible());
+    QCOMPARE(bar->value(), 0);
+    QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
     dialog.close();
 }
 

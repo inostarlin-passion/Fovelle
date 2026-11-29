@@ -1286,3 +1286,25 @@ FOVELLE_TEST_PROFILE=ci ctest --test-dir build-thumbnail-release --output-on-fai
 - 本地 Release 构建启用 C++ 与 Objective-C++ 的 clang-tidy、CI 回归、更新安装及真实 HDR 验收。已在临时副本上验证 Qt 部署、应用包依赖、临时签名和 ZIP 解压后的依赖完整性。
 - 最终构建的完整 CTest 首轮通过 28/30，全部双图目标和本次修复的测试断言均通过。快速套件的原生导航按钮用例发生一次窗口激活超时，缩略图套件发生滚轮显示和原地替换预览等待失败。串行复跑通过两个失败目标，快速套件的 46 个阶段全部通过。合计 30 个 CTest 目标均有通过记录，完整首轮的两项失败保留为间歇性记录。 [完整运行日志](/tmp/fovelle-compare-release-verified.log) [失败目标复跑日志](/tmp/fovelle-compare-release-rerun.log)
 - 修改保留在当前工作区。包含这些修改的 GitHub Actions 运行尚未生成，本地结果不能确认远端作业状态。
+
+## 2026-11-29 General 页纵向滚动条
+
+### 修复前复现
+
+Qt 6.11.2 Cocoa 在已有 984 点可用高度的显示器上，仍在首次显示时给 General 分配了 587 点视口。内容高度为 623 点，因此产生 36 点滚动范围。排队布局完成后视口增至 623 点，滚动范围归零。原代码上的新增 QtTest 还观察到直接打开时垂直栏可见，从其他分类返回 General 时触发一次垂直栏显示事件。真正溢出的控制用例在原代码上通过。 [布局探针](/tmp/fovelle-general-probe.log) [修复前用例](/tmp/fovelle-general-baseline.log)
+
+### 原子验收
+
+| 编号 | 结果 | 执行证据 |
+| --- | --- | --- |
+| GEN-01 | 通过 | 预先准备与直接显示两种路径分别连续构造两次对话框。首次可观察状态已无滚动范围，队列布局后没有垂直栏显示事件，两次打开视口尺寸一致。 |
+| GEN-02 | 通过 | 从原生 Shortcuts 和 Mouse & Trackpad 分别返回 General。窗口过渡及稳定过程的显示事件数为零，最终纵向范围为零。 |
+| GEN-03 | 通过 | 在真实 Cocoa 对话框中加入超过工作区的测试内容。垂直栏可见，范围为正，滚到底时末尾标记完整位于视口内，水平范围为零。 |
+| GEN-04 | 通过 | 移除额外的高内容并触发布局重算。同一窗口的垂直栏隐藏，纵向位置、横向范围和纵向范围均为零。 |
+
+### 构建与回归
+
+- ARM64 macOS 27.0.1、Qt 6.11.2、Xcode/SDK 27.2 的 Release 应用和测试目标构建成功。C++ 与 Objective-C++ 使用 clang-tidy 23.1.3，固定版本 clang-format 检查和 `git diff --check` 通过。
+- 本地默认配置 **12/12** 个 CTest 目标通过。回归配置选取的 **7/7** 个目标通过，覆盖设置外观、快捷键、数据模型及五种语言。General 动态目标单独连续 **5/5** 次通过。 [默认测试](/tmp/fovelle-general-final-local.log) [相关回归](/tmp/fovelle-general-final-related.log) [重复测试](/tmp/fovelle-general-final-repeat.log)
+- 主窗口打开设置的居中、原生父子窗口关系和分类切换焦点三个既有用例通过。静态及动态 General 目标在默认、回归、扩展三种 CTest 清单中均已核对。 [打开路径回归](/tmp/fovelle-general-final-presentation.log)
+- 小空间由测试表单增加临时内容复现，物理屏幕工作区保持 984 点。本次验证覆盖本地 Cocoa，实际外接屏幕组合和 GitHub 托管环境的执行结果未知。

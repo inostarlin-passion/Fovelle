@@ -7,6 +7,9 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
+GENERAL_SCROLLBAR_TESTS = {
+    "FovelleSettingsGeneralScrollbar", "FovelleSettingsGeneralScrollbarStatic",
+}
 LOCAL_TESTS = {
     "FovelleConversionOpening", "FovelleConversionOpeningStatic", "FovelleLocalWindows",
     "FovelleLocalGraphics", "FovelleLocalImageCore", "FovelleLocalFileInfo",
@@ -50,6 +53,7 @@ def main():
         [args.ctest, "--test-dir", args.build_directory, "--show-only=json-v1"], text=True)
     registrations = {test["name"]: test for test in json.loads(listing)["tests"]}
     names = set(registrations)
+    assert GENERAL_SCROLLBAR_TESTS <= names, sorted(GENERAL_SCROLLBAR_TESTS - names)
     if args.extended:
         assert {"FovelleTests", "FovelleComparisonDynamic"} <= names, names
         assert "FovelleLocalWindows" not in names and "FovelleFastTests" not in names
@@ -57,7 +61,8 @@ def main():
         assert REGRESSION_TESTS <= names, sorted(REGRESSION_TESTS - names)
         assert "FovelleLocalWindows" not in names
     else:
-        assert names == LOCAL_TESTS, sorted(names ^ LOCAL_TESTS)
+        expected = LOCAL_TESTS | GENERAL_SCROLLBAR_TESTS
+        assert names == expected, sorted(names ^ expected)
     comparison = registrations["FovelleComparisonStability"]
     assert set(comparison["command"][1:]) == COMPARISON_CASES, comparison
     print(f"Editor focus, workflow options and {len(names)} CTest registrations verified.")

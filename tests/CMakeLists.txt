@@ -221,6 +221,17 @@ set_tests_properties(FovelleComparisonStability PROPERTIES RUN_SERIAL TRUE TIMEO
     LABELS "compare;dynamic"
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
+add_test(NAME FovelleSettingsGeneralScrollbar COMMAND fovelle_tests
+    testSettingsGeneralScrollbarOnOpen testSettingsGeneralScrollbarOnTabReturn
+    testSettingsGeneralScrollbarWithOverflow)
+set_tests_properties(FovelleSettingsGeneralScrollbar PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+    LABELS "settings;dynamic"
+    ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+add_test(NAME FovelleSettingsGeneralScrollbarStatic
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/settings_general_scrollbar_static.py)
+set_tests_properties(FovelleSettingsGeneralScrollbarStatic PROPERTIES TIMEOUT 0
+    LABELS "settings;static")
+
 if(NOT FOVELLE_REGRESSION_TESTS AND NOT FOVELLE_EXTENDED_TESTS)
     set(local_window_cases testStartupMenusReadyBeforeEvents testCompareActualSizeRepeat:portable
         testSettingsShortcutsThemeChange testThumbnailContent:jpeg

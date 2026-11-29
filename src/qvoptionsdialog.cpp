@@ -95,16 +95,13 @@ void configureForms(QWidget *page)
     }
 }
 
-void measureForm(QScrollArea *scroll, int pageWidth)
+void measureForm(QWidget *content, int formWidth)
 {
-    auto *content = scroll->widget();
     auto *layout = content->layout();
     for (auto *popup : content->findChildren<QComboBox *>()) {
         const QSize hint = popup->sizeHint().expandedTo(popup->minimumSizeHint());
         popup->setFixedSize(hint.width(), qMax(24, hint.height()));
     }
-    const int scrollbarWidth = scroll->style()->pixelMetric(QStyle::PM_ScrollBarExtent);
-    const int formWidth = pageWidth - qMax(0, scrollbarWidth);
     layout->setAlignment(Qt::AlignTop);
     content->setMinimumHeight(
             qMax(layout->minimumSize().height(), layout->heightForWidth(formWidth)));
@@ -376,8 +373,8 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
     ui->categoryTabs->hide();
 
     connect(ui->categoryTabs, &QTabBar::currentChanged, this, [this](int currentIndex) {
-        ui->stackedWidget->setCurrentIndex(currentIndex);
         resizeForCategory(currentIndex);
+        ui->stackedWidget->setCurrentIndex(currentIndex);
         scheduleAppearanceRefresh();
 
         // AppKit may move first-responder status back to the first focusable
@@ -444,8 +441,7 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
 
     syncSettings(false, true);
     syncShortcuts();
-    updateNaturalPageSizes();
-    resizeForCategory(ui->categoryTabs->currentIndex());
+    updatePageGeometry();
 
     connect(qvApp, &QVApplication::windowOnTopChanged, this, [this]() {
         if (windowHandle())
@@ -504,7 +500,7 @@ void QVOptionsDialog::scheduleAppearanceRefresh()
     });
 }
 
-void QVOptionsDialog::updateNaturalPageSizes()
+void QVOptionsDialog::updatePageGeometry()
 {
     refreshAppearance();
     for (auto *label : ui->stackedWidget->findChildren<QLabel *>()) {
@@ -524,8 +520,10 @@ void QVOptionsDialog::updateNaturalPageSizes()
                                SettingsWidth);
     }
     const int pageWidth = settingsWidth - margins.left() - margins.right();
-    measureForm(ui->generalScrollArea, pageWidth);
-    measureForm(ui->mouseScrollArea, pageWidth);
+    measureForm(ui->generalContent, pageWidth);
+    const int mouseScrollbarWidth =
+            ui->mouseScrollArea->style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+    measureForm(ui->mouse, pageWidth - qMax(0, mouseScrollbarWidth));
 
     auto *table = ui->shortcutsTable;
     const int rowHeight = qMax(26, table->fontMetrics().height() + 6);
@@ -543,16 +541,18 @@ void QVOptionsDialog::updateNaturalPageSizes()
     setProperty("settingsFixedWidth", settingsWidth);
     setProperty("settingsTabWidth", pageWidth);
     pageMetricsReady = true;
+    resizeForCategory(ui->categoryTabs->currentIndex(), false);
 }
 
-void QVOptionsDialog::resizeForCategory(const int categoryIndex)
+void QVOptionsDialog::resizeForCategory(const int categoryIndex, const bool animate)
 {
     if (!pageMetricsReady || categoryIndex < 0 || categoryIndex >= pageHeights.size())
         return;
 
     const QMargins margins = ui->verticalLayout->contentsMargins();
     const int contentHeight = pageHeights.at(categoryIndex);
-    int targetHeight = contentHeight + margins.top() + margins.bottom();
+    const int naturalHeight = contentHeight + margins.top() + margins.bottom();
+    int targetHeight = naturalHeight;
     if (const auto *display = screen()) {
         const int nativeChrome = qMax(0, frameGeometry().height() - height());
         const int availableHeight = display->availableGeometry().height() - nativeChrome;
@@ -560,7 +560,13 @@ void QVOptionsDialog::resizeForCategory(const int categoryIndex)
     }
     categoryTargetHeight = targetHeight;
 
-    if (isVisible() && height() != targetHeight && !QVCocoaFunctions::reduceThumbnailMotion()) {
+    // A short opening or animation frame does not make a fitting form scrollable.
+    if (categoryIndex == 0 && isVisible())
+        ui->generalScrollArea->setVerticalScrollBarPolicy(
+                targetHeight < naturalHeight ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+
+    if (animate && isVisible() && height() != targetHeight
+        && !QVCocoaFunctions::reduceThumbnailMotion()) {
         categorySizeAnimation->stop();
         setProperty("settingsCategoryTransitionActive", true);
         categorySizeAnimation->setStartValue(QSize(settingsWidth, height()));
@@ -609,8 +615,7 @@ void QVOptionsDialog::prepareForDisplay()
     refreshFileAssociations();
     // Measure after AppKit installs the toolbar so the first frame includes
     // its chrome when applying the display's available-height constraint.
-    updateNaturalPageSizes();
-    resizeForCategory(ui->categoryTabs->currentIndex());
+    updatePageGeometry();
     displayPrepared = true;
 }
 
@@ -636,21 +641,12 @@ void QVOptionsDialog::showEvent(QShowEvent *event)
     // QVApplication invokes this before positioning to prevent visible moves.
     prepareForDisplay();
     QDialog::showEvent(event);
-    // Cocoa finalizes the preference-toolbar content border while dispatching
-    // the first show event. Reapply the already-measured fixed frame inside
-    // that event so a dialog that starts on Mouse has the same client size as
-    // one switched to Mouse after presentation.
-    finishCategoryTransition();
+    // The shown form can have different size hints from the hidden layout.
+    updatePageGeometry();
     QTimer::singleShot(0, this, [this]() {
-        if (!ui || !pageMetricsReady || !isVisible())
-            return;
-        // Cocoa can finalize native control metrics only after the first
-        // show event. Re-run the same post-polish normalization once those
-        // metrics are observable, so no row is fixed below its final hint.
-        pageMetricsReady = false;
-        updateNaturalPageSizes();
-        resizeForCategory(ui->categoryTabs->currentIndex());
-        finishCategoryTransition();
+        // The native toolbar and control metrics can finish updating after show.
+        if (isVisible())
+            updatePageGeometry();
     });
 }
 
@@ -666,12 +662,8 @@ void QVOptionsDialog::changeEvent(QEvent *event)
     if (event->type() == QEvent::LanguageChange || event->type() == QEvent::StyleChange
         || event->type() == QEvent::FontChange) {
         QTimer::singleShot(0, this, [this]() {
-            if (!ui || !pageMetricsReady)
-                return;
-            pageMetricsReady = false;
-            updateNaturalPageSizes();
-            resizeForCategory(ui->categoryTabs->currentIndex());
-            finishCategoryTransition();
+            if (pageMetricsReady)
+                updatePageGeometry();
         });
     }
 }

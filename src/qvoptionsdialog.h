@@ -60,8 +60,8 @@ protected:
     void editShortcut(int row);
     void refreshAppearance();
     void scheduleAppearanceRefresh();
-    void updateNaturalPageSizes();
-    void resizeForCategory(int categoryIndex);
+    void updatePageGeometry();
+    void resizeForCategory(int categoryIndex, bool animate = true);
     void finishCategoryTransition();
     void populateCategories(int selectedRow);
     void populateLanguages();
