@@ -1020,3 +1020,15 @@ C01–C04 复用已经固化的格式检查脚本、政策测试、CTest 和工�
 | ANIM-01 `test_general_uses_tab_transition_without_animating_initial_layout` | 静态 | 核验分类切换共用动画入口 | 设置窗体源码可读 | 分类切换函数、首次布局函数和动态效果判断 | 检查分类切换和首次测量的调用参数，以及系统动态效果条件 | General 共用分类动画入口，首次布局立即提交尺寸，系统减少动态效果仍生效 | 测试只读 |
 | ANIM-02 `testSettingsGeneralScrollbarOnTabReturn` | 动态 | 核验两个 Tab 切入 General 时的实际高度插值 | Cocoa Settings 可见，当前工作区可容纳 General | Shortcuts → General、Mouse & Trackpad → General | 使用原生工具栏切换，检查动画状态，采样半程高度，等待动画完成 | 高度不同且允许动画时运行 180 ms 过渡，半程高度位于起点与终点之间。系统减少动态效果时即时到达目标 | 关闭窗口并恢复偏好 |
 | ANIM-03 `testSettingsGeneralScrollbarOnTabReturn`、`testSettingsGeneralScrollbarWithOverflow` | 动态 | 核验切换期间和完成后的滚动规则 | Cocoa Settings 可操作 | 能完整容纳的 General 和超高测试表单 | 记录普通 General 切换过程的滚动条显示事件。切回超高表单后滚到底，再移除额外内容 | 完整表单无闪现且终态全部可见。超高表单可滚到底，恢复后滚动范围归零，布局间距保持原值 | 关闭窗口并恢复偏好 |
+
+## 2026-11-29 General 溢出滚动条与 macOS CI 验收
+
+| 编号、类型与入口 | 测试目的 | 前置条件 | 输入数据 | 操作步骤 | 预期结果 | 后置条件 |
+| --- | --- | --- | --- | --- | --- | --- |
+| BAR-01 静态 `test_persistent_scrollbar_style_is_scoped_to_general` | 约束样式作用域 | 设置页源码可读 | 样式代理和设置页构造函数 | 核验只向 General 的纵向栏应用非临时样式，并保留样式基类的其他参数 | 单控件代理覆盖临时样式提示，其他提示由基础样式处理 | 源码只读 |
+| BAR-02 动态 `testSettingsGeneralScrollbarWithOverflow` | 核验首开和切回溢出 General 时的空闲滑块 | Cocoa Settings 和工作区可用 | 超高表单、末尾标记、Mouse 分类 | 首开溢出 General，读正范围和非临时样式；经 Mouse 切回后在空闲状态画出滑块，再滚到底 | 两次都显示纵向栏，空闲时滑块仍能从轨道辨认，末尾标记可达，水平范围为零 | 关闭设置页并恢复偏好 |
+| BAR-03 动态 `testSettingsGeneralScrollbarWithOverflow`、`testSettingsGeneralScrollbarOnOpen`、`testSettingsGeneralScrollbarOnTabReturn` | 核验能容纳时没有滚动条和过渡闪现 | Cocoa 工作区可容纳原表单 | 原表单、恢复正常高度的表单、两个其他分类 | 观测首开、切回和原表单恢复后的滚动范围及栏显示事件 | 纵向范围归零，垂直栏隐藏，原布局和切换过渡通过 | 关闭设置页并恢复偏好 |
+| MACCI-01 动态 `testSingleConversionOpeningFallback` | 验证首次显示和首次绘制时均使用最新源的正确缩略图 | 磁盘临时目录和 Cocoa 转换窗口可用 | 小 JPEG、被替换的 PNG、损坏 PNG | 依次打开替换后的 JPEG 和损坏文件，读取首帧的缩略图及控件。按实际缩略图尺寸取中心像素 | JPEG 颜色、文件名、格式和尺寸与最新源相符。损坏文件保留占位图，禁止提交 | 关闭面板并删除临时文件 |
+| MACCI-02 动态 `testConversionOpeningPlacement` | 独立核验居中和边界限制 | 主窗口已加载源且屏幕可用 | 工作区中央与左边界外的主窗口，无所有者的打开入口 | 分别从菜单打开转换面板，检查外框；检查异步预检后及手动移动后的外框 | 中央场景相对正确所有者居中，边缘场景贴合工作区并完全容纳，无所有者时居中工作区，手动位置得到保留 | 关闭面板并清理文件 |
+| MACCI-03 动态 `testHDRNavigationContinuity:portable` | 在不同解码速度下验证切换连续性 | 便携 HDR fixtures 和 Metal 测试环境可用 | JPEG → DNG → JPEG | 每次打开源后等对应路径和当前导航的挂起帧，再验证旧帧保留及新帧呈现 | 每次都在有界等待内加载正确的 HDR 文件，过渡中有旧帧，新帧按原阈值呈现 | 关闭窗口并恢复偏好 |
+| MACCI-04 动态 `testSettingsTabTransitionAndMouseReopen` | 核验实际切换条件与重开尺寸恢复 | Cocoa Settings、系统动态效果偏好可读取 | 初始 General、Mouse 分类和无关旧几何 | 等首次布局稳定后切到 Mouse，记录即时动画状态并测量终态，关闭后重开并读尺寸 | 仅在允许动画且尺寸不同时启动 180 ms 动画，Mouse 重开尺寸和分类一致 | 关闭设置页并恢复偏好 |

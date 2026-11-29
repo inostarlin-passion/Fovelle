@@ -376,7 +376,9 @@ void WindowBehaviorTests::testSingleConversionOpeningFallback()
                 QVERIFY(frame->quality);
                 QVERIFY(frame->example.contains("latest-converted"));
                 QVERIFY(frame->example.contains("40 × 20"));
-                const auto pixel = frame->thumbnail.toImage().pixelColor(15, 15);
+                const QImage thumbnail = frame->thumbnail.toImage();
+                QVERIFY(!thumbnail.isNull());
+                const auto pixel = thumbnail.pixelColor(thumbnail.rect().center());
                 QVERIFY(pixel.red() > pixel.blue() + 100);
             }
         }
@@ -403,7 +405,7 @@ void WindowBehaviorTests::testConversionOpeningPlacement()
     auto *screen = owner.screen();
     QVERIFY(screen);
     const QRect available = screen->availableGeometry();
-    owner.move(available.center() - QPoint(510, 350));
+    owner.move(available.center() - owner.frameGeometry().center() + owner.pos());
     owner.raise();
     owner.activateWindow();
     QCoreApplication::processEvents();

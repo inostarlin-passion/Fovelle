@@ -1355,3 +1355,23 @@ Qt 6.11.2 Cocoa 在已有 984 点可用高度的显示器上，仍在首次显�
 | ANIM-03 | 通过。完整表单过渡中没有滚动条显示事件，结束后视口尺寸与直接打开一致。切回超高表单仍能滚到底，移除超高内容后纵向范围归零并保留原布局。 |
 
 本地 ARM64 Cocoa Release 构建与格式检查通过。默认测试 **12/12**、设置相关回归 **7/7** 通过，General 动态专项连续 **5/5** 次通过。本机系统减少动态效果处于关闭状态，该偏好开启的分支通过源码核对。 [半程验证](/tmp/fovelle-general-transition-midpoint.log) [默认测试](/tmp/fovelle-general-transition-final-local.log) [设置回归](/tmp/fovelle-general-transition-final-related.log) [重复测试](/tmp/fovelle-general-transition-final-repeat.log)
+
+## 2026-11-29 General 溢出滚动条与 macOS CI
+
+修复前，General 的溢出用例已得到正滚动范围，但 Qt 报告滚动条采用临时样式（实际值 `1`，预期 `0`）。新的静态作用域检查也失败。修复后，同一台使用系统覆盖式滚动条的 macOS 机器通过下列检查。 [修复前动态测试](/tmp/fovelle-general-bar-red-dynamic.log)
+
+| 编号 | 验收结果 |
+| --- | --- |
+| BAR-01 | 通过。General 的纵向栏独占样式代理，非临时样式提示之外的设置交由基础样式处理。 |
+| BAR-02 | 通过。首次打开和从 Mouse 切回时均有正滚动范围。切回后空闲 1 秒，原生绘制的滑块与轨道像素可区分，表单末尾可达。 |
+| BAR-03 | 通过。表单放得下时首开和切回均未显示纵向栏。移除超高内容后纵向范围、滚动位置和水平范围归零。 |
+| MACCI-01 | 通过。新文件的首次显示与首次绘制均通过颜色、名称和尺寸检查。损坏文件显示占位图且禁止提交。 |
+| MACCI-02 | 通过。工作区里的居中场景、边界约束、无所有者场景和手动定位均通过。 |
+| MACCI-03 | 通过。便携 JPEG、DNG、JPEG 三次导航均产生独立的挂起帧，旧帧在接替前保留，新帧按原有阈值呈现。 |
+| MACCI-04 | 通过。本机允许动画，测试按实测尺寸差和系统偏好核验即时状态，验证 180 ms 配置及 Mouse 页关闭重开。 |
+
+本地 ARM64 Cocoa Release 构建通过，使用 Qt 6.11.2 及 LLVM 23.1.3 格式与静态分析工具。六组针对性 CTest 全部通过。 [构建日志](/tmp/fovelle-general-bar-build.log) · [专项测试](/tmp/fovelle-general-bar-targeted.log)
+
+本地以 `FOVELLE_TEST_PROFILE=ci` 完整执行 **32/32** 组 CTest，通过格式、CI 配置及预加载策略检查。用 `QT_SCALE_FACTOR=1.65` 缩小逻辑工作区后，转换面板放置及 Mouse 页重开再测通过。Qt 部署、应用包依赖验证、压缩及解包后的验证均通过。 [完整 CTest](/tmp/fovelle-general-bar-ci.log) · [缩放复测](/tmp/fovelle-general-bar-narrow.log) · [打包验证](/tmp/fovelle-general-bar-package.log)
+
+GitHub Actions 最近一次运行对应修复前的 `4b3a9e0`，格式与构建通过，测试阶段复现同样四组失败。本地系统为 macOS 27.0.1，托管工作流使用 macOS 26。本次改动尚未在托管 runner 上执行。 [GitHub Actions 日志](https://github.com/inostarlin-passion/Fovelle/actions/runs/46224641906/job/141227002648)

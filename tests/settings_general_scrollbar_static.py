@@ -62,6 +62,21 @@ class SettingsGeneralScrollbarTests(unittest.TestCase):
             r"\s*:\s*Qt::ScrollBarAlwaysOff\).*?categorySizeAnimation->start\(\)",
         )
 
+    def test_persistent_scrollbar_style_is_scoped_to_general(self):
+        source = (ROOT / "src/qvoptionsdialog.cpp").read_text()
+        self.assertRegex(
+            source,
+            r"(?s)class GeneralScrollBarStyle .*?SH_ScrollBar_Transient\)\s*return 0;"
+            r"\s*return QProxyStyle::styleHint\(hint, option, widget, data\);",
+        )
+        self.assertRegex(
+            source,
+            r"(?s)auto \*bar = ui->generalScrollArea->verticalScrollBar\(\);"
+            r"\s*auto \*barStyle = new GeneralScrollBarStyle;"
+            r"\s*barStyle->setParent\(bar\);\s*bar->setStyle\(barStyle\);",
+        )
+        self.assertEqual(source.count("new GeneralScrollBarStyle;"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

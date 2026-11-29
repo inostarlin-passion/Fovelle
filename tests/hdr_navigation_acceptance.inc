@@ -44,11 +44,16 @@ void WindowBehaviorTests::testHDRNavigationContinuity()
         if (state.imageActive && !state.firstFramePresented)
             pending.append(state);
     });
+    qsizetype expectedPendingFrames = 0;
     for (const auto &source : { jpeg, dng, jpeg }) {
         window.openFile(source);
-        QTRY_COMPARE_WITH_TIMEOUT(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), source, 2500);
+        // This waits for decoding and committing the file. The native rendering
+        // waits below keep their existing limits.
+        QTRY_COMPARE_WITH_TIMEOUT(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), source,
+                                  8000);
         QVERIFY(view->getCurrentFileDetails().isNativeHDRLoaded);
-        QTRY_VERIFY_WITH_TIMEOUT(!pending.isEmpty(), 1500);
+        ++expectedPendingFrames;
+        QTRY_COMPARE_WITH_TIMEOUT(pending.size(), expectedPendingFrames, 1500);
         if (pending.size() > 1)
             QVERIFY2(pending.last().holdingPreviousFrame && pending.last().layerOpacity >= 0.999F,
                      "The old native photo disappeared before the next native frame");

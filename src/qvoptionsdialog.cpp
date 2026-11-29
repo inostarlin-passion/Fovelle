@@ -20,6 +20,7 @@
 #include <QHeaderView>
 #include <QEasingCurve>
 #include <QPropertyAnimation>
+#include <QProxyStyle>
 #include <QScrollBar>
 #include <QStyle>
 #include <QStyleHints>
@@ -40,6 +41,17 @@ namespace {
 constexpr int SettingsWidth = 500;
 constexpr int SettingsMinimumWidth = 460;
 constexpr int SettingsRowHeight = 32;
+
+class GeneralScrollBarStyle : public QProxyStyle
+{
+    int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
+                  QStyleHintReturn *data) const override
+    {
+        if (hint == SH_ScrollBar_Transient)
+            return 0;
+        return QProxyStyle::styleHint(hint, option, widget, data);
+    }
+};
 
 void configureSeparator(QFrame *separator)
 {
@@ -324,6 +336,12 @@ void QVSettingsNumber::paintEvent(QPaintEvent *)
 QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVOptionsDialog)
 {
     ui->setupUi(this);
+
+    // Keep the native thumb visible whenever the General form needs scrolling.
+    auto *bar = ui->generalScrollArea->verticalScrollBar();
+    auto *barStyle = new GeneralScrollBarStyle;
+    barStyle->setParent(bar);
+    bar->setStyle(barStyle);
 
     ui->stackedWidget->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     for (auto *scroll : { ui->generalScrollArea, ui->mouseScrollArea }) {

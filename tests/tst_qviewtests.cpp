@@ -13412,12 +13412,34 @@ void WindowBehaviorTests::testSettingsGeneralScrollbarWithOverflow()
     dialog.show();
 
     auto *bar = area->verticalScrollBar();
+    QTRY_VERIFY(bar->isVisible());
+    QVERIFY(bar->maximum() > 0);
+    QCOMPARE(bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, bar), 0);
     QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), 2));
     QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
     QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), 0));
     QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
     QTRY_VERIFY(bar->isVisible());
     QVERIFY(bar->maximum() > 0);
+    // Sample the native thumb after the window and scrollbar have been idle.
+    QTest::qWait(1000);
+    QStyleOptionSlider slider;
+    slider.initFrom(bar);
+    slider.orientation = Qt::Vertical;
+    slider.minimum = bar->minimum();
+    slider.maximum = bar->maximum();
+    slider.pageStep = bar->pageStep();
+    slider.sliderPosition = bar->sliderPosition();
+    slider.sliderValue = bar->value();
+    const QRect thumb = bar->style()->subControlRect(QStyle::CC_ScrollBar, &slider,
+                                                     QStyle::SC_ScrollBarSlider, bar);
+    QVERIFY(bar->rect().contains(thumb));
+    const QPoint track(thumb.center().x(), (thumb.bottom() + bar->rect().bottom()) / 2);
+    QVERIFY(track.y() > thumb.bottom());
+    const QImage painted = bar->grab().toImage();
+    QVERIFY(!painted.isNull());
+    const qreal scale = painted.devicePixelRatio();
+    QVERIFY(painted.pixelColor(thumb.center() * scale) != painted.pixelColor(track * scale));
     QCOMPARE(content->layout()->spacing(), 16);
     QCOMPARE(dialog.layout()->contentsMargins(), QMargins(22, 12, 22, 14));
     QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
@@ -13563,14 +13585,15 @@ void WindowBehaviorTests::testSettingsGeneralFitsHeight()
 // Input data: category indexes 0 and 2, plus the production animation object.
 // Steps: show General, switch to Mouse, observe the transition state, and
 // wait for the animation to settle.
-// Expected result: the animation is configured for 180 ms, becomes active for
-// the size change, and ends at the Mouse natural height.
+// Expected result: the 180 ms animation runs when the sizes differ and the OS
+// allows motion. Reopening uses the Mouse category's settled size.
 // Postcondition: the dialog is closed and tab/geometry settings are restored.
 void WindowBehaviorTests::testSettingsTabTransitionAndMouseReopen()
 {
     ScopedSettingPreserver tabSetting(QStringLiteral("optionstab"));
     ScopedSettingPreserver tabVersionSetting(QStringLiteral("optionstabversion"));
     ScopedSettingPreserver geometrySetting(QStringLiteral("optionsgeometry"));
+    selectGeneralOnSettingsOpen();
 
     QSize mouseSize;
     {
@@ -13585,18 +13608,23 @@ void WindowBehaviorTests::testSettingsTabTransitionAndMouseReopen()
 
         dialog.show();
         QTRY_VERIFY_WITH_TIMEOUT(dialog.isVisible(), 1000);
-        tabs->setCurrentIndex(0);
+        QCoreApplication::processEvents();
+        QCOMPARE(tabs->currentIndex(), 0);
         QTRY_VERIFY_WITH_TIMEOUT(!dialog.property("settingsCategoryTransitionActive").toBool(),
                                  1000);
         const int generalHeight = dialog.height();
 
         tabs->setCurrentIndex(2);
-        QVERIFY(dialog.property("settingsCategoryTransitionActive").toBool());
+        const auto stateAfterSelection = animation->state();
         QTRY_VERIFY_WITH_TIMEOUT(!dialog.property("settingsCategoryTransitionActive").toBool(),
                                  1000);
         mouseSize = dialog.size();
         QVERIFY(mouseSize.height() > 0);
-        QVERIFY(mouseSize.height() != generalHeight);
+        const bool shouldAnimate =
+                generalHeight != mouseSize.height() && !QVCocoaFunctions::reduceThumbnailMotion();
+        QCOMPARE(stateAfterSelection,
+                 shouldAnimate ? QAbstractAnimation::Running : QAbstractAnimation::Stopped);
+        QCOMPARE(dialog.property("settingsCategoryIndex").toInt(), 2);
         dialog.close();
         QVERIFY(!dialog.isVisible());
     }
@@ -13617,6 +13645,7 @@ void WindowBehaviorTests::testSettingsTabTransitionAndMouseReopen()
     QCOMPARE(reopenedTabs->currentIndex(), 2);
     reopened.show();
     QTRY_VERIFY_WITH_TIMEOUT(reopened.isVisible(), 1000);
+    QCoreApplication::processEvents();
     QCOMPARE(reopened.size(), mouseSize);
     QVERIFY(!reopened.property("settingsCategoryTransitionActive").toBool());
     reopened.close();
