@@ -12,8 +12,8 @@ macOS 15.0 or later.
 
 ## Key Features
 
-- Single-image and batch format conversion to BMP, GIF, JPEG, PNG, TIFF, and WebP, with resizing and quality controls. Still exports of animations use the first frame. GIF and WebP retain animation when the source timeline can be represented.
-- Side-by-side comparison with linked or independent zoom and pan. Animated reference images pause during comparison, and animated candidates are shown as still frames.
+- Single-image and batch format conversion to BMP, GIF, JPEG, PNG, TIFF, and WebP, with resizing and quality controls.
+- Side-by-side comparison with linked or independent zoom and pan.
 - RAW and HDR viewing with smooth brightness transitions on supported displays.
 - Vector rendering for EPS and SVG, with zoom up to 6400%.
 - Smooth zoom and pan, with optional actual-size display and zoom retention between images.
@@ -21,23 +21,44 @@ macOS 15.0 or later.
 
 ## Additional Features
 
-- Customizable keyboard and mouse shortcuts, including configurable Escape behavior.
+- Customizable keyboard and mouse shortcuts.
 - Light, dark, and system appearance modes, plus on-demand navigation buttons and scrollbars.
 - Animation playback controls, frame stepping, and saving the current frame.
 - Slideshow playback and opening images directly from URLs.
-- Release builds include the AGPL Ghostscript runtime for EPS rendering.
 
-## Light Appearance
+## Screenshots
 
-![](docs/snapshot1.jpg)
+### Dark Appearance
 
-## Dark Appearance
+![](docs/dark_appearance.jpg)
 
-![](docs/snapshot2.jpg)
+### Light Appearance
+
+![](docs/light_appearance.jpg)
+
+### Side-by-side Comparison
+
+![](docs/comparison.jpg)
+
+### Thumbnail Strip
+
+![](docs/thumbnail_strip.jpg)
+
+### Format Conversion
+
+![](docs/format_conversion.jpg)
+
+### File Info
+
+![](docs/file_info.jpg)
+
+### Settings
+
+![](docs/settings.jpg)
 
 ## Supported Formats
 
-Available decoders depend on the macOS version, and RAW camera variants follow [Apple’s RAW support](https://support.apple.com/en-ie/120534). Conversion can rasterize vector files, export still frames or pages, and render HDR sources for SDR output.
+Available decoders depend on the macOS version, and RAW camera variants follow [Apple’s RAW support](https://support.apple.com/en-ie/120534).
 
 - Adobe Photoshop
 - APNG
