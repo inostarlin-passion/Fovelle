@@ -7,6 +7,8 @@
 #include <QString>
 #include <optional>
 
+class QFile;
+
 namespace QvColor {
 enum class ICCState { Unknown, Absent, Embedded, Invalid, Unsupported };
 enum class Origin { Unspecified, ICC, Container };
@@ -50,6 +52,7 @@ bool isStandardNetpbm(const QByteArray &header);
 QColorSpace bt709ColorSpace();
 QImage readStandardNetpbm(const QString &path, QString *error);
 SourceInfo readSource(const QString &path);
+bool ensureJpegIccProfile(QFile &file, const QByteArray &icc, qint64 sizeLimit);
 QString spaceName(const QColorSpace &space);
 } // namespace QvColor
 #endif

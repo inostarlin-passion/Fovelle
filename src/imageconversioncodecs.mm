@@ -1,4 +1,5 @@
 #include "imageconversion.h"
+#include "colorinformation.h"
 #include "fileversion.h"
 
 #include <QBuffer>
@@ -906,8 +907,9 @@ public:
 
     bool open(const QByteArray &name, const QString &identity)
     {
-        const int fd =
-                openat(StageDescriptor, name.constData(), O_NOFOLLOW | O_WRONLY | O_NONBLOCK);
+        const bool retainJpegProfile = target == "jpg" && keepICC;
+        const int access = retainJpegProfile ? O_RDWR : O_WRONLY;
+        const int fd = openat(StageDescriptor, name.constData(), O_NOFOLLOW | access | O_NONBLOCK);
         if (fd < 0)
             return false;
         struct stat info{ };
@@ -917,7 +919,8 @@ public:
             close(fd);
             return false;
         }
-        if (!sink.file.open(fd, QIODevice::WriteOnly, QFileDevice::AutoCloseHandle)) {
+        const auto mode = retainJpegProfile ? QIODevice::ReadWrite : QIODevice::WriteOnly;
+        if (!sink.file.open(fd, mode, QFileDevice::AutoCloseHandle)) {
             close(fd);
             return false;
         }
@@ -985,9 +988,12 @@ public:
             dictionary[(__bridge NSString *)kCGImagePropertyDPIWidth] = @(PixelsPerInch);
             dictionary[(__bridge NSString *)kCGImagePropertyDPIHeight] = @(PixelsPerInch);
         }
-        if (target == "jpg")
+        if (target == "jpg") {
             dictionary[(__bridge NSString *)kCGImageDestinationLossyCompressionQuality] =
                     @(qBound(1, config.value("quality").toInt(90), 100) / 100.0);
+            if (keepICC)
+                jpegProfile = image.colorSpace().iccProfile();
+        }
         if (target == "tiff")
             dictionary[(__bridge NSString *)kCGImagePropertyTIFFDictionary] = @{
                 (__bridge NSString *)
@@ -1010,6 +1016,11 @@ public:
     bool finish()
     {
         if (destination && !CGImageDestinationFinalize(destination.get()))
+            return false;
+        // Some ImageIO versions omit the ICC for a recognized JPEG color space such as sRGB.
+        if (!jpegProfile.isEmpty()
+            && (!sink.file.flush()
+                || !QvColor::ensureJpegIccProfile(sink.file, jpegProfile, sink.limit)))
             return false;
         if (animation) {
             WebPData data;
@@ -1062,6 +1073,7 @@ private:
     bool opaque;
     bool keepICC;
     int timeline = 0;
+    QByteArray jpegProfile;
     OutputSink sink;
     CFObject<CGDataConsumerRef> consumer;
     CFObject<CGImageDestinationRef> destination;

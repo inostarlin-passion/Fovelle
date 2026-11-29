@@ -683,11 +683,13 @@ static const struct {
         profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
         Image.new("RGB", (8, 6), "green").save(icc_source, icc_profile=profile)
         for target in ("png", "jpg"):
-            result = self.conversion([icc_source], target, approved=True)
-            self.assertEqual(len(self.outputs(result)), 1, result)
-            with Image.open(self.outputs(result)[0]) as decoded:
-                self.assertIn("sRGB", ImageCms.getProfileName(
-                    ImageCms.ImageCmsProfile(io.BytesIO(decoded.info["icc_profile"]))))
+            with self.subTest(profile_target=target):
+                result = self.conversion([icc_source], target, approved=True)
+                self.assertEqual(len(self.outputs(result)), 1, result)
+                with Image.open(self.outputs(result)[0]) as decoded:
+                    self.assertIn("icc_profile", decoded.info)
+                    self.assertIn("sRGB", ImageCms.getProfileName(
+                        ImageCms.ImageCmsProfile(io.BytesIO(decoded.info["icc_profile"]))))
 
     def test_cv16_lossless_low_alpha(self):
         source = self.root / "straight.png"

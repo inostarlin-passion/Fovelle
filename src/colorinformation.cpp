@@ -246,12 +246,12 @@ SourceInfo png(QFile &file)
     return { };
 }
 
-SourceInfo jpeg(QFile &file)
+SourceInfo jpeg(QFile &file, qint64 *frameStart = nullptr)
 {
     SourceInfo info;
     QMap<int, QByteArray> parts;
     int total = 0;
-    bool seenFrame = false;
+    qint64 firstFrame = -1;
     quint64 offset = 2, accumulated = 0;
     for (int i = 0; i < EntryLimit; ++i) {
         auto marker = readAt(file, offset, 2);
@@ -263,13 +263,15 @@ SourceInfo jpeg(QFile &file)
         }
         const auto code = uchar(marker[1]);
         if (code == 0xda || code == 0xd9) {
-            if (!seenFrame)
+            if (firstFrame < 0)
                 return { };
             if (code == 0xda) {
                 const auto length = readAt(file, offset + 2, 2);
                 if (length.size() != 2 || be16(length.constData()) < 2
                     || offset + 2 + be16(length.constData()) > quint64(file.size()))
                     return { };
+                if (frameStart)
+                    *frameStart = firstFrame;
             }
             if (parts.isEmpty()) {
                 info.iccState = ICCState::Absent;
@@ -300,8 +302,9 @@ SourceInfo jpeg(QFile &file)
         const quint16 size = be16(length.constData());
         if (size < 2 || offset + 2 + size > quint64(file.size()))
             return { };
-        if (code >= 0xc0 && code <= 0xcf && code != 0xc4 && code != 0xc8 && code != 0xcc)
-            seenFrame = true;
+        if (firstFrame < 0 && code >= 0xc0 && code <= 0xcf && code != 0xc4 && code != 0xc8
+            && code != 0xcc)
+            firstFrame = qint64(offset);
         if (code == 0xe2) {
             const auto data = readAt(file, offset + 4, size - 2);
             if (data.startsWith(QByteArray("ICC_PROFILE\0", 12))) {
@@ -612,5 +615,54 @@ SourceInfo readSource(const QString &path)
     if (header.startsWith("II") || header.startsWith("MM"))
         return tiff(file, header.startsWith("II"));
     return { };
+}
+
+bool ensureJpegIccProfile(QFile &file, const QByteArray &icc, qint64 sizeLimit)
+{
+    if (readAt(file, 0, 2) != QByteArray::fromHex("ffd8"))
+        return false;
+    qint64 frameStart = -1;
+    const auto encoded = jpeg(file, &frameStart);
+    if (encoded.iccState == ICCState::Embedded)
+        return true;
+    if (encoded.iccState != ICCState::Absent || frameStart < 0 || icc.isEmpty())
+        return false;
+
+    // APP2 stores a 16-bit segment length, followed by an identifier and two sequence bytes.
+    constexpr char identifier[] = "ICC_PROFILE";
+    constexpr qsizetype segmentOverhead = sizeof(quint16) + sizeof identifier + 2;
+    constexpr qsizetype maxPayload = std::numeric_limits<quint16>::max() - segmentOverhead;
+    const auto count = (icc.size() - 1) / maxPayload + 1;
+    if (count > std::numeric_limits<uchar>::max())
+        return false;
+    QByteArray markers;
+    markers.reserve(icc.size() + count * (2 + segmentOverhead));
+    for (qsizetype index = 0; index < count; ++index) {
+        const qsizetype offset = index * maxPayload;
+        const auto length = qMin(maxPayload, icc.size() - offset);
+        char marker[] = { char(0xff), char(0xe2), 0, 0 };
+        qToBigEndian(quint16(length + segmentOverhead), marker + 2);
+        markers.append(marker, sizeof marker);
+        markers.append(identifier, sizeof identifier);
+        markers.append(char(index + 1));
+        markers.append(char(count));
+        markers.append(icc.constData() + offset, length);
+    }
+
+    // Readers such as Pillow collect ICC segments before the first frame marker.
+    constexpr qint64 chunkSize = 256 * 1024;
+    const auto size = file.size();
+    if (markers.size() > sizeLimit - size)
+        return false;
+    for (qint64 end = size; end > frameStart;) {
+        const auto length = qMin(chunkSize, end - frameStart);
+        const auto start = end - length;
+        const auto data = readAt(file, start, length);
+        if (data.size() != length || !file.seek(start + markers.size())
+            || file.write(data) != length)
+            return false;
+        end = start;
+    }
+    return file.seek(frameStart) && file.write(markers) == markers.size();
 }
 } // namespace QvColor
