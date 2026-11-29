@@ -12,7 +12,7 @@ macOS 15.0 or later.
 
 ## Key Features
 
-- Single-image and batch format conversion to BMP, GIF, JPEG, PNG, TIFF, and WebP, with resizing and quality controls.
+- Single-image and batch format conversion to BMP, GIF, JPEG, PNG, TIFF, and WebP, with resizing and quality controls. Still-image exports use the first frame, and GIF and WebP can retain animation when the output supports the source timing.
 - Side-by-side comparison with linked or independent zoom and pan.
 - RAW and HDR viewing with smooth brightness transitions on supported displays.
 - Vector rendering for EPS and SVG, with zoom up to 6400%.

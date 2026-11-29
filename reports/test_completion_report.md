@@ -1,3 +1,41 @@
+# 格式转换窗口与主窗口滚动条完成报告
+
+2026-11-29，以 `f762713` 为原始基线。在 macOS 27.0.1 arm64 的 Cocoa 界面上执行 Qt 6.12.0、Qt 6.11.2，以及 Qt 6.12.0 的 1.5 倍界面缩放测试。
+
+## 格式转换窗口
+
+- **依据。** 首行留在占位状态时，原生样式测得行高 28 个逻辑点。使用 16 点占位图和较小字体时测得行高 20 个逻辑点，低于真实缩略图的 24 点。修复后在两种样式下，加载前行高均达到 30 点，滚动前后的彩色缩略图像素均位于所属行。用户原始图片和样式未知。 [原生对照](/tmp/fovelle-scroll-conversion.bAcAkL/ctest-expanded-baseline.log) · [最终验收](/tmp/fovelle-scroll-conversion.bAcAkL/ctest-delivery.log)
+- **依据。** 重复路径、符号链接和硬链接原先合计产生五行。修复后队列和提交数量均为两。已预检的源在同一路径被修改后，重投会刷新该行缩略图和预检，实际输出新尺寸。混合源目录时，已选目录由“与源文件相同”切换为目录名，移除跨目录条目时恢复，选定路径始终有效。 [原始队列与目录对照](/tmp/fovelle-scroll-conversion.bAcAkL/ctest-expanded-baseline.log) · [文件更新迭代对照](/tmp/fovelle-scroll-conversion.bAcAkL/refresh-baseline.log) · [最终验收](/tmp/fovelle-scroll-conversion.bAcAkL/ctest-delivery.log)
+
+## 主窗口滚动条
+
+- **依据。** 在垂直条先出现的基线中，102% 缩放时图像右缘到达 x=626.04，真实视口宽 623。水平条先出现的基线在 100% 时图像下缘到达 y=466，视口底界为 463。两轮中实际滚动条控件与视口相离。Qt 用扣除滚动条前的尺寸计算居中缩进，导致靠近滚动条的图像边缘在视口处裁切。 [裁切基线](/tmp/fovelle-scroll-conversion.bAcAkL/ctest-baseline.log)
+- **验证。** 两种方向各从 50% 加到 125% 再逐级返回，共 151 步。每步分别检查缩放提交后及事件处理后的滚动条范围、控件矩形和图像边界。单条期间，两轴中能完整显示的轴居中且边缘可见。双条期间，将两条滚到最大值即可看到右缘和下缘。顺时针和逆时针旋转后，垂直条最小值仍能露出标题栏下的图像上沿，最大值能露出下沿。 [最终验收](/tmp/fovelle-scroll-conversion.bAcAkL/ctest-delivery.log) · [1.5 倍缩放](/tmp/fovelle-scroll-conversion.bAcAkL/ctest-delivery-scale.log)
+
+## 原子验收
+
+| 编号 | 结果 | 测试入口与实测 |
+| --- | --- | --- |
+| SC01 | 通过 | `test_thumbnail_rows_reserve_the_logical_icon_height` 验证统一行高与专用缩略图列的最小高度。 |
+| SC02 | 通过 | `testConversionBatchThumbnailRows` 的原生和小占位图用例验证初始行高、异步加载、列表滚动和实际绘制像素。 |
+| SC03 | 通过 | `testConversionBatchSourceIdentity` 对照路径和文件链接，验证仅保留两个唯一源、重复输入保留选中项及可提交状态。 |
+| SC03a | 通过 | 同一用例覆盖重新拖入已修改的源。缩略图呈洋红色，预检显示 12×9，读回文件也是 12×9，队列仍是两行。 |
+| SC04 | 通过 | `testConversionBatchDirectoryCaption` 从目录选择窗口传入明确路径，验证增删跨目录源时的说明文本与实际路径。 |
+| SV01 | 通过 | `test_main_view_centers_only_within_the_available_scroll_area` 核验交叉轴扣减、左上对齐与坐标逆变换。 |
+| SV02 | 通过 | `testZoomScrollBarsLeaveImageUncovered:vertical-first` 验证垂直条、右边缘及水平条出现和消失。 |
+| SV03 | 通过 | `testZoomScrollBarsLeaveImageUncovered:horizontal-first` 验证水平条、下边缘及垂直条出现和消失。 |
+| SV04 | 通过 | `testRotatedVerticalScrollBarReachesTitlebar` 的两种转向在最小和最大滚动值均满足 2 点容差。 |
+
+[Qt 6.12.0 验收日志](/tmp/fovelle-scroll-conversion.bAcAkL/ctest-delivery.log) · [Qt 6.11.2 验收日志](/tmp/fovelle-scroll-conversion.bAcAkL/ctest-delivery-qt611.log)
+
+## 回归与验证范围
+
+- 完整回归首轮通过 35/36 组，包含实际转换、格式矩阵和双图 HDR。唯一失败的 `FovelleFormatContracts` 要求 README 含有两处动画转换文案。将原始提交中的 README 和检查脚本提取到独立目录后，复现了同一失败。 [完整回归](/tmp/fovelle-scroll-conversion.bAcAkL/ctest-regression.log) · [独立基线](/tmp/fovelle-scroll-conversion.bAcAkL/readme-baseline.log)
+- 最终改动后，转换打开、预检、确认、进度、结果及目录选择的四组回归复跑全部通过。滚动条专项涵盖样式、标题栏、缩放锚点、全屏、键盘、滚轮及捏合，无失败。生产源码的 clang-tidy、修改行格式检查和 `git diff --check` 通过。 [转换复跑](/tmp/fovelle-scroll-conversion.bAcAkL/ctest-delivery-conversion-regression.log) · [滚动条专项](/tmp/fovelle-scroll-conversion.bAcAkL/scrollbar-related-final.log) · [clang-tidy](/tmp/fovelle-scroll-conversion.bAcAkL/clang-tidy-delivery.log)
+- 动态界面结论来自所列 Cocoa 环境。其他 macOS 版本和处理器架构未执行。
+
+---
+
 # 双图视觉边距、活动窗格与转换恢复完成报告
 
 2026-11-29，基线 `1fc00ba`。在 Apple Silicon、macOS 27.0.1 和 Qt 6.12.0 下构建并执行 Cocoa 界面测试。

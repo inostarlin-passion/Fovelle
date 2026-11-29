@@ -270,6 +270,18 @@ if(NOT FOVELLE_REGRESSION_TESTS AND NOT FOVELLE_EXTENDED_TESTS)
     return()
 endif()
 
+add_test(NAME FovelleConversionBatchQueue COMMAND fovelle_tests
+    testConversionBatchThumbnailRows testConversionBatchSourceIdentity
+    testConversionBatchDirectoryCaption)
+set_tests_properties(FovelleConversionBatchQueue PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+add_test(NAME FovelleScrollBarCoverage COMMAND fovelle_tests
+    testZoomScrollBarsLeaveImageUncovered testRotatedVerticalScrollBarReachesTitlebar)
+set_tests_properties(FovelleScrollBarCoverage PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "FOVELLE_TEST_SUITE=GraphicsViewTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+add_test(NAME FovelleScrollConversionStatic COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/scroll_conversion_window_static.py)
+
 add_test(NAME FovelleHDRNavigation COMMAND fovelle_tests
     testHDRNavigationContinuity testHDRBrightnessPresentedClock testHDRBrightnessOnDisplay)
 set_tests_properties(FovelleHDRNavigation PROPERTIES RUN_SERIAL TRUE TIMEOUT 0

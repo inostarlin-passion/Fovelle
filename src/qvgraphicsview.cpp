@@ -42,6 +42,7 @@ QVGraphicsView::QVGraphicsView(QWidget *parent) : QGraphicsView(parent)
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     setFrameShape(QFrame::NoFrame);
+    setAlignment(Qt::AlignLeft | Qt::AlignTop);
     setTransformationAnchor(QGraphicsView::NoAnchor);
     viewport()->setAutoFillBackground(false);
     viewport()->setMouseTracking(true);
@@ -3498,65 +3499,45 @@ void QVGraphicsView::updateSceneRect(const std::optional<QPoint> &restoreScrollP
 
 QRectF QVGraphicsView::getSceneRectForViewport() const
 {
-    QRectF sceneRect =
+    const QRectF sceneRect =
             (getCurrentFileDetails().isNativeHDRLoaded || getCurrentFileDetails().isNativeSDRLoaded)
             ? QRectF(QPointF(), getCurrentFileDetails().loadedPixmapSize)
             : loadedPixmapItem->boundingRect();
 
-    const QTransform currentTransform = transform();
-
     const MainWindow *mainWindow = getMainWindow();
-    if (!mainWindow)
-        return sceneRect;
+    const int obscuredHeight = mainWindow
+            ? mainWindow->getViewportPosition(comparison ? this : nullptr).obscuredHeight
+            : 0;
+    const QTransform displayTransform = transform();
+    const QSizeF image = displayTransform.mapRect(sceneRect).size();
+    QSizeF available = maximumViewportSize();
+    available.rheight() -= obscuredHeight;
 
-    const int obscuredHeight =
-            mainWindow->getViewportPosition(comparison ? this : nullptr).obscuredHeight;
-    if (obscuredHeight <= 0)
-        return sceneRect;
+    // Qt calculates ranges with space reserved for a cross-axis scrollbar,
+    // but AlignCenter still uses the full size. Center any fitting axis
+    // ourselves so the far edge cannot end up outside the real viewport.
+    const int extent = style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, this);
+    const bool needsHorizontal = horizontalScrollBarPolicy() == Qt::ScrollBarAsNeeded
+            && image.width() > available.width();
+    const bool needsVertical = verticalScrollBarPolicy() == Qt::ScrollBarAsNeeded
+            && image.height() > available.height();
+    if (needsHorizontal)
+        available.rheight() -= extent;
+    if (needsVertical)
+        available.rwidth() -= extent;
 
-    // The fit calculation uses the portion of the viewport not covered by the
-    // macOS full-size titlebar. QGraphicsView's default AlignCenter, however,
-    // centers a scene that fits in the entire viewport. Add equivalent empty
-    // scene space on the view's top side so both calculations use the same
-    // coordinate system. The scene padding is expressed in scene units because
-    // QGraphicsView applies the current transform when calculating its indents.
-    const qreal verticalScale = qMax(qAbs(currentTransform.m22()), qAbs(currentTransform.m12()));
-    if (qFuzzyIsNull(verticalScale))
-        return sceneRect;
-
-    // Never let the titlebar compensation itself make the scene larger than
-    // the current viewport.  During an AsNeeded transition the opposite bar
-    // can temporarily reduce the viewport by its extent; using the full
-    // obscured height in that frame creates a small scrollbar range even when
-    // the image has already become short enough to fit.  Cap the padding to
-    // the remaining room on the affected transformed axis.
-    const QSizeF displayedImageSize = currentTransform.mapRect(sceneRect).size();
-    const bool paddingUsesVerticalAxis =
-            qAbs(currentTransform.m22()) >= qAbs(currentTransform.m12());
-    const qreal displayedAxisSize =
-            paddingUsesVerticalAxis ? displayedImageSize.height() : displayedImageSize.width();
-    const qreal viewportAxisSize =
-            paddingUsesVerticalAxis ? viewport()->height() : viewport()->width();
-    const qreal availablePadding = paddingUsesVerticalAxis
-            ? viewport()->height() - displayedImageSize.height()
-            : viewport()->width() - displayedImageSize.width();
-    const qreal usableAxisSize = qMax<qreal>(0.0, viewportAxisSize - obscuredHeight);
-    const qreal paddingPixels = displayedAxisSize > usableAxisSize
-            ? obscuredHeight
-            : qMin<qreal>(obscuredHeight, qMax<qreal>(0.0, availablePadding));
-    const qreal scenePadding = paddingPixels / verticalScale;
-    if (qAbs(currentTransform.m22()) >= qAbs(currentTransform.m12())) {
-        if (currentTransform.m22() >= 0)
-            sceneRect.adjust(0, -scenePadding, 0, 0);
-        else
-            sceneRect.adjust(0, 0, 0, scenePadding);
-    } else if (currentTransform.m12() >= 0) {
-        sceneRect.adjust(-scenePadding, 0, 0, 0);
-    } else {
-        sceneRect.adjust(0, 0, scenePadding, 0);
-    }
-
-    return sceneRect;
+    // If a bar induces overflow in the other direction, neither axis has
+    // any room for centering. On a fitting axis the leading half of the free
+    // space stays within the range budget. The titlebar inset also lets a
+    // vertically overflowing image reach the visible top at its minimum.
+    const QPointF leadingPadding(qMax(0.0, (available.width() - image.width()) / 2.0),
+                                 obscuredHeight
+                                         + qMax(0.0, (available.height() - image.height()) / 2.0));
+    // Quarter turns and flips can map screen left/top to any scene edge.
+    const QTransform inverse = displayTransform.inverted();
+    const QPointF scenePadding = inverse.map(-leadingPadding) - inverse.map(QPointF());
+    return sceneRect.adjusted(qMin(0.0, scenePadding.x()), qMin(0.0, scenePadding.y()),
+                              qMax(0.0, scenePadding.x()), qMax(0.0, scenePadding.y()));
 }
 
 void QVGraphicsView::applyScrollBarTheme(const Qv::Theme theme)

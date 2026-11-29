@@ -747,7 +747,208 @@ bool dropConversionSources(QDialog *panel, const QStringList &paths)
     QApplication::sendEvent(panel, &drop);
     return drop.isAccepted();
 }
+
+class SmallConversionPlaceholderStyle final : public QProxyStyle
+{
+    QIcon standardIcon(StandardPixmap icon, const QStyleOption *option,
+                       const QWidget *widget) const override
+    {
+        if (icon != SP_FileIcon)
+            return QProxyStyle::standardIcon(icon, option, widget);
+        QPixmap placeholder(16, 16);
+        placeholder.fill(Qt::gray);
+        return QIcon(placeholder);
+    }
+};
 } // namespace
+
+void WindowBehaviorTests::testConversionBatchThumbnailRows_data()
+{
+    QTest::addColumn<bool>("smallPlaceholder");
+    QTest::newRow("native") << false;
+    QTest::newRow("small-placeholder") << true;
+}
+
+void WindowBehaviorTests::testConversionBatchThumbnailRows()
+{
+    QFETCH(bool, smallPlaceholder);
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QDir root(temporary.path());
+    QFile broken(root.filePath("unreadable.png"));
+    QVERIFY(broken.open(QIODevice::WriteOnly));
+    QCOMPARE(broken.write("invalid"), 7);
+    broken.close();
+    const QList<QColor> colors{ Qt::red, Qt::green, Qt::blue };
+    QStringList paths{ broken.fileName() };
+    for (int i = 0; i < 24; ++i) {
+        QImage image(48, 48, QImage::Format_RGB32);
+        image.fill(colors.at(i % colors.size()));
+        paths.append(root.filePath(QString("source-%1.png").arg(i)));
+        QVERIFY(image.save(paths.last()));
+    }
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    ConversionDialog::showBatch();
+    auto *panel = visibleConversionPanel();
+    QVERIFY(panel);
+    auto *sources = panel->findChild<QTreeWidget *>("conversionSources");
+    QVERIFY(sources);
+    if (smallPlaceholder) {
+        auto *style = new SmallConversionPlaceholderStyle;
+        style->setParent(panel);
+        panel->setStyle(style);
+        auto font = sources->font();
+        font.setPointSize(8);
+        sources->setFont(font);
+    }
+    QVERIFY(dropConversionSources(panel, paths));
+    QCOMPARE(sources->topLevelItemCount(), paths.size());
+    const int rowHeight = sources->visualItemRect(sources->topLevelItem(0)).height();
+    QVERIFY2(rowHeight >= sources->iconSize().height() + 6,
+             qPrintable(QString("placeholder row height %1, icon height %2")
+                                .arg(rowHeight)
+                                .arg(sources->iconSize().height())));
+
+    const auto iconColor = [sources](int row) {
+        const QImage image =
+                sources->topLevelItem(row)->icon(0).pixmap(sources->iconSize(), 2).toImage();
+        return image.isNull() ? QColor() : image.pixelColor(image.rect().center());
+    };
+    QTRY_COMPARE(iconColor(1), colors.first());
+    QTRY_COMPARE(iconColor(24), colors.last());
+    QVERIFY(sources->verticalScrollBar()->maximum() > 0);
+    for (int row : { 1, 2, 23, 24 }) {
+        auto *item = sources->topLevelItem(row);
+        sources->scrollToItem(item, QAbstractItemView::PositionAtCenter);
+        const QRect rect = sources->visualItemRect(item);
+        QCOMPARE(rect.height(), rowHeight);
+        QVERIFY(sources->viewport()->rect().contains(rect));
+        const QPixmap frame = sources->viewport()->grab();
+        const QImage pixels = frame.toImage();
+        const qreal scale = frame.devicePixelRatio();
+        const int x =
+                qRound((sources->columnViewportPosition(0) + sources->columnWidth(0) / 2) * scale);
+        const QColor color = colors.at((row - 1) % colors.size());
+        int thumbnailPixels = 0;
+        for (int y = qMax(0, qCeil((rect.top() - 2) * scale));
+             y < qMin(pixels.height(), qCeil((rect.bottom() + 3) * scale)); ++y) {
+            const QPoint point(x, y);
+            if (pixels.pixelColor(point) == color) {
+                QVERIFY(y >= qCeil(rect.top() * scale));
+                QVERIFY(y < qCeil((rect.bottom() + 1) * scale));
+                ++thumbnailPixels;
+            }
+        }
+        QVERIFY2(thumbnailPixels >= qFloor(20 * scale),
+                 qPrintable(QString("row %1 has %2 painted thumbnail pixels")
+                                    .arg(row)
+                                    .arg(thumbnailPixels)));
+    }
+}
+
+void WindowBehaviorTests::testConversionBatchSourceIdentity()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QDir root(temporary.path());
+    QVERIFY(!conversionRequest(root, root.path()).isEmpty());
+    const auto first = root.filePath("first.png");
+    const auto second = root.filePath("second.png");
+    const auto symbolic = root.filePath("symbolic.png");
+    const auto hard = root.filePath("hard.png");
+    QVERIFY(QFile::link(first, symbolic));
+    QCOMPARE(::link(QFile::encodeName(first).constData(), QFile::encodeName(hard).constData()), 0);
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    ConversionDialog::showBatch();
+    auto *panel = visibleConversionPanel();
+    QVERIFY(panel);
+    auto *sources = panel->findChild<QTreeWidget *>("conversionSources");
+    auto *submit = panel->findChild<QPushButton *>("submitConversion");
+    QVERIFY(sources && submit);
+    QVERIFY(dropConversionSources(panel, { first, symbolic, first, second, hard }));
+    QCOMPARE(sources->topLevelItemCount(), 2);
+    QCOMPARE(sources->topLevelItem(0)->text(1), QString("first.png"));
+    QCOMPARE(sources->topLevelItem(1)->text(1), QString("second.png"));
+    QTRY_VERIFY(submit->isEnabled());
+    auto *selected = sources->topLevelItem(1);
+    sources->setCurrentItem(selected);
+    QVERIFY(dropConversionSources(panel, { hard, second, symbolic }));
+    QCOMPARE(sources->topLevelItemCount(), 2);
+    QCOMPARE(sources->currentItem(), selected);
+    QVERIFY(submit->isEnabled());
+    QCOMPARE(submit->text(), QString("Convert 2 Images"));
+
+    const QSize updatedSize(12, 9);
+    QImage updated(updatedSize, QImage::Format_RGB32);
+    updated.fill(Qt::magenta);
+    QVERIFY(updated.save(first));
+    QVERIFY(dropConversionSources(panel, { first }));
+    QCOMPARE(sources->topLevelItemCount(), 2);
+    QCOMPARE(sources->currentItem(), selected);
+    QTRY_COMPARE(sources->topLevelItem(0)->text(2), QString("12 × 9"));
+    QTRY_VERIFY(submit->isEnabled());
+    const auto updatedThumbnailColor = [sources] {
+        const auto icon = sources->topLevelItem(0)->icon(0);
+        const QImage thumbnail = icon.pixmap(sources->iconSize(), 2).toImage();
+        return thumbnail.isNull() ? QColor() : thumbnail.pixelColor(thumbnail.rect().center());
+    };
+    QTRY_COMPARE(updatedThumbnailColor(), QColor(Qt::magenta));
+
+    auto *results = panel->findChild<QListWidget *>("conversionResults");
+    QVERIFY(results);
+    submit->click();
+    QTRY_COMPARE(results->count(), 2);
+    const QStringList outputNames{ "first-converted", "second-converted" };
+    for (int i = 0; i < results->count(); ++i) {
+        const auto path = results->item(i)->data(Qt::UserRole).toString();
+        QCOMPARE(QFileInfo(path).completeBaseName(), outputNames.at(i));
+        QCOMPARE(QImage(path).size(), i == 0 ? updatedSize : QSize(8, 6));
+    }
+}
+
+void WindowBehaviorTests::testConversionBatchDirectoryCaption()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QDir root(temporary.path());
+    QVERIFY(root.mkdir("destination"));
+    const QDir destination(root.filePath("destination"));
+    QVERIFY(!conversionRequest(root, root.path()).isEmpty());
+    QVERIFY(!conversionRequest(destination, destination.path()).isEmpty());
+    const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    ConversionDialog::showBatch();
+    auto *panel = visibleConversionPanel();
+    QVERIFY(panel);
+    auto *directory = panel->findChild<QLineEdit *>("conversionDirectory");
+    auto *choose = panel->findChild<QPushButton *>("conversionChooseDirectory");
+    auto *sources = panel->findChild<QTreeWidget *>("conversionSources");
+    auto *submit = panel->findChild<QPushButton *>("submitConversion");
+    QVERIFY(directory && choose && sources && submit);
+    QVERIFY(dropConversionSources(panel, { destination.filePath("first.png") }));
+    QTRY_VERIFY(submit->isEnabled());
+    choose->click();
+    auto *chooser = panel->findChild<QFileDialog *>("conversionDirectoryPicker");
+    QVERIFY(chooser);
+    QVERIFY(QMetaObject::invokeMethod(chooser, "fileSelected", Q_ARG(QString, destination.path())));
+    chooser->reject();
+    QTRY_VERIFY(submit->isEnabled());
+    QCOMPARE(directory->text(), QString("Same as source"));
+    QCOMPARE(directory->accessibleDescription(), destination.path());
+
+    QVERIFY(dropConversionSources(panel, { root.filePath("second.png") }));
+    QTRY_VERIFY(submit->isEnabled());
+    QCOMPARE(directory->text(), destination.dirName());
+    QCOMPARE(directory->accessibleDescription(), destination.path());
+    sources->setCurrentItem(sources->topLevelItem(1));
+    for (auto *button : panel->findChildren<QPushButton *>()) {
+        if (button->text() == "Remove Selected Files")
+            button->click();
+    }
+    QTRY_VERIFY(submit->isEnabled());
+    QCOMPARE(sources->topLevelItemCount(), 1);
+    QCOMPARE(directory->text(), QString("Same as source"));
+    QCOMPARE(directory->accessibleDescription(), destination.path());
+}
 
 void WindowBehaviorTests::testConversionSharedLayout()
 {

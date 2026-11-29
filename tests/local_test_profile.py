@@ -10,6 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 GENERAL_SCROLLBAR_TESTS = {
     "FovelleSettingsGeneralScrollbar", "FovelleSettingsGeneralScrollbarStatic",
 }
+SCROLL_CONVERSION_TESTS = {
+    "FovelleConversionBatchQueue", "FovelleScrollBarCoverage", "FovelleScrollConversionStatic",
+}
 LOCAL_TESTS = {
     "FovelleConversionOpening", "FovelleConversionOpeningStatic", "FovelleLocalWindows",
     "FovelleLocalGraphics", "FovelleLocalImageCore", "FovelleLocalFileInfo",
@@ -55,6 +58,8 @@ def main():
     registrations = {test["name"]: test for test in json.loads(listing)["tests"]}
     names = set(registrations)
     assert GENERAL_SCROLLBAR_TESTS <= names, sorted(GENERAL_SCROLLBAR_TESTS - names)
+    if args.extended or args.regression:
+        assert SCROLL_CONVERSION_TESTS <= names, sorted(SCROLL_CONVERSION_TESTS - names)
     if args.extended:
         assert {"FovelleTests", "FovelleComparisonDynamic"} <= names, names
         assert "FovelleLocalWindows" not in names and "FovelleFastTests" not in names

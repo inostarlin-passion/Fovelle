@@ -1,4 +1,5 @@
 #include "conversiondialog.h"
+#include "fileversion.h"
 #include "imageconversion.h"
 #include "nativedialogs.h"
 #include "qvapplication.h"
@@ -27,6 +28,7 @@
 #include <QLocale>
 #include <QPlainTextEdit>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QStylePainter>
 #include <QPointer>
 #include <QMimeData>
@@ -157,6 +159,22 @@ bool requiresConfirmation(const QString &impact)
 }
 
 enum SourceColumn { ThumbnailColumn, NameColumn, SizeColumn, EstimateColumn };
+constexpr int SourceVersionRole = Qt::UserRole + 1;
+
+class SourceThumbnailDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QSize hint = QStyledItemDelegate::sizeHint(option, index);
+        // Uniform row heights use the first row, which may retain a small
+        // placeholder even after other rows have received their thumbnails.
+        hint.rheight() = qMax(hint.height(), option.decorationSize.height() + 6);
+        return hint;
+    }
+};
 
 class DisclosureButton final : public QToolButton
 {
@@ -248,6 +266,8 @@ public:
         sourceList->setUniformRowHeights(true);
         sourceList->setTextElideMode(Qt::ElideMiddle);
         sourceList->setIconSize(QSize(24, 24));
+        sourceList->setItemDelegateForColumn(ThumbnailColumn,
+                                             new SourceThumbnailDelegate(sourceList));
         sourceList->setIndentation(0);
         sourceList->setHeaderLabels({ QString(), localized("Source File"),
                                       localized("Output Dimensions"),
@@ -948,12 +968,12 @@ private:
         directory->setCursorPosition(0);
     }
 
-    void requestThumbnail(const QString &path)
+    void requestThumbnail(const QString &path, const QByteArray &version)
     {
         const auto generation = thumbnailGeneration;
         const bool singleMode = single;
         const int edge = (singleMode ? 54 : 24) * 2;
-        thumbnails.start([this, path, generation, edge, singleMode] {
+        thumbnails.start([this, path, version, generation, edge, singleMode] {
             QImage image;
             if (QVCocoaFunctions::thumbnailMayReadContent(path)) {
                 bool fallback = false;
@@ -965,7 +985,7 @@ private:
                 return;
             QMetaObject::invokeMethod(
                     this,
-                    [this, path, generation, image] {
+                    [this, path, version, generation, image] {
                         if (generation != thumbnailGeneration)
                             return;
                         QPixmap pixmap;
@@ -984,7 +1004,9 @@ private:
                         }
                         for (int row = 0; row < sourceList->topLevelItemCount(); ++row) {
                             auto *item = sourceList->topLevelItem(row);
-                            if (item->data(NameColumn, Qt::UserRole).toString() == path)
+                            if (item->data(NameColumn, Qt::UserRole).toString() == path
+                                && item->data(NameColumn, SourceVersionRole).toByteArray()
+                                        == version)
                                 item->setIcon(ThumbnailColumn, QIcon(pixmap));
                         }
                     },
@@ -1103,8 +1125,7 @@ private:
     {
         reference = { };
         mixedRatios = false;
-        if (chosenDirectory.isEmpty())
-            showDirectory({ });
+        showDirectory(chosenDirectory);
         changed();
     }
 
@@ -1161,25 +1182,49 @@ private:
 
     void append(const QStringList &paths)
     {
-        for (const auto &path : paths) {
-            if (!QFileInfo(path).isFile() || sourceList->topLevelItemCount() >= 500)
+        const int previousCount = sourceList->topLevelItemCount();
+        const auto defaultIcon = style()->standardIcon(QStyle::SP_FileIcon);
+        QSet<QByteArray> versions;
+        bool sourcesUpdated = false;
+        // Keep the queue consistent with the conversion plan's source identity.
+        for (int i = 0; i < previousCount; ++i) {
+            auto *item = sourceList->topLevelItem(i);
+            const auto path = item->data(NameColumn, Qt::UserRole).toString();
+            const auto version = QvFile::version(path);
+            versions.insert(version);
+            if (version == item->data(NameColumn, SourceVersionRole).toByteArray())
                 continue;
+            item->setData(NameColumn, SourceVersionRole, version);
+            item->setIcon(ThumbnailColumn, defaultIcon);
+            if (!version.isEmpty())
+                requestThumbnail(path, version);
+            sourcesUpdated = true;
+        }
+        for (const auto &path : paths) {
+            if (sourceList->topLevelItemCount() >= 500)
+                break;
+            const auto version = QvFile::version(path);
+            if (version.isEmpty() || versions.contains(version))
+                continue;
+            versions.insert(version);
+            const QFileInfo file(path);
             auto *item = new QTreeWidgetItem(sourceList);
-            item->setText(NameColumn, QFileInfo(path).fileName());
+            item->setText(NameColumn, file.fileName());
             item->setTextAlignment(NameColumn, Qt::AlignLeft | Qt::AlignVCenter);
             item->setData(NameColumn, Qt::UserRole, path);
+            item->setData(NameColumn, SourceVersionRole, version);
             item->setToolTip(NameColumn, path.toHtmlEscaped());
-            const auto defaultIcon = style()->standardIcon(QStyle::SP_FileIcon);
             item->setIcon(ThumbnailColumn, defaultIcon);
             if (single) {
                 singleThumbnail->setPixmap(defaultIcon.pixmap(36));
-                setShortText(sourceTitle, QFileInfo(path).fileName(), 400);
-                sourceMetadata->setText(QFileInfo(path).suffix().toUpper());
-                showDirectory(chosenDirectory);
+                setShortText(sourceTitle, file.fileName(), 400);
+                sourceMetadata->setText(file.suffix().toUpper());
             }
-            requestThumbnail(path);
+            requestThumbnail(path, version);
+            sourcesUpdated = true;
         }
-        sourcesChanged();
+        if (single || sourcesUpdated)
+            sourcesChanged();
     }
 
     void changed()

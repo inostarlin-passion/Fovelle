@@ -9,6 +9,7 @@
 #include <optional>
 #include <time.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <QFileInfo>
 #include <QDateTime>
 #include <QTimeZone>
@@ -77,6 +78,7 @@
 #include <QTableWidget>
 #include <QHeaderView>
 #include <QProgressBar>
+#include <QProxyStyle>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QKeySequenceEdit>
@@ -408,6 +410,10 @@ private slots:
     void testDefaultFitScrollBarsAfterRefinement();
     void testScrollBarsFollowImageOverflowAxes();
     void testScrollBarsReachImageEdges();
+    void testZoomScrollBarsLeaveImageUncovered_data();
+    void testZoomScrollBarsLeaveImageUncovered();
+    void testRotatedVerticalScrollBarReachesTitlebar_data();
+    void testRotatedVerticalScrollBarReachesTitlebar();
     void testScrollBarGeometryMatchesViewMetricAndDoesNotRebound();
     void testScrollBarHandleTrackEndpoints();
     void testZoomAtBottomRightKeepsAnchorAcrossHorizontalScrollbar();
@@ -501,6 +507,10 @@ private slots:
     void testConversionFormatAndBatchOptions();
     void testUiCatalogsAtRuntime();
     void testConversionBatchSuffix();
+    void testConversionBatchThumbnailRows_data();
+    void testConversionBatchThumbnailRows();
+    void testConversionBatchSourceIdentity();
+    void testConversionBatchDirectoryCaption();
     void testConversionWindowScreenshots();
     void testConversionReview();
     void testConversionCustomContext();
@@ -9845,6 +9855,182 @@ void GraphicsViewTests::testScrollBarsReachImageEdges()
 
     window.close();
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
+}
+
+void GraphicsViewTests::testZoomScrollBarsLeaveImageUncovered_data()
+{
+    QTest::addColumn<bool>("verticalFirst");
+    QTest::newRow("vertical-first") << true;
+    QTest::newRow("horizontal-first") << false;
+}
+
+void GraphicsViewTests::testZoomScrollBarsLeaveImageUncovered()
+{
+    QFETCH(bool, verticalFirst);
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "calculatedzoommode", static_cast<int>(Qv::CalculatedZoomMode::ZoomToFit) },
+              { "onetoonepixelsizing", false },
+              { "smoothscalingmode", static_cast<int>(Qv::SmoothScalingMode::Disabled) } });
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(640, 480);
+    window.show();
+    auto *view = window.findChild<QVGraphicsView *>("graphicsView");
+    QVERIFY(view);
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const QSize full = view->maximumViewportSize();
+    const int usableHeight = full.height() - window.getViewportPosition().obscuredHeight;
+    const QSize imageSize(verticalFirst ? qRound(full.width() * 0.94) : full.width() * 3 / 2,
+                          verticalFirst ? usableHeight * 3 / 2 : qRound(usableHeight * 0.94));
+    const auto path = createTestImage(directory, "overflow", Qt::darkCyan, imageSize);
+    QVERIFY(!path.isEmpty());
+    window.openFile(path);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+    auto *horizontal = view->horizontalScrollBar();
+    auto *vertical = view->verticalScrollBar();
+    const auto *first = verticalFirst ? vertical : horizontal;
+    const auto *second = verticalFirst ? horizontal : vertical;
+    constexpr qreal tolerance = 2.0;
+    const auto sample = [&]() -> QString {
+        const QRect viewport(view->viewport()->mapTo(view, QPoint()), view->viewport()->size());
+        const QRectF image = view->viewportTransform().mapRect(view->scene()->itemsBoundingRect());
+        const int titlebar = window.getViewportPosition().obscuredHeight;
+        const auto checkTrack = [&](const QScrollBar *bar, qreal overflow) -> QString {
+            const auto axis = bar->orientation() == Qt::Vertical ? "vertical" : "horizontal";
+            if (bar->isVisible() != (bar->minimum() < bar->maximum())
+                || (overflow > tolerance && !bar->isVisible())
+                || (overflow < -tolerance && bar->isVisible()))
+                return QString("%1 range or visibility disagrees with overflow %2")
+                        .arg(axis)
+                        .arg(overflow);
+            if (!bar->isVisible())
+                return { };
+            const QRect track(bar->mapTo(view, QPoint()), bar->size());
+            if (viewport.intersects(track))
+                return QString("viewport overlaps the %1 track").arg(axis);
+            return { };
+        };
+        if (const auto error = checkTrack(horizontal, image.width() - viewport.width());
+            !error.isEmpty())
+            return error;
+        if (const auto error = checkTrack(vertical, image.height() - viewport.height() + titlebar);
+            !error.isEmpty())
+            return error;
+        if (first->isVisible() && !second->isVisible()) {
+            if (verticalFirst
+                && (image.left() < -tolerance || image.right() > viewport.width() + tolerance
+                    || qAbs(image.center().x() - viewport.width() / 2.0) > tolerance))
+                return QString("image X interval [%1,%2] is misplaced in width %3")
+                        .arg(image.left())
+                        .arg(image.right())
+                        .arg(viewport.width());
+            if (!verticalFirst
+                && (image.top() < titlebar - tolerance
+                    || image.bottom() > viewport.height() + tolerance
+                    || qAbs(image.center().y() - (titlebar + viewport.height()) / 2.0) > tolerance))
+                return QString("image Y interval [%1,%2] is misplaced in [%3,%4]")
+                        .arg(image.top())
+                        .arg(image.bottom())
+                        .arg(titlebar)
+                        .arg(viewport.height());
+        }
+        return { };
+    };
+
+    int singleBarSteps = 0;
+    bool hadBoth = false;
+    bool returnedToOne = false;
+    const int start = 50;
+    const int end = 125;
+    for (int i = 0; i <= 2 * (end - start); ++i) {
+        const int percent = end - qAbs(end - start - i);
+        view->zoomAbsolute(percent / 100.0, Qv::CalculateViewportCenterPos);
+        auto error = sample();
+        QVERIFY2(error.isEmpty(),
+                 qPrintable(QString("%1%, immediate: %2").arg(percent).arg(error)));
+        QCoreApplication::processEvents();
+        error = sample();
+        QVERIFY2(error.isEmpty(), qPrintable(QString("%1%, settled: %2").arg(percent).arg(error)));
+        if (first->isVisible() && !second->isVisible()) {
+            ++singleBarSteps;
+            returnedToOne |= hadBoth;
+        }
+        if (percent == end) {
+            QVERIFY(horizontal->isVisible() && vertical->isVisible());
+            hadBoth = true;
+            horizontal->setValue(horizontal->maximum());
+            vertical->setValue(vertical->maximum());
+            QCoreApplication::processEvents();
+            const QRectF image =
+                    view->viewportTransform().mapRect(view->scene()->itemsBoundingRect());
+            QVERIFY(qAbs(image.right() - view->viewport()->width()) <= tolerance);
+            QVERIFY(qAbs(image.bottom() - view->viewport()->height()) <= tolerance);
+        }
+    }
+    QVERIFY(singleBarSteps >= 10);
+    QVERIFY(returnedToOne);
+    QVERIFY(!horizontal->isVisible() && !vertical->isVisible());
+}
+
+void GraphicsViewTests::testRotatedVerticalScrollBarReachesTitlebar_data()
+{
+    QTest::addColumn<int>("angle");
+    QTest::newRow("clockwise") << 90;
+    QTest::newRow("counterclockwise") << -90;
+}
+
+void GraphicsViewTests::testRotatedVerticalScrollBarReachesTitlebar()
+{
+    QFETCH(int, angle);
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "calculatedzoommode", static_cast<int>(Qv::CalculatedZoomMode::ZoomToFit) },
+              { "onetoonepixelsizing", false },
+              { "smoothscalingmode", static_cast<int>(Qv::SmoothScalingMode::Disabled) } });
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(640, 480);
+    window.show();
+    auto *view = window.findChild<QVGraphicsView *>("graphicsView");
+    QVERIFY(view);
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const int titlebar = window.getViewportPosition().obscuredHeight;
+    auto *vertical = view->verticalScrollBar();
+    const QSize full = view->maximumViewportSize();
+    const int extent = vertical->sizeHint().width();
+    constexpr int clearance = 4;
+    QVERIFY(titlebar > clearance + 2);
+    const QSize imageSize(full.height() + 90, full.width() - extent - clearance);
+    const auto path = createTestImage(directory, "rotated-overflow", Qt::darkMagenta, imageSize);
+    QVERIFY(!path.isEmpty());
+    window.openFile(path);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+    view->rotateImage(angle);
+    view->zoomAbsolute(1.0, Qv::CalculateViewportCenterPos);
+    QTRY_VERIFY(vertical->isVisible());
+    QVERIFY(!view->horizontalScrollBar()->isVisible());
+    // A second, slightly larger zoom samples the vertical-only branch with the
+    // vertical track already present and the rotated width close to the track.
+    view->zoomAbsolute((imageSize.height() + 1.0) / imageSize.height(),
+                       Qv::CalculateViewportCenterPos);
+    auto imageRect = [view] {
+        return view->viewportTransform().mapRect(view->scene()->itemsBoundingRect());
+    };
+    vertical->setValue(vertical->minimum());
+    QCoreApplication::processEvents();
+    QVERIFY2(qAbs(imageRect().top() - titlebar) <= 2.0,
+             qPrintable(QString("rotated image top %1, usable top %2")
+                                .arg(imageRect().top())
+                                .arg(titlebar)));
+    vertical->setValue(vertical->maximum());
+    QCoreApplication::processEvents();
+    QVERIFY(qAbs(imageRect().bottom() - view->viewport()->height()) <= 2.0);
+    QVERIFY(!view->horizontalScrollBar()->isVisible());
 }
 
 // AC-SCROLLBAR-NATIVE-EXTENT
