@@ -2701,8 +2701,8 @@ You can reenable it in Preferences.</source>
         <translation>入力の色を sRGB に変換します。</translation>
     </message>
     <message>
-        <source>The target cannot represent this timeline. Export separate frames.</source>
-        <translation>選択した形式ではこのタイミングを表せません。フレームを個別に書き出してください。</translation>
+        <source>The target cannot represent this animation. Choose a still-image format to save the first frame.</source>
+        <translation>このアニメーションは選択した形式では保持できません。最初のフレームを保存するには、静止画形式を選択してください。</translation>
     </message>
     <message>
         <source>The vector image is rasterized at the chosen size.</source>

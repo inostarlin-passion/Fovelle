@@ -1,3 +1,32 @@
+# 双图视觉边距、活动窗格与转换恢复完成报告
+
+2026-11-29，基线 `1fc00ba`。在 Apple Silicon、macOS 27.0.1 和 Qt 6.12.0 下构建并执行 Cocoa 界面测试。
+
+## 依据、推断与未知
+
+- **依据。** 3456×1968 的原截图中，分隔线画在 x=1726–1729，右窗格从 x=1736 开始。按亮像素测得两个标题约距各自视觉原点 30 和 35 个截图像素。基线 Cocoa 测试直接读取分隔线颜色区域，复现右侧 17 个逻辑点、左侧 14 个的布局距离。 [用户截图](/Users/inostarlin/Downloads/Snipaste_2026-11-29_17-25-28.jpg) · [原生基线](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-visual-insets.01fqUu/native-baseline.log)
+- **依据。** 选中候选再移除时，旧活动状态没有回到 Reference。交换窗格会更换可见的手柄对象，基线的新手柄焦点策略是 `NoFocus`。 [活动窗格基线](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-visual-insets.01fqUu/native-baseline.log) · [交换专项基线](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-visual-insets.01fqUu/swapped-baseline.log)
+- **依据。** 65,536 次总播放的 GIF 超出当前 GIF/WebP 动画编码路径的范围。WebP 预检正确拒绝，界面原提示建议逐帧导出，实际可以选择 PNG 输出一张首帧。 [转换面板基线](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-visual-insets.01fqUu/native-baseline.log)
+- **推断与范围。** 原图可见像素还受字形边承和抗锯齿影响。对齐采用逻辑坐标，截图测试同时容许不超过 1 个逻辑点的字形差异。本轮实测覆盖所列 Cocoa 环境及额外缩放用例。
+
+## 原子验收
+
+| 编号 | 结果 | 实测依据 |
+| --- | --- | --- |
+| DI01 | 通过 | 静态检查验证绘制矩形和右侧标题补偿共用分隔线几何，补偿跟随当前位置。 |
+| DI02 | 通过 | 实绘像素找出分隔线可见右沿。空候选、已加载、交换左右、拖动和奇数窗口宽度下，两处标题起点均落在 14 个逻辑点，实际字形起点差不超过 1 点。 |
+| DI03 | 通过 | 点击空候选后参考仍可转换。已激活的候选在替换中被移除时，参考恢复为活动目标，转换命令保持可用，取消的候选没有回填。 |
+| DI04 | 通过 | 输入超限 GIF 时面板提示选择静态格式。改选 PNG 并点击确认，发布了 8×6 的红色首帧。 |
+| DI05 | 通过 | 交换后获取当前手柄，有无障碍名称和键盘焦点策略。方向键移动 16 个逻辑点，双击恢复等宽。 |
+
+[静态测试](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-visual-insets.01fqUu/static-final.log) · [界面专项](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-visual-insets.01fqUu/targeted-final.log)
+
+## 回归
+
+默认缩放和 `QT_SCALE_FACTOR=1.5` 均通过标题几何与字形复验。完整配置首轮 32/33 组通过，快速回归中的 `testNavigationButtonsUseDarkArtwork:native-white-right` 等待 Cocoa 窗口激活超时。该组独立重跑通过，本轮 33 组均取得通过结果。代码格式、两份变更生产源码的 clang-tidy 与 `git diff --check` 通过。 [额外缩放](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-visual-insets.01fqUu/fractional-scale.log) · [完整回归](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-visual-insets.01fqUu/complete-final.log) · [首次超时诊断](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-visual-insets.01fqUu/fast-window-initial.xml) · [快速回归重跑](/var/folders/67/9bkcqksx6b15ry52hhng9dl00000gn/T/fovelle-visual-insets.01fqUu/fast-rerun.log)
+
+---
+
 # 转换结果布局、WebP 动画与大小预估完成报告
 
 2026-11-29，基线 `4f8382e`，测试环境为 macOS 27.0.1 arm64、Qt 6.12.0、Pillow 12.3.0。对照使用实际转换入口和 Cocoa 窗口。

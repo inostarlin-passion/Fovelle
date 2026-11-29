@@ -3086,8 +3086,8 @@ You can reenable it in Preferences.</source>
         <translation>來源色彩將轉換為 sRGB。</translation>
     </message>
     <message>
-        <source>The target cannot represent this timeline. Export separate frames.</source>
-        <translation>目標無法表示這段時序，請逐一輸出影格。</translation>
+        <source>The target cannot represent this animation. Choose a still-image format to save the first frame.</source>
+        <translation>目標格式無法保留此動畫。請選擇靜態影像格式以儲存第一幀。</translation>
     </message>
     <message>
         <source>The vector image is rasterized at the chosen size.</source>

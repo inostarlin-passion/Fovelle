@@ -30,6 +30,7 @@
 namespace {
 constexpr int ComparisonHandleWidth = 8;
 constexpr int ComparisonButtonSpacing = 8;
+constexpr int ComparisonHeaderInset = 14;
 constexpr qreal ComparisonStrokeWidth = 2;
 
 class ComparisonDividerHandle final : public QSplitterHandle
@@ -37,6 +38,11 @@ class ComparisonDividerHandle final : public QSplitterHandle
 public:
     explicit ComparisonDividerHandle(QSplitter *parent)
         : QSplitterHandle(Qt::Horizontal, parent) { }
+
+    QRectF strokeRect() const
+    {
+        return { (width() - ComparisonStrokeWidth) / 2, 0, ComparisonStrokeWidth, qreal(height()) };
+    }
 
     void cancelDrag()
     {
@@ -52,11 +58,8 @@ protected:
     {
         QPainter painter(this);
         painter.fillRect(rect(), palette().color(QPalette::Window));
-        if (!pointerOffset) {
-            const qreal x = (width() - ComparisonStrokeWidth) / 2;
-            painter.fillRect(QRectF(x, 0, ComparisonStrokeWidth, height()),
-                             palette().color(QPalette::Mid));
-        }
+        if (!pointerOffset)
+            painter.fillRect(strokeRect(), palette().color(QPalette::Mid));
     }
 
     bool event(QEvent *event) override
@@ -112,7 +115,7 @@ private:
     void showGuide(int handleLeft)
     {
         const QRect bounds = splitter()->contentsRect();
-        const qreal x = handleLeft + (width() - ComparisonStrokeWidth) / 2;
+        const qreal x = handleLeft + strokeRect().x();
         guide.show(splitter(), QRectF(x, bounds.y(), ComparisonStrokeWidth, bounds.height()),
                    palette().color(QPalette::Highlight));
     }
@@ -228,7 +231,7 @@ QVComparison::PaneHeader QVComparison::makePaneHeader(QWidget *parent, const QSt
 {
     auto *header = new QWidget(parent);
     auto *column = new QVBoxLayout(header);
-    column->setContentsMargins(14, 2, 14, 3);
+    column->setContentsMargins(ComparisonHeaderInset, 2, ComparisonHeaderInset, 3);
     column->setSpacing(4);
     auto *identity = new QHBoxLayout;
     identity->setSpacing(8);
@@ -359,10 +362,13 @@ void QVComparison::enter()
     candidatePane->setMinimumWidth(minimumPaneWidth);
     layout()->activate();
     resetEqualWidths();
-    auto *handle = splitter->handle(1);
-    handle->setFocusPolicy(Qt::StrongFocus);
-    handle->setAccessibleName(tr("Comparison divider"));
-    handle->installEventFilter(this);
+    // Reordering the panes changes which of their handles is visible.
+    for (int index = 0; index < splitter->count(); ++index) {
+        auto *handle = splitter->handle(index);
+        handle->setFocusPolicy(Qt::StrongFocus);
+        handle->setAccessibleName(tr("Comparison divider"));
+        handle->installEventFilter(this);
+    }
     connect(choose, &QPushButton::clicked, this, &QVComparison::chooseFile);
     connect(remove, &QPushButton::clicked, this, &QVComparison::removeCandidate);
     connect(candidate, &QVGraphicsView::zoomLevelChanged, this, &QVComparison::refreshHeaders);
@@ -510,6 +516,7 @@ void QVComparison::removeCandidate()
         return;
     cancelPending();
     cancelInput();
+    active = reference;
     candidate->closeImage();
     candidateCenter = { 0.5, 0.5 };
     setStatus(tr("Choose or drop an image in this pane."));
@@ -537,13 +544,22 @@ void QVComparison::refreshHeaders()
     if (!isActive())
         return;
     const bool referenceOnLeft = splitter->indexOf(referencePane) == 0;
-    const auto updateTitle = [this](QVGraphicsView *view, const PaneHeader &header, bool left) {
+    const auto *handle = static_cast<const ComparisonDividerHandle *>(splitter->handle(1));
+    // The right pane starts after the handle, while its title is measured from the painted line.
+    const int rightInset =
+            ComparisonHeaderInset - qRound(handle->width() - handle->strokeRect().right());
+    const auto updateTitle = [this, rightInset](QVGraphicsView *view, const PaneHeader &header,
+                                                bool left) {
+        auto *layout = header.widget->layout();
+        auto margins = layout->contentsMargins();
+        margins.setLeft(left ? ComparisonHeaderInset : rightInset);
+        layout->setContentsMargins(margins);
         const auto &file = view->getCurrentFileDetails().fileInfo;
         const bool loaded = hasImage(view);
         const QString filename = loaded ? file.fileName() : QString();
         const QString zoom = loaded ? zoomLabel(view->getZoomLevel()) : QString();
         header.zoom->setText(zoom);
-        header.widget->layout()->activate();
+        layout->activate();
         header.activity->setText(view == active ? QStringLiteral("●") : QString());
         header.filename->setText(header.filename->fontMetrics().elidedText(
                 filename, Qt::ElideMiddle, header.filename->width()));
@@ -570,7 +586,8 @@ void QVComparison::refreshHeaders()
 
 void QVComparison::activate(QVGraphicsView *view)
 {
-    if (!isActive() || (view != reference && view != candidate) || active == view)
+    if (!isActive() || (view != reference && view != candidate) || active == view
+        || !hasImage(view))
         return;
     active = view;
     refreshHeaders();

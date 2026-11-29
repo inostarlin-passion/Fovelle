@@ -7146,12 +7146,9 @@ std::unique_ptr<QVCocoaFunctions::AnimatedImage>
 QVCocoaFunctions::createAnimatedImage(const QString &filePath)
 {
     const QString suffix = QFileInfo(filePath).suffix().toLower();
-    if (suffix == QStringLiteral("webp")) {
-        if (QImageReader::supportedImageFormats().contains("webp"))
-            return nullptr;
-    } else if (suffix != QStringLiteral("png") && suffix != QStringLiteral("apng")) {
+    if (suffix != QStringLiteral("png") && suffix != QStringLiteral("apng")
+        && suffix != QStringLiteral("webp"))
         return nullptr;
-    }
 
     auto animatedImage = std::make_unique<NativeAnimatedImage>(filePath);
     if (!animatedImage->isValid())

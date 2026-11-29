@@ -487,6 +487,7 @@ private slots:
     void testConversionStableGeometry();
     void testConversionResultDisclosureHeight();
     void testConversionSizeMeasurementFeedback();
+    void testConversionTimelineRecovery();
     void testNativeWebpAnimation();
     void testConversionOpeningPlacement();
     void testConversionEditorFocus();
@@ -511,6 +512,7 @@ private slots:
     void testCompareCommandSpacing();
     void testCompareFileSpacing();
     void testCompareRoleInsets();
+    void testCompareDividerAfterSwap();
     void testCompareFirstLoadKeepsReference_data();
     void testCompareFirstLoadKeepsReference();
     void testCompareReplacementKeepsReference();

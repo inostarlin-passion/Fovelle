@@ -2701,8 +2701,8 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Los colores del original se convierten a sRGB.</translation>
     </message>
     <message>
-        <source>The target cannot represent this timeline. Export separate frames.</source>
-        <translation>El formato de destino no admite esta temporización. Exporta los fotogramas por separado.</translation>
+        <source>The target cannot represent this animation. Choose a still-image format to save the first frame.</source>
+        <translation>El formato de destino no admite esta animación. Elige un formato de imagen estática para guardar el primer fotograma.</translation>
     </message>
     <message>
         <source>The vector image is rasterized at the chosen size.</source>

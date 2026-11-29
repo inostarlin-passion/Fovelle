@@ -12,6 +12,17 @@ def comparison_loader():
 
 
 class ComparisonSourceTests(unittest.TestCase):
+    def test_visual_title_insets_share_the_divider_stroke(self):
+        source = (ROOT / "src/qvcomparison.cpp").read_text()
+        paint = source.split("void paintEvent", 1)[1].split("bool event", 1)[0]
+        headers = source.split("void QVComparison::refreshHeaders()", 1)[1].split(
+            "void QVComparison::activate", 1
+        )[0]
+        self.assertIn("fillRect(strokeRect()", paint)
+        self.assertIn("handle->strokeRect().right()", headers)
+        self.assertIn("left ? ComparisonHeaderInset : rightInset", headers)
+        self.assertIn("splitter->indexOf(referencePane) == 0", headers)
+
     def test_explicit_button_row_spacing(self):
         controls = (ROOT / "src/qvcomparison.cpp").read_text()
         self.assertIn("constexpr int ComparisonButtonSpacing = 8;", controls)

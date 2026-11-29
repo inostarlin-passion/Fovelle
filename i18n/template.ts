@@ -2607,7 +2607,7 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The target cannot represent this timeline. Export separate frames.</source>
+        <source>The target cannot represent this animation. Choose a still-image format to save the first frame.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

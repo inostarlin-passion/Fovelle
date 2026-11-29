@@ -1487,6 +1487,43 @@ void WindowBehaviorTests::testConversionSizeMeasurementFeedback()
     QCOMPARE(QDir(temporary.path()).entryList(QDir::Files), QStringList{ "measure.png" });
 }
 
+void WindowBehaviorTests::testConversionTimelineRecovery()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QFile file(temporary.filePath("long-loop.gif"));
+    const QByteArray bytes = QByteArray::fromBase64(
+            "R0lGODlhCAAGAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwH//wAh+QQABAAAACwAAAAACAAGAAAIDgABCBxIsKDBgwgTDgwIACH5BAEIAAEALAAAAAAIAAYAgQAA/wAAAAAAAAAAAAgOAAEIHEiwoMGDCBMODAgAOw==");
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(bytes), bytes.size());
+    file.close();
+    const auto cleanup = qScopeGuard([] { ConversionDialog::stopAndClose(); });
+    ConversionDialog::showSingle(file.fileName(), { });
+    QTRY_VERIFY(visibleConversionPanel());
+    auto *panel = visibleConversionPanel();
+    auto *format = panel->findChild<QComboBox *>("conversionFormat");
+    auto *submit = panel->findChild<QPushButton *>("submitConversion");
+    auto *information = panel->findChild<QLabel *>("conversionInlineInformation");
+    QVERIFY(format && submit && information);
+    QTRY_COMPARE(format->currentData().toString(), QString("webp"));
+    QTRY_VERIFY(information->text().contains("Choose a still-image format to save the first frame."));
+    QVERIFY(!submit->isEnabled());
+    format->setCurrentIndex(format->findData("png"));
+    QTRY_VERIFY(submit->isEnabled());
+    QTimer confirm;
+    confirm.setSingleShot(true);
+    connect(&confirm, &QTimer::timeout, panel, [panel] {
+        if (auto *dialog = panel->findChild<QDialog *>("conversionReview"))
+            dialog->accept();
+    });
+    confirm.start(150);
+    submit->click();
+    QTRY_COMPARE(panel->windowTitle(), QString("Conversion Results"));
+    QImage output(temporary.filePath("long-loop-converted.png"));
+    QCOMPARE(output.size(), QSize(8, 6));
+    QCOMPARE(output.pixelColor(4, 3), QColor(Qt::red));
+}
+
 void WindowBehaviorTests::testNativeWebpAnimation()
 {
     QTemporaryDir temporary;
@@ -1497,9 +1534,6 @@ void WindowBehaviorTests::testNativeWebpAnimation()
     QVERIFY(file.open(QIODevice::WriteOnly));
     QCOMPARE(file.write(bytes), bytes.size());
     file.close();
-    const auto paths = QCoreApplication::libraryPaths();
-    const auto restore = qScopeGuard([&] { QCoreApplication::setLibraryPaths(paths); });
-    QCoreApplication::setLibraryPaths({ });
     auto animation = QVCocoaFunctions::createAnimatedImage(file.fileName());
     QVERIFY(animation);
     QCOMPARE(animation->frameCount(), 2);

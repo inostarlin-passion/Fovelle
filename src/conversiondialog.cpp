@@ -121,7 +121,8 @@ QString errorLabel(const QString &code, const QString &target)
     if (code == "name-conflict" || code == "output-name")
         return localized("Choose another output name or a different conflict policy.");
     if (code == "animation-timing" || code == "animation-loops")
-        return localized("The target cannot represent this timeline. Export separate frames.");
+        return localized("The target cannot represent this animation. "
+                         "Choose a still-image format to save the first frame.");
     if (code == "vector-restricted")
         return localized("This SVG uses content outside the supported static subset.");
     return localized("Conversion failed (%1).").arg(code);

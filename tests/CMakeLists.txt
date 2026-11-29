@@ -238,7 +238,8 @@ set_tests_properties(FovelleSettingsGeneralScrollbarStatic PROPERTIES TIMEOUT 0
 
 add_test(NAME FovelleConversionAndComparisonFollowup COMMAND fovelle_tests
     testConversionResultDisclosureHeight testConversionSizeMeasurementFeedback
-    testNativeWebpAnimation testCompareRoleInsets)
+    testNativeWebpAnimation testCompareRoleInsets testCompareDividerAfterSwap
+    testConversionTimelineRecovery)
 set_tests_properties(FovelleConversionAndComparisonFollowup PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 

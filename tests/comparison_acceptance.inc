@@ -440,23 +440,103 @@ void WindowBehaviorTests::testCompareFileSpacing()
 void WindowBehaviorTests::testCompareRoleInsets()
 {
     CompareFixture fixture;
-    PREPARE_PAIR(fixture);
+    OPEN_COMPARISON(fixture);
     auto *reference = fixture.window.findChild<QLabel *>("comparisonReferenceRole");
     auto *candidate = fixture.window.findChild<QLabel *>("comparisonCandidateRole");
     QVERIFY(reference && candidate);
-    const auto inset = [](const QLabel *label) {
-        return label->mapTo(label->parentWidget()->parentWidget(), label->contentsRect().topLeft())
-                .x();
+    const QColor stroke(34, 220, 190);
+    for (auto *label : { reference, candidate }) {
+        auto colors = label->palette();
+        colors.setColor(QPalette::Window, Qt::black);
+        colors.setColor(QPalette::WindowText, Qt::white);
+        label->setPalette(colors);
+        label->setAutoFillBackground(true);
+    }
+    const auto firstInk = [](QLabel *label) -> qreal {
+        const auto pixmap = label->grab();
+        const auto image = pixmap.toImage();
+        for (int x = 0; x < image.width(); ++x)
+            for (int y = 0; y < image.height(); ++y)
+                if (qGray(image.pixel(x, y)) >= 180)
+                    return x / pixmap.devicePixelRatio();
+        return -1;
     };
+    const auto verifyInsets = [&] {
+        auto *handle = fixture.splitter()->handle(1);
+        auto colors = handle->palette();
+        colors.setColor(QPalette::Mid, stroke);
+        colors.setColor(QPalette::Window, Qt::black);
+        handle->setPalette(colors);
+        const auto pixmap = handle->grab();
+        const auto divider = pixmap.toImage();
+        QVERIFY(!divider.isNull());
+        int strokeEnd = divider.width();
+        while (strokeEnd > 0 && divider.pixelColor(strokeEnd - 1, divider.height() / 2) != stroke)
+            --strokeEnd;
+        QVERIFY(strokeEnd > 0 && strokeEnd < divider.width());
+        const qreal lineRight = handle->mapTo(&fixture.window, QPoint()).x()
+                + strokeEnd / pixmap.devicePixelRatio();
+        const auto x = [&](const QLabel *label) {
+            return label->mapTo(&fixture.window, label->contentsRect().topLeft()).x();
+        };
+        auto *left = x(reference) < x(candidate) ? reference : candidate;
+        auto *right = left == reference ? candidate : reference;
+        QCOMPARE(x(left), 14);
+        const qreal rightInset = x(right) - lineRight;
+        const auto geometry = QString("distance=%1, line=%2, handle=%3+%4, pixels=%5/%6, "
+                                      "right header=%7, label=%8, inset=%9")
+                                      .arg(rightInset)
+                                      .arg(lineRight)
+                                      .arg(handle->mapTo(&fixture.window, QPoint()).x())
+                                      .arg(handle->width())
+                                      .arg(strokeEnd)
+                                      .arg(pixmap.devicePixelRatio())
+                                      .arg(right->parentWidget()->mapTo(&fixture.window, QPoint()).x())
+                                      .arg(x(right))
+                                      .arg(right->parentWidget()->layout()->contentsMargins().left());
+        QVERIFY2(qAbs(rightInset - 14) <= 0.5, qPrintable(geometry));
+        const auto leftInk = firstInk(left);
+        const auto rightInk = firstInk(right);
+        QVERIFY(leftInk >= 0 && rightInk >= 0);
+        QVERIFY(qAbs((x(left) + leftInk) - (rightInset + rightInk)) <= 1.0);
+    };
+    QVERIFY(!fixture.candidate()->getCurrentFileDetails().isPixmapLoaded);
+    verifyInsets();
+    QVERIFY(fixture.select(fixture.second));
+    QTRY_VERIFY(fixture.ready(fixture.second));
     for (auto *view : { fixture.reference(), fixture.candidate() }) {
         QTest::mouseClick(view->viewport(), Qt::LeftButton);
-        QTRY_COMPARE(inset(reference), 14);
-        QCOMPARE(inset(candidate), 14);
+        verifyInsets();
         fixture.action("compareswap")->trigger();
-        fixture.splitter()->setSizes({ 380, 555 });
-        QTRY_COMPARE(inset(reference), 14);
-        QCOMPARE(inset(candidate), 14);
+        auto *handle = fixture.splitter()->handle(1);
+        const QPoint point = handle->rect().center();
+        QTest::mousePress(handle, Qt::LeftButton, Qt::NoModifier, point);
+        sendMouseMove(handle, point + QPoint(40, 0), Qt::LeftButton);
+        QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, point + QPoint(40, 0));
+        fixture.window.resize(961, 660);
+        QCoreApplication::processEvents();
+        verifyInsets();
     }
+}
+
+void WindowBehaviorTests::testCompareDividerAfterSwap()
+{
+    CompareFixture fixture;
+    PREPARE_PAIR(fixture);
+    auto *splitter = fixture.splitter();
+    const auto *beforeSwap = splitter->handle(1);
+    fixture.action("compareswap")->trigger();
+    auto *handle = splitter->handle(1);
+    QVERIFY(handle != beforeSwap);
+    QCOMPARE(handle->focusPolicy(), Qt::StrongFocus);
+    QVERIFY(!handle->accessibleName().isEmpty());
+    splitter->setSizes({ 350, 600 });
+    const auto before = splitter->sizes();
+    QTest::keyClick(handle, Qt::Key_Right);
+    QCOMPARE(splitter->sizes().first(), before.first() + 16);
+    QTest::mouseDClick(handle, Qt::LeftButton, Qt::NoModifier, handle->rect().center());
+    const auto reset = splitter->sizes();
+    QVERIFY(qAbs(reset.first() - reset.last()) <= 1);
 }
 
 void WindowBehaviorTests::testCompareFirstLoadKeepsReference_data()
@@ -859,7 +939,15 @@ void WindowBehaviorTests::testCompareZoomCommands()
 void WindowBehaviorTests::testCompareRemove()
 {
     CompareFixture fixture;
-    PREPARE_PAIR(fixture);
+    OPEN_COMPARISON(fixture);
+    auto *convert = fixture.action("convertformat");
+    QVERIFY(convert && convert->isEnabled());
+    QTest::mouseClick(fixture.candidate()->viewport(), Qt::LeftButton);
+    const bool convertWhileEmpty = convert->isEnabled();
+    QVERIFY(fixture.select(fixture.second));
+    QTRY_VERIFY(fixture.ready(fixture.second));
+    QTest::mouseClick(fixture.candidate()->viewport(), Qt::LeftButton);
+    QVERIFY(fixture.candidate()->accessibleName().contains("Active pane:"));
     const QString latest = fixture.writeImage("d.bmp", { 640, 500 }, Qt::green);
     QVERIFY(fixture.select(latest));
     auto *remove = fixture.window.findChild<QPushButton *>("comparisonRemove");
@@ -869,6 +957,9 @@ void WindowBehaviorTests::testCompareRemove()
     QCoreApplication::processEvents();
     QVERIFY(!fixture.candidate()->getCurrentFileDetails().isPixmapLoaded);
     QVERIFY(!fixture.action("compareswap")->isEnabled());
+    QVERIFY(fixture.reference()->accessibleName().contains("Active pane:"));
+    QVERIFY(convert->isEnabled());
+    QVERIFY(convertWhileEmpty);
     QCOMPARE(fixture.reference()->getCurrentFileDetails().fileInfo.absoluteFilePath(),
              fixture.first);
 }

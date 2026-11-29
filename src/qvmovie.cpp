@@ -55,6 +55,14 @@ public:
 };
 Q_DECLARE_TYPEINFO(QFrameInfo, Q_RELOCATABLE_TYPE);
 
+static std::unique_ptr<QVCocoaFunctions::AnimatedImage> nativeAnimationFor(const QString &path)
+{
+    if (path.endsWith(QStringLiteral(".webp"), Qt::CaseInsensitive)
+        && QImageReader::supportedImageFormats().contains("webp"))
+        return nullptr;
+    return QVCocoaFunctions::createAnimatedImage(path);
+}
+
 // This decoder is only touched by one read job at a time. It owns no GUI
 // object and never borrows the synchronous reader used by manual frame jumps.
 struct AsyncMovieDecoder
@@ -71,7 +79,7 @@ struct AsyncMovieDecoder
         if (!reader) {
             reader = std::make_unique<QImageReader>(path, format);
             reader->setAutoTransform(true);
-            native = QVCocoaFunctions::createAnimatedImage(path);
+            native = nativeAnimationFor(path);
         }
         if (native) {
             if (target >= native->frameCount())
@@ -212,7 +220,7 @@ void QVMoviePrivate::configureNativeAnimation()
 {
     nativeAnimation.reset();
     if (!absoluteFilePath.isEmpty())
-        nativeAnimation = QVCocoaFunctions::createAnimatedImage(absoluteFilePath);
+        nativeAnimation = nativeAnimationFor(absoluteFilePath);
 }
 
 void QVMoviePrivate::cancelNextLoad()
