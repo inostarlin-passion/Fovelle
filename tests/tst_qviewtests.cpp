@@ -13346,23 +13346,45 @@ void WindowBehaviorTests::testSettingsGeneralScrollbarOnTabReturn()
     QVOptionsDialog dialog;
     dialog.setAttribute(Qt::WA_DeleteOnClose, false);
     auto *area = dialog.findChild<QScrollArea *>(QStringLiteral("generalScrollArea"));
-    auto *tabs = dialog.findChild<QTabBar *>(QStringLiteral("categoryTabs"));
-    QVERIFY(area && tabs);
+    auto *animation =
+            dialog.findChild<QPropertyAnimation *>(QStringLiteral("settingsCategorySizeAnimation"));
+    QVERIFY(area && animation);
     dialog.show();
     auto *bar = area->verticalScrollBar();
+    QCoreApplication::processEvents();
     QTRY_COMPARE(bar->maximum(), 0);
     const QSize initialSize = area->viewport()->size();
+    const QSize generalWindowSize = dialog.size();
+    const bool reduceMotion = QVCocoaFunctions::reduceThumbnailMotion();
     ScrollbarShowRecorder recorder;
     bar->installEventFilter(&recorder);
 
     for (int category : { 1, 2 }) {
         QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), category));
         QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
+        const QSize startSize = dialog.size();
+        QSignalSpy finished(animation, &QPropertyAnimation::finished);
         QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), 0));
-        QCOMPARE(area->viewport()->size(), initialSize);
-        QCOMPARE(bar->maximum(), 0);
+        if (!reduceMotion && startSize.height() != generalWindowSize.height()) {
+            QCOMPARE(animation->state(), QAbstractAnimation::Running);
+            QCOMPARE(animation->duration(), 180);
+            QCOMPARE(animation->startValue().toSize(), startSize);
+            QCOMPARE(animation->endValue().toSize(), generalWindowSize);
+            animation->pause();
+            animation->setCurrentTime(animation->duration() / 2);
+            const int intermediateHeight = dialog.height();
+            QVERIFY(intermediateHeight > qMin(startSize.height(), generalWindowSize.height()));
+            QVERIFY(intermediateHeight < qMax(startSize.height(), generalWindowSize.height()));
+            QVERIFY(!bar->isVisible());
+            animation->resume();
+            QTRY_COMPARE(finished.size(), 1);
+        } else {
+            QCOMPARE(animation->state(), QAbstractAnimation::Stopped);
+            QCOMPARE(dialog.size(), generalWindowSize);
+        }
         QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
         QTRY_COMPARE(bar->maximum(), 0);
+        QCOMPARE(dialog.size(), generalWindowSize);
         QCOMPARE(area->viewport()->size(), initialSize);
         QCOMPARE(recorder.showCount, 0);
         QVERIFY(!bar->isVisible());
@@ -13390,6 +13412,10 @@ void WindowBehaviorTests::testSettingsGeneralScrollbarWithOverflow()
     dialog.show();
 
     auto *bar = area->verticalScrollBar();
+    QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), 2));
+    QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
+    QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), 0));
+    QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
     QTRY_VERIFY(bar->isVisible());
     QVERIFY(bar->maximum() > 0);
     QCOMPARE(content->layout()->spacing(), 16);

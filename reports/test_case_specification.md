@@ -1010,3 +1010,13 @@ C01–C04 复用已经固化的格式检查脚本、政策测试、CTest 和工�
 | FIXED-03 `testSettingsGeneralFitsHeight:one-point-over` 和 `:overflow` | 动态 | 验证超出容量时滚动且布局稳定 | 默认 General 能在 Cocoa 工作区容纳 | 超高 1 点和 36 点的校准表单 | 显示后检查布局和滚动范围，滚到底部 | 间距、字号和开关尺寸保持原值，纵向范围大于 0，末尾标记可达 | 关闭窗口并恢复测试偏好 |
 | FIXED-04 `testSettingsGeneralScrollbarWithOverflow` | 动态 | 验证大幅溢出以及恢复 | 可读取 Cocoa 工作区 | 超高表单及恢复后的原表单 | 显示、滚到底，再移除额外内容并触发布局重算 | 溢出时保留原间距且底部可达，恢复后位置和范围归零 | 关闭窗口并恢复测试偏好 |
 | FIXED-05 `testSettingsGeneralOpensInsideWorkArea` 和 `testSettingsGeneralScrollbarOnTabReturn` | 动态 | 核验真实入口与分类返回 | 当前工作区容纳 General | 居中、顶部、底部的主窗口及两个相邻分类 | 从主窗口打开或切回 General，并观测首帧与稳定后的视口 | 首屏完整、纵向范围为零，实际外框在工作区内 | 关闭窗口并恢复测试偏好 |
+
+## 2026-11-29 切入 General 的过渡验收
+
+本节更新 FIRST-07 和 FIXED-05 中对分类切换完成时机的要求。直接打开 General 的首帧要求继续适用。
+
+| 编号和入口 | 类型 | 测试目的 | 前置条件 | 输入数据 | 操作步骤 | 预期结果 | 后置条件 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ANIM-01 `test_general_uses_tab_transition_without_animating_initial_layout` | 静态 | 核验分类切换共用动画入口 | 设置窗体源码可读 | 分类切换函数、首次布局函数和动态效果判断 | 检查分类切换和首次测量的调用参数，以及系统动态效果条件 | General 共用分类动画入口，首次布局立即提交尺寸，系统减少动态效果仍生效 | 测试只读 |
+| ANIM-02 `testSettingsGeneralScrollbarOnTabReturn` | 动态 | 核验两个 Tab 切入 General 时的实际高度插值 | Cocoa Settings 可见，当前工作区可容纳 General | Shortcuts → General、Mouse & Trackpad → General | 使用原生工具栏切换，检查动画状态，采样半程高度，等待动画完成 | 高度不同且允许动画时运行 180 ms 过渡，半程高度位于起点与终点之间。系统减少动态效果时即时到达目标 | 关闭窗口并恢复偏好 |
+| ANIM-03 `testSettingsGeneralScrollbarOnTabReturn`、`testSettingsGeneralScrollbarWithOverflow` | 动态 | 核验切换期间和完成后的滚动规则 | Cocoa Settings 可操作 | 能完整容纳的 General 和超高测试表单 | 记录普通 General 切换过程的滚动条显示事件。切回超高表单后滚到底，再移除额外内容 | 完整表单无闪现且终态全部可见。超高表单可滚到底，恢复后滚动范围归零，布局间距保持原值 | 关闭窗口并恢复偏好 |

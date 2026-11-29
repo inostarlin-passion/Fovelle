@@ -381,7 +381,7 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
     ui->categoryTabs->hide();
 
     connect(ui->categoryTabs, &QTabBar::currentChanged, this, [this](int currentIndex) {
-        resizeForCategory(currentIndex, currentIndex != 0);
+        resizeForCategory(currentIndex);
         ui->stackedWidget->setCurrentIndex(currentIndex);
         scheduleAppearanceRefresh();
 

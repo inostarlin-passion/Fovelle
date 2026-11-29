@@ -34,6 +34,14 @@ class SettingsGeneralScrollbarTests(unittest.TestCase):
         self.assertIn("availableGeometry()", opening)
         self.assertLess(opening.rindex("centerDialog();"), opening.rindex("optionsDialog->show();"))
 
+    def test_general_uses_tab_transition_without_animating_initial_layout(self):
+        source = (ROOT / "src/qvoptionsdialog.cpp").read_text()
+        tab_change = source.split("connect(ui->categoryTabs, &QTabBar::currentChanged", 1)[1]
+        tab_change = tab_change.split("ui->stackedWidget->setCurrentIndex", 1)[0]
+        self.assertIn("resizeForCategory(currentIndex);", tab_change)
+        self.assertIn("resizeForCategory(ui->categoryTabs->currentIndex(), false);", source)
+        self.assertIn("!QVCocoaFunctions::reduceThumbnailMotion()", source)
+
     def test_general_scroll_policy_uses_target_height(self):
         ui = ET.parse(ROOT / "src/qvoptionsdialog.ui")
         general = ui.find(".//widget[@name='generalScrollArea']")

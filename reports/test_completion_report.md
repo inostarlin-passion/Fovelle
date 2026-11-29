@@ -1343,3 +1343,15 @@ Qt 6.11.2 Cocoa 在已有 984 点可用高度的显示器上，仍在首次显�
 | FIXED-05 | 通过。居中、靠顶部和靠底部打开的首帧都在工作区内，从其他分类切回 General 时视口立即完整。 |
 
 本地 Cocoa Release 构建和固定版本 clang-format、clang-tidy 检查通过。默认测试 **12/12**、设置相关回归 **7/7** 通过，General 专项连续 **5/5** 次通过。高度边界使用真实 Cocoa 窗口和校准测试内容复现，实际外接显示器组合未实测。 [默认测试](/tmp/fovelle-general-fixed-local.log) [设置回归](/tmp/fovelle-general-fixed-related.log) [重复测试](/tmp/fovelle-general-fixed-repeat.log)
+
+## 2026-11-29 切入 General 的过渡
+
+修复前，原生工具栏切入 General 后动画仍处于 Stopped，新增动态用例与入口静态检查均复现失败。修复后，General 与其他分类共用窗口尺寸动画。 [修复前日志](/tmp/fovelle-general-transition-baseline.log)
+
+| 编号 | 验收结果 |
+| --- | --- |
+| ANIM-01 | 通过。分类切换共用动画入口，首次布局仍直接提交尺寸，系统减少动态效果判断仍生效。 |
+| ANIM-02 | 通过。Shortcuts 和 Mouse & Trackpad 切入 General 时，动画均进入 Running，时长为 180 ms。两条路径的真实半程窗口高度均介于起点与终点之间，各收到一次完成信号。 |
+| ANIM-03 | 通过。完整表单过渡中没有滚动条显示事件，结束后视口尺寸与直接打开一致。切回超高表单仍能滚到底，移除超高内容后纵向范围归零并保留原布局。 |
+
+本地 ARM64 Cocoa Release 构建与格式检查通过。默认测试 **12/12**、设置相关回归 **7/7** 通过，General 动态专项连续 **5/5** 次通过。本机系统减少动态效果处于关闭状态，该偏好开启的分支通过源码核对。 [半程验证](/tmp/fovelle-general-transition-midpoint.log) [默认测试](/tmp/fovelle-general-transition-final-local.log) [设置回归](/tmp/fovelle-general-transition-final-related.log) [重复测试](/tmp/fovelle-general-transition-final-repeat.log)
