@@ -986,3 +986,27 @@ C01–C04 复用已经固化的格式检查脚本、政策测试、CTest 和工�
 | GEN-02，动态 `testSettingsGeneralScrollbarOnTabReturn` | 验证返回 General 不会闪现垂直栏 | Cocoa Settings 已打开，General 可放进测试窗口 | Shortcuts、Mouse 与 General | 切到其他页并等待高度稳定，再返回 General，记录垂直栏显示事件和最终视口 | 两次返回期间均无显示事件，最终视口容纳内容且纵向范围为 0 | 关闭窗口，恢复偏好 |
 | GEN-03，动态 `testSettingsGeneralScrollbarWithOverflow` | 验证屏幕容量不足时可以访问末尾内容 | Cocoa 设置页与屏幕工作区信息可用 | 超过当前工作区的测试间距及末尾标记 | 打开 General，等待正的纵向滚动范围，滚动到底并测量标记相对视口的位置 | 滚动条可用，末尾标记完整位于视口内，无横向范围 | 清理临时控件，关闭窗口并恢复偏好 |
 | GEN-04，动态 `testSettingsGeneralScrollbarWithOverflow` | 验证内容变短后恢复无栏状态 | GEN-03 已成功滚到底 | 同一窗口，移除测试间距及末尾标记 | 触发设置窗口的布局指标重算，检查视口、横纵范围与滚动位置 | 完整内容重新放得下，垂直栏隐藏，横纵范围和纵向位置归零 | 关闭窗口，恢复偏好 |
+
+## 2026-11-29 General 首屏完整显示
+
+| 原子编号 | 类型与测试入口 | 测试目的 | 前置条件 | 输入数据 | 操作步骤 | 预期结果 | 后置条件 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| FIRST-01 | 动态 `testSettingsGeneralOpensInsideWorkArea:center` | 验证实际入口的首帧尺寸等于稳定尺寸 | Cocoa Settings 与主窗口可创建 | 常规工作区、居中的主窗口 | 记录从主窗口打开 General 的首个 Show 外框。检查稳定外框、底部控件和滚动范围 | 首帧已经达到稳定尺寸，完全位于工作区，底部控件可见且无滚动 | 关闭窗口并恢复偏好 |
+| FIRST-02 | 动态 `testSettingsGeneralOpensInsideWorkArea:top` 和 `:bottom` | 验证靠边打开也能在屏幕内完整看到窗体 | 工作区可容纳常规 General | 分别位于工作区顶部和底部的主窗口 | 分别打开 Settings，比较首帧、工作区和底部控件 | 显示前外框已落在工作区内，底部设置首屏可见 | 关闭窗口并恢复偏好 |
+| FIRST-03 | 动态 `testSettingsGeneralFitsHeight:near-edge` | 检查少量可用高度不会被额外保留 | 可读取工作区和原生边框 | 常规布局外框比工作区低 5 点的表单 | 在隐藏窗口中加入校准间距后显示，读取分组间距、底部位置、范围 | 沿用常规间距，首屏无滚动 | 销毁窗口，恢复偏好 |
+| FIRST-04 | 动态 `testSettingsGeneralFitsHeight:compact` | 检查普通高度不足时优先收紧留白 | 工作区能容纳紧凑布局 | 比工作区高 36 点的常规表单 | 在隐藏窗口中加入校准间距后显示，检查分组间距、底部位置和范围 | 使用紧凑间距，字号及控件行高不变，首屏无滚动 | 销毁窗口，恢复偏好 |
+| FIRST-05 | 动态 `testSettingsGeneralScrollbarWithOverflow` | 核验紧凑布局仍放不下时的可达性 | 可创建 Cocoa Settings | 超过屏幕容量的临时内容 | 首次打开，检查紧凑间距和纵向范围，滚到底，再移除额外内容 | 空间不足时可访问末尾，恢复后使用常规间距且滚动位置归零 | 关闭窗口，恢复偏好 |
+| FIRST-06 | 静态 `test_general_measures_compact_before_enabling_scrolling` | 验证布局优先级及应用定位顺序 | 源码和 UI 文件可读 | General 高度决策、屏幕准备、放置和显示代码 | 读取源码并核验常规、紧凑、滚动的顺序，以及定位早于显示 | 小空间优先收紧留白，工作区尺寸参与定位，源文件只读 | 无状态修改 |
+| FIRST-07 | 动态 `testSettingsGeneralScrollbarOnTabReturn` | 验证从较短分类返回时首屏空间已就绪 | General 在当前工作区可完整展示 | Shortcuts 与 Mouse & Trackpad | 切到其他分类，再返回 General，立即检查 General 视口并观察后续布局 | 返回动作完成时视口已恢复完整高度，初始和后续滚动范围均为零 | 关闭窗口，恢复偏好 |
+
+## 2026-11-29 General 固定布局与滚动边界
+
+本节取代上一节 FIRST-03 至 FIRST-06 的高度和布局细则。首帧、工作区与分类返回用例继续执行。
+
+| 编号和入口 | 类型 | 测试目的 | 前置条件 | 输入数据 | 操作步骤 | 预期结果 | 后置条件 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| FIXED-01 `test_general_preserves_designer_layout` | 静态 | 验证原表单是布局尺寸来源 | 源码与 .ui 文件可读 | 六个分组的标题间距、表单间距、外层边距 | 解析 .ui，核对原值以及运行时高度判定之前的测量步骤 | 原值分别为 5 点、16 点、上 12 下 14 点。代码按原布局测量 | 测试只读 |
+| FIXED-02 `testSettingsGeneralFitsHeight:one-point-below` 和 `:exact` | 动态 | 验证恰好能容纳的两种首屏 | 默认 General 能在 Cocoa 工作区容纳 | 比工作区低 1 点和与工作区等高的校准表单 | 显示窗口，立即检查外框、底部标记、滚动范围和原布局 | 首屏完整，纵向范围为 0，间距、字号和开关尺寸保持原值 | 关闭窗口并恢复测试偏好 |
+| FIXED-03 `testSettingsGeneralFitsHeight:one-point-over` 和 `:overflow` | 动态 | 验证超出容量时滚动且布局稳定 | 默认 General 能在 Cocoa 工作区容纳 | 超高 1 点和 36 点的校准表单 | 显示后检查布局和滚动范围，滚到底部 | 间距、字号和开关尺寸保持原值，纵向范围大于 0，末尾标记可达 | 关闭窗口并恢复测试偏好 |
+| FIXED-04 `testSettingsGeneralScrollbarWithOverflow` | 动态 | 验证大幅溢出以及恢复 | 可读取 Cocoa 工作区 | 超高表单及恢复后的原表单 | 显示、滚到底，再移除额外内容并触发布局重算 | 溢出时保留原间距且底部可达，恢复后位置和范围归零 | 关闭窗口并恢复测试偏好 |
+| FIXED-05 `testSettingsGeneralOpensInsideWorkArea` 和 `testSettingsGeneralScrollbarOnTabReturn` | 动态 | 核验真实入口与分类返回 | 当前工作区容纳 General | 居中、顶部、底部的主窗口及两个相邻分类 | 从主窗口打开或切回 General，并观测首帧与稳定后的视口 | 首屏完整、纵向范围为零，实际外框在工作区内 | 关闭窗口并恢复测试偏好 |

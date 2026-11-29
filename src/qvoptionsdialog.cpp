@@ -95,7 +95,7 @@ void configureForms(QWidget *page)
     }
 }
 
-void measureForm(QWidget *content, int formWidth)
+int measureForm(QWidget *content, int formWidth)
 {
     auto *layout = content->layout();
     for (auto *popup : content->findChildren<QComboBox *>()) {
@@ -103,8 +103,16 @@ void measureForm(QWidget *content, int formWidth)
         popup->setFixedSize(hint.width(), qMax(24, hint.height()));
     }
     layout->setAlignment(Qt::AlignTop);
-    content->setMinimumHeight(
-            qMax(layout->minimumSize().height(), layout->heightForWidth(formWidth)));
+    return qMax(layout->minimumSize().height(), layout->heightForWidth(formWidth));
+}
+
+void invalidateFormGeometry(QWidget *widget)
+{
+    for (auto *child : widget->findChildren<QWidget *>(Qt::FindDirectChildrenOnly))
+        invalidateFormGeometry(child);
+    if (auto *layout = widget->layout())
+        layout->invalidate();
+    widget->updateGeometry();
 }
 
 int shortcutIndex(const QTableWidget *table, const int row)
@@ -373,7 +381,7 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
     ui->categoryTabs->hide();
 
     connect(ui->categoryTabs, &QTabBar::currentChanged, this, [this](int currentIndex) {
-        resizeForCategory(currentIndex);
+        resizeForCategory(currentIndex, currentIndex != 0);
         ui->stackedWidget->setCurrentIndex(currentIndex);
         scheduleAppearanceRefresh();
 
@@ -520,10 +528,9 @@ void QVOptionsDialog::updatePageGeometry()
                                SettingsWidth);
     }
     const int pageWidth = settingsWidth - margins.left() - margins.right();
-    measureForm(ui->generalContent, pageWidth);
     const int mouseScrollbarWidth =
             ui->mouseScrollArea->style()->pixelMetric(QStyle::PM_ScrollBarExtent);
-    measureForm(ui->mouse, pageWidth - qMax(0, mouseScrollbarWidth));
+    ui->mouse->setMinimumHeight(measureForm(ui->mouse, pageWidth - qMax(0, mouseScrollbarWidth)));
 
     auto *table = ui->shortcutsTable;
     const int rowHeight = qMax(26, table->fontMetrics().height() + 6);
@@ -534,8 +541,7 @@ void QVOptionsDialog::updatePageGeometry()
     const int footerHeight = ui->shortcutsFooter->sizeHint().height()
             + ui->shortcutFooterSeparator->height() + ui->shortcutSearch->sizeHint().height()
             + 3 * ui->shortcutsLayout->spacing();
-    pageHeights = { ui->generalContent->minimumHeight(), tableHeight + footerHeight,
-                    ui->mouse->minimumHeight() };
+    pageHeights = { 0, tableHeight + footerHeight, ui->mouse->minimumHeight() };
 
     setProperty("settingsTabWidths", QVariantList{ pageWidth, pageWidth, pageWidth });
     setProperty("settingsFixedWidth", settingsWidth);
@@ -549,15 +555,24 @@ void QVOptionsDialog::resizeForCategory(const int categoryIndex, const bool anim
     if (!pageMetricsReady || categoryIndex < 0 || categoryIndex >= pageHeights.size())
         return;
 
-    const QMargins margins = ui->verticalLayout->contentsMargins();
-    const int contentHeight = pageHeights.at(categoryIndex);
-    const int naturalHeight = contentHeight + margins.top() + margins.bottom();
-    int targetHeight = naturalHeight;
+    int maximumHeight = QWIDGETSIZE_MAX;
     if (const auto *display = screen()) {
         const int nativeChrome = qMax(0, frameGeometry().height() - height());
-        const int availableHeight = display->availableGeometry().height() - nativeChrome;
-        targetHeight = qMin(targetHeight, qMax(1, availableHeight - 20));
+        const int screenPadding = categoryIndex == 0 ? 0 : 20;
+        maximumHeight =
+                qMax(1, display->availableGeometry().height() - nativeChrome - screenPadding);
     }
+    const QMargins margins = ui->verticalLayout->contentsMargins();
+    if (categoryIndex == 0) {
+        // Child layouts can still hold pre-polish hints when the dialog is hidden.
+        invalidateFormGeometry(ui->generalContent);
+        pageHeights[0] =
+                measureForm(ui->generalContent, settingsWidth - margins.left() - margins.right());
+        ui->generalContent->setMinimumHeight(pageHeights[0]);
+    }
+    const int contentHeight = pageHeights.at(categoryIndex);
+    const int naturalHeight = contentHeight + margins.top() + margins.bottom();
+    const int targetHeight = qMin(naturalHeight, maximumHeight);
     categoryTargetHeight = targetHeight;
 
     // A short opening or animation frame does not make a fitting form scrollable.
@@ -601,8 +616,11 @@ void QVOptionsDialog::finishCategoryTransition()
 
 void QVOptionsDialog::prepareForDisplay()
 {
-    if (displayPrepared)
+    if (displayPrepared) {
+        if (!isVisible())
+            updatePageGeometry();
         return;
+    }
 
     ensurePolished();
     // QWidget::winId() creates the native NSWindow without ordering it front.

@@ -1308,3 +1308,38 @@ Qt 6.11.2 Cocoa 在已有 984 点可用高度的显示器上，仍在首次显�
 - 本地默认配置 **12/12** 个 CTest 目标通过。回归配置选取的 **7/7** 个目标通过，覆盖设置外观、快捷键、数据模型及五种语言。General 动态目标单独连续 **5/5** 次通过。 [默认测试](/tmp/fovelle-general-final-local.log) [相关回归](/tmp/fovelle-general-final-related.log) [重复测试](/tmp/fovelle-general-final-repeat.log)
 - 主窗口打开设置的居中、原生父子窗口关系和分类切换焦点三个既有用例通过。静态及动态 General 目标在默认、回归、扩展三种 CTest 清单中均已核对。 [打开路径回归](/tmp/fovelle-general-final-presentation.log)
 - 小空间由测试表单增加临时内容复现，物理屏幕工作区保持 984 点。本次验证覆盖本地 Cocoa，实际外接屏幕组合和 GitHub 托管环境的执行结果未知。
+
+## 2026-11-29 General 首屏完整显示
+
+### 基线与复核
+
+上一版在主窗口居中打开时首帧为 500 × 653 点，稳定后为 500 × 689 点。顶部和底部打开时，首帧外框越过工作区。常规布局只差 5 点即可填满工作区的用例仍有 15 点滚动范围，常规布局超出工作区 36 点的用例有 56 点滚动范围。刷新隐藏布局后的试验把首帧恢复为 500 × 689 点，证明预测尺寸可以与显示后尺寸一致。 [基线失败日志](/tmp/fovelle-general-first-baseline.log) [隐藏布局探针](/tmp/fovelle-general-fit-invalidate-probe.log)
+
+| 编号 | 结果与证据 |
+| --- | --- |
+| FIRST-01 | 通过。从主窗口实际打开，首帧与稳定后的外框均为 500 × 689 点。底部开关在视口内，纵向范围为零。 |
+| FIRST-02 | 通过。以工作区顶部、底部的主窗口为锚，首帧与稳定后外框都完整位于工作区。实际外框顶部分别为 34 和 329 点，末尾设置首屏可见。 |
+| FIRST-03 | 通过。常规布局所需外框比工作区低 5 点时，保留常规分组间距，末尾标记完整可见，纵向范围为零。 |
+| FIRST-04 | 通过。常规布局超出工作区 36 点时，首屏改用紧凑分组间距，末尾标记完整可见，纵向范围为零。默认查看器开关的尺寸和字体与常规布局一致。 |
+| FIRST-05 | 通过。额外内容超过紧凑布局容量时可滚到底部。移除额外内容后恢复常规间距，滚动位置和范围归零。 |
+| FIRST-06 | 通过。两条静态用例验证初始滚动条策略、常规与紧凑的试算顺序、刷新隐藏布局，以及打开前按工作区放置。 |
+| FIRST-07 | 通过。从 Shortcuts 或 Mouse & Trackpad 切回 General 的同一事件返回时，General 已获得完整视口，初始和稳定后的纵向范围均为零。 |
+
+### 执行结果
+
+- 本地 Cocoa Release 构建和固定版本的 clang-format、clang-tidy 检查通过。默认配置通过 **12/12** 个目标，相关回归通过 **7/7** 个目标，General 专项连续 **5/5** 次通过。既有居中、原生窗口关系和切换焦点三个用例通过。 [默认测试](/tmp/fovelle-general-first-final-local.log) [相关回归](/tmp/fovelle-general-first-final-related.log) [重复测试](/tmp/fovelle-general-first-final-repeat.log) [窗口回归](/tmp/fovelle-general-first-final-presentation.log)
+- 另用 `QT_SCALE_FACTOR=1.5` 缩小同一屏幕的逻辑工作区。居中、顶部和底部打开时首帧均为 500 × 614 点，底部设置首屏可见，纵向范围为零。直接显示、准备后显示和分类返回用例也通过。实际外接显示器组合未测试。 [缩放验证](/tmp/fovelle-general-first-scaled.log)
+
+## 2026-11-29 General 固定布局与滚动边界
+
+修复前，超出工作区时 General 会把分组间距缩到 8 点。常规布局高出工作区 1 点和 36 点的用例都会触发此行为。本次将滚动判定建立在原布局的尺寸上。 [基线日志](/tmp/fovelle-general-fixed-baseline.log)
+
+| 编号 | 验收结果 |
+| --- | --- |
+| FIXED-01 | 通过。Qt Designer 表单与原文件一致。三个静态用例核对原间距、显示前定位与按需滚动判定。 |
+| FIXED-02 | 通过。比工作区低 1 点和恰好等高时，首帧完整显示，纵向滚动范围为零。 |
+| FIXED-03 | 通过。常规外框超高 1 点和 36 点时可以纵向滚动。分组间距、标题间距、窗口边距、开关字号及尺寸保持原值，滚到底可见末尾。 |
+| FIXED-04 | 通过。大幅溢出时也保留原间距。移除临时内容后滚动范围和位置均归零。 |
+| FIXED-05 | 通过。居中、靠顶部和靠底部打开的首帧都在工作区内，从其他分类切回 General 时视口立即完整。 |
+
+本地 Cocoa Release 构建和固定版本 clang-format、clang-tidy 检查通过。默认测试 **12/12**、设置相关回归 **7/7** 通过，General 专项连续 **5/5** 次通过。高度边界使用真实 Cocoa 窗口和校准测试内容复现，实际外接显示器组合未实测。 [默认测试](/tmp/fovelle-general-fixed-local.log) [设置回归](/tmp/fovelle-general-fixed-related.log) [重复测试](/tmp/fovelle-general-fixed-repeat.log)

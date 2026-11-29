@@ -9,6 +9,7 @@
 
 #include <QFileOpenEvent>
 #include <QSettings>
+#include <QScreen>
 #include <QTimer>
 #include <QFileDialog>
 #include <QMessageBox>
@@ -337,8 +338,14 @@ void QVApplication::openOptionsDialog(QWidget *parent)
         anchorWindow = getMainWindow(false);
 
     const QPointer<MainWindow> guardedAnchor(anchorWindow);
+    const auto prepareDialog = [this, guardedAnchor]() {
+        if (guardedAnchor && optionsDialog->screen() != guardedAnchor->screen())
+            optionsDialog->setScreen(guardedAnchor->screen());
+        optionsDialog->prepareForDisplay();
+    };
     const auto centerDialog = [this, guardedAnchor]() {
-        if (!optionsDialog || !guardedAnchor)
+        const auto *screen = optionsDialog->screen();
+        if (!screen)
             return;
 
         // AppKit can change the current content size when the toolbar is
@@ -347,8 +354,13 @@ void QVApplication::openOptionsDialog(QWidget *parent)
         const QRect contentGeometry(QPoint(), optionsDialog->minimumSize());
         QRect centeredGeometry =
                 contentGeometry.marginsAdded(optionsDialog->windowHandle()->frameMargins());
-        centeredGeometry.moveCenter(guardedAnchor->frameGeometry().center());
-        optionsDialog->move(centeredGeometry.topLeft());
+        const QRect workArea = screen->availableGeometry();
+        centeredGeometry.moveCenter(guardedAnchor ? guardedAnchor->frameGeometry().center()
+                                                  : workArea.center());
+        const int maxX = qMax(workArea.left(), workArea.right() - centeredGeometry.width() + 1);
+        const int maxY = qMax(workArea.top(), workArea.bottom() - centeredGeometry.height() + 1);
+        optionsDialog->move(qBound(workArea.left(), centeredGeometry.left(), maxX),
+                            qBound(workArea.top(), centeredGeometry.top(), maxY));
     };
 
     const auto attachDialog = [this, guardedAnchor]() {
@@ -362,7 +374,7 @@ void QVApplication::openOptionsDialog(QWidget *parent)
 
     if (optionsDialog) {
         if (!optionsDialog->isVisible()) {
-            optionsDialog->prepareForDisplay();
+            prepareDialog();
             attachDialog();
             centerDialog();
             optionsDialog->show();
@@ -381,7 +393,7 @@ void QVApplication::openOptionsDialog(QWidget *parent)
     // preserves the native toolbar and prevents another app's panel from
     // being inserted between the two Fovelle windows.
     optionsDialog = new QVOptionsDialog(nullptr);
-    optionsDialog->prepareForDisplay();
+    prepareDialog();
     attachDialog();
     centerDialog();
     optionsDialog->show();

@@ -8,6 +8,32 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SettingsGeneralScrollbarTests(unittest.TestCase):
+    def test_general_preserves_designer_layout(self):
+        ui = ET.parse(ROOT / "src/qvoptionsdialog.ui")
+        layout = ui.find(".//layout[@name='generalContentLayout']")
+        self.assertEqual(layout.findtext("property[@name='spacing']/number"), "16")
+        sections = layout.findall("./item/widget/layout")
+        self.assertEqual(len(sections), 6)
+        for section in sections:
+            self.assertEqual(section.findtext("property[@name='spacing']/number"), "5")
+        window_layout = ui.find(".//layout[@name='verticalLayout']")
+        self.assertEqual(window_layout.findtext("property[@name='topMargin']/number"), "12")
+        self.assertEqual(window_layout.findtext("property[@name='bottomMargin']/number"), "14")
+
+        source = (ROOT / "src/qvoptionsdialog.cpp").read_text()
+        self.assertNotRegex(source, r"CompactGeneral|generalContentLayout->setSpacing")
+        self.assertIn("invalidateFormGeometry(ui->generalContent);", source)
+        self.assertIn("const int targetHeight = qMin(naturalHeight, maximumHeight);", source)
+
+    def test_settings_are_positioned_before_show(self):
+        app = (ROOT / "src/qvapplication.cpp").read_text()
+        opening = app.split("void QVApplication::openOptionsDialog(", 1)[1].split(
+            "void QVApplication::openAboutDialog(", 1
+        )[0]
+        self.assertIn("guardedAnchor->screen()", opening)
+        self.assertIn("availableGeometry()", opening)
+        self.assertLess(opening.rindex("centerDialog();"), opening.rindex("optionsDialog->show();"))
+
     def test_general_scroll_policy_uses_target_height(self):
         ui = ET.parse(ROOT / "src/qvoptionsdialog.ui")
         general = ui.find(".//widget[@name='generalScrollArea']")

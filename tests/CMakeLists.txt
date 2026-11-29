@@ -223,7 +223,8 @@ set_tests_properties(FovelleComparisonStability PROPERTIES RUN_SERIAL TRUE TIMEO
 
 add_test(NAME FovelleSettingsGeneralScrollbar COMMAND fovelle_tests
     testSettingsGeneralScrollbarOnOpen testSettingsGeneralScrollbarOnTabReturn
-    testSettingsGeneralScrollbarWithOverflow)
+    testSettingsGeneralScrollbarWithOverflow testSettingsGeneralOpensInsideWorkArea
+    testSettingsGeneralFitsHeight)
 set_tests_properties(FovelleSettingsGeneralScrollbar PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     LABELS "settings;dynamic"
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")

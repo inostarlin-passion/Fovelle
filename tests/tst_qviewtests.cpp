@@ -659,6 +659,10 @@ private slots:
     void testSettingsGeneralScrollbarOnOpen();
     void testSettingsGeneralScrollbarOnTabReturn();
     void testSettingsGeneralScrollbarWithOverflow();
+    void testSettingsGeneralOpensInsideWorkArea_data();
+    void testSettingsGeneralOpensInsideWorkArea();
+    void testSettingsGeneralFitsHeight_data();
+    void testSettingsGeneralFitsHeight();
     void testSettingsTabTransitionAndMouseReopen();
     void testSettingsTabSwitchDoesNotFocusAppearance();
     void testLocalizedSettingsFormsUseSharedLabelColumns();
@@ -13355,6 +13359,8 @@ void WindowBehaviorTests::testSettingsGeneralScrollbarOnTabReturn()
         QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), category));
         QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
         QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), 0));
+        QCOMPARE(area->viewport()->size(), initialSize);
+        QCOMPARE(bar->maximum(), 0);
         QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
         QTRY_COMPARE(bar->maximum(), 0);
         QCOMPARE(area->viewport()->size(), initialSize);
@@ -13386,6 +13392,8 @@ void WindowBehaviorTests::testSettingsGeneralScrollbarWithOverflow()
     auto *bar = area->verticalScrollBar();
     QTRY_VERIFY(bar->isVisible());
     QVERIFY(bar->maximum() > 0);
+    QCOMPARE(content->layout()->spacing(), 16);
+    QCOMPARE(dialog.layout()->contentsMargins(), QMargins(22, 12, 22, 14));
     QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
     bar->setValue(bar->maximum());
     const QRect lastRect(last->mapTo(area->viewport(), QPoint()), last->size());
@@ -13399,6 +13407,125 @@ void WindowBehaviorTests::testSettingsGeneralScrollbarWithOverflow()
     QTRY_VERIFY(!bar->isVisible());
     QCOMPARE(bar->value(), 0);
     QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
+    QCOMPARE(content->layout()->spacing(), 16);
+    dialog.close();
+}
+
+void WindowBehaviorTests::testSettingsGeneralOpensInsideWorkArea_data()
+{
+    QTest::addColumn<Qt::AlignmentFlag>("anchorPosition");
+    QTest::newRow("center") << Qt::AlignVCenter;
+    QTest::newRow("top") << Qt::AlignTop;
+    QTest::newRow("bottom") << Qt::AlignBottom;
+}
+
+void WindowBehaviorTests::testSettingsGeneralOpensInsideWorkArea()
+{
+    QFETCH(Qt::AlignmentFlag, anchorPosition);
+    ScopedSettingPreserver tab(QStringLiteral("optionstab"));
+    ScopedSettingPreserver version(QStringLiteral("optionstabversion"));
+    ScopedSettingPreserver geometry(QStringLiteral("optionsgeometry"));
+    selectGeneralOnSettingsOpen();
+    MainWindow mainWindow;
+    mainWindow.setAttribute(Qt::WA_DeleteOnClose, false);
+    const QRect workArea = mainWindow.screen()->availableGeometry();
+    mainWindow.resize(760, 350);
+    QRect anchor(QPoint(), mainWindow.size());
+    anchor.moveCenter(workArea.center());
+    if (anchorPosition == Qt::AlignTop)
+        anchor.moveTop(workArea.top() + 40);
+    if (anchorPosition == Qt::AlignBottom)
+        anchor.moveBottom(workArea.bottom());
+    mainWindow.setGeometry(anchor);
+    mainWindow.show();
+    QVERIFY(mainWindow.isVisible());
+
+    OptionsDialogPresentationRecorder recorder;
+    qvApp->installEventFilter(&recorder);
+    qvApp->openOptionsDialog(&mainWindow);
+    QVOptionsDialog *dialog = nullptr;
+    for (auto *window : QApplication::topLevelWidgets()) {
+        if (auto *options = qobject_cast<QVOptionsDialog *>(window);
+            options && options->isVisible())
+            dialog = options;
+    }
+    QVERIFY(dialog);
+    const auto closeDialog = qScopeGuard([dialog] { dialog->close(); });
+    auto *area = dialog->findChild<QScrollArea *>(QStringLiteral("generalScrollArea"));
+    auto *last = dialog->findChild<QWidget *>(QStringLiteral("defaultImageViewerSwitch"));
+    QVERIFY(area && last && recorder.wasShown());
+    const QRect firstFrame = recorder.firstShownFrame();
+    QVERIFY(workArea.contains(firstFrame));
+    QCOMPARE(area->verticalScrollBar()->maximum(), 0);
+    QVERIFY(!area->verticalScrollBar()->isVisible());
+    QVERIFY(area->viewport()->rect().contains(
+            QRect(last->mapTo(area->viewport(), QPoint()), last->size())));
+    QTest::qWait(60);
+    QCOMPARE(firstFrame.size(), dialog->frameGeometry().size());
+    QVERIFY(workArea.contains(dialog->frameGeometry()));
+}
+
+void WindowBehaviorTests::testSettingsGeneralFitsHeight_data()
+{
+    QTest::addColumn<int>("heightDifference");
+    QTest::newRow("one-point-below") << -1;
+    QTest::newRow("exact") << 0;
+    QTest::newRow("one-point-over") << 1;
+    QTest::newRow("overflow") << 36;
+}
+
+void WindowBehaviorTests::testSettingsGeneralFitsHeight()
+{
+    QFETCH(int, heightDifference);
+    ScopedSettingPreserver tab(QStringLiteral("optionstab"));
+    ScopedSettingPreserver version(QStringLiteral("optionstabversion"));
+    ScopedSettingPreserver geometry(QStringLiteral("optionsgeometry"));
+    selectGeneralOnSettingsOpen();
+    QVOptionsDialog reference;
+    reference.setAttribute(Qt::WA_DeleteOnClose, false);
+    reference.show();
+    auto *referenceArea = reference.findChild<QScrollArea *>(QStringLiteral("generalScrollArea"));
+    auto *referenceSwitch =
+            reference.findChild<QWidget *>(QStringLiteral("defaultImageViewerSwitch"));
+    QVERIFY(referenceArea && referenceSwitch);
+    QTRY_COMPARE(referenceArea->verticalScrollBar()->maximum(), 0);
+    const int regularSpacing = referenceArea->widget()->layout()->spacing();
+    const int availableHeight = reference.screen()->availableGeometry().height();
+    const int offset = availableHeight - reference.frameGeometry().height() - regularSpacing
+            + heightDifference;
+    QVERIFY(regularSpacing == 16 && offset > 0);
+    const QSize switchSize = referenceSwitch->size();
+    const QFont switchFont = referenceSwitch->font();
+    reference.close();
+
+    QVOptionsDialog dialog;
+    dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    auto *area = dialog.findChild<QScrollArea *>(QStringLiteral("generalScrollArea"));
+    auto *toggle = dialog.findChild<QWidget *>(QStringLiteral("defaultImageViewerSwitch"));
+    auto *section = dialog.findChild<QLayout *>(QStringLiteral("languageAppearanceSection"));
+    QVERIFY(area && toggle && section);
+    auto *last = new QWidget(area->widget());
+    last->setFixedHeight(offset);
+    area->widget()->layout()->addWidget(last);
+    dialog.prepareForDisplay();
+    dialog.show();
+    QCOMPARE(dialog.frameGeometry().height(), availableHeight + qMin(heightDifference, 0));
+    QCOMPARE(area->widget()->layout()->spacing(), regularSpacing);
+    QCOMPARE(section->spacing(), 5);
+    QCOMPARE(dialog.layout()->contentsMargins(), QMargins(22, 12, 22, 14));
+    QCOMPARE(toggle->size(), switchSize);
+    QCOMPARE(toggle->font(), switchFont);
+    auto *bar = area->verticalScrollBar();
+    if (heightDifference > 0) {
+        QTRY_VERIFY(bar->isVisible());
+        QVERIFY(bar->maximum() > 0);
+        bar->setValue(bar->maximum());
+    } else {
+        QCOMPARE(bar->maximum(), 0);
+        QVERIFY(!bar->isVisible());
+    }
+    QVERIFY(area->viewport()->rect().contains(
+            QRect(last->mapTo(area->viewport(), QPoint()), last->size())));
     dialog.close();
 }
 
