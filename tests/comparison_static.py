@@ -12,6 +12,28 @@ def comparison_loader():
 
 
 class ComparisonSourceTests(unittest.TestCase):
+    def test_explicit_button_row_spacing(self):
+        controls = (ROOT / "src/qvcomparison.cpp").read_text()
+        self.assertIn("constexpr int ComparisonButtonSpacing = 8;", controls)
+        self.assertIn("commandControls->setSpacing(ComparisonButtonSpacing);", controls)
+        self.assertIn("row->setSpacing(ComparisonButtonSpacing);", controls)
+
+    def test_candidate_feedback_does_not_drive_reference_layout(self):
+        controls = (ROOT / "src/qvcomparison.cpp").read_text()
+        self.assertIn("status = new QLabel(candidatePane);", controls)
+        self.assertIn("column->addWidget(status);", controls)
+        self.assertIn(
+            "candidatePane->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);", controls
+        )
+        self.assertIn(
+            "referenceHeader.widget->setFixedHeight(candidateHeader.widget->sizeHint().height());",
+            controls,
+        )
+        self.assertRegex(
+            controls, r"if \(reference->getUsableViewportRect\(\) != referenceViewportRect\) \{\s*"
+                      r"reference->restoreComparisonCenter\(referenceCenter\);",
+        )
+
     def test_ui_wiring(self):
         menu = (ROOT / "src/actionmanager.cpp").read_text()
         for key in ("compare", "comparezoom", "comparepan", "compareswap"):

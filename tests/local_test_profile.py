@@ -1,4 +1,4 @@
-"""Check editor focus wiring and the configured local or CI test inventory."""
+"""Check editor focus wiring and the configured CTest inventory."""
 
 import argparse
 import json
@@ -11,11 +11,16 @@ LOCAL_TESTS = {
     "FovelleConversionOpening", "FovelleConversionOpeningStatic", "FovelleLocalWindows",
     "FovelleLocalGraphics", "FovelleLocalImageCore", "FovelleLocalFileInfo",
     "FovelleLocalAbout", "FovelleLocalContracts", "FovelleHDRNavigationStatic",
+    "FovelleComparisonStability",
 }
 REGRESSION_TESTS = {
     "FovelleFastTests", "FovelleComparison16KHDR", "FovelleThumbnailDynamic",
     "FovelleSettingsLayout", "FovelleConversionLifecycle", "FovelleRegressionContracts",
-    "FovelleHDRNavigation", "FovelleHDRNavigationStatic",
+    "FovelleHDRNavigation", "FovelleHDRNavigationStatic", "FovelleComparisonStability",
+}
+COMPARISON_CASES = {
+    "testCompareCommandSpacing", "testCompareFileSpacing", "testCompareFirstLoadKeepsReference",
+    "testCompareReplacementKeepsReference", "testCompareDividerRefitsReference",
 }
 
 
@@ -33,7 +38,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ctest")
     parser.add_argument("build_directory")
-    parser.add_argument("--regression", action="store_true")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--regression", action="store_true")
+    profile.add_argument("--extended", action="store_true")
     args = parser.parse_args()
     check_focus()
     for workflow in ("build.yml", "release.yml", "release-compatibility.yml"):
@@ -41,12 +48,18 @@ def main():
         assert "-DFOVELLE_REGRESSION_TESTS=ON" in source, workflow
     listing = subprocess.check_output(
         [args.ctest, "--test-dir", args.build_directory, "--show-only=json-v1"], text=True)
-    names = {test["name"] for test in json.loads(listing)["tests"]}
-    if args.regression:
+    registrations = {test["name"]: test for test in json.loads(listing)["tests"]}
+    names = set(registrations)
+    if args.extended:
+        assert {"FovelleTests", "FovelleComparisonDynamic"} <= names, names
+        assert "FovelleLocalWindows" not in names and "FovelleFastTests" not in names
+    elif args.regression:
         assert REGRESSION_TESTS <= names, sorted(REGRESSION_TESTS - names)
         assert "FovelleLocalWindows" not in names
     else:
         assert names == LOCAL_TESTS, sorted(names ^ LOCAL_TESTS)
+    comparison = registrations["FovelleComparisonStability"]
+    assert set(comparison["command"][1:]) == COMPARISON_CASES, comparison
     print(f"Editor focus, workflow options and {len(names)} CTest registrations verified.")
 
 

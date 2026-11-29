@@ -622,7 +622,9 @@ void QVGraphicsView::mousePressEvent(QMouseEvent *event)
         const bool isNavRegionPress = !isAltAction && enableNavigationRegions && !justGotFocus
                 && getNavigationRegion(event->pos()).has_value();
         if (action != Qv::ViewportDragAction::None || isNavRegionPress) {
-            initializeDrag(action, isNavRegionPress || (comparison && action == Qv::ViewportDragAction::Pan));
+            initializeDrag(action,
+                           isNavRegionPress
+                                   || (comparison && action == Qv::ViewportDragAction::Pan));
         }
         return;
     } else if (event->button() == Qt::MouseButton::MiddleButton) {
@@ -1501,15 +1503,16 @@ QvColor::Information QVGraphicsView::fileInfoColorInformation() const
     const auto &hdr = details.hdrMetadata;
     info.gainMap = hdr.hasAppleGainMap || hdr.hasISOGainMap;
     info.gainMapSize = hdr.gainMapSize;
-    const QString sourceTransfer = info.source.transfer.isEmpty() ? hdr.transferFunction : info.source.transfer;
+    const QString sourceTransfer =
+            info.source.transfer.isEmpty() ? hdr.transferFunction : info.source.transfer;
     const bool explicitHdrTransfer = sourceTransfer == "PQ" || sourceTransfer == "HLG";
     info.hdrSource = info.gainMap || hdr.decodedToHDR || explicitHdrTransfer;
     if (explicitHdrTransfer)
         info.hdrEncoding = sourceTransfer;
-    if (info.hdrSource && hdr.decodedToHDR && std::isfinite(hdr.contentHeadroom) && hdr.contentHeadroom >= 1)
+    if (info.hdrSource && hdr.decodedToHDR && std::isfinite(hdr.contentHeadroom)
+        && hdr.contentHeadroom >= 1)
         info.contentHeadroom = hdr.contentHeadroom;
-    if (!info.hasOutput || !details.isNativeHDRLoaded || !hdrRendererActive
-        || !hdrRenderer)
+    if (!info.hasOutput || !details.isNativeHDRLoaded || !hdrRendererActive || !hdrRenderer)
         return info;
 
     const auto state = hdrRenderer->diagnostics();

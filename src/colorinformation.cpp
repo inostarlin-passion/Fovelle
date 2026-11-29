@@ -36,21 +36,47 @@ void describeColor(SourceInfo &info, const QColorSpace &space)
     using P = QColorSpace::Primaries;
     using T = QColorSpace::TransferFunction;
     switch (space.primaries()) {
-    case P::SRgb: info.primaries = QStringLiteral("sRGB / BT.709"); break;
-    case P::AdobeRgb: info.primaries = QStringLiteral("Adobe RGB"); break;
-    case P::DciP3D65: info.primaries = QStringLiteral("Display P3"); break;
-    case P::ProPhotoRgb: info.primaries = QStringLiteral("ProPhoto RGB"); break;
-    case P::Bt2020: info.primaries = QStringLiteral("BT.2020"); break;
-    default: info.primaries.clear(); break;
+    case P::SRgb:
+        info.primaries = QStringLiteral("sRGB / BT.709");
+        break;
+    case P::AdobeRgb:
+        info.primaries = QStringLiteral("Adobe RGB");
+        break;
+    case P::DciP3D65:
+        info.primaries = QStringLiteral("Display P3");
+        break;
+    case P::ProPhotoRgb:
+        info.primaries = QStringLiteral("ProPhoto RGB");
+        break;
+    case P::Bt2020:
+        info.primaries = QStringLiteral("BT.2020");
+        break;
+    default:
+        info.primaries.clear();
+        break;
     }
     switch (space.transferFunction()) {
-    case T::Linear: info.transfer = QStringLiteral("linear"); break;
-    case T::SRgb: info.transfer = QStringLiteral("sRGB"); break;
-    case T::ProPhotoRgb: info.transfer = QStringLiteral("ProPhoto RGB"); break;
-    case T::Bt2020: info.transfer = QStringLiteral("BT.2020"); break;
-    case T::St2084: info.transfer = QStringLiteral("PQ"); break;
-    case T::Hlg: info.transfer = QStringLiteral("HLG"); break;
-    default: info.transfer.clear(); break;
+    case T::Linear:
+        info.transfer = QStringLiteral("linear");
+        break;
+    case T::SRgb:
+        info.transfer = QStringLiteral("sRGB");
+        break;
+    case T::ProPhotoRgb:
+        info.transfer = QStringLiteral("ProPhoto RGB");
+        break;
+    case T::Bt2020:
+        info.transfer = QStringLiteral("BT.2020");
+        break;
+    case T::St2084:
+        info.transfer = QStringLiteral("PQ");
+        break;
+    case T::Hlg:
+        info.transfer = QStringLiteral("HLG");
+        break;
+    default:
+        info.transfer.clear();
+        break;
     }
 }
 void profile(SourceInfo &info, QByteArray data)
@@ -208,7 +234,8 @@ SourceInfo png(QFile &file)
                         else if (cicpPrimaries == 12)
                             info.primaries = QStringLiteral("Display P3");
                         if (cicpTransfer == 16 || cicpTransfer == 18)
-                            info.transfer = cicpTransfer == 16 ? QStringLiteral("PQ") : QStringLiteral("HLG");
+                            info.transfer = cicpTransfer == 16 ? QStringLiteral("PQ")
+                                                               : QStringLiteral("HLG");
                     }
                 }
             }

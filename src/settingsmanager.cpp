@@ -71,8 +71,8 @@ void SettingsManager::loadTranslations()
 
     const QLocale selected(language);
     const QLocale system = QLocale::system();
-    const bool sameLanguage = system.language() == selected.language()
-            && system.script() == selected.script();
+    const bool sameLanguage =
+            system.language() == selected.language() && system.script() == selected.script();
     QLocale::setDefault(followSystem && sameLanguage ? system : selected);
 
     if (language == "en")

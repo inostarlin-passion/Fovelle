@@ -28,6 +28,7 @@
 
 namespace {
 constexpr int ComparisonHandleWidth = 8;
+constexpr int ComparisonButtonSpacing = 8;
 constexpr qreal ComparisonStrokeWidth = 2;
 
 class ComparisonDividerHandle final : public QSplitterHandle
@@ -177,6 +178,7 @@ QVComparison::QVComparison(QVGraphicsView *view, QWidget *parent)
     linkControls->addWidget(panLink);
     linkControls->addStretch();
     auto *commandControls = new QHBoxLayout;
+    commandControls->setSpacing(ComparisonButtonSpacing);
     commandControls->addStretch();
     commandControls->addWidget(fitBothButton);
     commandControls->addWidget(actualSizeButton);
@@ -221,7 +223,7 @@ QVComparison::QVComparison(QVGraphicsView *view, QWidget *parent)
 }
 
 QVComparison::PaneHeader QVComparison::makePaneHeader(QWidget *parent, const QString &role,
-                                                       const char *roleName)
+                                                      const char *roleName)
 {
     auto *header = new QWidget(parent);
     auto *column = new QVBoxLayout(header);
@@ -297,12 +299,16 @@ void QVComparison::enter()
     referenceSession = reference->getSessionState();
     referenceInitialCenter = reference->comparisonImageCenter();
     referenceCenter = referenceInitialCenter;
+    referenceViewportRect = { };
     candidateCenter = { 0.5, 0.5 };
     candidatePane = new QWidget(splitter);
+    // Let the reference pane determine the shared minimum height even when feedback wraps.
+    candidatePane->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);
     auto *column = paneLayout(candidatePane);
     candidateHeader = makePaneHeader(candidatePane, tr("Comparison"), "comparisonCandidateRole");
     auto *header = candidateHeader.widget;
     auto *row = new QHBoxLayout;
+    row->setSpacing(ComparisonButtonSpacing);
     static_cast<QVBoxLayout *>(header->layout())->addLayout(row);
     choose = new QPushButton(tr("Choose comparison image…"), header);
     choose->setObjectName(QStringLiteral("comparisonChoose"));
@@ -311,18 +317,20 @@ void QVComparison::enter()
     remove->setAccessibleName(tr("Remove from Comparison"));
     remove->setToolTip(remove->accessibleName());
     remove->hide();
-    status = new QLabel(header);
+    status = new QLabel(candidatePane);
     status->setAccessibleName(tr("Comparison image status"));
     status->setObjectName(QStringLiteral("comparisonStatus"));
     status->setTextFormat(Qt::PlainText);
+    status->setContentsMargins(14, 0, 14, 3);
     status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     status->setWordWrap(true);
     status->hide();
     row->addStretch();
     row->addWidget(choose);
     row->addWidget(remove);
-    static_cast<QVBoxLayout *>(header->layout())->addWidget(status);
     column->addWidget(header);
+    // Candidate feedback can wrap without changing the shared header height.
+    column->addWidget(status);
     candidate = new QVGraphicsView(candidatePane);
     candidate->setObjectName(QStringLiteral("comparisonView"));
     candidate->setMinimumWidth(240);
@@ -516,7 +524,6 @@ void QVComparison::setStatus(const QString &message, bool announce)
         QAccessibleEvent event(status, QAccessible::Alert);
         QAccessible::updateAccessibility(&event);
     }
-    scheduleLayout();
 }
 
 void QVComparison::refreshHeaders()
@@ -535,9 +542,11 @@ void QVComparison::refreshHeaders()
         header.filename->setText(header.filename->fontMetrics().elidedText(
                 filename, Qt::ElideMiddle, header.filename->width()));
         header.filename->setToolTip(loaded ? file.absoluteFilePath().toHtmlEscaped() : QString());
-        const QString identity = loaded ? tr("%1 · %2 · %3").arg(header.role->text(), filename, zoom)
-                                        : header.role->text();
-        QString pane = left ? tr("Left pane, %1").arg(identity) : tr("Right pane, %1").arg(identity);
+        const QString identity = loaded
+                ? tr("%1 · %2 · %3").arg(header.role->text(), filename, zoom)
+                : header.role->text();
+        QString pane =
+                left ? tr("Left pane, %1").arg(identity) : tr("Right pane, %1").arg(identity);
         if (view == active)
             pane = tr("Active pane: %1").arg(pane);
         view->setAccessibleName(pane);
@@ -550,9 +559,7 @@ void QVComparison::refreshHeaders()
     swapButton->setEnabled(ready);
     fitBothButton->setEnabled(ready);
     actualSizeButton->setEnabled(ready);
-    const auto *header = candidateHeader.widget;
-    const int wrappedHeight = header->layout()->totalHeightForWidth(header->width());
-    referenceHeader.widget->setFixedHeight(qMax(header->sizeHint().height(), wrappedHeight));
+    referenceHeader.widget->setFixedHeight(candidateHeader.widget->sizeHint().height());
 }
 
 void QVComparison::activate(QVGraphicsView *view)
@@ -749,8 +756,8 @@ void QVComparison::restoreLayout()
     auto *controls = static_cast<QHBoxLayout *>(toolbar->layout());
     const auto margins = controls->contentsMargins();
     const int controlsWidth = controls->itemAt(0)->layout()->sizeHint().width()
-            + controls->itemAt(1)->layout()->sizeHint().width()
-            + controls->spacing() + margins.left() + margins.right();
+            + controls->itemAt(1)->layout()->sizeHint().width() + controls->spacing()
+            + margins.left() + margins.right();
     controls->setDirection(width() < controlsWidth ? QBoxLayout::TopToBottom
                                                    : QBoxLayout::LeftToRight);
     if (const auto *owner = qobject_cast<const MainWindow *>(window())) {
@@ -760,7 +767,11 @@ void QVComparison::restoreLayout()
             layout()->activate();
         }
     }
-    reference->restoreComparisonCenter(referenceCenter);
+    // Candidate-only layout changes must not replay the reference pan anchor.
+    if (reference->getUsableViewportRect() != referenceViewportRect) {
+        reference->restoreComparisonCenter(referenceCenter);
+        referenceViewportRect = reference->getUsableViewportRect();
+    }
     if (hasImage(candidate))
         candidate->restoreComparisonCenter(candidateCenter);
     reference->refreshComparisonPresentation();

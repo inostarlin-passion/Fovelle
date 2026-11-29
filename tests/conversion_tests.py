@@ -33,10 +33,18 @@ class ConversionTests(unittest.TestCase):
         request = dict(sources=[str(path) for path in sources], target=target,
                        directory=str(self.output))
         request.update(options)
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", **(environment or {}))
+        if qt_core := env.pop("FOVELLE_TEST_QT_CORE", None):
+            library = Path(qt_core)
+            framework = next((parent for parent in library.parents
+                              if parent.suffix == ".framework"), None)
+            if framework is None:
+                env["DYLD_LIBRARY_PATH"] = str(library.parent)
+            else:
+                env["DYLD_FRAMEWORK_PATH"] = str(framework.parent)
         result = subprocess.run(
             [str(APP), "--conversion-run"], input=json.dumps(request), text=True,
-            env=dict(os.environ, QT_QPA_PLATFORM="offscreen", **(environment or {})),
-            capture_output=True, timeout=40,
+            env=env, capture_output=True, timeout=40,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)

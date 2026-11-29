@@ -45,12 +45,13 @@ QVInfoDialog::QVInfoDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVInfo
             auto policy = label->sizePolicy();
             policy.setHorizontalPolicy(QSizePolicy::Ignored);
             label->setSizePolicy(policy);
-            label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+            label->setTextInteractionFlags(Qt::TextSelectableByMouse
+                                           | Qt::TextSelectableByKeyboard);
         }
     }
-    for (auto *heading : { ui->fileInfoFileSection, ui->fileInfoImageSection,
-                           ui->fileInfoCaptureSection, ui->fileInfoColorSection,
-                           ui->fileInfoHdrSection, ui->fileInfoRenderingSection }) {
+    for (auto *heading :
+         { ui->fileInfoFileSection, ui->fileInfoImageSection, ui->fileInfoCaptureSection,
+           ui->fileInfoColorSection, ui->fileInfoHdrSection, ui->fileInfoRenderingSection }) {
         QFont font = heading->font();
         font.setWeight(QFont::DemiBold);
         heading->setFont(font);
@@ -114,20 +115,25 @@ void QVInfoDialog::updateInfo()
     ui->locationLabel->setText(fileInfo.path().isEmpty() ? unknown : fileInfo.path());
     const qint64 bytes = fileInfo.size();
     const QString formattedBytes = formatBytes(bytes);
-    ui->sizeLabel->setText(!fileInfo.exists() ? unknown : bytes < 1024 ? formattedBytes
-            : tr("%1 (%2 bytes)").arg(formattedBytes, locale.toString(bytes)));
+    ui->sizeLabel->setText(
+            !fileInfo.exists() ? unknown
+                    : bytes < 1024
+                    ? formattedBytes
+                    : tr("%1 (%2 bytes)").arg(formattedBytes, locale.toString(bytes)));
     const auto language = qvApp->getSettingsManager().getString(QStringLiteral("language"));
     const auto created = formatModifiedDateTime(fileInfo.birthTime(), language);
     ui->createdLabel->setText(created.isEmpty() ? unknown : created);
     const auto modified = formatModifiedDateTime(fileInfo.lastModified(), language);
     ui->modifiedLabel->setText(modified.isEmpty() ? unknown : modified);
-    ui->dimensionsLabel->setText(hasDimensions
-            ? tr("%1 × %2 (%3 MP)").arg(QString::number(width), QString::number(height),
-                                       QString::number(megapixels, 'f', 1))
-            : tr("Unknown"));
+    ui->dimensionsLabel->setText(hasDimensions ? tr("%1 × %2 (%3 MP)")
+                                                         .arg(QString::number(width),
+                                                              QString::number(height),
+                                                              QString::number(megapixels, 'f', 1))
+                                               : tr("Unknown"));
     const int gcd = hasDimensions ? getGcd(width, height) : 1;
-    ui->ratioLabel->setText(hasDimensions ? QString::number(width / gcd) + ":" + QString::number(height / gcd)
-                                         : tr("Unknown"));
+    ui->ratioLabel->setText(hasDimensions ? QString::number(width / gcd) + ":"
+                                            + QString::number(height / gcd)
+                                          : tr("Unknown"));
     updateColorInfo(true);
     fitToContent();
     ui->fileInfoScrollArea->verticalScrollBar()->setValue(0);
@@ -183,10 +189,9 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
     }
     const auto &meta = source.properties;
     const QLocale locale;
-    const auto number = [&locale](double value) {
-        return locale.toString(value, 'g', 12);
-    };
-    const auto formatNumber = [&number](const std::optional<double> &value, const QString &pattern) {
+    const auto number = [&locale](double value) { return locale.toString(value, 'g', 12); };
+    const auto formatNumber = [&number](const std::optional<double> &value,
+                                        const QString &pattern) {
         return value ? pattern.arg(number(*value)) : QString();
     };
     const QString unknown = tr("Unknown");
@@ -216,7 +221,8 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
     if (refreshMetadata) {
         QString format = meta.format;
         if (format.isEmpty() && fileInfo.isFile()) {
-            const auto mime = QMimeDatabase().mimeTypeForFile(fileInfo.absoluteFilePath(), QMimeDatabase::MatchContent);
+            const auto mime = QMimeDatabase().mimeTypeForFile(fileInfo.absoluteFilePath(),
+                                                              QMimeDatabase::MatchContent);
             if (!mime.isDefault())
                 format = mime.preferredSuffix().toUpper();
             if (format == "JPG")
@@ -226,16 +232,25 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
         }
         assign(ui->typeLabel, format.isEmpty() ? unknown : format);
         assign(ui->bitDepthLabel, meta.depth > 0 ? tr("%1 bits/channel").arg(meta.depth) : unknown);
-        assign(ui->colorModelLabel, meta.colorModel == "Gray" ? tr("Grayscale")
-                : meta.colorModel.isEmpty() ? unknown : meta.colorModel);
+        assign(ui->colorModelLabel,
+               meta.colorModel == "Gray"           ? tr("Grayscale")
+                       : meta.colorModel.isEmpty() ? unknown
+                                                   : meta.colorModel);
         assign(ui->alphaChannelLabel, yesNo(meta.alpha));
-        const QStringList orientations{ QString(), QString(), tr("Mirrored horizontally"),
-            tr("Rotated 180°"), tr("Mirrored vertically"), tr("Transposed"),
-            tr("Rotated 90° clockwise"), tr("Transverse"), tr("Rotated 90° counterclockwise") };
+        const QStringList orientations{ QString(),
+                                        QString(),
+                                        tr("Mirrored horizontally"),
+                                        tr("Rotated 180°"),
+                                        tr("Mirrored vertically"),
+                                        tr("Transposed"),
+                                        tr("Rotated 90° clockwise"),
+                                        tr("Transverse"),
+                                        tr("Rotated 90° counterclockwise") };
         assign(ui->orientationLabel, orientations.value(meta.orientation), true);
         QString resolution;
         if (meta.dpiX && *meta.dpiX > 0 && meta.dpiY && *meta.dpiY > 0)
-            resolution = *meta.dpiX == *meta.dpiY ? tr("%1 DPI").arg(number(*meta.dpiX))
+            resolution = *meta.dpiX == *meta.dpiY
+                    ? tr("%1 DPI").arg(number(*meta.dpiX))
                     : tr("%1 × %2 DPI").arg(number(*meta.dpiX), number(*meta.dpiY));
         assign(ui->resolutionLabel, resolution, true);
         const auto frames = qMax(frameCount, meta.frames);
@@ -246,10 +261,12 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
         QString dateTaken;
         if (!meta.dateTaken.isEmpty()) {
             // EXIF DateTimeOriginal is a wall time. Preserve it without inferring a timezone.
-            const auto date = QDate::fromString(meta.dateTaken.left(10), QStringLiteral("yyyy:MM:dd"));
+            const auto date =
+                    QDate::fromString(meta.dateTaken.left(10), QStringLiteral("yyyy:MM:dd"));
             const auto time = QTime::fromString(meta.dateTaken.mid(11), QStringLiteral("HH:mm:ss"));
             if (meta.dateTaken.size() == 19 && meta.dateTaken.at(10) == QLatin1Char(' '))
-                dateTaken = formatModifiedDateTime(QDateTime(date, time, QTimeZone::utc()),
+                dateTaken = formatModifiedDateTime(
+                        QDateTime(date, time, QTimeZone::utc()),
                         qvApp->getSettingsManager().getString(QStringLiteral("language")));
             if (dateTaken.isEmpty())
                 dateTaken = tr("Unreadable");
@@ -269,7 +286,8 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
         QString focalLength = formatNumber(meta.focalLength, tr("%1 mm"));
         if (meta.equivalentFocalLength && *meta.equivalentFocalLength > 0) {
             const QString equivalent = tr("%1 mm equiv.").arg(number(*meta.equivalentFocalLength));
-            focalLength = focalLength.isEmpty() ? equivalent : tr("%1 (%2)").arg(focalLength, equivalent);
+            focalLength =
+                    focalLength.isEmpty() ? equivalent : tr("%1 (%2)").arg(focalLength, equivalent);
         }
         assign(ui->focalLengthLabel, focalLength, true);
         assign(ui->apertureLabel, formatNumber(meta.aperture, tr("ƒ/%1")), true);
@@ -282,42 +300,56 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
         assign(ui->shutterSpeedLabel, shutter, true);
         assign(ui->isoLabel, meta.iso ? number(*meta.iso) : QString(), true);
         assign(ui->exposureCompensationLabel, formatNumber(meta.exposureBias, tr("%1 EV")), true);
-        assign(ui->flashLabel, meta.flash ? (*meta.flash ? tr("Fired") : tr("Did not fire")) : QString(), true);
-        group(ui->fileInfoCaptureSection, !ui->dateTakenLabel->isHidden() || !cameraModel.isEmpty()
-                || !meta.lensModel.isEmpty() || !focalLength.isEmpty() || meta.aperture
-                || meta.exposureTime || meta.iso || meta.exposureBias || meta.flash);
+        assign(ui->flashLabel,
+               meta.flash ? (*meta.flash ? tr("Fired") : tr("Did not fire")) : QString(), true);
+        group(ui->fileInfoCaptureSection,
+              !ui->dateTakenLabel->isHidden() || !cameraModel.isEmpty() || !meta.lensModel.isEmpty()
+                      || !focalLength.isEmpty() || meta.aperture || meta.exposureTime || meta.iso
+                      || meta.exposureBias || meta.flash);
     }
 
     assign(ui->sourceColorSpaceLabel, space);
     assign(ui->iccProfileLabel, icc);
     assign(ui->primariesLabel, source.conflictingDeclarations ? QString() : source.primaries, true);
-    assign(ui->transferLabel, source.conflictingDeclarations ? QString()
-            : source.transfer == "linear" ? tr("Linear") : source.transfer, true);
+    assign(ui->transferLabel,
+           source.conflictingDeclarations        ? QString()
+                   : source.transfer == "linear" ? tr("Linear")
+                                                 : source.transfer,
+           true);
     const bool showHdr = info.hdrSource || info.gainMap;
     group(ui->fileInfoHdrSection, showHdr);
     assign(ui->dynamicRangeLabel, showHdr ? QStringLiteral("HDR") : QString(), true);
     QString encoding = info.hdrEncoding;
     if (info.gainMap)
-        encoding = encoding.isEmpty() ? tr("Gain Map") : tr("%1 · %2").arg(tr("Gain Map"), encoding);
+        encoding =
+                encoding.isEmpty() ? tr("Gain Map") : tr("%1 · %2").arg(tr("Gain Map"), encoding);
     assign(ui->hdrEncodingLabel, showHdr ? encoding : QString(), true);
     assign(ui->gainMapLabel, info.gainMap ? tr("Present") : QString(), true);
-    assign(ui->contentHeadroomLabel, showHdr && info.contentHeadroom && *info.contentHeadroom >= 1
-            ? tr("%1× (%2 stops)").arg(locale.toString(*info.contentHeadroom, 'f', 1),
-                                     locale.toString(std::log2(*info.contentHeadroom), 'f', 1))
-            : QString(), true);
-    assign(ui->gainMapDimensionsLabel, info.gainMap && info.gainMapSize.isValid()
-            ? tr("%1 × %2").arg(info.gainMapSize.width()).arg(info.gainMapSize.height()) : QString(), true);
+    assign(ui->contentHeadroomLabel,
+           showHdr && info.contentHeadroom && *info.contentHeadroom >= 1
+                   ? tr("%1× (%2 stops)")
+                             .arg(locale.toString(*info.contentHeadroom, 'f', 1),
+                                  locale.toString(std::log2(*info.contentHeadroom), 'f', 1))
+                   : QString(),
+           true);
+    assign(ui->gainMapDimensionsLabel,
+           info.gainMap && info.gainMapSize.isValid()
+                   ? tr("%1 × %2").arg(info.gainMapSize.width()).arg(info.gainMapSize.height())
+                   : QString(),
+           true);
 
     group(ui->fileInfoRenderingSection, info.hasOutput);
-    QString output = info.hasOutput ? (info.outputSpace.isEmpty() ? unknown : info.outputSpace)
-                                    : QString();
+    QString output =
+            info.hasOutput ? (info.outputSpace.isEmpty() ? unknown : info.outputSpace) : QString();
     if (info.hasOutput && info.preview)
         output = tr("Preview: %1").arg(output);
     assign(ui->outputColorSpaceLabel, output, true);
-    assign(ui->renderModeLabel, info.hasOutput ? (info.nativeOutput ? QStringLiteral("HDR")
-                                                                   : QStringLiteral("SDR")) : QString(), true);
-    assign(ui->displayHeadroomLabel, info.hasOutput
-            ? formatNumber(info.displayHeadroom, tr("%1×")) : QString(), true);
+    assign(ui->renderModeLabel,
+           info.hasOutput ? (info.nativeOutput ? QStringLiteral("HDR") : QStringLiteral("SDR"))
+                          : QString(),
+           true);
+    assign(ui->displayHeadroomLabel,
+           info.hasOutput ? formatNumber(info.displayHeadroom, tr("%1×")) : QString(), true);
     if (changed)
         fitToContent();
 }
@@ -325,16 +357,19 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
 void QVInfoDialog::fitToContent()
 {
     const auto *display = screen();
-    const int maxHeight = display ? qMax(100, qMin(680, display->availableGeometry().height() - 44)) : 680;
-    const int contentWidth = display ? qMax(300, qMin(540, display->availableGeometry().width() - 32)) : 540;
+    const int maxHeight =
+            display ? qMax(100, qMin(680, display->availableGeometry().height() - 44)) : 680;
+    const int contentWidth =
+            display ? qMax(300, qMin(540, display->availableGeometry().width() - 32)) : 540;
     ui->formLayout->invalidate();
     const auto contentHeight = [this](int width) {
         return qMax(ui->formLayout->minimumSize().height(), ui->formLayout->heightForWidth(width));
     };
     const int unscrolled = contentHeight(contentWidth);
-    const int scrollbar = style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, ui->fileInfoScrollArea);
-    ui->fileInfoContents->setMinimumHeight(unscrolled > maxHeight ? contentHeight(contentWidth - scrollbar)
-                                                                 : unscrolled);
+    const int scrollbar =
+            style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, ui->fileInfoScrollArea);
+    ui->fileInfoContents->setMinimumHeight(
+            unscrolled > maxHeight ? contentHeight(contentWidth - scrollbar) : unscrolled);
     setMaximumHeight(maxHeight);
     setFixedWidth(contentWidth);
     resize(contentWidth, qMin(maxHeight, unscrolled));

@@ -20,8 +20,9 @@ QVAboutDialog::QVAboutDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVAb
     setMinimumWidth(360);
     layout()->setSizeConstraint(QLayout::SetFixedSize);
     const qreal scale = devicePixelRatioF();
-    auto icon = QPixmap(QStringLiteral(":/icons/Fovelle.png"))
-                        .scaled(QSize(64, 64) * scale, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    auto icon =
+            QPixmap(QStringLiteral(":/icons/Fovelle.png"))
+                    .scaled(QSize(64, 64) * scale, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     icon.setDevicePixelRatio(scale);
     ui->appIconLabel->setPixmap(icon);
 
@@ -52,9 +53,11 @@ void QVAboutDialog::retranslateContent()
     credits.setDefaultFont(ui->infoLabel2->font());
     credits.setHtml(labelText2);
     const auto margins = layout()->contentsMargins();
-    const int available = screen() ? screen()->availableGeometry().width() - 24
-                                        - margins.left() - margins.right() : 680;
-    ui->infoLabel2->setMinimumWidth(qMin(qMax(312, available), qMax(312, qCeil(credits.idealWidth()) + 4)));
+    const int available = screen()
+            ? screen()->availableGeometry().width() - 24 - margins.left() - margins.right()
+            : 680;
+    ui->infoLabel2->setMinimumWidth(
+            qMin(qMax(312, available), qMax(312, qCeil(credits.idealWidth()) + 4)));
 }
 
 QVAboutDialog::~QVAboutDialog()

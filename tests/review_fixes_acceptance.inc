@@ -515,15 +515,38 @@ void WindowBehaviorTests::testSourceLeaseConsumers()
     QTRY_VERIFY_WITH_TIMEOUT(readable->load(), 2000);
     QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(secondDownload), 2000);
 
-    const auto before = QDir(QDir::tempPath()).entryList({ "FovelleDownload-*" }, QDir::Dirs);
+    QTemporaryDir downloadRoot;
+    QTemporaryDir otherDownload(QDir::temp().filePath("FovelleDownload-XXXXXX"));
+    QVERIFY(downloadRoot.isValid() && otherDownload.isValid());
+    const auto otherPath = otherDownload.path();
+    const auto previousTemp = qgetenv("TMPDIR");
+    const auto restoreTemp = qScopeGuard([previousTemp] {
+        if (previousTemp.isNull())
+            qunsetenv("TMPDIR");
+        else
+            qputenv("TMPDIR", previousTemp);
+    });
+    QVERIFY(qputenv("TMPDIR", QFile::encodeName(downloadRoot.path())));
+    const auto downloadDirectories = [&downloadRoot] {
+        return QDir(downloadRoot.path()).entryList({ "FovelleDownload-*" }, QDir::Dirs);
+    };
+
     server.status = "404 Not Found";
     UrlDownload failed;
     QSignalSpy failure(&failed, &UrlDownload::failed);
+    connect(&failed, &UrlDownload::failed, &failed, [&otherDownload] { otherDownload.remove(); });
     failed.start(server.url());
+    QCOMPARE(downloadDirectories().size(), 1);
     QTRY_COMPARE_WITH_TIMEOUT(failure.size(), 1, 2000);
+    QVERIFY(downloadDirectories().isEmpty());
+    QVERIFY(!QFile::exists(otherPath));
+
     server.stalled = true;
     UrlDownload canceled;
+    QSignalSpy cancellation(&canceled, &UrlDownload::canceled);
     canceled.start(server.url());
+    QCOMPARE(downloadDirectories().size(), 1);
     canceled.cancel();
-    QCOMPARE(QDir(QDir::tempPath()).entryList({ "FovelleDownload-*" }, QDir::Dirs), before);
+    QCOMPARE(cancellation.size(), 1);
+    QVERIFY(downloadDirectories().isEmpty());
 }

@@ -1,4 +1,5 @@
 #include <QDropEvent>
+#include <QSemaphore>
 #include <QSplitter>
 #include <sys/sysctl.h>
 #include "native_color_fixtures.h"
@@ -83,6 +84,83 @@ struct CompareFixture
         return label ? label->text() : QString();
     }
 };
+
+class ComparisonReferenceObserver final : public QObject
+{
+public:
+    explicit ComparisonReferenceObserver(QVGraphicsView *view)
+        : view(view),
+          geometry(view->viewport()->geometry()),
+          windowPosition(view->viewport()->mapTo(view->window(), QPoint())),
+          transform(view->viewportTransform()),
+          zoom(view->getZoomLevel()),
+          horizontal(view->horizontalScrollBar()->value()),
+          vertical(view->verticalScrollBar()->value()),
+          zoomChanges(view, &QVGraphicsView::zoomLevelChanged),
+          horizontalChanges(view->horizontalScrollBar(), &QScrollBar::valueChanged),
+          verticalChanges(view->verticalScrollBar(), &QScrollBar::valueChanged)
+    {
+        view->viewport()->installEventFilter(this);
+    }
+
+    void verifyUnchanged() const
+    {
+        QCOMPARE(view->viewport()->geometry(), geometry);
+        QCOMPARE(view->viewport()->mapTo(view->window(), QPoint()), windowPosition);
+        QCOMPARE(view->getZoomLevel(), zoom);
+        QCOMPARE(view->viewportTransform(), transform);
+        QCOMPARE(view->horizontalScrollBar()->value(), horizontal);
+        QCOMPARE(view->verticalScrollBar()->value(), vertical);
+        QCOMPARE(geometryChanges, 0);
+        QCOMPARE(zoomChanges.size(), 0);
+        QCOMPARE(horizontalChanges.size(), 0);
+        QCOMPARE(verticalChanges.size(), 0);
+    }
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() == QEvent::Resize || event->type() == QEvent::Move)
+            ++geometryChanges;
+        return false;
+    }
+
+private:
+    QVGraphicsView *const view;
+    const QRect geometry;
+    const QPoint windowPosition;
+    const QTransform transform;
+    const qreal zoom;
+    const int horizontal;
+    const int vertical;
+    const QSignalSpy zoomChanges;
+    const QSignalSpy horizontalChanges;
+    const QSignalSpy verticalChanges;
+    int geometryChanges = 0;
+};
+
+void panComparisonReference(QVGraphicsView *view)
+{
+    view->zoomAbsolute(1.75, Qv::CalculateViewportCenterPos);
+    auto *horizontal = view->horizontalScrollBar();
+    auto *vertical = view->verticalScrollBar();
+    const QPoint oldPosition(horizontal->value(), vertical->value());
+    horizontal->setValue(oldPosition.x() + 73);
+    vertical->setValue(oldPosition.y() + 51);
+    QVERIFY(horizontal->value() != oldPosition.x());
+    QVERIFY(vertical->value() != oldPosition.y());
+}
+
+void verifyComparisonButtonGaps(const QList<QPushButton *> &buttons)
+{
+    for (qsizetype i = 1; i < buttons.size(); ++i) {
+        const auto *left = buttons[i - 1];
+        const auto *right = buttons[i];
+        QVERIFY(left->isVisible() && right->isVisible());
+        QCOMPARE(left->geometry().center().y(), right->geometry().center().y());
+        QCOMPARE(right->x() - (left->x() + left->width()), 8);
+    }
+}
 
 #define OPEN_COMPARISON(fixture)                       \
     QVERIFY(!(fixture).first.isEmpty());               \
@@ -311,6 +389,139 @@ void WindowBehaviorTests::testCompareLoad()
     QVERIFY(fixture.reference()->mapToGlobal(QPoint()).x() + fixture.reference()->width()
             <= fixture.candidate()->mapToGlobal(QPoint()).x());
     QVERIFY(fixture.candidate()->isImageAtFit());
+}
+
+void WindowBehaviorTests::testCompareCommandSpacing()
+{
+    CompareFixture fixture;
+    fixture.window.setStyleSheet("QPushButton#comparisonFitBoth { min-width: 220px; }");
+    PREPARE_PAIR(fixture);
+    auto *fit = fixture.window.findChild<QPushButton *>("comparisonFitBoth");
+    auto *sync = fixture.window.findChild<QCheckBox *>("comparisonSyncZoom");
+    QVERIFY(fit && sync);
+
+    QList<QPushButton *> buttons =
+            fit->parentWidget()->findChildren<QPushButton *>(Qt::FindDirectChildrenOnly);
+    QCOMPARE(buttons.size(), 4);
+    std::sort(buttons.begin(), buttons.end(),
+              [](const auto *left, const auto *right) { return left->x() < right->x(); });
+    QCOMPARE(buttons.first(), fit);
+    verifyComparisonButtonGaps(buttons);
+
+    fixture.window.resize(fit->parentWidget()->layout()->sizeHint().width() - 32, 660);
+    QTRY_VERIFY(fit->mapTo(&fixture.window, QPoint()).y()
+                > sync->mapTo(&fixture.window, QPoint()).y());
+    verifyComparisonButtonGaps(buttons);
+}
+
+void WindowBehaviorTests::testCompareFileSpacing()
+{
+    CompareFixture fixture;
+    fixture.window.setStyleSheet("QPushButton#comparisonFitBoth { min-width: 220px; }");
+    PREPARE_PAIR(fixture);
+    auto *choose = fixture.window.findChild<QPushButton *>("comparisonChoose");
+    auto *remove = fixture.window.findChild<QPushButton *>("comparisonRemove");
+    auto *fit = fixture.window.findChild<QPushButton *>("comparisonFitBoth");
+    auto *sync = fixture.window.findChild<QCheckBox *>("comparisonSyncZoom");
+    QVERIFY(choose && remove && fit && sync);
+    QCOMPARE(choose->text(), QStringLiteral("Replace…"));
+    QVERIFY(choose->parentWidget() == remove->parentWidget());
+    verifyComparisonButtonGaps({ choose, remove });
+
+    fixture.window.resize(fit->parentWidget()->layout()->sizeHint().width() - 32, 660);
+    QTRY_VERIFY(fit->mapTo(&fixture.window, QPoint()).y()
+                > sync->mapTo(&fixture.window, QPoint()).y());
+    verifyComparisonButtonGaps({ choose, remove });
+}
+
+void WindowBehaviorTests::testCompareFirstLoadKeepsReference_data()
+{
+    QTest::addColumn<bool>("panned");
+    QTest::addColumn<bool>("shortWindow");
+    QTest::newRow("fit") << false << false;
+    QTest::newRow("fit-short-window") << false << true;
+    QTest::newRow("panned") << true << false;
+}
+
+void WindowBehaviorTests::testCompareFirstLoadKeepsReference()
+{
+    QFETCH(bool, panned);
+    QFETCH(bool, shortWindow);
+    CompareFixture fixture;
+    fixture.first = fixture.writeImage("portrait.bmp", { 850, 1650 }, Qt::red);
+    OPEN_COMPARISON(fixture);
+    auto *reference = fixture.reference();
+    if (shortWindow)
+        fixture.window.resize(fixture.window.width(), fixture.window.minimumSizeHint().height());
+    if (panned)
+        panComparisonReference(reference);
+    else
+        QTRY_VERIFY(reference->isImageAtFit());
+    QTest::qWait(80);
+    ComparisonReferenceObserver observer(reference);
+
+    const auto gate = std::make_shared<QSemaphore>();
+    auto releaseGate = qScopeGuard([gate] { gate->release(); });
+    QvAsync::schedule([gate] { gate->acquire(); }, 0, QvAsync::Lane::Comparison);
+    QVERIFY(fixture.select(fixture.second));
+    QTest::qWait(80);
+    QVERIFY(fixture.feedback().startsWith(QStringLiteral("Loading ")));
+    QVERIFY(fixture.window.findChild<QLabel *>("comparisonStatus")->isVisible());
+    QVERIFY(!fixture.candidate()->getCurrentFileDetails().isPixmapLoaded);
+    observer.verifyUnchanged();
+
+    releaseGate.dismiss();
+    gate->release();
+    QTRY_VERIFY(fixture.ready(fixture.second));
+    QTRY_VERIFY(fixture.candidate()->isImageAtFit());
+    QTest::qWait(80);
+    QVERIFY(fixture.feedback().isEmpty());
+    observer.verifyUnchanged();
+}
+
+void WindowBehaviorTests::testCompareReplacementKeepsReference()
+{
+    CompareFixture fixture;
+    PREPARE_PAIR(fixture);
+    const QString retry = fixture.writeImage("other/retry.bmp", { 760, 1100 }, Qt::green);
+    QVERIFY(!retry.isEmpty());
+    QFile invalid(fixture.directory.filePath("other/invalid.ppm"));
+    QVERIFY(invalid.open(QIODevice::WriteOnly));
+    const QByteArray truncated("P6\n20 10\n255\n");
+    QCOMPARE(invalid.write(truncated), truncated.size());
+    invalid.close();
+
+    panComparisonReference(fixture.reference());
+    QTest::qWait(80);
+    ComparisonReferenceObserver observer(fixture.reference());
+    QVERIFY(fixture.select(invalid.fileName()));
+    QTRY_COMPARE(fixture.feedback(), QStringLiteral("Unable to display this image."));
+    QVERIFY(fixture.window.findChild<QLabel *>("comparisonStatus")->isVisible());
+    QVERIFY(fixture.ready(fixture.second));
+    QTest::qWait(80);
+    observer.verifyUnchanged();
+
+    QVERIFY(fixture.select(retry));
+    QTRY_VERIFY(fixture.ready(retry));
+    QTRY_VERIFY(fixture.candidate()->isImageAtFit());
+    QTest::qWait(80);
+    QVERIFY(fixture.feedback().isEmpty());
+    observer.verifyUnchanged();
+}
+
+void WindowBehaviorTests::testCompareDividerRefitsReference()
+{
+    CompareFixture fixture;
+    PREPARE_PAIR(fixture);
+    auto *reference = fixture.reference();
+    QTRY_VERIFY(reference->isImageAtFit());
+    const int width = reference->viewport()->width();
+    const qreal zoom = reference->getZoomLevel();
+
+    QTest::keyClick(fixture.splitter()->handle(1), Qt::Key_Left);
+    QTRY_VERIFY(reference->viewport()->width() < width);
+    QTRY_VERIFY(reference->getZoomLevel() < zoom);
+    QVERIFY(reference->isImageAtFit());
 }
 
 void WindowBehaviorTests::testCompareZoom()

@@ -265,7 +265,8 @@ void QVSettingsNumber::layoutEditor()
         return;
     QStyleOptionSpinBox option;
     initStyleOption(&option);
-    const auto edit = style()->subControlRect(QStyle::CC_SpinBox, &option, QStyle::SC_SpinBoxEditField, this);
+    const auto edit =
+            style()->subControlRect(QStyle::CC_SpinBox, &option, QStyle::SC_SpinBoxEditField, this);
     const int unitWidth = unitLabel->sizeHint().width();
     const int unitLeft = edit.right() - unitWidth - 2;
     unitLabel->setGeometry(unitLeft, 0, unitWidth, height());
@@ -294,8 +295,9 @@ void QVSettingsNumber::paintEvent(QPaintEvent *)
     painter.setRenderHint(QPainter::Antialiasing);
     const bool contrast = QVCocoaFunctions::increaseSettingsContrast();
     painter.setBrush(settingsTint(palette(), 0.10));
-    painter.setPen(hasFocus() ? QPen(palette().color(QPalette::Highlight), 1.5)
-                             : contrast ? QPen(settingsTint(palette(), 0.45)) : Qt::NoPen);
+    painter.setPen(hasFocus()         ? QPen(palette().color(QPalette::Highlight), 1.5)
+                           : contrast ? QPen(settingsTint(palette(), 0.45))
+                                      : Qt::NoPen);
     painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 6, 6);
     const auto drawArrow = [&](QStyle::SubControl control, StepEnabledFlag enabled, int direction) {
         const QRect button = style()->subControlRect(QStyle::CC_SpinBox, &option, control, this);

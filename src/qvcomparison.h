@@ -6,6 +6,7 @@
 
 #include <QJsonObject>
 #include <QPointF>
+#include <QRect>
 #include <QWidget>
 #include <optional>
 
@@ -110,6 +111,7 @@ private:
     QPointF referenceInitialCenter;
     QPointF referenceCenter;
     QPointF candidateCenter;
+    QRect referenceViewportRect;
     InputSequence wheel;
     InputSequence gesture;
     QString selectedPath;

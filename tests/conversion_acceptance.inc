@@ -974,10 +974,17 @@ void WindowBehaviorTests::testConversionCustomInvalidInput()
     QTRY_VERIFY(sources->topLevelItem(0)->toolTip(1).contains("cannot be represented"));
     QVERIFY(!convert->isEnabled());
 
+    QTRY_VERIFY(panel->isActiveWindow());
     width->setFocus();
-    width->setText(" 0004 ");
+    QTRY_COMPARE(QApplication::focusWidget(), width);
+    QSignalSpy editingFinished(width, &QLineEdit::editingFinished);
+    width->selectAll();
+    QTest::keyClicks(width, " 0004 ");
+    QCOMPARE(width->text(), QString(" 0004 "));
     name->setFocus();
-    QTRY_COMPARE(width->text(), QString("4"));
+    QTRY_COMPARE(QApplication::focusWidget(), name);
+    QCOMPARE(editingFinished.size(), 1);
+    QCOMPARE(width->text(), QString("4"));
     QTRY_VERIFY(convert->isEnabled());
 }
 

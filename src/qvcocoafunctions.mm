@@ -702,7 +702,8 @@ QvColor::FileProperties sourceFileProperties(CGImageSourceRef source, size_t ind
     QvColor::FileProperties result;
     if (type) {
         UTType *format = [UTType typeWithIdentifier:(NSString *)type];
-        result.format = QStringFromCFString((CFStringRef)format.preferredFilenameExtension).toUpper();
+        result.format =
+                QStringFromCFString((CFStringRef)format.preferredFilenameExtension).toUpper();
         if (result.format == "JPG")
             result.format = QStringLiteral("JPEG");
         if (result.format == "TIF")
@@ -725,7 +726,8 @@ QvColor::FileProperties sourceFileProperties(CGImageSourceRef source, size_t ind
     };
     const auto text = [](id value) {
         return [value isKindOfClass:[NSString class]]
-                ? QStringFromCFString((CFStringRef)value).trimmed() : QString();
+                ? QStringFromCFString((CFStringRef)value).trimmed()
+                : QString();
     };
     const auto depth = number(props[(id)kCGImagePropertyDepth]).value_or(0);
     if (depth > 0 && depth <= 128)
@@ -745,7 +747,8 @@ QvColor::FileProperties sourceFileProperties(CGImageSourceRef source, size_t ind
     result.dateTaken = text(exif[(id)kCGImagePropertyExifDateTimeOriginal]);
     result.lensModel = text(exif[(id)kCGImagePropertyExifLensModel]);
     if (result.lensModel.isEmpty())
-        result.lensModel = text(dictionary(props[(id)kCGImagePropertyExifAuxDictionary])[(id)kCGImagePropertyExifAuxLensModel]);
+        result.lensModel = text(dictionary(props[(id)kCGImagePropertyExifAuxDictionary])[(
+                id)kCGImagePropertyExifAuxLensModel]);
     result.focalLength = number(exif[(id)kCGImagePropertyExifFocalLength]);
     result.equivalentFocalLength = number(exif[(id)kCGImagePropertyExifFocalLenIn35mmFilm]);
     result.aperture = number(exif[(id)kCGImagePropertyExifFNumber]);
@@ -761,7 +764,8 @@ QvColor::FileProperties sourceFileProperties(CGImageSourceRef source, size_t ind
     if (flash && *flash >= 0 && *flash <= 255)
         result.flash = (int(*flash) & 1) != 0;
 
-    const auto compression = number(dictionary(props[(id)kCGImagePropertyTIFFDictionary])[(id)kCGImagePropertyTIFFCompression]);
+    const auto compression = number(dictionary(
+            props[(id)kCGImagePropertyTIFFDictionary])[(id)kCGImagePropertyTIFFCompression]);
     if (type && CFEqual(type, CFSTR("public.tiff")) && compression) {
         if (*compression == 5)
             result.compression = QStringLiteral("LZW");
@@ -773,21 +777,28 @@ QvColor::FileProperties sourceFileProperties(CGImageSourceRef source, size_t ind
             result.compression = QStringLiteral("PackBits");
     }
     if (count > 1 && type) {
-        struct AnimationKeys { CFStringRef container, frames, exact, fallback; };
+        struct AnimationKeys
+        {
+            CFStringRef container, frames, exact, fallback;
+        };
         const AnimationKeys animation = CFEqual(type, CFSTR("com.compuserve.gif"))
                 ? AnimationKeys{ kCGImagePropertyGIFDictionary, kCGImagePropertyGIFFrameInfoArray,
-                                 kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime }
+                                 kCGImagePropertyGIFUnclampedDelayTime,
+                                 kCGImagePropertyGIFDelayTime }
                 : CFEqual(type, CFSTR("public.png"))
                 ? AnimationKeys{ kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGFrameInfoArray,
-                                 kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime }
+                                 kCGImagePropertyAPNGUnclampedDelayTime,
+                                 kCGImagePropertyAPNGDelayTime }
                 : CFEqual(type, CFSTR("org.webmproject.webp"))
                 ? AnimationKeys{ kCGImagePropertyWebPDictionary, kCGImagePropertyWebPFrameInfoArray,
-                                 kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime }
+                                 kCGImagePropertyWebPUnclampedDelayTime,
+                                 kCGImagePropertyWebPDelayTime }
                 : AnimationKeys{ };
         if (animation.container) {
             const auto common = CGImageSourceCopyProperties(source, nullptr);
             if (common) {
-                NSDictionary *container = dictionary(((NSDictionary *)common)[(id)animation.container]);
+                NSDictionary *container =
+                        dictionary(((NSDictionary *)common)[(id)animation.container]);
                 id frames = container[(id)animation.frames];
                 if ([frames isKindOfClass:[NSArray class]] && [frames count] == count) {
                     double duration = 0;
@@ -972,9 +983,11 @@ bool hasAuxiliaryImage(CGImageSourceRef source, CFStringRef auxiliaryType, QSize
         if ([description isKindOfClass:[NSDictionary class]]) {
             id width = description[@"Width"];
             id height = description[@"Height"];
-            if ([width isKindOfClass:[NSNumber class]] && [height isKindOfClass:[NSNumber class]]
-                && [width longLongValue] > 0 && [width longLongValue] <= std::numeric_limits<int>::max()
-                && [height longLongValue] > 0 && [height longLongValue] <= std::numeric_limits<int>::max())
+            if ([width isKindOfClass:[NSNumber class]] && [height isKindOfClass:[NSNumber class]] &&
+                [width longLongValue] > 0 &&
+                [width longLongValue] <= std::numeric_limits<int>::max() &&
+                [height longLongValue] > 0 &&
+                [height longLongValue] <= std::numeric_limits<int>::max())
                 *size = QSize([width intValue], [height intValue]);
         }
     }
@@ -3565,7 +3578,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         const bool canHoldPrevious = retainPrevious && presentationActiveRequested && image
                 && nativeImage && currentPresentationOpacity() >= 0.999F
                 && (presentationState->firstFramePresented || holdingPreviousFrame);
-        const bool keepMetal = canHoldPrevious && !metalLayer.hidden && metalLayer.opacity >= 0.999F;
+        const bool keepMetal =
+                canHoldPrevious && !metalLayer.hidden && metalLayer.opacity >= 0.999F;
         const bool keepPersistent = canHoldPrevious && persistentImage
                 && !persistentImageLayer.hidden && persistentImageLayer.opacity >= 0.999F;
         const bool keepTiles = canHoldPrevious && nativeImage->isHDR()
@@ -3700,7 +3714,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         [CATransaction commit];
         state.layerOpacity = holdingPreviousFrame ? 1.0F : 0.0F;
         setExtendedDynamicRangeEnabled(nativeImage && presentationActiveRequested
-                && (imageIsHDR || (holdingPreviousFrame && previousEDR)));
+                                       && (imageIsHDR || (holdingPreviousFrame && previousEDR)));
         return nativeImage != nullptr && state.rendererAvailable;
     }
 
@@ -4395,18 +4409,17 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             const double configuredDuration =
                     qgetenv("FOVELLE_HDR_FADE_MS").toDouble(&durationValid);
             if (brightnessPresentedAt >= 0.0 && frameFlow)
-                QVCocoaFunctions::advanceHDRBrightnessClock(
-                        frameFlow->lastPresentedTime.load(), brightnessPresentedAt,
-                        brightnessElapsedMilliseconds);
+                QVCocoaFunctions::advanceHDRBrightnessClock(frameFlow->lastPresentedTime.load(),
+                                                            brightnessPresentedAt,
+                                                            brightnessElapsedMilliseconds);
             const qreal brightnessProgress = brightnessPresentedAt < 0.0
                     ? 0.0
                     : QVCocoaFunctions::hdrBrightnessProgress(
                               brightnessElapsedMilliseconds, brightnessRapidSwitch,
                               NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion,
                               durationValid ? configuredDuration : 600.0);
-            state.transitionProgress = brightnessProgress >= 0.999
-                    ? 1.0F
-                    : static_cast<float>(brightnessProgress);
+            state.transitionProgress =
+                    brightnessProgress >= 0.999 ? 1.0F : static_cast<float>(brightnessProgress);
             state.targetHeadroom = 1.0F
                     + (std::min(std::max(1.0F, state.contentHeadroom),
                                 state.displayRenderingHeadroom)
@@ -4542,7 +4555,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                             submittedFlow->presentedFrameCount.fetch_add(1) + 1;
                     submittedFlow->presentedRenderGeneration.store(renderGeneration);
                     const float previousBrightness =
-                            submittedFlow->presentedBrightnessProgress.exchange(submittedBrightness);
+                            submittedFlow->presentedBrightnessProgress.exchange(
+                                    submittedBrightness);
                     updateAtomicMaximum(submittedFlow->maximumPresentedBrightnessStep,
                                         std::abs(submittedBrightness - previousBrightness));
                     if (submittedBrightness > 0.01F && submittedBrightness < 0.99F)
@@ -4555,19 +4569,19 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                     if (missedDeadline)
                         submittedFlow->missedTargetDeadlineCount.fetch_add(1);
                     if (presentationLogging) {
-                        std::fprintf(stderr,
-                                     "FOVELLE_PRESENT {\"generation\":%llu,"
-                                     "\"presented_count\":%llu,\"interactive\":%s,"
-                                     "\"final_headroom\":%s,\"brightness\":%.4f,\"interval_ms\":%.3f,"
-                                     "\"request_to_present_ms\":%.3f,"
-                                     "\"missed_target\":%s}\n",
-                                     static_cast<unsigned long long>(renderGeneration),
-                                     static_cast<unsigned long long>(presentedCount),
-                                     interactive ? "true" : "false",
-                                     finalHeadroom ? "true" : "false", double(submittedBrightness),
-                                     intervalMilliseconds,
-                                     requestToPresentationMilliseconds,
-                                     missedDeadline ? "true" : "false");
+                        std::fprintf(
+                                stderr,
+                                "FOVELLE_PRESENT {\"generation\":%llu,"
+                                "\"presented_count\":%llu,\"interactive\":%s,"
+                                "\"final_headroom\":%s,\"brightness\":%.4f,\"interval_ms\":%.3f,"
+                                "\"request_to_present_ms\":%.3f,"
+                                "\"missed_target\":%s}\n",
+                                static_cast<unsigned long long>(renderGeneration),
+                                static_cast<unsigned long long>(presentedCount),
+                                interactive ? "true" : "false", finalHeadroom ? "true" : "false",
+                                double(submittedBrightness), intervalMilliseconds,
+                                requestToPresentationMilliseconds,
+                                missedDeadline ? "true" : "false");
                     }
                 }];
             }
@@ -4925,8 +4939,8 @@ void QVCocoaFunctions::advanceHDRBrightnessClock(double presentedAt, double &las
     // A stall contributes one display interval. Unpresented time cannot
     // consume the brightness ramp.
     constexpr double maximumIntervalMilliseconds = 1000.0 / 30.0;
-    elapsedMilliseconds += std::min(maximumIntervalMilliseconds,
-                                    1000.0 * (presentedAt - lastPresentedAt));
+    elapsedMilliseconds +=
+            std::min(maximumIntervalMilliseconds, 1000.0 * (presentedAt - lastPresentedAt));
     lastPresentedAt = presentedAt;
 }
 
@@ -6590,16 +6604,17 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                             || CFEqual(sourceType, CFSTR("public.jpeg-2000")))));
         const CGImagePropertyOrientation orientation =
                 sourceOrientation(source, selectedImageIndex);
-        result.fileProperties = sourceFileProperties(source, selectedImageIndex, imageCount, sourceType);
+        result.fileProperties =
+                sourceFileProperties(source, selectedImageIndex, imageCount, sourceType);
         const QSize sourceSize = sourcePixelSize(source, selectedImageIndex);
         result.intrinsicSize = orientedPixelSize(sourceSize, orientation);
         result.hdrMetadata.typeIdentifier = result.typeIdentifier;
         result.hdrMetadata.isRaw = result.isRaw;
-        result.hdrMetadata.hasAppleGainMap =
-                hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeHDRGainMap, &result.hdrMetadata.gainMapSize);
+        result.hdrMetadata.hasAppleGainMap = hasAuxiliaryImage(
+                source, kCGImageAuxiliaryDataTypeHDRGainMap, &result.hdrMetadata.gainMapSize);
         if (@available(macOS 15.0, *))
-            result.hdrMetadata.hasISOGainMap =
-                    hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeISOGainMap, &result.hdrMetadata.gainMapSize);
+            result.hdrMetadata.hasISOGainMap = hasAuxiliaryImage(
+                    source, kCGImageAuxiliaryDataTypeISOGainMap, &result.hdrMetadata.gainMapSize);
 
         if (result.isRaw) {
             const bool hasGainMap =

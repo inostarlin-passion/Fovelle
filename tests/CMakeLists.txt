@@ -214,6 +214,13 @@ add_test(NAME FovelleHDRNavigationStatic COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/hdr_navigation_static.py)
 set_tests_properties(FovelleHDRNavigationStatic PROPERTIES TIMEOUT 0)
 
+add_test(NAME FovelleComparisonStability COMMAND fovelle_tests
+    testCompareCommandSpacing testCompareFileSpacing testCompareFirstLoadKeepsReference
+    testCompareReplacementKeepsReference testCompareDividerRefitsReference)
+set_tests_properties(FovelleComparisonStability PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+    LABELS "compare;dynamic"
+    ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 if(NOT FOVELLE_REGRESSION_TESTS AND NOT FOVELLE_EXTENDED_TESTS)
     set(local_window_cases testStartupMenusReadyBeforeEvents testCompareActualSizeRepeat:portable
         testSettingsShortcutsThemeChange testThumbnailContent:jpeg
@@ -868,7 +875,9 @@ if(FOVELLE_CONVERSION_PILLOW EQUAL 0)
     add_test(NAME FovelleConversion
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/conversion_tests.py
                 $<TARGET_FILE:Fovelle>)
-    set_tests_properties(FovelleConversion PROPERTIES TIMEOUT 0)
+    # The app already has its packaged RPATH, but CI deploys Qt after testing.
+    set_tests_properties(FovelleConversion PROPERTIES TIMEOUT 0
+        ENVIRONMENT "FOVELLE_TEST_QT_CORE=$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Core>")
 endif()
 
 add_test(NAME FovelleConversionLifecycle COMMAND fovelle_tests

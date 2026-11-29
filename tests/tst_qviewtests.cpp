@@ -505,6 +505,12 @@ private slots:
     void testConversionOpenOutput();
     void testCompareEntry();
     void testCompareToolbarAndPaneRoles();
+    void testCompareCommandSpacing();
+    void testCompareFileSpacing();
+    void testCompareFirstLoadKeepsReference_data();
+    void testCompareFirstLoadKeepsReference();
+    void testCompareReplacementKeepsReference();
+    void testCompareDividerRefitsReference();
     void testCompareActualSizeClick();
     void testCompareActualSizeRepeat_data();
     void testCompareActualSizeRepeat();
@@ -4857,7 +4863,8 @@ static QString createCameraModelJpeg(const QTemporaryDir &dir, const QString &na
         stream << quint16(0x9003) << quint16(2) << quint32(date.size()) << quint32(dataOffset + 16);
         stream << quint16(0x9204) << quint16(10) << quint32(1) << quint32(dataOffset + 8);
         stream << quint16(0x9209) << quint16(3) << quint32(1) << quint32(0);
-        stream << quint16(0xa434) << quint16(2) << quint32(lens.size()) << quint32(dataOffset + 16 + date.size());
+        stream << quint16(0xa434) << quint16(2) << quint32(lens.size())
+               << quint32(dataOffset + 16 + date.size());
         stream << quint32(0) << quint32(1) << quint32(250) << qint32(0) << qint32(1);
         stream.writeRawData(date.constData(), date.size());
         stream.writeRawData(lens.constData(), lens.size());
@@ -4986,7 +4993,8 @@ void FeatureTests::testFileInfoGroupedPresentation()
     const auto restore = qScopeGuard([&] { QCoreApplication::removeTranslator(&english); });
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const QString literal = "<b>Image & Name<b> " + QString("long-image-name-").repeated(8) + ".png";
+    const QString literal =
+            "<b>Image & Name<b> " + QString("long-image-name-").repeated(8) + ".png";
     const QString path = dir.filePath(literal);
     QImage fixture(1, 1, QImage::Format_RGB32);
     fixture.fill(Qt::red);
@@ -5019,7 +5027,8 @@ void FeatureTests::testFileInfoGroupedPresentation()
     QVERIFY(size->text().contains("6400.0 MP"));
     QCOMPARE(ratio->text(), QString("1:1"));
     QCOMPARE(frames->text(), QString("3"));
-    QCOMPARE(dialog.findChild<QLabel *>("sourceColorSpaceLabel")->text(), QString("Embedded ICC: Display P3"));
+    QCOMPARE(dialog.findChild<QLabel *>("sourceColorSpaceLabel")->text(),
+             QString("Embedded ICC: Display P3"));
     QVERIFY(dialog.findChild<QLabel *>("iccProfileLabel")->text().contains("Embedded ICC"));
     QCOMPARE(dialog.findChild<QLabel *>("outputColorSpaceLabel")->text(), QString("sRGB"));
     const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
@@ -5095,7 +5104,8 @@ void FeatureTests::testFileInfoInspector()
     QCOMPARE(label("dateTakenLabel")->text(), QString("Unreadable"));
     QVERIFY(label("fileInfoRenderingSection")->isVisible());
     scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
-    QVERIFY(scroll->viewport()->rect().contains(label("outputColorSpaceLabel")->mapTo(scroll->viewport(), QPoint(1, 1))));
+    QVERIFY(scroll->viewport()->rect().contains(
+            label("outputColorSpaceLabel")->mapTo(scroll->viewport(), QPoint(1, 1))));
     state.hdrSource = state.gainMap = false;
     state.source.properties.depth = 10;
     QTRY_VERIFY(!label("fileInfoHdrSection")->isVisible());
@@ -11874,7 +11884,8 @@ void ActionManagerTests::testAboutDialogIdentity()
         QVERIFY(translator.load(QStringLiteral(FOVELLE_TRANSLATIONS_DIR "/qview_%1.qm")
                                         .arg(QString::fromLatin1(language))));
         QVERIFY(QCoreApplication::installTranslator(&translator));
-        const auto removeTranslator = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+        const auto removeTranslator =
+                qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
         QEvent change(QEvent::LanguageChange);
         QCoreApplication::sendEvent(&dialog, &change);
         naturalCredits.setHtml(infoLabel->text());
@@ -13679,7 +13690,8 @@ void WindowBehaviorTests::testSettingsShortcutsThemeChange()
     };
     tabs->setCurrentIndex(0);
     dialog.show();
-    for (const auto theme : { Qv::Theme::Dark, Qv::Theme::Light, Qv::Theme::Dark, Qv::Theme::System }) {
+    for (const auto theme :
+         { Qv::Theme::Dark, Qv::Theme::Light, Qv::Theme::Dark, Qv::Theme::System }) {
         setPage(0);
         if (theme == Qv::Theme::System)
             qputenv("FOVELLE_SYSTEM_THEME", "light");
@@ -13691,7 +13703,8 @@ void WindowBehaviorTests::testSettingsShortcutsThemeChange()
         verifyColors(dark);
         const auto evidence = qEnvironmentVariable("FOVELLE_THEME_EVIDENCE_DIR");
         if (!evidence.isEmpty())
-            QVERIFY(dialog.grab().save(QDir(evidence).filePath(dark ? "shortcuts-dark.png" : "shortcuts-light.png")));
+            QVERIFY(dialog.grab().save(
+                    QDir(evidence).filePath(dark ? "shortcuts-dark.png" : "shortcuts-light.png")));
         setPage(2);
         QTRY_COMPARE(dialog.palette().color(QPalette::Window).lightness() < 128, dark);
     }
@@ -13834,7 +13847,8 @@ void WindowBehaviorTests::testSettingsHoverDoesNotShowTooltips()
 
 void WindowBehaviorTests::testSettingsControlsKeepBindingsAndKeyboard()
 {
-    ScopedOptionValues options({ { "checkerboardbackground", false }, { "slideshowtimer", 5.0 },
+    ScopedOptionValues options({ { "checkerboardbackground", false },
+                                 { "slideshowtimer", 5.0 },
                                  { "theme", qvApp->getSettingsManager().getInteger("theme") } });
     QVOptionsDialog dialog;
     dialog.setAttribute(Qt::WA_DeleteOnClose, false);
@@ -13895,10 +13909,13 @@ void WindowBehaviorTests::testSettingsControlsKeepBindingsAndKeyboard()
             return pixels.pixelColor(qRound(5 * pixels.devicePixelRatio()), pixels.height() / 2);
         };
         QTRY_VERIFY2(fieldFill().alpha() > 0 && (fieldFill().lightness() < 128) == dark,
-                     qPrintable(QString("fill=%1 editor=%2 dialog=%3").arg(fieldFill().name(),
-                       editor->palette().color(QPalette::Base).name(), dialog.palette().color(QPalette::Window).name())));
+                     qPrintable(QString("fill=%1 editor=%2 dialog=%3")
+                                        .arg(fieldFill().name(),
+                                             editor->palette().color(QPalette::Base).name(),
+                                             dialog.palette().color(QPalette::Window).name())));
         if (!evidence.isEmpty())
-            QVERIFY(dialog.grab().save(QDir(evidence).filePath(dark ? "settings-dark.png" : "settings-light.png")));
+            QVERIFY(dialog.grab().save(
+                    QDir(evidence).filePath(dark ? "settings-dark.png" : "settings-light.png")));
         tabs->setCurrentIndex(1);
         QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
         tabs->setCurrentIndex(0);

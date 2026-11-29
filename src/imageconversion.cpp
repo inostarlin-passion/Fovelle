@@ -85,8 +85,7 @@ bool lacksExclusiveRename(int directory)
         vol_capabilities_attr_t volume;
     } result{ };
     constexpr int interfaces = VOL_CAPABILITIES_INTERFACES;
-    return directory >= 0
-            && fgetattrlist(directory, &attributes, &result, sizeof(result), 0) == 0
+    return directory >= 0 && fgetattrlist(directory, &attributes, &result, sizeof(result), 0) == 0
             && result.length == sizeof(result)
             && (result.volume.valid[interfaces] & VOL_CAP_INT_RENAME_EXCL)
             && !(result.volume.capabilities[interfaces] & VOL_CAP_INT_RENAME_EXCL);
@@ -684,8 +683,8 @@ QJsonObject commit(int stage, int directory, const QString &directoryPath, const
                    const QString &conflict, const std::atomic_bool &cancel, bool copyOnly)
 {
     const QByteArray staged = QByteArray::number(output) + ".part";
-    const Descriptor file(openat(stage, staged.constData(),
-                                 O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC));
+    const Descriptor file(
+            openat(stage, staged.constData(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC));
     struct stat info{ };
     if (file.fd < 0 || fstat(file.fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_nlink != 1
         || info.st_size <= StageInitialSize || inodeIdentity(info) != stagingIdentity
@@ -705,7 +704,8 @@ QJsonObject commit(int stage, int directory, const QString &directoryPath, const
         const QByteArray destination = QFile::encodeName(candidate);
         if (!copyOnly) {
             if (renameatx_np(stage, staged.constData(), directory, destination.constData(),
-                             RENAME_EXCL) == 0) {
+                             RENAME_EXCL)
+                == 0) {
                 return publishedOutput(directory, directoryPath, identity, candidate, info, true);
             }
             const int renameError = errno;
@@ -827,11 +827,12 @@ QSize plannedSize(QSize original, const QJsonObject &options, bool vector)
             return { };
         const double requestedWidth = width.toDouble() * widthFactor;
         const double requestedHeight = height.toDouble() * heightFactor;
-        if (!std::isfinite(requestedWidth) || !std::isfinite(requestedHeight)
-            || requestedWidth < 0 || requestedHeight < 0
+        if (!std::isfinite(requestedWidth) || !std::isfinite(requestedHeight) || requestedWidth < 0
+            || requestedHeight < 0
             || qMax(requestedWidth, requestedHeight) > std::numeric_limits<int>::max()
-            || (unit == "px" && (requestedWidth != std::floor(requestedWidth)
-                                 || requestedHeight != std::floor(requestedHeight)))) {
+            || (unit == "px"
+                && (requestedWidth != std::floor(requestedWidth)
+                    || requestedHeight != std::floor(requestedHeight)))) {
             return { };
         }
         if (requestedWidth || requestedHeight) {
@@ -857,8 +858,7 @@ QSize plannedSize(QSize original, const QJsonObject &options, bool vector)
     }
     w = std::round(w);
     h = std::round(h);
-    if (!std::isfinite(w) || !std::isfinite(h)
-        || qMax(w, h) > std::numeric_limits<int>::max())
+    if (!std::isfinite(w) || !std::isfinite(h) || qMax(w, h) > std::numeric_limits<int>::max())
         return { };
     return { qMax(1, int(w)), qMax(1, int(h)) };
 }
@@ -898,7 +898,8 @@ QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel
     return applyOutputNames(result, cancel);
 }
 
-QJsonObject replanBatchNames(QJsonObject plan, const QString &suffix, const std::atomic_bool &cancel)
+QJsonObject replanBatchNames(QJsonObject plan, const QString &suffix,
+                             const std::atomic_bool &cancel)
 {
     auto options = plan.value("options").toObject();
     options.insert("suffix", suffix);
