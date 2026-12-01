@@ -52,6 +52,7 @@ class ArchitectureBoundaries(unittest.TestCase):
             self.assertRegex(build, rf"\b{target}\b")
         for consumer, forbidden in (("core", "ui"), ("platform", "ui"), ("conversion", "ui")):
             self.assertNotRegex(components, rf"target_link_libraries\(fovelle_{consumer}[^)]*fovelle_{forbidden}")
+        self.assertRegex(components, r"target_link_libraries\(fovelle_conversion\s[^)]*\bPRIVATE\b[^)]*\bpng_static\b")
 
     def test_A14_delivery_and_shutdown(self):
         self.assertNotIn("QCoreApplication::instance", read("src/asyncwork.h"))

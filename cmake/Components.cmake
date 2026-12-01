@@ -86,7 +86,7 @@ fovelle_component(fovelle_conversion
 )
 set_source_files_properties(src/imageconversioncodecs.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 target_link_libraries(fovelle_conversion PUBLIC ${FOVELLE_QT}::Core
-    PRIVATE fovelle_platform_imaging ${FOVELLE_QT}::Svg ZLIB::ZLIB webpdemux libwebpmux
+    PRIVATE fovelle_platform_imaging ${FOVELLE_QT}::Svg ZLIB::ZLIB png_static webpdemux libwebpmux
 )
 
 fovelle_component(fovelle_thumbnail

@@ -7,6 +7,7 @@
 - CI 回归配置的 45 个 CTest 项全部通过。快速门禁内的 47 个阶段全部通过。覆盖 Cocoa 窗口、便携 HDR、16K 双图比较、缩略图、真实子进程转换和格式矩阵。转换 Python 套件执行了 46 个用例，其中 3 个按条件跳过。 [回归汇总](/Users/inostarlin/code/Fovelle/build-about-update/test-results/architecture/regression.log) · [逐项输出](/Users/inostarlin/code/Fovelle/build-about-update/test-results/architecture/regression-detail.log)
 - 独立构建目录按目标构建 8 个测试程序，组件测试与源码边界共 9 个 CTest 项通过。扩展配置的 34 个静态 CTest 项通过。 [组件构建与测试](/Users/inostarlin/code/Fovelle/build-about-update/test-results/architecture/components.log) · [扩展静态检查](/Users/inostarlin/code/Fovelle/build-about-update/test-results/architecture/extended-static.log)
 - 本机默认配置的 23 个 CTest 项通过。关闭测试选项的 CMake Release 构建通过。qmake 在显式生成四个 `.qm` 后完成打包，并用打包后的命令入口将 12×7 PNG 转为同尺寸 BMP，抽样像素一致。 [本机默认配置](/Users/inostarlin/code/Fovelle/build-about-update/test-results/architecture/local.log) · [Release 构建](/tmp/fovelle-architecture-release.log) · [qmake 构建](/tmp/fovelle-architecture-qmake.log)
+- 使用 CI 固定的 Qt 6.11.2 和本机 Xcode 27.2 在独立构建目录补验 A11。合并基线 `5e99185` 的转换编译单元找不到 `png.h`，新增断言也复现了缺失的直接依赖。私有链接 `png_static` 后 8 项源码边界检查通过，Release 应用成功产出 `x86_64` 和 `arm64` 两个切片。
 
 ## 原子验收
 
