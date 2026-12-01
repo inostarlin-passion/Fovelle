@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile both thumbnail consumers without Homebrew's generic header fallback."""
+"""Compile the shared thumbnail decoder without Homebrew's generic header fallback."""
 
 import argparse
 import json
@@ -12,17 +12,16 @@ import tempfile
 
 def cocoa_compile_commands(build_dir):
     entries = json.loads((build_dir / "compile_commands.json").read_text())
-    for target in ("Fovelle", "fovelle_tests"):
-        matches = []
-        for entry in entries:
-            if Path(entry["file"]).name == "qvcocoafunctions.mm":
-                command = shlex.split(entry["command"])
-                if f"{target}.dir" in Path(command[command.index("-o") + 1]).parts:
-                    matches.append((entry, command))
-        if len(matches) != 1:
-            raise RuntimeError(f"Expected one Cocoa compile command for {target}, found {len(matches)}")
-        entry, command = matches[0]
-        yield target, Path(entry["directory"]), command
+    filename = "cocoaimagedecoder.mm"
+    matches = [entry for entry in entries if Path(entry["file"]).name == filename]
+    if len(matches) != 1:
+        raise RuntimeError(f"Expected one compiler invocation for {filename}, found {len(matches)}")
+    entry = matches[0]
+    command = shlex.split(entry["command"])
+    target = "fovelle_platform_imaging"
+    if f"{target}.dir" not in Path(command[command.index("-o") + 1]).parts:
+        raise RuntimeError(f"{filename} must belong to {target}")
+    yield target, Path(entry["directory"]), command
 
 
 def main():
@@ -42,7 +41,7 @@ def main():
                     del command[index:index + 2]
             command[command.index("-o") + 1] = str(Path(temp_dir) / f"{target}.o")
             subprocess.run(command, cwd=directory, env=env, check=True)
-            print(f"{target}: compiled qvcocoafunctions.mm", flush=True)
+            print(f"{target}: compiled cocoaimagedecoder.mm", flush=True)
 
 
 if __name__ == "__main__":

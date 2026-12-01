@@ -28,6 +28,7 @@ def main() -> int:
 
     view_h = (repo / "src/qvgraphicsview.h").read_text(encoding="utf-8")
     view_cpp = (repo / "src/qvgraphicsview.cpp").read_text(encoding="utf-8")
+    zoom_policy = (repo / "src/viewportpolicy.cpp").read_text(encoding="utf-8")
     mainwindow_cpp = (repo / "src/mainwindow.cpp").read_text(encoding="utf-8")
     tests_cpp = (repo / "tests/tst_qviewtests.cpp").read_text(encoding="utf-8")
     cmake = (repo / "tests/CMakeLists.txt").read_text(encoding="utf-8")
@@ -78,9 +79,9 @@ def main() -> int:
 
     projection_markers = {
         "public_pure_helper": "projectZoomAnchorForTarget" in view_h,
-        "target_feasible_interval": "minimumOrigin = viewportOrigin + viewportSize - targetSize" in view_cpp,
-        "affine_inverse": "const qreal slope = 1.0 - ratio" in view_cpp,
-        "box_projection": "qBound(qMin(first, second), requestedAnchor" in view_cpp,
+        "target_feasible_interval": "minimumOrigin = viewportOrigin + viewportSize - targetSize" in zoom_policy,
+        "affine_inverse": "const qreal slope = 1.0 - ratio" in zoom_policy,
+        "box_projection": "qBound(qMin(first, second), requestedAnchor" in zoom_policy,
         "actual_target_replan": "const QRectF targetImage = imageViewportRect();" in view_cpp,
         "normalized_backing_anchor": "oldImageSceneRect" in view_h and "targetSceneRect.left() + uv.x()" in view_cpp,
     }

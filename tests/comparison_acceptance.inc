@@ -878,13 +878,13 @@ void WindowBehaviorTests::testCompareNativeLayout()
     QTRY_VERIFY(fixture.ready(sample));
     auto *b = fixture.candidate();
     QVERIFY(b->getCurrentFileDetails().isNativeHDRLoaded);
-    QTRY_VERIFY(!b->nativeMetalRendererDiagnostics().nativeViewportFrame.isEmpty());
-    const auto before = b->nativeMetalRendererDiagnostics();
+    QTRY_VERIFY(!b->nativePresentation().nativeMetalRendererDiagnostics().nativeViewportFrame.isEmpty());
+    const auto before = b->nativePresentation().nativeMetalRendererDiagnostics();
     fixture.action("compareswap")->trigger();
     fixture.splitter()->setSizes({ 530, 410 });
-    QTRY_COMPARE(b->nativeMetalRendererDiagnostics().nativeViewportFrame.x(),
+    QTRY_COMPARE(b->nativePresentation().nativeMetalRendererDiagnostics().nativeViewportFrame.x(),
                  qreal(b->viewport()->mapTo(&fixture.window, QPoint()).x()));
-    const auto after = b->nativeMetalRendererDiagnostics();
+    const auto after = b->nativePresentation().nativeMetalRendererDiagnostics();
     QVERIFY(after.imageActive);
     QVERIFY(after.nativeViewportFrame.x() < before.nativeViewportFrame.x());
     QCOMPARE(after.geometryGeneration, before.geometryGeneration);
@@ -1010,8 +1010,8 @@ void WindowBehaviorTests::testCompareMaximized16KHDR()
     QVERIFY(fixture.window.isMaximized());
 
     for (auto *view : { reference, candidate }) {
-        QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().firstFramePresented, 30000);
-        const auto diagnostics = view->nativeMetalRendererDiagnostics();
+        QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 30000);
+        const auto diagnostics = view->nativePresentation().nativeMetalRendererDiagnostics();
         QVERIFY(diagnostics.imageActive);
         QVERIFY(diagnostics.usesRGBA16Float);
         QVERIFY(diagnostics.wantsExtendedDynamicRangeContent);
@@ -1153,9 +1153,9 @@ void WindowBehaviorTests::testCompareDividerDragLayer()
     auto *splitter = fixture.splitter();
     auto *handle = splitter->handle(1);
     const auto initial = splitter->sizes();
-    QTRY_VERIFY(fixture.reference()->nativeMetalRendererDiagnostics().imageActive);
+    QTRY_VERIFY(fixture.reference()->nativePresentation().nativeMetalRendererDiagnostics().imageActive);
     const QRectF nativeImage =
-            fixture.reference()->nativeMetalRendererDiagnostics().nativeViewportFrame;
+            fixture.reference()->nativePresentation().nativeMetalRendererDiagnostics().nativeViewportFrame;
     QVERIFY(!nativeImage.isEmpty());
     const QPoint grabbed(1, handle->height() / 2);
     const QPoint moved = grabbed - QPoint(70, 0);

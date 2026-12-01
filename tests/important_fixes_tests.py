@@ -17,7 +17,8 @@ class ImportantFixes(unittest.TestCase):
 
     def registered(self, name):
         self.assertIn(name, self.source('tests/fast_test_manifest.json'))
-        self.assertIn(name, self.source('tests/tst_qviewtests.cpp'))
+        self.assertIn(name, self.source('tests/tst_qviewtests.cpp')
+                      + self.source('tests/tst_imageloader_lifecycle.cpp'))
         self.assertIn('NAME FovelleImportantFixes', self.source('tests/CMakeLists.txt'))
 
     def test_static_l1(self):

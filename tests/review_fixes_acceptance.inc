@@ -141,7 +141,7 @@ void WindowBehaviorTests::testDeleteConfirmationRejectsReplacement()
     window.openFile(a);
     QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 2000);
     for (const bool replace : { true, false }) {
-        const auto target = MainWindow::captureDeleteTarget(a);
+        const auto target = FileOperations::captureDeleteTarget(a);
         QVERIFY(target);
         if (replace) {
             QVERIFY(QFile::rename(a, a + ".old"));
@@ -233,6 +233,7 @@ void WindowBehaviorTests::testEPSResourceCompatibility()
         ReviewRenderer renderer("time.sleep(40)\n");
         std::atomic<bool> delivered{ false };
         const auto ticket = QvAsync::run(
+                *this,
                 [source = renderer.source] {
                     return QVCocoaFunctions::readImageWithImageIO(source);
                 },

@@ -61,139 +61,17 @@ find_package(ZLIB REQUIRED)
 include(cmake/Sparkle.cmake)
 include(cmake/ThumbnailCodecs.cmake)
 
-set(FOVELLE_SOURCES
-    src/main.cpp
-    src/conversiondialog.cpp
-    src/imageconversion.cpp
-    src/imageconversioncodecs.mm
-    src/mainwindow.cpp
-    src/openwith.cpp
-    src/qvfileenumerator.cpp
-    src/qvgraphicsview.cpp
-    src/qvcomparison.cpp
-    src/qvthumbnailstrip.cpp
-    src/qvpngthumbnail.cpp
-    src/qvgraphicsimageitem.cpp
-    src/qvmenu.cpp
-    src/qvoptionsdialog.cpp
-    src/qvapplication.cpp
-    src/qvaboutdialog.cpp
-    src/qvrenamedialog.cpp
-    src/qvinfodialog.cpp
-    src/colorinformation.cpp
-    src/svgcolor.cpp
-    src/qvimagecore.cpp
-    src/qvimageloader.cpp
-    src/urldownload.cpp
-    src/asyncwork.cpp
-    src/qvmovie.cpp
-    src/qvshortcutdialog.cpp
-    src/actionmanager.cpp
-    src/axislocker.cpp
-    src/logicalpixelfitter.cpp
-    src/scrollhelper.cpp
-    src/settingsmanager.cpp
-    src/shortcutmanager.cpp
-    src/simplefonticonengine.cpp
-    src/updatechecker.cpp
-    src/nativedialogs.cpp
-    src/qvcocoafunctions.mm
-)
-
-set(FOVELLE_HEADERS
-    src/conversiondialog.h
-    src/imageconversion.h
-    src/mainwindow.h
-    src/openwith.h
-    src/qvfileenumerator.h
-    src/qvgraphicsview.h
-    src/qvcomparison.h
-    src/qvthumbnailstrip.h
-    src/qvpngthumbnail.h
-    src/qvgraphicsimageitem.h
-    src/qvmenu.h
-    src/qvnamespace.h
-    src/qvoptionsdialog.h
-    src/qvapplication.h
-    src/qvaboutdialog.h
-    src/fileversion.h
-    src/qvrenamedialog.h
-    src/qvinfodialog.h
-    src/colorinformation.h
-    src/qvimagecore.h
-    src/qvimageloader.h
-    src/urldownload.h
-    src/asyncwork.h
-    src/qvmovie.h
-    src/qvshortcutdialog.h
-    src/actionmanager.h
-    src/axislocker.h
-    src/logicalpixelfitter.h
-    src/scrollhelper.h
-    src/settingsmanager.h
-    src/shortcutmanager.h
-    src/simplefonticonengine.h
-    src/updatechecker.h
-    src/nativedialogs.h
-    src/qvcocoafunctions.h
-)
-
-set(FOVELLE_FORMS
-    src/mainwindow.ui
-    src/qvoptionsdialog.ui
-    src/qvaboutdialog.ui
-    src/qvinfodialog.ui
-    src/qvshortcutdialog.ui
-)
-
-set(FOVELLE_RESOURCES resources/resources.qrc)
+include(cmake/Components.cmake)
 
 add_executable(${PROJECT_NAME} MACOSX_BUNDLE
-    ${FOVELLE_SOURCES}
-    ${FOVELLE_HEADERS}
-    ${FOVELLE_FORMS}
-    ${FOVELLE_RESOURCES}
+    src/main.cpp
+    $<TARGET_OBJECTS:fovelle_resources>
 )
-fovelle_link_sparkle(${PROJECT_NAME})
+target_link_libraries(${PROJECT_NAME} PRIVATE fovelle_ui)
+target_compile_definitions(${PROJECT_NAME} PRIVATE QT_DEPRECATED_WARNINGS QT_NO_FOREACH)
 fovelle_embed_sparkle(${PROJECT_NAME})
 set_target_properties(${PROJECT_NAME} PROPERTIES
     BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
-target_include_directories(${PROJECT_NAME} PRIVATE src)
-set_source_files_properties(src/imageconversioncodecs.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-target_link_libraries(${PROJECT_NAME} PRIVATE
-    Qt${QT_VERSION_MAJOR}::Core
-    ZLIB::ZLIB
-    png_static
-    webpdemux
-    libwebpmux
-    Qt${QT_VERSION_MAJOR}::Gui
-    Qt${QT_VERSION_MAJOR}::Network
-    Qt${QT_VERSION_MAJOR}::Widgets
-    Qt${QT_VERSION_MAJOR}::Svg
-    Qt${QT_VERSION_MAJOR}::Concurrent
-    "-framework Cocoa"
-    "-framework CoreGraphics"
-    "-framework ImageIO"
-    "-framework CoreImage"
-    "-framework Metal"
-    "-framework QuartzCore"
-    "-framework ColorSync"
-    "-framework CoreServices"
-    "-framework UniformTypeIdentifiers"
-)
-target_compile_definitions(${PROJECT_NAME} PRIVATE
-    "VERSION=${PROJECT_VERSION}"
-    "VERSION_STRING=\"${PROJECT_VERSION}\""
-    QT_DEPRECATED_WARNINGS
-    QT_NO_FOREACH
-)
-if(QV_DISABLE_ONLINE_VERSION_CHECK)
-    target_compile_definitions(${PROJECT_NAME} PRIVATE QV_DISABLE_ONLINE_VERSION_CHECK)
-endif()
-
-if(DEFINED NIGHTLY)
-    target_compile_definitions(${PROJECT_NAME} PRIVATE "NIGHTLY=\"${NIGHTLY}\"")
-endif()
 
 set(MACOSX_BUNDLE_ICON_FILE "qView.icns")
 set(app_icon_macos "${CMAKE_CURRENT_SOURCE_DIR}/dist/mac/${MACOSX_BUNDLE_ICON_FILE}")

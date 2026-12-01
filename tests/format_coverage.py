@@ -100,7 +100,7 @@ def check_static():
     assert "loadedMovie.supportsAnimation()" in (src / "qvimagecore.cpp").read_text()
     assert "resultList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff)" in (
         src / "conversiondialog.cpp").read_text()
-    assert "-dSAFER" in (src / "qvcocoafunctions.mm").read_text()
+    assert "-dSAFER" in (src / "cocoaimagedecoder.mm").read_text()
     assert "<string>pfm</string>" in (ROOT / "dist/mac/Info.plist.in").read_text()
     print("FCOV01–FCOV02 passed")
 

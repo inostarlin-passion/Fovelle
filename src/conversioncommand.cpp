@@ -1,0 +1,44 @@
+#include "conversioncommand.h"
+#include "conversionexecution.h"
+#include "conversionplanning.h"
+#include "conversionprocess.h"
+#include "conversionprotocol.h"
+#include "conversionworker.h"
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QJsonDocument>
+#include <cstdio>
+
+namespace ImageConversion {
+int runCommand(int argc, char *argv[])
+{
+    if (argc != 2)
+        return 1;
+    QCoreApplication app(argc, argv);
+    const bool workerMode = QByteArray(argv[1]) == "--conversion-worker";
+    QFile input;
+    if (!input.open(stdin, QIODevice::ReadOnly))
+        return 1;
+    const QByteArray payload = input.read(Protocol::MaxMessage + 1);
+    const auto request = workerMode ? Protocol::decode(payload) : Protocol::decodeCommand(payload);
+    if (request.isEmpty())
+        return 1;
+
+    QByteArray output;
+    if (workerMode) {
+        if (!monitorSupervisor())
+            return 1;
+        output = Protocol::encode(worker(request));
+        if (output.isEmpty())
+            return 1;
+    } else {
+        cleanAbandoned();
+        const std::atomic_bool cancel{ false };
+        const bool probe = request.value("probe").toBool();
+        const auto plan = preflight(request, cancel, probe);
+        output = QJsonDocument(probe ? plan : execute(plan, cancel)).toJson(QJsonDocument::Compact);
+    }
+    return fwrite(output.constData(), 1, output.size(), stdout) == size_t(output.size()) ? 0 : 1;
+}
+} // namespace ImageConversion

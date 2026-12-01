@@ -10,6 +10,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from cocoa_sources import head_sources, read_sources
 
 
 def sha256(path: Path) -> str:
@@ -84,11 +85,11 @@ def main() -> int:
     if missing:
         raise SystemExit(f"missing root-cause input: {missing}")
 
-    before_cocoa = head_source(repo, "src/qvcocoafunctions.mm")
+    before_cocoa = head_sources(repo)
     before_view = head_source(repo, "src/qvgraphicsview.cpp")
     before_window = head_source(repo, "src/mainwindow.cpp")
-    after_cocoa = (repo / "src/qvcocoafunctions.mm").read_text(encoding="utf-8")
-    after_view = (repo / "src/qvgraphicsview.cpp").read_text(encoding="utf-8")
+    after_cocoa = read_sources(repo)
+    after_view = read_sources(repo, ("src/qvgraphicsview.cpp", "src/nativeimagepresentation.cpp"))
     after_window = (repo / "src/mainwindow.cpp").read_text(encoding="utf-8")
 
     before_renderer = section(

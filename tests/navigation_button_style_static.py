@@ -7,14 +7,14 @@ import unittest
 SRC = Path(__file__).resolve().parents[1] / "src"
 WINDOW = (SRC / "mainwindow.cpp").read_text(encoding="utf-8")
 WIDGET = WINDOW.split("class ImageNavigationButton", 1)[1].split("class TitlebarBubble", 1)[0]
-COCOA = (SRC / "qvcocoafunctions.mm").read_text(encoding="utf-8")
+COCOA = (SRC / "cocoametalrenderer.mm").read_text(encoding="utf-8")
 OVERLAY = COCOA.split("    void setNavigationOverlay(", 1)[1].split(
     "    void clearNavigationOverlays()", 1
 )[0]
 VIEW = (SRC / "qvgraphicsview.cpp").read_text(encoding="utf-8")
 HEADERS = "\n".join(
     (SRC / name).read_text(encoding="utf-8")
-    for name in ("mainwindow.h", "qvgraphicsview.h", "qvcocoafunctions.h")
+    for name in ("mainwindow.h", "qvgraphicsview.h", "cocoametalrenderer.h", "nativeimagepresentation.h")
 )
 
 

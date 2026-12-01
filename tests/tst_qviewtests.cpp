@@ -1,3 +1,7 @@
+#include "decodetestgate.h"
+#include "qvcocoafunctions.h"
+#include "testimage.h"
+#include "nativeimagepresentation.h"
 #include <QtTest>
 #include "conversiondialog.h"
 #include "imageconversion.h"
@@ -168,18 +172,6 @@ private slots:
     void testCacheDetectsSameMetadataReplacement_data();
     void testCacheDetectsSameMetadataReplacement();
     void testCacheRetriesReplacementDuringRead();
-    void testLoaderSupersessionCancellation();
-    void testLoaderCancellationLifecycle();
-    void testLoaderForegroundIsolation();
-    void testLoaderPoolBoundAndDrain();
-    void testImageLoaderPriorities();
-    void testImageLoaderCacheAndAttachment();
-    void testImageLoaderRetainedDuringDelivery();
-    void testImageLoaderForegroundRequestPreservesCache();
-    void testImageLoaderSupersededForegroundDiscarded();
-    void testImageLoaderDisabledRetention();
-    void testImageLoaderCachedErrorRetry();
-    void testImageLoaderDestructionDuringLoad();
     void testImageLoaderLoadsWebpWithImageIOFallback();
     void testImageLoaderLoadsAvifWithImageIOFallback();
     void testImageLoaderAppliesWebpOrientation();
@@ -428,18 +420,6 @@ private slots:
     void testVectorPaintClearsStalePixelsBeforeTileReady();
     void testVectorFormatsUseDocumentSceneItem();
     void testVectorInteractionPaintCpuBudgetFor120Hz();
-};
-
-class ScrollHelperTests : public QObject
-{
-    Q_OBJECT
-
-private slots:
-    void testMinimumEdgesAreHardClamped();
-    void testMaximumEdgesAreHardClamped();
-    void testEdgePositionDoesNotReboundAfterRelease();
-    void testInteriorDragPreservesExactMovement();
-    void testUnconstrainedModeRemainsUnbounded();
 };
 
 class ApplicationEventTests : public QObject
@@ -855,17 +835,6 @@ private:
     int postExitGeometryEvents{ 0 };
 };
 
-static QString createTestImage(const QTemporaryDir &dir, const QString &name, const QColor color,
-                               const QSize size = QSize(32, 32))
-{
-    const QString path = dir.filePath(name + ".png");
-    QImage image(size, QImage::Format_RGB32);
-    image.fill(color);
-    if (!image.save(path))
-        return { };
-    return path;
-}
-
 static QString createQtRasterTestImage(const QTemporaryDir &dir, const QString &name,
                                        const QColor color, const QSize size)
 {
@@ -1252,31 +1221,6 @@ public:
 
 public slots:
     void capture(const QUrl &url) { receivedUrl = url; }
-};
-
-class ScrollHelperTestHarness
-{
-public:
-    ScrollHelper::Parameters parameters{ QRect(0, 0, 1600, 900), QRect(0, 0, 600, 400), true,
-                                         true };
-    QScrollArea scrollArea;
-    ScrollHelper helper;
-
-    ScrollHelperTestHarness()
-        : helper(&scrollArea, [this](ScrollHelper::Parameters &output) { output = parameters; })
-    {
-        // Keep the widget ranges wider than the image's valid ranges. This
-        // makes any helper-level overshoot observable instead of letting
-        // QScrollBar silently clamp it first.
-        scrollArea.horizontalScrollBar()->setRange(-2000, 2000);
-        scrollArea.verticalScrollBar()->setRange(-2000, 2000);
-    }
-
-    void setPosition(const int horizontal, const int vertical)
-    {
-        scrollArea.horizontalScrollBar()->setValue(horizontal);
-        scrollArea.verticalScrollBar()->setValue(vertical);
-    }
 };
 
 class SourceLanguageTranslator final : public QTranslator
@@ -2486,231 +2430,6 @@ static std::optional<qint64> currentThreadCpuTimeNanoseconds()
 #endif
 }
 
-void ImageLoaderTests::testImageLoaderPriorities()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-
-    const QString target = createTestImage(dir, "target", Qt::red);
-    const QString adjacentBefore = createTestImage(dir, "adjacent-before", Qt::green);
-    const QString adjacentAfter = createTestImage(dir, "adjacent-after", Qt::blue);
-    const QString extendedBefore = createTestImage(dir, "extended-before", Qt::cyan);
-    const QString extendedAfter = createTestImage(dir, "extended-after", Qt::magenta);
-    QVERIFY(!target.isEmpty());
-    QVERIFY(!adjacentBefore.isEmpty());
-    QVERIFY(!adjacentAfter.isEmpty());
-    QVERIFY(!extendedBefore.isEmpty());
-    QVERIFY(!extendedAfter.isEmpty());
-
-    QVImageLoader loader;
-    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
-    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
-    QVERIFY(startedSpy.isValid());
-    QVERIFY(readySpy.isValid());
-
-    const quint64 requestId = loader.requestImage(target);
-    loader.setDesiredImages({ { target, 0 },
-                              { adjacentBefore, 1 },
-                              { adjacentAfter, 1 },
-                              { extendedBefore, 2 },
-                              { extendedAfter, 2 } });
-
-    QCOMPARE(startedSpy.size(), 1);
-    QCOMPARE(startedSpy.at(0).at(0).toString(), target);
-    QCOMPARE(startedSpy.at(0).at(1).toInt(), 0);
-
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
-    QCOMPARE(readySpy.at(0).at(0).toULongLong(), requestId);
-    const auto result = qvariant_cast<QVImageLoader::Result>(readySpy.at(0).at(1));
-    QCOMPARE(result.absoluteFilePath, target);
-    QVERIFY(!result.image.isNull());
-
-    QTRY_COMPARE_WITH_TIMEOUT(startedSpy.size(), 5, 5000);
-    const QList<int> expectedPriorities{ 0, 1, 1, 2, 2 };
-    for (int i = 0; i < expectedPriorities.size(); ++i)
-        QCOMPARE(startedSpy.at(i).at(1).toInt(), expectedPriorities.at(i));
-}
-
-void ImageLoaderTests::testImageLoaderCacheAndAttachment()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = createTestImage(dir, "image", Qt::yellow);
-    QVERIFY(!path.isEmpty());
-
-    QVImageLoader loader;
-    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
-    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
-    const QList<QVImageLoader::DesiredImage> desiredImages{ { path, 0 } };
-
-    loader.requestImage(path);
-    loader.setDesiredImages(desiredImages);
-    const quint64 attachedRequestId = loader.requestImage(path);
-    QCOMPARE(startedSpy.size(), 1);
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
-    QCOMPARE(readySpy.at(0).at(0).toULongLong(), attachedRequestId);
-
-    loader.requestImage(path);
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 2, 5000);
-    QCOMPARE(startedSpy.size(), 1);
-
-    loader.setDesiredImages({ });
-    loader.requestImage(path);
-    loader.setDesiredImages(desiredImages);
-    QCOMPARE(startedSpy.size(), 2);
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 3, 5000);
-}
-
-void ImageLoaderTests::testImageLoaderRetainedDuringDelivery()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = createTestImage(dir, "image", Qt::yellow);
-    QVERIFY(!path.isEmpty());
-
-    QVImageLoader loader;
-    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
-    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
-    connect(&loader, &QVImageLoader::imageReady, this,
-            [&loader, path](quint64, const QVImageLoader::Result &) {
-                loader.setDesiredImages({ { path, 0 } });
-            });
-
-    loader.requestImage(path);
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
-
-    loader.requestImage(path);
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 2, 5000);
-    QCOMPARE(startedSpy.size(), 1);
-}
-
-void ImageLoaderTests::testImageLoaderForegroundRequestPreservesCache()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString cachedPath = createTestImage(dir, "cached", Qt::green);
-    const QString foregroundPath = createTestImage(dir, "foreground", Qt::blue);
-    QVERIFY(!cachedPath.isEmpty());
-    QVERIFY(!foregroundPath.isEmpty());
-
-    QVImageLoader loader;
-    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
-    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
-
-    loader.requestImage(cachedPath);
-    loader.setDesiredImages({ { cachedPath, 0 } });
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
-
-    loader.requestImage(foregroundPath);
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 2, 5000);
-    QCOMPARE(startedSpy.size(), 2);
-
-    loader.requestImage(cachedPath);
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 3, 5000);
-    QCOMPARE(startedSpy.size(), 2);
-}
-
-void ImageLoaderTests::testImageLoaderSupersededForegroundDiscarded()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString firstPath = createTestImage(dir, "first", Qt::red);
-    const QString secondPath = createTestImage(dir, "second", Qt::blue);
-    QVERIFY(!firstPath.isEmpty());
-    QVERIFY(!secondPath.isEmpty());
-
-    QVImageLoader loader;
-    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
-    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
-
-    loader.requestImage(firstPath);
-    const quint64 secondRequestId = loader.requestImage(secondPath);
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
-    QCOMPARE(readySpy.at(0).at(0).toULongLong(), secondRequestId);
-
-    QThreadPool::globalInstance()->waitForDone();
-    QCoreApplication::processEvents();
-    loader.requestImage(firstPath);
-    QCOMPARE(startedSpy.size(), 3);
-}
-
-void ImageLoaderTests::testImageLoaderDisabledRetention()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = createTestImage(dir, "image", Qt::black);
-    QVERIFY(!path.isEmpty());
-
-    QVImageLoader loader;
-    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
-    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
-
-    loader.requestImage(path);
-    loader.setDesiredImages({ });
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
-    QCOMPARE(startedSpy.size(), 1);
-
-    loader.requestImage(path);
-    loader.setDesiredImages({ });
-    QCOMPARE(startedSpy.size(), 2);
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 2, 5000);
-}
-
-void ImageLoaderTests::testImageLoaderCachedErrorRetry()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-
-    const QString path = dir.filePath("invalid.png");
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    QCOMPARE(file.write("not an image"), 12);
-    file.close();
-
-    QVImageLoader loader;
-    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
-    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
-    const QList<QVImageLoader::DesiredImage> desiredImages{ { path, 0 } };
-
-    loader.requestImage(path);
-    loader.setDesiredImages(desiredImages);
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
-    const auto firstResult = qvariant_cast<QVImageLoader::Result>(readySpy.at(0).at(1));
-    QVERIFY(firstResult.errorData.has_value());
-
-    loader.requestImage(path);
-    QCOMPARE(startedSpy.size(), 2);
-    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 2, 5000);
-    const auto secondResult = qvariant_cast<QVImageLoader::Result>(readySpy.at(1).at(1));
-    QVERIFY(secondResult.errorData.has_value());
-}
-
-void ImageLoaderTests::testImageLoaderDestructionDuringLoad()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-
-    const QString target = createTestImage(dir, "target", Qt::red);
-    const QString queuedPreload = createTestImage(dir, "queued-preload", Qt::blue);
-    QVERIFY(!target.isEmpty());
-    QVERIFY(!queuedPreload.isEmpty());
-
-    QStringList startedPaths;
-    auto *loader = new QVImageLoader;
-    connect(loader, &QVImageLoader::loadStarted, this,
-            [&startedPaths](const QString &path, int) { startedPaths.append(path); });
-
-    loader->requestImage(target);
-    loader->setDesiredImages({ { target, 0 }, { queuedPreload, 1 } });
-    QCOMPARE(startedPaths, QStringList{ target });
-
-    delete loader;
-    QThreadPool::globalInstance()->waitForDone();
-    QCoreApplication::processEvents();
-
-    QCOMPARE(startedPaths, QStringList{ target });
-}
-
 void ImageLoaderTests::testImageLoaderLoadsWebpWithImageIOFallback()
 {
     QTemporaryDir dir;
@@ -3451,7 +3170,7 @@ void ImageLoaderTests::testImageLoaderPreservesSourceResolutionForZoom()
 // and accessibility. Inputs and six-part specifications are in reports/.
 void HDRPolicyTests::testHDRBrightnessTimingAndBezier()
 {
-    using C = QVCocoaFunctions;
+    namespace C = QVCocoaFunctions;
     QCOMPARE(C::hdrBrightnessProgress(0, false, false), 0.0);
     QCOMPARE(C::hdrBrightnessProgress(79, false, false), 0.0);
     QCOMPARE(C::hdrBrightnessProgress(80, false, false), 0.0);
@@ -3511,7 +3230,7 @@ void HDRPolicyTests::testHDRBrightnessPreservesEndpointColors()
 // non-highlight endpoints must stay stable, and premultiplied alpha is preserved.
 void HDRPolicyTests::testHDRBrightnessLinearLightPixels()
 {
-    using C = QVCocoaFunctions;
+    namespace C = QVCocoaFunctions;
     const std::array<float, 4> base{ 0.8F, 0.4F, 0.2F, 1.0F };
     const std::array<float, 4> high{ 3.0F, 1.5F, 0.75F, 1.0F };
     const auto close = [](float a, float b) { return std::abs(a - b) < 0.003F; };
@@ -9406,143 +9125,6 @@ void GraphicsViewTests::testNativePanChangesViewport()
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
 }
 
-// AC-RB-MIN-EDGE
-// Test purpose: verify an image pan that reaches the top-left boundary stops
-// at the calculated minimum on both axes without exposing a rubber band.
-// Preconditions: a ScrollHelper has a 1600x900 content rect, a 600x400
-// usable viewport, constrained positioning enabled, and observable scrollbar
-// ranges wider than the valid image range.
-// Input data: current scroll position (0, 0) and drag delta (-120, -80).
-// Steps: move the helper past both minimum edges and invoke the normal
-// post-drag constraint path.
-// Expected result: both values remain exactly at the calculated minimum,
-// (0, 0), immediately and after the constraint call.
-// Postcondition: the helper harness and its scroll area are destroyed.
-void ScrollHelperTests::testMinimumEdgesAreHardClamped()
-{
-    ScrollHelperTestHarness harness;
-    harness.setPosition(0, 0);
-
-    harness.helper.move(QPointF(-120.0, -80.0));
-
-    QCOMPARE(harness.scrollArea.horizontalScrollBar()->value(), 0);
-    QCOMPARE(harness.scrollArea.verticalScrollBar()->value(), 0);
-
-    harness.helper.constrain();
-    QCOMPARE(harness.scrollArea.horizontalScrollBar()->value(), 0);
-    QCOMPARE(harness.scrollArea.verticalScrollBar()->value(), 0);
-}
-
-// AC-RB-MAX-EDGE
-// Test purpose: verify an image pan that reaches the bottom-right boundary
-// stops at the calculated maximum on both axes without overshooting.
-// Preconditions: the same constrained helper harness as the minimum-edge
-// case; its valid ranges are horizontal [0, 1000] and vertical [0, 500].
-// Input data: current scroll position (1000, 500) and drag delta (120, 80).
-// Steps: move the helper past both maximum edges and invoke the normal
-// post-drag constraint path.
-// Expected result: both values remain exactly at (1000, 500) immediately and
-// after the constraint call.
-// Postcondition: the helper harness and its scroll area are destroyed.
-void ScrollHelperTests::testMaximumEdgesAreHardClamped()
-{
-    ScrollHelperTestHarness harness;
-    harness.setPosition(1000, 500);
-
-    harness.helper.move(QPointF(120.0, 80.0));
-
-    QCOMPARE(harness.scrollArea.horizontalScrollBar()->value(), 1000);
-    QCOMPARE(harness.scrollArea.verticalScrollBar()->value(), 500);
-
-    harness.helper.constrain();
-    QCOMPARE(harness.scrollArea.horizontalScrollBar()->value(), 1000);
-    QCOMPARE(harness.scrollArea.verticalScrollBar()->value(), 500);
-}
-
-// AC-RB-NO-RETURN-ANIMATION
-// Test purpose: verify releasing a drag does not schedule a delayed return
-// animation after an edge attempt.
-// Preconditions: a constrained helper harness starts at the minimum edge and
-// the scrollbar ranges make any illegal intermediate value observable.
-// Input data: drag delta (-120, -80), followed by constrain() and a 350ms
-// event-loop interval longer than the former 250ms rebound animation.
-// Steps: record valueChanged counts, move past the edge, call constrain(),
-// wait for the former animation window, and inspect values and signal counts.
-// Expected result: values stay at (0, 0) and no valueChanged signal is emitted
-// after the synchronous clamp/constraint path completes.
-// Postcondition: no active helper timer remains and the harness is destroyed.
-void ScrollHelperTests::testEdgePositionDoesNotReboundAfterRelease()
-{
-    ScrollHelperTestHarness harness;
-    harness.setPosition(0, 0);
-    QSignalSpy horizontalChanges(harness.scrollArea.horizontalScrollBar(),
-                                 &QScrollBar::valueChanged);
-    QSignalSpy verticalChanges(harness.scrollArea.verticalScrollBar(), &QScrollBar::valueChanged);
-
-    harness.helper.move(QPointF(-120.0, -80.0));
-    harness.helper.constrain();
-    const int horizontalChangesAfterConstraint = horizontalChanges.count();
-    const int verticalChangesAfterConstraint = verticalChanges.count();
-
-    QTest::qWait(350);
-
-    QCOMPARE(harness.scrollArea.horizontalScrollBar()->value(), 0);
-    QCOMPARE(harness.scrollArea.verticalScrollBar()->value(), 0);
-    QCOMPARE(horizontalChanges.count(), horizontalChangesAfterConstraint);
-    QCOMPARE(verticalChanges.count(), verticalChangesAfterConstraint);
-}
-
-// AC-RB-INTERIOR-MOTION
-// Test purpose: verify removing edge resistance does not alter normal image
-// movement while the pointer remains inside both scroll ranges.
-// Preconditions: a constrained helper harness starts at (300, 200), away
-// from all image edges.
-// Input data: drag delta (-75, 65).
-// Steps: move the helper once, invoke constrain(), wait through the former
-// animation duration, and compare the resulting values with exact arithmetic.
-// Expected result: the final position is (225, 265) throughout; no movement
-// is scaled or corrected when the proposed position is valid.
-// Postcondition: the helper harness and its scroll area are destroyed.
-void ScrollHelperTests::testInteriorDragPreservesExactMovement()
-{
-    ScrollHelperTestHarness harness;
-    harness.setPosition(300, 200);
-
-    harness.helper.move(QPointF(-75.0, 65.0));
-
-    QCOMPARE(harness.scrollArea.horizontalScrollBar()->value(), 225);
-    QCOMPARE(harness.scrollArea.verticalScrollBar()->value(), 265);
-
-    harness.helper.constrain();
-    QTest::qWait(350);
-
-    QCOMPARE(harness.scrollArea.horizontalScrollBar()->value(), 225);
-    QCOMPARE(harness.scrollArea.verticalScrollBar()->value(), 265);
-}
-
-// AC-RB-CONSTRAINT-OPT-OUT
-// Test purpose: verify the existing unconstrained-position setting still
-// permits deliberate scrolling beyond the image edges.
-// Preconditions: the helper harness has constrained positioning disabled and
-// starts at (0, 0).
-// Input data: drag delta (-120, -80).
-// Steps: move past the minimum edge, invoke constrain(), and inspect values.
-// Expected result: values remain (-120, -80); disabling the image constraint
-// is not silently converted into hard clamping by this fix.
-// Postcondition: the helper harness and its scroll area are destroyed.
-void ScrollHelperTests::testUnconstrainedModeRemainsUnbounded()
-{
-    ScrollHelperTestHarness harness;
-    harness.parameters.shouldConstrain = false;
-    harness.setPosition(0, 0);
-
-    harness.helper.move(QPointF(-120.0, -80.0));
-    harness.helper.constrain();
-
-    QCOMPARE(harness.scrollArea.horizontalScrollBar()->value(), -120);
-    QCOMPARE(harness.scrollArea.verticalScrollBar()->value(), -80);
-}
-
 void GraphicsViewTests::testDefaultFitScrollBars_data()
 {
     QTest::addColumn<int>("usableHeight");
@@ -10583,10 +10165,11 @@ void GraphicsViewTests::testRasterPanUsesCompleteRepaintOnMacOS()
     QCoreApplication::processEvents();
 
     QScrollBar *bar = view->horizontalScrollBar();
-    QTRY_VERIFY_WITH_TIMEOUT(view->usesNativeSDRMetalRenderer(), 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().firstFramePresented, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().usesNativeSDRMetalRenderer(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+            view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 5000);
     QTRY_COMPARE_WITH_TIMEOUT(view->viewportUpdateMode(), QGraphicsView::NoViewportUpdate, 5000);
-    const auto beforePan = view->nativeMetalRendererDiagnostics();
+    const auto beforePan = view->nativePresentation().nativeMetalRendererDiagnostics();
     QVERIFY(beforePan.usesPersistentSDRTileSurface);
     QVERIFY(!view->viewport()->testAttribute(Qt::WA_NativeWindow));
     QVERIFY(!view->viewport()->windowHandle());
@@ -10594,16 +10177,19 @@ void GraphicsViewTests::testRasterPanUsesCompleteRepaintOnMacOS()
     PaintRegionRecorder productionRecorder;
     view->viewport()->installEventFilter(&productionRecorder);
     bar->setValue(bar->value() + 6);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().compositorGeometryUpdateCount
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation()
+                                             .nativeMetalRendererDiagnostics()
+                                             .compositorGeometryUpdateCount
                                      > beforePan.compositorGeometryUpdateCount,
                              1000);
     QTest::qWait(50);
     view->viewport()->removeEventFilter(&productionRecorder);
-    qInfo().noquote()
-            << QStringLiteral("SDR_PAN_PRESENTATION qt_paints=%1 compositor_updates=%2")
-                       .arg(productionRecorder.recordedAreas().size())
-                       .arg(view->nativeMetalRendererDiagnostics().compositorGeometryUpdateCount
-                            - beforePan.compositorGeometryUpdateCount);
+    qInfo().noquote() << QStringLiteral("SDR_PAN_PRESENTATION qt_paints=%1 compositor_updates=%2")
+                                 .arg(productionRecorder.recordedAreas().size())
+                                 .arg(view->nativePresentation()
+                                              .nativeMetalRendererDiagnostics()
+                                              .compositorGeometryUpdateCount
+                                      - beforePan.compositorGeometryUpdateCount);
     QVERIFY(productionRecorder.recordedAreas().isEmpty());
 
     window.close();
@@ -10665,9 +10251,11 @@ void SDRSampleInteractionTests::testProvidedSamplesUseMacOSPanPresentationPolicy
         QCOMPARE(view->viewport()->testAttribute(Qt::WA_OpaquePaintEvent), details.isVectorLoaded);
         if (!details.isVectorLoaded) {
             QVERIFY2(details.isNativeSDRLoaded, qPrintable(sample.fileName()));
-            QTRY_VERIFY_WITH_TIMEOUT(view->usesNativeSDRMetalRenderer(), 10000);
-            QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().firstFramePresented,
-                                     30000);
+            QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().usesNativeSDRMetalRenderer(),
+                                     10000);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                    view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented,
+                    30000);
             QTRY_VERIFY_WITH_TIMEOUT(view->viewportUpdateMode() == QGraphicsView::NoViewportUpdate,
                                      3000);
         }
@@ -10694,8 +10282,9 @@ void SDRSampleInteractionTests::testProvidedSamplesUseMacOSPanPresentationPolicy
 
         PaintRegionRecorder recorder;
         view->viewport()->installEventFilter(&recorder);
-        const quint64 requestedBefore =
-                view->nativeMetalRendererDiagnostics().requestedRenderGeneration;
+        const quint64 requestedBefore = view->nativePresentation()
+                                                .nativeMetalRendererDiagnostics()
+                                                .requestedRenderGeneration;
         QElapsedTimer timer;
         timer.start();
         bar->setValue(bar->value() + 6);
@@ -10703,13 +10292,17 @@ void SDRSampleInteractionTests::testProvidedSamplesUseMacOSPanPresentationPolicy
         if (details.isVectorLoaded)
             QTRY_VERIFY_WITH_TIMEOUT(!recorder.recordedAreas().isEmpty(), 1000);
         else
-            QTRY_VERIFY_WITH_TIMEOUT(
-                    view->nativeMetalRendererDiagnostics().requestedRenderGeneration
-                                    > requestedBefore
-                            && view->nativeMetalRendererDiagnostics().presentedRenderGeneration
-                                    >= view->nativeMetalRendererDiagnostics()
-                                               .requestedRenderGeneration,
-                    3000);
+            QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation()
+                                                             .nativeMetalRendererDiagnostics()
+                                                             .requestedRenderGeneration
+                                                     > requestedBefore
+                                             && view->nativePresentation()
+                                                             .nativeMetalRendererDiagnostics()
+                                                             .presentedRenderGeneration
+                                                     >= view->nativePresentation()
+                                                                .nativeMetalRendererDiagnostics()
+                                                                .requestedRenderGeneration,
+                                     3000);
         const double elapsedMilliseconds = timer.nsecsElapsed() / 1000000.0;
         view->viewport()->removeEventFilter(&recorder);
 
@@ -10733,7 +10326,7 @@ void SDRSampleInteractionTests::testProvidedSamplesUseMacOSPanPresentationPolicy
                                                                     : QStringLiteral("false"));
         if (!details.isVectorLoaded) {
             QCOMPARE(maximumPaintArea, 0);
-            QVERIFY(view->nativeMetalRendererDiagnostics().sdrImageActive);
+            QVERIFY(view->nativePresentation().nativeMetalRendererDiagnostics().sdrImageActive);
         }
     }
 
@@ -10795,10 +10388,12 @@ void SDRSampleInteractionTests::testProvidedRasterFullScreenTransitionKeepsImage
     window.openFile(samplePath);
     QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 10000);
     QVERIFY(window.getCurrentFileDetails().isNativeSDRLoaded);
-    QVERIFY(view->usesNativeSDRMetalRenderer());
+    QVERIFY(view->nativePresentation().usesNativeSDRMetalRenderer());
     view->zoomAbsolute(2.0, view->viewport()->rect().center());
     QTRY_VERIFY_WITH_TIMEOUT(QVGraphicsView::zoomLevelsEquivalent(view->getZoomLevel(), 2.0), 3000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().drawableGeometryMatches, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+            view->nativePresentation().nativeMetalRendererDiagnostics().drawableGeometryMatches,
+            3000);
     const auto usableViewportCenter = [&]() {
         QRect rect = view->viewport()->rect();
         rect.setTop(window.getViewportPosition().obscuredHeight);
@@ -10862,8 +10457,10 @@ void SDRSampleInteractionTests::testProvidedRasterFullScreenTransitionKeepsImage
         window.toggleFullScreen();
         while (timer.elapsed() < 1200) {
             QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-            if (view->usesNativeSDRMetalRenderer()
-                && !view->nativeMetalRendererDiagnostics().drawableGeometryMatches)
+            if (view->nativePresentation().usesNativeSDRMetalRenderer()
+                && !view->nativePresentation()
+                            .nativeMetalRendererDiagnostics()
+                            .drawableGeometryMatches)
                 return QVector<QPointF>();
             const auto center = sampleDisplay();
             if (!center.has_value())
@@ -10948,26 +10545,31 @@ void SDRSampleInteractionTests::testProvidedRasterStaysAuthoritativeDuringIntera
     QVERIFY(view);
     window.openFile(samplePath);
     QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 10000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->usesNativeSDRMetalRenderer(), 10000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().firstFramePresented, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().usesNativeSDRMetalRenderer(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+            view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 10000);
 
-    const auto before = view->nativeMetalRendererDiagnostics();
+    const auto before = view->nativePresentation().nativeMetalRendererDiagnostics();
     QVERIFY(before.usesMaterializedSDRTiles);
     QVERIFY(before.sdrTileCount > 0);
     QCOMPARE(before.sdrAuthoritativePresentedFrameCount, before.presentedFrameCount);
     QElapsedTimer responseTimer;
     responseTimer.start();
     view->zoomAbsolute(16.0, Qv::CalculateViewportCenterPos);
-    while (view->nativeMetalRendererDiagnostics().sdrAuthoritativePresentedFrameCount
+    while (view->nativePresentation()
+                           .nativeMetalRendererDiagnostics()
+                           .sdrAuthoritativePresentedFrameCount
                    <= before.sdrAuthoritativePresentedFrameCount
            && responseTimer.elapsed() < 5000) {
         QCoreApplication::processEvents(QEventLoop::AllEvents);
         QTest::qWait(1);
     }
-    QVERIFY(view->nativeMetalRendererDiagnostics().sdrAuthoritativePresentedFrameCount
+    QVERIFY(view->nativePresentation()
+                    .nativeMetalRendererDiagnostics()
+                    .sdrAuthoritativePresentedFrameCount
             > before.sdrAuthoritativePresentedFrameCount);
     const double responseMilliseconds = responseTimer.nsecsElapsed() / 1000000.0;
-    const auto after = view->nativeMetalRendererDiagnostics();
+    const auto after = view->nativePresentation().nativeMetalRendererDiagnostics();
     QCOMPARE(after.sdrAuthoritativePresentedFrameCount, after.presentedFrameCount);
     QVERIFY(after.usesSDRFullSingleImage);
     qInfo().noquote() << QStringLiteral("SDR_AUTHORITATIVE_INTERACTION {\"response_ms\":%1,"
@@ -11024,12 +10626,15 @@ void SDRSampleInteractionTests::testProvidedRaster120HzInteractionProbe()
     auto *view = window.findChild<QVGraphicsView *>("graphicsView");
     QVERIFY(view);
     window.openFile(samplePath);
-    QTRY_VERIFY_WITH_TIMEOUT(view->usesNativeSDRMetalRenderer(), 10000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().firstFramePresented, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().usesNativeSDRMetalRenderer(), 10000);
     QTRY_VERIFY_WITH_TIMEOUT(
-            view->nativeMetalRendererDiagnostics().compositorInteractiveSubmissionCount >= 30,
-            7000);
-    const auto diagnostics = view->nativeMetalRendererDiagnostics();
+            view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation()
+                                             .nativeMetalRendererDiagnostics()
+                                             .compositorInteractiveSubmissionCount
+                                     >= 30,
+                             7000);
+    const auto diagnostics = view->nativePresentation().nativeMetalRendererDiagnostics();
     qInfo().noquote() << QStringLiteral("SDR_180FPS_BUDGET {\"interactive_submissions\":%1,"
                                         "\"presented_frames\":%2,\"last_interval_ms\":%3,"
                                         "\"missed_deadlines\":%4,\"callbacks\":%5,"
@@ -11157,8 +10762,10 @@ void SDRSampleInteractionTests::testProvidedSamplesPerformanceProbe()
                  qPrintable(sample.absoluteFilePath()));
         QVERIFY2(waitUntil(
                          [&]() {
-                             return view->usesNativeSDRMetalRenderer()
-                                     && view->nativeMetalRendererDiagnostics().firstFramePresented
+                             return view->nativePresentation().usesNativeSDRMetalRenderer()
+                                     && view->nativePresentation()
+                                                .nativeMetalRendererDiagnostics()
+                                                .firstFramePresented
                                      && view->viewportUpdateMode()
                                      == QGraphicsView::NoViewportUpdate;
                          },
@@ -11166,8 +10773,9 @@ void SDRSampleInteractionTests::testProvidedSamplesPerformanceProbe()
                  qPrintable(sample.absoluteFilePath()));
         const double coldMilliseconds = coldTimer.nsecsElapsed() / 1000000.0;
 
-        const quint64 zoomRequestedBefore =
-                view->nativeMetalRendererDiagnostics().requestedRenderGeneration;
+        const quint64 zoomRequestedBefore = view->nativePresentation()
+                                                    .nativeMetalRendererDiagnostics()
+                                                    .requestedRenderGeneration;
         QElapsedTimer zoomTimer;
         zoomTimer.start();
         view->zoomAbsolute(4.0, Qv::CalculateViewportCenterPos);
@@ -11175,7 +10783,8 @@ void SDRSampleInteractionTests::testProvidedSamplesPerformanceProbe()
         const double zoomDispatchMilliseconds = zoomTimer.nsecsElapsed() / 1000000.0;
         QVERIFY2(waitUntil(
                          [&]() {
-                             const auto diagnostics = view->nativeMetalRendererDiagnostics();
+                             const auto diagnostics =
+                                     view->nativePresentation().nativeMetalRendererDiagnostics();
                              return diagnostics.requestedRenderGeneration > zoomRequestedBefore
                                      && diagnostics.presentedRenderGeneration
                                      >= diagnostics.requestedRenderGeneration;
@@ -11191,8 +10800,9 @@ void SDRSampleInteractionTests::testProvidedSamplesPerformanceProbe()
         QCoreApplication::processEvents(QEventLoop::AllEvents);
         QTest::qWait(50);
 
-        const quint64 panRequestedBefore =
-                view->nativeMetalRendererDiagnostics().requestedRenderGeneration;
+        const quint64 panRequestedBefore = view->nativePresentation()
+                                                   .nativeMetalRendererDiagnostics()
+                                                   .requestedRenderGeneration;
         QElapsedTimer panTimer;
         panTimer.start();
         for (int step = 0; step < 48; ++step) {
@@ -11204,7 +10814,8 @@ void SDRSampleInteractionTests::testProvidedSamplesPerformanceProbe()
         QTest::qWait(40);
         QVERIFY2(waitUntil(
                          [&]() {
-                             const auto diagnostics = view->nativeMetalRendererDiagnostics();
+                             const auto diagnostics =
+                                     view->nativePresentation().nativeMetalRendererDiagnostics();
                              return diagnostics.requestedRenderGeneration > panRequestedBefore
                                      && diagnostics.presentedRenderGeneration
                                      >= diagnostics.requestedRenderGeneration;
@@ -11214,7 +10825,7 @@ void SDRSampleInteractionTests::testProvidedSamplesPerformanceProbe()
         const double panMilliseconds = panTimer.nsecsElapsed() / 1000000.0;
 
         const auto &details = window.getCurrentFileDetails();
-        const auto renderer = view->nativeMetalRendererDiagnostics();
+        const auto renderer = view->nativePresentation().nativeMetalRendererDiagnostics();
         qInfo().noquote() << QStringLiteral(
                                      "SDR_PERF {\"file\":\"%1\",\"width\":%2,\"height\":%3,"
                                      "\"cold_ms\":%4,\"zoom_ms\":%5,\"zoom_dispatch_ms\":%6,"
@@ -11333,10 +10944,12 @@ void SDRSampleInteractionTests::testLargeRasterWindowCaptureHasNoBlackTileBlock(
     QElapsedTimer openTimer;
     openTimer.start();
     window.openFile(samplePath);
-    QTRY_VERIFY_WITH_TIMEOUT(view->usesNativeSDRMetalRenderer(), 120000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().firstFramePresented, 120000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().usesNativeSDRMetalRenderer(), 120000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+            view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented,
+            120000);
     const double openMilliseconds = openTimer.nsecsElapsed() / 1000000.0;
-    const auto beforeZoom = view->nativeMetalRendererDiagnostics();
+    const auto beforeZoom = view->nativePresentation().nativeMetalRendererDiagnostics();
     QVERIFY(beforeZoom.usesMaterializedSDRTiles);
     QVERIFY(beforeZoom.sdrTileCount > 1);
 
@@ -11422,13 +11035,17 @@ void SDRSampleInteractionTests::testLargeRasterWindowCaptureHasNoBlackTileBlock(
     QElapsedTimer zoomTimer;
     zoomTimer.start();
     view->zoomAbsolute(4.0, Qv::CalculateViewportCenterPos);
-    while (view->nativeMetalRendererDiagnostics().sdrAuthoritativePresentedFrameCount
+    while (view->nativePresentation()
+                           .nativeMetalRendererDiagnostics()
+                           .sdrAuthoritativePresentedFrameCount
                    <= fullBeforeZoom
            && zoomTimer.elapsed() < 120000) {
         QCoreApplication::processEvents(QEventLoop::AllEvents);
         QTest::qWait(1);
     }
-    QVERIFY(view->nativeMetalRendererDiagnostics().sdrAuthoritativePresentedFrameCount
+    QVERIFY(view->nativePresentation()
+                    .nativeMetalRendererDiagnostics()
+                    .sdrAuthoritativePresentedFrameCount
             > fullBeforeZoom);
     const double zoomMilliseconds = zoomTimer.nsecsElapsed() / 1000000.0;
     QTest::qWait(150);
@@ -11481,9 +11098,15 @@ void SDRSampleInteractionTests::testLargeRasterWindowCaptureHasNoBlackTileBlock(
                                  .arg(capture.height())
                                  .arg(openMilliseconds, 0, 'f', 3)
                                  .arg(zoomMilliseconds, 0, 'f', 3)
-                                 .arg(view->nativeMetalRendererDiagnostics().sdrTileCount)
-                                 .arg(view->nativeMetalRendererDiagnostics().sdrVisibleTileCount)
-                                 .arg(view->nativeMetalRendererDiagnostics().sdrMaterializedBytes);
+                                 .arg(view->nativePresentation()
+                                              .nativeMetalRendererDiagnostics()
+                                              .sdrTileCount)
+                                 .arg(view->nativePresentation()
+                                              .nativeMetalRendererDiagnostics()
+                                              .sdrVisibleTileCount)
+                                 .arg(view->nativePresentation()
+                                              .nativeMetalRendererDiagnostics()
+                                              .sdrMaterializedBytes);
     QVERIFY2(blackCellRatio < 0.01, qPrintable(QString::number(blackCellRatio)));
 
     window.close();
@@ -15303,12 +14926,15 @@ void WindowBehaviorTests::testHDRFullScreenVisualContinuity()
     QVERIFY(view->getCurrentFileDetails().isNativeHDRLoaded);
     QVERIFY(view->getCurrentFileDetails().hdrMetadata.contentHeadroom > 1.0F);
     qInfo() << "HDR_CONTINUITY_CAPABILITY"
-            << view->nativeMetalRendererDiagnostics().displayCurrentHeadroom
-            << view->nativeMetalRendererDiagnostics().displayPotentialHeadroom
-            << view->nativeMetalRendererDiagnostics().displayHeadroomOverridden;
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().persistentHDRSurfaceReady,
-                             15000);
-    QVERIFY(view->nativeMetalRendererDiagnostics().displayHeadroomOverridden);
+            << view->nativePresentation().nativeMetalRendererDiagnostics().displayCurrentHeadroom
+            << view->nativePresentation().nativeMetalRendererDiagnostics().displayPotentialHeadroom
+            << view->nativePresentation()
+                       .nativeMetalRendererDiagnostics()
+                       .displayHeadroomOverridden;
+    QTRY_VERIFY_WITH_TIMEOUT(
+            view->nativePresentation().nativeMetalRendererDiagnostics().persistentHDRSurfaceReady,
+            15000);
+    QVERIFY(view->nativePresentation().nativeMetalRendererDiagnostics().displayHeadroomOverridden);
     const QSize sourceSize = view->getCurrentFileDetails().loadedPixmapSize;
     QTest::qWait(200);
     if (!entering) {
@@ -15455,7 +15081,9 @@ void WindowBehaviorTests::testFullScreenBottomBackgroundHandoff()
     QVERIFY(view);
     if (hdr) {
         QVERIFY(view->getCurrentFileDetails().isNativeHDRLoaded);
-        QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().persistentHDRSurfaceReady,
+        QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation()
+                                         .nativeMetalRendererDiagnostics()
+                                         .persistentHDRSurfaceReady,
                                  15000);
     }
     window.setWindowState(Qt::WindowNoState);
@@ -16482,7 +16110,7 @@ void WindowBehaviorTests::testNavigationButtonsUseDarkArtwork()
     QVERIFY(view);
     QVERIFY(previousButton);
     QVERIFY(nextButton);
-    QCOMPARE(view->usesNativeHDRNavigationOverlay(), native);
+    QCOMPARE(view->nativePresentation().usesNativeHDRNavigationOverlay(), native);
     QTRY_VERIFY_WITH_TIMEOUT(view->hasPreviousFile() && view->hasNextFile(), 5000);
 
     for (QPushButton *button : { previousButton, nextButton }) {
@@ -16679,7 +16307,7 @@ void WindowBehaviorTests::testNavigationButtonsFadeTransition()
     QVERIFY(nextAnimation);
     QCOMPARE(previousAnimation->duration(), MainWindow::NavigationButtonAnimationDuration);
     QCOMPARE(nextAnimation->duration(), MainWindow::NavigationButtonAnimationDuration);
-    const bool nativeOverlay = view->usesNativeHDRNavigationOverlay();
+    const bool nativeOverlay = view->nativePresentation().usesNativeHDRNavigationOverlay();
 
     const int middleY = view->viewport()->height() / 2;
     sendMouseMove(view->viewport(), QPoint(1, middleY));
@@ -16751,9 +16379,12 @@ void WindowBehaviorTests::testNavigationButtonsClickSwitchesFiles()
 
     sendMouseMove(view->viewport(),
                   QPoint(view->viewport()->width() - 1, view->viewport()->height() / 2));
-    if (view->usesNativeHDRNavigationOverlay()) {
-        QTRY_VERIFY_WITH_TIMEOUT(
-                view->nativeMetalRendererDiagnostics().nativeNavigationVisibleCount > 0, 1000);
+    if (view->nativePresentation().usesNativeHDRNavigationOverlay()) {
+        QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation()
+                                                 .nativeMetalRendererDiagnostics()
+                                                 .nativeNavigationVisibleCount
+                                         > 0,
+                                 1000);
         const QPoint nativeButtonCenter =
                 view->viewport()->mapFrom(view, nextButton->geometry().center());
         QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, nativeButtonCenter);
@@ -16997,8 +16628,10 @@ void WindowBehaviorTests::testNavigationBoundaryHintFeedbackAndAppearance()
     QTRY_VERIFY_WITH_TIMEOUT(window.property("boundaryHintOpacity").toReal() > 0.99, 1000);
 
     if (auto *view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
-        view && view->usesNativeHDRNavigationOverlay()) {
-        QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().nativeBoundaryHintVisible,
+        view && view->nativePresentation().usesNativeHDRNavigationOverlay()) {
+        QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation()
+                                         .nativeMetalRendererDiagnostics()
+                                         .nativeBoundaryHintVisible,
                                  1000);
     }
 
@@ -17068,10 +16701,12 @@ void WindowBehaviorTests::testViewportImageRemainsSharpAfterFocusLoss()
     auto *view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
     QVERIFY(view);
     QTRY_VERIFY_WITH_TIMEOUT(window.getCurrentFileDetails().isNativeSDRLoaded, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->usesNativeSDRMetalRenderer(), 10000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().firstFramePresented, 10000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().presentationActiveRequested,
-                             10000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().usesNativeSDRMetalRenderer(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+            view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+            view->nativePresentation().nativeMetalRendererDiagnostics().presentationActiveRequested,
+            10000);
     QTest::qWait(150);
 
     const QSize viewportSize = view->viewport()->size();
@@ -17143,8 +16778,9 @@ void WindowBehaviorTests::testViewportImageRemainsSharpAfterFocusLoss()
     informationWindow.activateWindow();
     QTRY_VERIFY_WITH_TIMEOUT(informationWindow.isActiveWindow(), 2000);
     QTRY_VERIFY_WITH_TIMEOUT(!window.isActiveWindow(), 2000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().presentationActiveRequested,
-                             2000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+            view->nativePresentation().nativeMetalRendererDiagnostics().presentationActiveRequested,
+            2000);
     QTest::qWait(150);
     QCOMPARE(view->viewportUpdateMode(), QGraphicsView::NoViewportUpdate);
     const QImage inactive = captureScreenViewport();
@@ -17290,7 +16926,6 @@ int main(int argc, char *argv[])
     HDRSampleTests hdrSampleTests;
     SDRSampleInteractionTests sdrSampleInteractionTests;
     GraphicsViewTests graphicsViewTests;
-    ScrollHelperTests scrollHelperTests;
     ApplicationEventTests applicationEventTests;
     ImageCoreAndMovieTests imageCoreAndMovieTests;
     WindowBehaviorTests windowBehaviorTests;
@@ -17311,7 +16946,6 @@ int main(int argc, char *argv[])
     result |= runSuite("FeatureTests", &featureTests);
     result |= runSuite("HDRPolicyTests", &hdrPolicyTests);
     result |= runSuite("GraphicsViewTests", &graphicsViewTests);
-    result |= runSuite("ScrollHelperTests", &scrollHelperTests);
     result |= runSuite("ApplicationEventTests", &applicationEventTests);
     result |= runSuite("ImageCoreAndMovieTests", &imageCoreAndMovieTests);
     result |= runSuite("WindowBehaviorTests", &windowBehaviorTests);

@@ -346,7 +346,7 @@ void WindowBehaviorTests::testThumbnailBackendHandoff()
 {
     ThumbnailWindow fixture;
     QTRY_VERIFY(fixture.strip->available());
-    if (!fixture.view->usesNativeHDRNavigationOverlay())
+    if (!fixture.view->nativePresentation().usesNativeHDRNavigationOverlay())
         QSKIP("Native Metal presentation is unavailable.");
     const QString vectorPath = fixture.dir.filePath("04.svg");
     QFile vector(vectorPath);
@@ -359,13 +359,13 @@ void WindowBehaviorTests::testThumbnailBackendHandoff()
 
     fixture.hover();
     QTRY_COMPARE(fixture.strip->opacity(), 1.0);
-    QTRY_VERIFY(fixture.view->nativeMetalRendererDiagnostics().nativeThumbnailVisible);
-    QVERIFY(fixture.view->nativeMetalRendererDiagnostics().thumbnailUploadCount > 0);
+    QTRY_VERIFY(fixture.view->nativePresentation().nativeMetalRendererDiagnostics().nativeThumbnailVisible);
+    QVERIFY(fixture.view->nativePresentation().nativeMetalRendererDiagnostics().thumbnailUploadCount > 0);
     fixture.strip->focusStrip();
     fixture.window.openFile(vectorPath);
     QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), vectorPath);
-    QTRY_VERIFY(!fixture.view->usesNativeHDRNavigationOverlay());
-    QTRY_VERIFY(!fixture.view->nativeMetalRendererDiagnostics().nativeThumbnailVisible);
+    QTRY_VERIFY(!fixture.view->nativePresentation().usesNativeHDRNavigationOverlay());
+    QTRY_VERIFY(!fixture.view->nativePresentation().nativeMetalRendererDiagnostics().nativeThumbnailVisible);
     QTRY_COMPARE(fixture.strip->opacity(), 1.0);
     QVERIFY(!fixture.strip->grab().isNull());
 }
@@ -507,10 +507,10 @@ void WindowBehaviorTests::testThumbnailNativeHDR()
     QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), hdrPath);
     QTRY_VERIFY(fixture.strip->available());
     QVERIFY(fixture.window.getCurrentFileDetails().isNativeHDRLoaded);
-    QVERIFY(fixture.view->usesNativeHDRNavigationOverlay());
+    QVERIFY(fixture.view->nativePresentation().usesNativeHDRNavigationOverlay());
     fixture.hover();
     QTRY_COMPARE(fixture.strip->opacity(), 1.0);
-    QVERIFY(fixture.view->nativeMetalRendererDiagnostics().nativeThumbnailVisible);
+    QVERIFY(fixture.view->nativePresentation().nativeMetalRendererDiagnostics().nativeThumbnailVisible);
     QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), hdrPath);
 }
 
@@ -1811,7 +1811,7 @@ void WindowBehaviorTests::testThumbnailIncrementalDrawing()
         qvApp->invalidateFolderListings();
         fixture.view->thumbnailImageCore().refreshThumbnailListing();
     }
-    QTRY_COMPARE(fixture.view->usesNativeHDRNavigationOverlay(), native);
+    QTRY_COMPARE(fixture.view->nativePresentation().usesNativeHDRNavigationOverlay(), native);
     QTRY_VERIFY(fixture.strip->available());
     QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 1000));
     const auto changed = native ? fixture.next : fixture.first;
@@ -1829,7 +1829,7 @@ void WindowBehaviorTests::testThumbnailIncrementalDrawing()
     QTest::qWait(150);
     const auto background = fixture.strip->backgroundRasterCount();
     const auto tiles = fixture.strip->tileRasterCount();
-    const auto uploads = fixture.view->nativeMetalRendererDiagnostics().thumbnailUploadCount;
+    const auto uploads = fixture.view->nativePresentation().nativeMetalRendererDiagnostics().thumbnailUploadCount;
     if (scroll) {
         const auto before = thumbnailCell(fixture, changed).rect;
         QVERIFY(sendThumbnailWheel(fixture, fixture.strip->panelRect().center(), QPoint(-1, 0),
@@ -1838,11 +1838,11 @@ void WindowBehaviorTests::testThumbnailIncrementalDrawing()
         QCOMPARE(fixture.strip->backgroundRasterCount(), background);
         // A fractional movement may reveal one edge tile.
         QVERIFY(fixture.strip->tileRasterCount() <= tiles + 1);
-        QVERIFY(fixture.view->nativeMetalRendererDiagnostics().thumbnailUploadCount <= uploads + 1);
+        QVERIFY(fixture.view->nativePresentation().nativeMetalRendererDiagnostics().thumbnailUploadCount <= uploads + 1);
         qInfo() << "Thumbnail scroll raster and upload deltas" << native
                 << fixture.strip->backgroundRasterCount() - background
                 << fixture.strip->tileRasterCount() - tiles
-                << fixture.view->nativeMetalRendererDiagnostics().thumbnailUploadCount - uploads;
+                << fixture.view->nativePresentation().nativeMetalRendererDiagnostics().thumbnailUploadCount - uploads;
         return;
     }
 
@@ -1859,7 +1859,7 @@ void WindowBehaviorTests::testThumbnailIncrementalDrawing()
                               QColor(Qt::magenta), 4000);
     QCOMPARE(fixture.strip->backgroundRasterCount(), background);
     QVERIFY(fixture.strip->tileRasterCount() <= tiles + 2);
-    QVERIFY(fixture.view->nativeMetalRendererDiagnostics().thumbnailUploadCount <= uploads + 2);
+    QVERIFY(fixture.view->nativePresentation().nativeMetalRendererDiagnostics().thumbnailUploadCount <= uploads + 2);
 
     const QPoint center = thumbnailCell(fixture, changed).rect.center().toPoint();
     const QPoint origin = native ? fixture.view->viewport()->mapTo(&fixture.window, center)
@@ -1889,5 +1889,5 @@ void WindowBehaviorTests::testThumbnailIncrementalDrawing()
     qInfo() << "Thumbnail raster and upload deltas" << native
             << fixture.strip->backgroundRasterCount() - background
             << fixture.strip->tileRasterCount() - tiles
-            << fixture.view->nativeMetalRendererDiagnostics().thumbnailUploadCount - uploads;
+            << fixture.view->nativePresentation().nativeMetalRendererDiagnostics().thumbnailUploadCount - uploads;
 }

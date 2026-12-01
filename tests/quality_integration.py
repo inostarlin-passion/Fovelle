@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from cocoa_sources import IMPLEMENTATIONS, INTERFACES, read_sources
 
 from project_version import read_project_version
 
@@ -168,7 +169,7 @@ def main() -> int:
         "the fit calculation and scene alignment share the same macOS titlebar-obscured viewport contract",
     )
 
-    cocoa = text("src/qvcocoafunctions.mm") + text("src/qvcocoafunctions.h")
+    cocoa = read_sources(repo, IMPLEMENTATIONS + INTERFACES)
     loader = text("src/qvimageloader.cpp")
     native_decode = all_present(
         cocoa + loader,

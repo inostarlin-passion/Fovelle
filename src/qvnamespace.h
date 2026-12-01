@@ -7,8 +7,7 @@
 #include <QSet>
 #include <QSizeF>
 #include <QString>
-#include <QWidget>
-#include <QWindow>
+#include <limits>
 
 namespace Qv {
 // Data constants
@@ -203,13 +202,6 @@ inline QColor viewportBackgroundColor(const Theme theme)
     return theme == Theme::Dark ? QColor("#212121") : QColor("#969696");
 }
 
-inline void alterWindowFlags(QWidget *window,
-                             std::function<Qt::WindowFlags(Qt::WindowFlags)> alterFlags)
-{
-    const Qt::WindowFlags newFlags = alterFlags(window->windowFlags());
-    window->overrideWindowFlags(newFlags);
-    window->windowHandle()->setFlags(newFlags);
-}
 } // namespace Qv
 
 #endif // QVNAMESPACE_H

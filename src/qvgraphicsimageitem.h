@@ -3,7 +3,7 @@
 
 #include "qvnamespace.h"
 #include "asyncwork.h"
-#include "qvcocoafunctions.h"
+#include "imageresources.h"
 
 #include <QGraphicsObject>
 #include <QBrush>
@@ -98,7 +98,7 @@ private:
     struct AsyncTileRequest
     {
         Qv::VectorImageData vectorImage;
-        QVCocoaFunctions::PDFVectorDocumentPtr pdfDocument;
+        QvImage::PDFVectorDocumentPtr pdfDocument;
         QRectF sourceRect;
         QSize pixelSize;
         qreal deviceScaleX{ 0.0 };
@@ -142,7 +142,7 @@ private:
     QBrush vectorBackgroundBrush{ Qt::black };
     Qv::VectorImageData vectorImage;
     std::unique_ptr<QSvgRenderer> svgRenderer;
-    QVCocoaFunctions::PDFVectorDocumentPtr pdfDocument;
+    QvImage::PDFVectorDocumentPtr pdfDocument;
     bool vectorInteractionActive{ false };
     quint64 vectorSourceGeneration{ 0 };
     QvAsync::Ticket asyncTileTicket;

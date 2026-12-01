@@ -40,7 +40,7 @@ void WindowBehaviorTests::testHDRNavigationContinuity()
     QVERIFY(view);
     QList<QVCocoaFunctions::HDRRendererDiagnostics> pending;
     connect(view, &QVGraphicsView::fileChanged, &window, [&] {
-        const auto state = view->nativeMetalRendererDiagnostics();
+        const auto state = view->nativePresentation().nativeMetalRendererDiagnostics();
         if (state.imageActive && !state.firstFramePresented)
             pending.append(state);
     });
@@ -57,9 +57,9 @@ void WindowBehaviorTests::testHDRNavigationContinuity()
         if (pending.size() > 1)
             QVERIFY2(pending.last().holdingPreviousFrame && pending.last().layerOpacity >= 0.999F,
                      "The old native photo disappeared before the next native frame");
-        QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().firstFramePresented, 3500);
-        QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().layerOpacity >= 0.999F, 1300);
-        QVERIFY(!view->nativeMetalRendererDiagnostics().holdingPreviousFrame);
+        QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 3500);
+        QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().layerOpacity >= 0.999F, 1300);
+        QVERIFY(!view->nativePresentation().nativeMetalRendererDiagnostics().holdingPreviousFrame);
     }
     QCOMPARE(pending.size(), 3);
     window.close();
@@ -89,7 +89,7 @@ void WindowBehaviorTests::testHDRBrightnessOnDisplay()
     window.openFile(path);
     QTRY_VERIFY_WITH_TIMEOUT(view->getCurrentFileDetails().isNativeHDRLoaded, 2800);
     QVERIFY(view->getCurrentFileDetails().hdrMetadata.contentHeadroom > 1.001F);
-    const auto state = [view] { return view->nativeMetalRendererDiagnostics(); };
+    const auto state = [view] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
     QTRY_VERIFY_WITH_TIMEOUT(state().presentedBrightnessProgress >= 0.999F, 4700);
     const auto final = state();
     qInfo() << "HDR_BRIGHTNESS" << QFileInfo(path).fileName() << final.contentHeadroom

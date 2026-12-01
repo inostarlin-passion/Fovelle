@@ -28,15 +28,17 @@ class ReviewFixes(unittest.TestCase):
         self.registered('testDeleteConfirmationKeepsTarget')
 
     def test_static_d2(self):
-        text = self.source('src/mainwindow.cpp')
+        text = self.source('src/fileoperations.cpp')
         self.assertIn('::lstat(', text)
         self.assertIn('st_ino', text)
         self.assertIn('st_mtimespec.tv_nsec', text)
-        self.assertIn('currentTarget != target.identity', text)
+        self.assertIn('current->identity == target.identity', text)
+        self.assertIn('if (!matches(target))', text)
+        self.assertIn('FileOperations::remove(target, permanent)', self.source('src/mainwindow.cpp'))
         self.registered('testDeleteConfirmationRejectsReplacement')
 
     def test_static_e1(self):
-        text = self.source('src/qvcocoafunctions.mm')
+        text = self.source('src/cocoaimagedecoder.mm')
         self.assertIn('RLIMIT_FSIZE', text)
         self.assertIn('setChildProcessModifier', text)
         self.assertIn('setupChildProcess()', text)
@@ -44,14 +46,14 @@ class ReviewFixes(unittest.TestCase):
         self.registered('testEPSOutputLimit')
 
     def test_static_e2(self):
-        text = self.source('src/qvcocoafunctions.mm')
+        text = self.source('src/cocoaimagedecoder.mm')
         self.assertIn('readyReadStandardError', text)
         self.assertIn('diagnosticExceeded', text)
         self.assertNotIn('process.readAllStandardError()', text)
         self.registered('testEPSDiagnosticLimit')
 
     def test_static_e3(self):
-        text = self.source('src/qvcocoafunctions.mm')
+        text = self.source('src/cocoaimagedecoder.mm')
         self.assertIn('QvAsync::isCanceled()', text)
         self.assertIn('EPSRendererTimeoutMs', text)
         self.assertIn('QvAsync::unregisterChild(childPid)', text)
@@ -61,7 +63,7 @@ class ReviewFixes(unittest.TestCase):
         text = self.source('src/qvgraphicsview.cpp')
         self.assertIn('imageCore.clipboardImage()', text)
         self.assertIn('copySDRImage', self.source('src/qvimagecore.cpp'))
-        self.assertIn('QImage copyImage() const', self.source('src/qvcocoafunctions.mm'))
+        self.assertIn('QImage copyImage() const', self.source('src/cocoaimagedecoder.mm'))
         self.registered('testClipboardFullResolution')
 
     def test_static_c2(self):

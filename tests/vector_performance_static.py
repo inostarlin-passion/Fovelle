@@ -41,7 +41,7 @@ class VectorPerformanceContracts(unittest.TestCase):
         self.assertIn("svgWorkerRenderCache().originalViewBox", svg)
         self.assertIn("tilePainter.setClipRect", svg)
         self.assertLess(svg.index("tilePainter.setClipRect"), svg.index("renderer->render"))
-        pdf = (ROOT / "src/qvcocoafunctions.mm").read_text().split("PDFVectorDocument::renderTile(")[1]
+        pdf = (ROOT / "src/cocoaimagedecoder.mm").read_text().split("PDFVectorDocument::renderTile(")[1]
         pdf = pdf.split("QVCocoaFunctions::createPDFVectorDocument(")[0]
         self.assertIn("pixelSize.width()) / sourceRect.width()", pdf)
         self.assertIn("CGContextClipToRect", pdf)

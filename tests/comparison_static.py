@@ -52,12 +52,12 @@ class ComparisonSourceTests(unittest.TestCase):
         controls = (ROOT / "src/qvcomparison.cpp").read_text()
         self.assertIn("setAccessibleName(", controls)
         self.assertIn("QFileDialog::ExistingFile", controls)
-        for build in ("CMakeLists.txt", "src/src.pri"):
+        for build in ("cmake/Components.cmake", "src/src.pri"):
             self.assertIn("qvcomparison.cpp", (ROOT / build).read_text())
 
     def test_divider_layout_contract(self):
         controls = (ROOT / "src/qvcomparison.cpp").read_text()
-        native = (ROOT / "src/qvcocoafunctions.mm").read_text()
+        native = (ROOT / "src/cocoametalrenderer.mm").read_text()
         self.assertIn("setOpaqueResize(false)", controls)
         self.assertNotIn("setSizes({ 1, 1 })", controls)
         self.assertRegex(controls, r"(?s)referencePane->setMinimumWidth\(minimumPaneWidth\).*"
@@ -117,7 +117,8 @@ class ComparisonSourceTests(unittest.TestCase):
         self.assertIn("readComparisonImage(path)", compare)
         for filename in (
             "src/qvcomparison.cpp", "src/qvcomparison.h", "src/qvimageloader.cpp",
-            "src/qvimageloader.h", "src/qvcocoafunctions.h", "src/qvcocoafunctions.mm",
+            "src/qvimageloader.h", "src/cocoaimagedecoder.h", "src/cocoaimagedecoder.mm",
+            "src/cocoametalrenderer.h", "src/cocoametalrenderer.mm",
             "i18n/qview_zh_Hans.ts", "i18n/qview_zh_Hant.ts",
         ):
             with self.subTest(filename=filename):

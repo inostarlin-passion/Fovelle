@@ -1,20 +1,29 @@
 #include "qvfileenumerator.h"
-#include "qvapplication.h"
+#include <QCryptographicHash>
+#include <QDir>
+#include <QMimeDatabase>
+#include <QTimeZone>
 #if QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
 #  include <QDirIterator>
 #endif
 
-QVFileEnumerator::QVFileEnumerator(QObject *parent) : QObject{ parent }
+QVFileEnumerator::QVFileEnumerator(QObject *parent)
+    : QVFileEnumerator(ImageCoreSettings::forInstalledDecoders(), parent)
+{
+}
+
+QVFileEnumerator::QVFileEnumerator(const ImageCoreSettings &settings, QObject *parent)
+    : QObject(parent)
 {
     collator.setNumericMode(true);
-    loadSettings(true);
+    applySettings(settings);
 }
 
 QVFileEnumerator::ScanOptions QVFileEnumerator::scanOptions() const
 {
     ScanOptions options;
-    options.extensions = qvApp->getFileExtensionSet();
-    options.mimeTypes = qvApp->getMimeTypeNameSet();
+    options.extensions = extensions;
+    options.mimeTypes = mimeTypes;
     options.sortMode = sortMode;
     options.sortDescending = sortDescending;
     options.allowMimeContentDetection = allowMimeContentDetection;
@@ -35,14 +44,13 @@ QvAsync::Ticket QVFileEnumerator::scanAsync(const QString &dirPath, QObject *rec
                                             std::shared_ptr<void> sourceLifetime) const
 {
     const ScanOptions options = scanOptions();
-    const auto ticket = QvAsync::run(
+    return QvAsync::run(
+            *receiver,
             [dirPath, options, sourceLifetime] {
                 Q_UNUSED(sourceLifetime);
                 return scan(dirPath, options);
             },
             std::move(completion));
-    QObject::connect(receiver, &QObject::destroyed, [ticket] { QvAsync::cancel(ticket); });
-    return ticket;
 }
 
 QVFileEnumerator::CompatibleFileList QVFileEnumerator::scan(const QString &dirPath,
@@ -193,23 +201,11 @@ void QVFileEnumerator::setSortDescending(const bool descending)
     emit sortParametersChanged();
 }
 
-void QVFileEnumerator::loadSettings(const bool isInitialLoad)
+void QVFileEnumerator::applySettings(const ImageCoreSettings &settings)
 {
-    const auto &settingsManager = qvApp->getSettingsManager();
-
-    // loop folders
-    isLoopFoldersEnabled = settingsManager.getBoolean("loopfoldersenabled");
-
-    // File ordering is intentionally fixed.  In particular, do not read the
-    // historical sortmode/sortdescending settings: old user preferences must
-    // not re-enable the removed context-menu feature.
-    Q_UNUSED(isInitialLoad);
-    sortMode = Qv::SortMode::Name;
-    sortDescending = false;
-
-    // allow mime content detection
-    allowMimeContentDetection = settingsManager.getBoolean("allowmimecontentdetection");
-
-    // skip hidden files
-    skipHiddenFiles = settingsManager.getBoolean("skiphidden");
+    extensions = settings.extensions;
+    mimeTypes = settings.mimeTypes;
+    isLoopFoldersEnabled = settings.loopFolders;
+    allowMimeContentDetection = settings.allowMimeContentDetection;
+    skipHiddenFiles = settings.skipHiddenFiles;
 }

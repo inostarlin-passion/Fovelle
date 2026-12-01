@@ -7,6 +7,11 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ARCHITECTURE_TESTS = {
+    "FovelleArchitectureBoundaries", "FovelleImageLoaderLifecycle", "FovelleScrollHelper",
+    *(f"fovelle_architecture_{component}"
+      for component in ("async", "core", "platform", "viewport", "thumbnail", "conversion")),
+}
 GENERAL_SCROLLBAR_TESTS = {
     "FovelleSettingsGeneralScrollbar", "FovelleSettingsGeneralScrollbarStatic",
 }
@@ -57,7 +62,8 @@ def main():
         [args.ctest, "--test-dir", args.build_directory, "--show-only=json-v1"], text=True)
     registrations = {test["name"]: test for test in json.loads(listing)["tests"]}
     names = set(registrations)
-    assert GENERAL_SCROLLBAR_TESTS <= names, sorted(GENERAL_SCROLLBAR_TESTS - names)
+    required = GENERAL_SCROLLBAR_TESTS | ARCHITECTURE_TESTS
+    assert required <= names, sorted(required - names)
     if args.extended or args.regression:
         assert SCROLL_CONVERSION_TESTS <= names, sorted(SCROLL_CONVERSION_TESTS - names)
     if args.extended:
@@ -67,7 +73,7 @@ def main():
         assert REGRESSION_TESTS <= names, sorted(REGRESSION_TESTS - names)
         assert "FovelleLocalWindows" not in names
     else:
-        expected = LOCAL_TESTS | GENERAL_SCROLLBAR_TESTS
+        expected = LOCAL_TESTS | required
         assert names == expected, sorted(names ^ expected)
     comparison = registrations["FovelleComparisonStability"]
     assert set(comparison["command"][1:]) == COMPARISON_CASES, comparison

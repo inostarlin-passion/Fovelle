@@ -13,7 +13,6 @@ SUITES = (
     "FeatureTests",
     "HDRPolicyTests",
     "GraphicsViewTests",
-    "ScrollHelperTests",
     "ApplicationEventTests",
     "ImageCoreAndMovieTests",
     "WindowBehaviorTests",

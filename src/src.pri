@@ -32,7 +32,12 @@ SOURCES += \
     $$PWD/updatechecker.cpp \
     $$PWD/nativedialogs.cpp
 
-macx:SOURCES += $$PWD/qvcocoafunctions.mm
+macx:SOURCES += \
+    $$PWD/cocoahdr.mm \
+    $$PWD/cocoaimagedecoder.mm \
+    $$PWD/cocoaimageutils.mm \
+    $$PWD/cocoametalrenderer.mm \
+    $$PWD/cocoawindow.mm
 
 HEADERS += \
     $$PWD/mainwindow.h \
@@ -82,7 +87,26 @@ CONFIG += link_pkgconfig
 PKGCONFIG += libpng libwebp libwebpdemux libwebpmux
 LIBS += -lz
 
-SOURCES += $$PWD/urldownload.cpp $$PWD/asyncwork.cpp $$PWD/imageconversion.cpp $$PWD/conversiondialog.cpp
+SOURCES += \
+    $$PWD/urldownload.cpp \
+    $$PWD/asyncwork.cpp \
+    $$PWD/conversiondialog.cpp \
+    $$PWD/conversioncommand.cpp \
+    $$PWD/conversionexecution.cpp \
+    $$PWD/conversioninternals.cpp \
+    $$PWD/conversionlimits.cpp \
+    $$PWD/conversionplanning.cpp \
+    $$PWD/conversionprocess.cpp \
+    $$PWD/conversionprotocol.cpp \
+    $$PWD/fileoperations.cpp \
+    $$PWD/filenavigation.cpp \
+    $$PWD/iconcache.cpp \
+    $$PWD/imagecoresettings.cpp \
+    $$PWD/imagedecoding.cpp \
+    $$PWD/imageformats.cpp \
+    $$PWD/nativeimagepresentation.cpp \
+    $$PWD/viewportpolicy.cpp \
+    $$PWD/windowsession.cpp
 CONVERSION_CODEC_SOURCE = $$PWD/imageconversioncodecs.mm
 conversion_codec.input = CONVERSION_CODEC_SOURCE
 conversion_codec.output = $$OBJECTS_DIR/imageconversioncodecs.o

@@ -48,7 +48,7 @@ def main():
                 assert text and value.get('type') not in ('unfinished', 'vanished', 'obsolete'), (path.name, key)
                 assert sorted(re.findall(r'%[1-9n]', key)) == sorted(re.findall(r'%[1-9n]', text)), (path.name, key)
         results.append(path.name)
-    for file in ['CMakeLists.txt', 'tests/CMakeLists.txt', 'src/src.pri']:
+    for file in ['cmake/Components.cmake', 'src/src.pri']:
         assert 'colorinformation.cpp' in (ROOT/file).read_text(), file
     print(json.dumps({'status': 'passed', 'catalogs': results, 'english': 'source keys',
                       'checks': ['UI controls', 'translations/placeholders', 'build registration']}, ensure_ascii=False))

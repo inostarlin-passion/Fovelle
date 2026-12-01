@@ -19,6 +19,7 @@
 #include <QBrush>
 
 class MainWindow;
+class NativeImagePresentation;
 class QVComparison;
 class QVGraphicsImageItem;
 
@@ -28,6 +29,10 @@ class QVGraphicsView : public QGraphicsView
 
 public:
     QVGraphicsView(QWidget *parent = nullptr);
+    ~QVGraphicsView() override;
+
+    NativeImagePresentation &nativePresentation();
+    const NativeImagePresentation &nativePresentation() const;
 
     struct SwipeData
     {
@@ -48,12 +53,6 @@ public:
     void restoreComparisonCenter(QPointF center);
     void refreshComparisonPresentation();
     void cancelComparisonInput();
-    void setNativeThumbnailContent(const QRect &rect, const QImage &background, const QRectF &clip,
-                                   const QList<QVCocoaFunctions::ThumbnailTile> &tiles);
-    void setNativeThumbnailTransitionSurface(const QRect &rect, const QImage &surface);
-    void setNativeThumbnailTransitionProgress(qreal progress);
-    void setNativeThumbnailOpacity(qreal opacity);
-    void clearNativeThumbnailSurface();
 
     void reloadFile();
 
@@ -126,8 +125,6 @@ public:
     void beginFullScreenPanPreservation();
     void refreshFullScreenPanPreservation();
     void endFullScreenPanPreservation();
-    // Commit prepared native image geometry during full-screen layout.
-    void synchronizeNativeImageGeometryForFullScreenTransition();
 
     QSizeF getEffectiveOriginalSize() const;
 
@@ -208,17 +205,6 @@ public:
     // Once a prepared Metal frame is visible, geometry changes must reuse it
     // instead of falling back to SDR and restarting the opening transition.
     static bool canReuseHDRPresentation(bool firstFramePresented, bool hdrPrepared);
-
-    bool usesNativeSDRMetalRenderer() const;
-    QVCocoaFunctions::HDRRendererDiagnostics nativeMetalRendererDiagnostics() const;
-    bool usesNativeHDRNavigationOverlay() const;
-    void setHDRPresentationActive(bool active);
-    void setHDRNavigationOverlay(int index, const QRectF &viewportRect, qreal opacity,
-                                 bool previous, bool hovered, bool pressed, bool enabled);
-    void clearHDRNavigationOverlays();
-    void setHDRBoundaryHintOverlay(const QRectF &viewportRect, const QImage &image);
-    void setHDRBoundaryHintOpacity(qreal opacity);
-    void clearHDRBoundaryHintOverlay();
 
     int getFitOverscan() const { return fitOverscan; }
 
@@ -312,17 +298,7 @@ protected:
 
     void logViewportState(const char *phase) const;
 
-    void updateHDRRenderer();
-
-    void requestHDRRendererUpdate();
-
     QPolygonF getHDRViewportCorners() const;
-
-    void stageHDRGeometry(const QSize &viewportSize, const QPolygonF &imageCorners);
-
-    void finishHDRGeometryStabilization();
-
-    void logHDRState(const char *phase) const;
 
     void setTransformWithNormalization(const QTransform &matrix);
 
@@ -367,8 +343,6 @@ protected:
 
     void applyScrollBarTheme(Qv::Theme theme);
 
-    void applyHDRViewportBackground(Qv::Theme theme);
-
 private slots:
     void animatedFrameChanged(QRect rect);
 
@@ -378,8 +352,6 @@ private slots:
 
 private:
     enum class ScrollEdge { None, Minimum, Maximum };
-
-    void ensureHDRRenderer();
 
     ScrollEdge getScrollEdge(const QScrollBar *scrollBar) const;
     void captureFullScreenPanEdges();
@@ -400,6 +372,7 @@ private:
     };
 
     friend class QVComparison;
+    friend class NativeImagePresentation;
     QVComparison *comparison = nullptr;
     qreal comparisonMinimumZoom() const;
     qreal boundedViewZoom(qreal level) const;
@@ -417,7 +390,7 @@ private:
     void cancelPostLayoutZoomAnchor();
 
     QVGraphicsImageItem *loadedPixmapItem{ nullptr };
-    std::unique_ptr<QVCocoaFunctions::HDRRenderer> hdrRenderer;
+    std::unique_ptr<NativeImagePresentation> presentation;
 
     Qv::SmoothScalingMode smoothScalingMode{ Qv::SmoothScalingMode::Disabled };
     std::optional<qreal> smoothScalingLimit;
@@ -484,31 +457,16 @@ private:
     // One immutable, oriented RGBA snapshot shared with native transition
     // providers. Source content and orientation, not viewport geometry, key it.
 
-    QVImageCore imageCore{ this };
+    QVImageCore imageCore;
 
     QTimer *expensiveScaleTimer;
     QTimer *vectorRefineTimer;
     QTimer *constrainBoundsTimer;
     QTimer *verticalScrollBarGeometryTimer;
     QTimer *hideCursorTimer;
-    QTimer *hdrPresentationTimer;
-    QTimer *hdrGeometryTimer;
-    QTimer *hdrFrameRequestTimer;
-    QElapsedTimer hdrInteractionClock;
-    QElapsedTimer hdrScrollInteractionClock;
-    qreal hdrInteractionZoomMilliseconds{ 0.0 };
-    int hdrInteractionStep{ -1 };
-    bool hdrActivationCompleted{ false };
-    bool hdrPresentationActive{ true };
-    quint64 hdrPresentationRequestGeneration{ 0 };
-    bool hdrRendererActive{ false };
-    bool hdrLayoutReady{ false };
-    bool hdrPendingGeometryValid{ false };
     bool hdrInteractionTestScheduled{ false };
     bool hdrThemeTestScheduled{ false };
     bool hdrFocusTransitionTestScheduled{ false };
-    QSize hdrPendingViewportSize;
-    QPolygonF hdrPendingImageCorners;
 
     ScrollHelper *scrollHelper;
     AxisLocker scrollAxisLocker;

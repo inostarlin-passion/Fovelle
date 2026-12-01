@@ -4,130 +4,18 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 # Explicit zero disables CTest execution timeouts, including inherited defaults.
 # QtTest retains its own framework watchdog; functional timing assertions remain.
 
-set(FOVELLE_TEST_SOURCES
+add_executable(fovelle_tests
     tst_qviewtests.cpp
     about_update_tests.mm
     native_titlebar_probe.mm
     native_color_fixtures.mm
-    ../src/mainwindow.cpp
-    ../src/conversiondialog.cpp
-    ../src/imageconversion.cpp
-    ../src/imageconversioncodecs.mm
-    ../src/openwith.cpp
-    ../src/qvfileenumerator.cpp
-    ../src/qvgraphicsview.cpp
-    ../src/qvcomparison.cpp
-    ../src/qvthumbnailstrip.cpp
-    ../src/qvpngthumbnail.cpp
-    ../src/qvgraphicsimageitem.cpp
-    ../src/qvmenu.cpp
-    ../src/qvoptionsdialog.cpp
-    ../src/qvapplication.cpp
-    ../src/qvaboutdialog.cpp
-    ../src/qvrenamedialog.cpp
-    ../src/qvinfodialog.cpp
-    ../src/colorinformation.cpp
-    ../src/svgcolor.cpp
-    ../src/qvimagecore.cpp
-    ../src/qvimageloader.cpp
-    ../src/urldownload.cpp
-    ../src/asyncwork.cpp
-    ../src/qvmovie.cpp
-    ../src/qvshortcutdialog.cpp
-    ../src/actionmanager.cpp
-    ../src/axislocker.cpp
-    ../src/logicalpixelfitter.cpp
-    ../src/scrollhelper.cpp
-    ../src/settingsmanager.cpp
-    ../src/shortcutmanager.cpp
-    ../src/simplefonticonengine.cpp
-    ../src/updatechecker.cpp
-    ../src/nativedialogs.cpp
-    ../src/qvcocoafunctions.mm
+    $<TARGET_OBJECTS:fovelle_resources>
 )
-
-set(FOVELLE_TEST_HEADERS
-    ../src/mainwindow.h
-    ../src/conversiondialog.h
-    ../src/imageconversion.h
-    ../src/openwith.h
-    ../src/qvfileenumerator.h
-    ../src/qvgraphicsview.h
-    ../src/qvcomparison.h
-    ../src/qvthumbnailstrip.h
-    ../src/qvpngthumbnail.h
-    ../src/qvgraphicsimageitem.h
-    ../src/qvmenu.h
-    ../src/qvnamespace.h
-    ../src/qvoptionsdialog.h
-    ../src/qvapplication.h
-    ../src/qvaboutdialog.h
-    ../src/fileversion.h
-    ../src/qvrenamedialog.h
-    ../src/qvinfodialog.h
-    ../src/colorinformation.h
-    ../src/qvimagecore.h
-    ../src/qvimageloader.h
-    ../src/urldownload.h
-    ../src/asyncwork.h
-    ../src/qvmovie.h
-    ../src/qvshortcutdialog.h
-    ../src/actionmanager.h
-    ../src/axislocker.h
-    ../src/logicalpixelfitter.h
-    ../src/scrollhelper.h
-    ../src/settingsmanager.h
-    ../src/shortcutmanager.h
-    ../src/simplefonticonengine.h
-    ../src/updatechecker.h
-    ../src/nativedialogs.h
-    ../src/qvcocoafunctions.h
-)
-
-set(FOVELLE_TEST_FORMS
-    ../src/mainwindow.ui
-    ../src/qvoptionsdialog.ui
-    ../src/qvaboutdialog.ui
-    ../src/qvinfodialog.ui
-    ../src/qvshortcutdialog.ui
-)
-
-add_executable(fovelle_tests
-    ${FOVELLE_TEST_SOURCES}
-    ${FOVELLE_TEST_HEADERS}
-    ${FOVELLE_TEST_FORMS}
-    ../resources/resources.qrc
-)
-fovelle_link_sparkle(fovelle_tests)
-set_source_files_properties(../src/imageconversioncodecs.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-target_include_directories(fovelle_tests PRIVATE ../src)
-target_link_libraries(fovelle_tests PRIVATE
-    Qt${QT_VERSION_MAJOR}::Core
-    ZLIB::ZLIB
-    png_static
-    webpdemux
-    libwebpmux
-    Qt${QT_VERSION_MAJOR}::Gui
-    Qt${QT_VERSION_MAJOR}::Network
-    Qt${QT_VERSION_MAJOR}::Widgets
-    Qt${QT_VERSION_MAJOR}::Svg
-    Qt${QT_VERSION_MAJOR}::Concurrent
-    Qt${QT_VERSION_MAJOR}::Test
-    "-framework Cocoa"
-    "-framework CoreGraphics"
-    "-framework ImageIO"
-    "-framework CoreImage"
-    "-framework Metal"
-    "-framework QuartzCore"
-    "-framework ColorSync"
-    "-framework CoreServices"
-    "-framework UniformTypeIdentifiers"
-)
+target_link_libraries(fovelle_tests PRIVATE fovelle_ui Qt${QT_VERSION_MAJOR}::Test
+    Qt${QT_VERSION_MAJOR}::Svg Qt${QT_VERSION_MAJOR}::Concurrent
+    "-framework Cocoa" "-framework ImageIO" "-framework CoreImage" "-framework ColorSync")
+set_property(TARGET fovelle_tests APPEND PROPERTY BUILD_RPATH "${FOVELLE_SPARKLE_ROOT}")
 target_compile_definitions(fovelle_tests PRIVATE
-    FOVELLE_HDR_SURFACE_TESTING
-    FOVELLE_MOVIE_TEST_METRICS
-    "VERSION=${PROJECT_VERSION}"
-    "VERSION_STRING=\"${PROJECT_VERSION}\""
     "FOVELLE_TEST_FIXTURE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\""
     QT_DEPRECATED_WARNINGS
     QT_NO_FOREACH
@@ -140,9 +28,37 @@ if(FOVELLE_BUILD_TRANSLATIONS)
         add_dependencies(fovelle_tests Fovelle_lrelease)
     endif()
 endif()
-if(QV_DISABLE_ONLINE_VERSION_CHECK)
-    target_compile_definitions(fovelle_tests PRIVATE QV_DISABLE_ONLINE_VERSION_CHECK)
-endif()
+
+function(fovelle_architecture_test component library)
+    set(target fovelle_architecture_${component})
+    add_executable(${target} architecture_${component}.cpp)
+    target_link_libraries(${target} PRIVATE ${library} Qt${QT_VERSION_MAJOR}::Test)
+    add_test(NAME ${target} COMMAND ${target})
+    set_tests_properties(${target} PROPERTIES LABELS architecture TIMEOUT 0)
+endfunction()
+fovelle_architecture_test(async fovelle_async)
+fovelle_architecture_test(core fovelle_core)
+fovelle_architecture_test(platform fovelle_platform)
+set_tests_properties(fovelle_architecture_platform PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+fovelle_architecture_test(viewport fovelle_viewport)
+fovelle_architecture_test(thumbnail fovelle_thumbnail)
+fovelle_architecture_test(conversion fovelle_conversion)
+target_link_libraries(fovelle_architecture_conversion PRIVATE Qt${QT_VERSION_MAJOR}::Gui)
+
+add_executable(fovelle_imageloader_lifecycle_tests tst_imageloader_lifecycle.cpp)
+target_link_libraries(fovelle_imageloader_lifecycle_tests PRIVATE
+    fovelle_core Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME FovelleImageLoaderLifecycle COMMAND fovelle_imageloader_lifecycle_tests)
+set_tests_properties(FovelleImageLoaderLifecycle PROPERTIES LABELS architecture TIMEOUT 0)
+
+add_executable(fovelle_scrollhelper_tests tst_scrollhelper.cpp)
+target_link_libraries(fovelle_scrollhelper_tests PRIVATE fovelle_viewport Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME FovelleScrollHelper COMMAND fovelle_scrollhelper_tests)
+set_tests_properties(FovelleScrollHelper PROPERTIES LABELS architecture TIMEOUT 0)
+
+add_test(NAME FovelleArchitectureBoundaries COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/architecture_boundaries.py)
+set_tests_properties(FovelleArchitectureBoundaries PROPERTIES LABELS architecture TIMEOUT 0)
 
 # This is an opt-in system-level reproduction driver. Unlike the QtTest target
 # above, it launches the real app and posts a fixed CoreGraphics HID drag
@@ -757,7 +673,7 @@ endif()
 if(FOVELLE_EXTENDED_TESTS)
     add_test(NAME FovelleImportantFixesStatic
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/important_fixes_tests.py)
-    add_test(NAME FovelleImportantFixesLoader COMMAND fovelle_tests
+    add_test(NAME FovelleImportantFixesLoader COMMAND fovelle_imageloader_lifecycle_tests
         testLoaderSupersessionCancellation testLoaderCancellationLifecycle testLoaderForegroundIsolation
         testLoaderPoolBoundAndDrain -v1)
     set_tests_properties(FovelleImportantFixesLoader PROPERTIES

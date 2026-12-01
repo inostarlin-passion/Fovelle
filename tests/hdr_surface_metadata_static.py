@@ -3,7 +3,7 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 class HDRSurfaceMetadata(unittest.TestCase):
     def test_task_owned_metadata(self):
-        source=(ROOT/'src/qvcocoafunctions.mm').read_text()
+        source=(ROOT/'src/cocoametalrenderer.mm').read_text()
         schedule=source.split('void schedulePersistentSurfacePreparation()')[1].split('int maximumFramesPerSecondForCurrentDisplay')[0]
         for token in ('effectiveHDRHeadroom(', 'surfaceContentHeadroom', 'CGImageCreateCopyWithContentHeadroom(', '@available(macOS 15.0', 'CGImageRelease(surface)', 'persistentSurfaceSerial == surfaceSerial'):
             self.assertTrue(token in schedule, token)

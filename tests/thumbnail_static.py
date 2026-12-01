@@ -10,9 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ThumbnailWiring(unittest.TestCase):
     def test_build_and_native_overlay(self):
-        for name in ("CMakeLists.txt", "tests/CMakeLists.txt", "src/src.pri"):
+        for name in ("cmake/Components.cmake", "src/src.pri"):
             self.assertIn("qvthumbnailstrip.cpp", (ROOT / name).read_text())
-        cocoa = (ROOT / "src/qvcocoafunctions.mm").read_text()
+        cocoa = (ROOT / "src/cocoametalrenderer.mm").read_text()
         self.assertIn("[navigationOverlayLayer addSublayer:thumbnailLayer]", cocoa)
         self.assertIn("setThumbnailOpacity", cocoa)
 
@@ -35,7 +35,7 @@ class ThumbnailWiring(unittest.TestCase):
         fallback = strip.split("QImage readQtPreview(", 1)[1].split("Preview readPreview", 1)[0]
         self.assertIn("MaxEstimatedBytes", fallback)
         self.assertLess(fallback.index("fileBytes > MaxSvgSourceBytes"), fallback.index("reader.size()"))
-        cocoa = (ROOT / "src/qvcocoafunctions.mm").read_text()
+        cocoa = (ROOT / "src/cocoaimagedecoder.mm").read_text()
         native = cocoa.split("QVCocoaFunctions::readThumbnail(", 1)[1].split(
             "void QVCocoaFunctions::", 1)[0]
         for gate in ("MaxNativeThumbnailPixels", "MaxRawThumbnailPixels", "MaxThumbnailEPSBytes"):
@@ -51,7 +51,7 @@ class ThumbnailWiring(unittest.TestCase):
         self.assertIn("scrollBy(", wheel)
         for action in ("activate(", "openThumbnail(", "goToFile("):
             self.assertNotIn(action, wheel + scroll)
-        cocoa = (ROOT / "src/qvcocoafunctions.mm").read_text()
+        cocoa = (ROOT / "src/cocoametalrenderer.mm").read_text()
         progress = cocoa.split("    void setThumbnailTransitionProgress(", 1)[1].split(
             "    void ", 1)[0]
         self.assertIn("thumbnailOutgoingLayer.opacity", progress)
@@ -78,7 +78,7 @@ class ThumbnailWiring(unittest.TestCase):
         self.assertIn("core.openThumbnail(index, path, snapshot, verified)", activate)
 
     def test_large_png_and_webp_admission(self):
-        cocoa = (ROOT / "src/qvcocoafunctions.mm").read_text()
+        cocoa = (ROOT / "src/cocoaimagedecoder.mm").read_text()
         native = cocoa.split("QVCocoaFunctions::readThumbnail(", 1)[1].split(
             "void QVCocoaFunctions::", 1)[0]
         self.assertLess(native.index("readLargePngThumbnail("),
@@ -103,7 +103,7 @@ class ThumbnailWiring(unittest.TestCase):
         self.assertIn("PNG_PASS_ROWS", png)
         self.assertNotIn("png_read_image(", png)
         self.assertNotIn("readAll(", png)
-        for name in ("CMakeLists.txt", "tests/CMakeLists.txt", "src/src.pri"):
+        for name in ("cmake/Components.cmake", "src/src.pri"):
             self.assertIn("qvpngthumbnail.cpp", (ROOT / name).read_text())
 
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
@@ -111,7 +111,7 @@ class ThumbnailWiring(unittest.TestCase):
         self.assertIn("QVImageLoader::fileVersion(path) != version", strip)
 
     def test_large_tiff_admission_is_format_scoped(self):
-        cocoa = (ROOT / "src/qvcocoafunctions.mm").read_text()
+        cocoa = (ROOT / "src/cocoaimagedecoder.mm").read_text()
         native = cocoa.split("QVCocoaFunctions::readThumbnail(", 1)[1].split(
             "void QVCocoaFunctions::", 1)[0]
         gates = (
@@ -142,7 +142,7 @@ class ThumbnailWiring(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
     def test_raw_thumbnail_uses_oriented_decode_graph(self):
-        cocoa = (ROOT / "src/qvcocoafunctions.mm").read_text()
+        cocoa = (ROOT / "src/cocoaimagedecoder.mm").read_text()
         raw = cocoa.split("QVCocoaFunctions::readThumbnail(", 1)[1].split(
             "if (isRawImageType(type))", 1)[1].split("UTType *imageType", 1)[0]
         self.assertIn("filter.orientation = sourceOrientation(source, 0)", raw)
@@ -155,7 +155,7 @@ class ThumbnailWiring(unittest.TestCase):
 class ThumbnailRepairs(unittest.TestCase):
     def setUp(self):
         self.strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
-        self.native = (ROOT / "src/qvcocoafunctions.mm").read_text()
+        self.native = (ROOT / "src/cocoaimagedecoder.mm").read_text()
         self.async_code = (ROOT / "src/asyncwork.cpp").read_text()
 
     def test_live_subscription_and_file_version(self):
@@ -194,9 +194,10 @@ class ThumbnailRepairs(unittest.TestCase):
         self.assertIn("readEmbeddedRawStripThumbnail(source", self.native)
 
     def test_native_content_and_geometry_can_change_independently(self):
-        self.assertIn("thumbnailCellsLayer.masksToBounds = YES", self.native)
-        self.assertIn("tile.image.cacheKey()", self.native)
-        self.assertIn("thumbnailBackgroundKey", self.native)
+        renderer = (ROOT / "src/cocoametalrenderer.mm").read_text()
+        self.assertIn("thumbnailCellsLayer.masksToBounds = YES", renderer)
+        self.assertIn("tile.image.cacheKey()", renderer)
+        self.assertIn("thumbnailBackgroundKey", renderer)
         self.assertIn("void QVThumbnailStrip::drawContent", self.strip)
         self.assertIn("update(dirty)", self.strip)
 
@@ -205,7 +206,7 @@ class ThumbnailCompileCommands(unittest.TestCase):
     build_dir = None
     webp_source = None
 
-    def test_bundled_webp_header_is_reachable_for_both_targets(self):
+    def test_shared_decoder_uses_bundled_webp_header(self):
         if self.build_dir is None:
             self.skipTest("Configure a CMake build to check generated compile commands")
         expected_header = (self.webp_source / "src/webp/decode.h").resolve(strict=True)

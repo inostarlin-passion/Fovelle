@@ -1,7 +1,7 @@
 #ifndef QVFILEENUMERATOR_H
 #define QVFILEENUMERATOR_H
 
-#include "qvnamespace.h"
+#include "imagecoresettings.h"
 #include "asyncwork.h"
 #include <QSet>
 #include <QCollator>
@@ -46,6 +46,7 @@ public:
     };
 
     explicit QVFileEnumerator(QObject *parent = nullptr);
+    QVFileEnumerator(const ImageCoreSettings &settings, QObject *parent);
 
     struct ScanOptions
     {
@@ -69,7 +70,7 @@ public:
     void setSortMode(const Qv::SortMode mode);
     bool getSortDescending() const { return sortDescending; }
     void setSortDescending(const bool descending);
-    void loadSettings(const bool isInitialLoad);
+    void applySettings(const ImageCoreSettings &settings);
 
 signals:
     void sortParametersChanged();
@@ -89,7 +90,9 @@ private:
 
     QCollator collator;
 
-    bool isLoopFoldersEnabled{ true };
+    QSet<QString> extensions;
+    QSet<QString> mimeTypes;
+    bool isLoopFoldersEnabled{ false };
     Qv::SortMode sortMode{ Qv::SortMode::Name };
     bool sortDescending{ false };
     bool allowMimeContentDetection{ false };

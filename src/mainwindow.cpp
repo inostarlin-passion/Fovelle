@@ -1,4 +1,7 @@
 #include "mainwindow.h"
+#include "nativeimagepresentation.h"
+#include "filenavigation.h"
+#include "windowsession.h"
 #include "conversiondialog.h"
 #include "qvthumbnailstrip.h"
 #include "qvcomparison.h"
@@ -283,7 +286,16 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
     });
     markConstruction("graphics-view-ready");
 
-    thumbnailStrip = new QVThumbnailStrip(this, graphicsView);
+    thumbnailStrip = new QVThumbnailStrip(*this, *graphicsView, graphicsView->thumbnailImageCore(),
+                                          graphicsView->nativePresentation(),
+                                          [this] { return getViewportPosition().obscuredHeight; });
+    thumbnailStrip->setTheme(qvApp->getSettingsManager().getEnum<Qv::Theme>("theme"));
+    connect(graphicsView, &QVGraphicsView::fileChanged, thumbnailStrip,
+            &QVThumbnailStrip::imageCommitted);
+    connect(thumbnailStrip, &QVThumbnailStrip::messageRequested, this,
+            &MainWindow::showThumbnailMessage);
+    connect(thumbnailStrip, &QVThumbnailStrip::cursorHoldRequested, graphicsView,
+            &QVGraphicsView::holdThumbnailCursor);
     thumbnailStrip->setHoverEnabled(
             qvApp->getSettingsManager().getBoolean("thumbnailhoverenabled"));
     connect(&qvApp->getSettingsManager(), &SettingsManager::thumbnailHoverChanged, thumbnailStrip,
@@ -309,7 +321,7 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
             navigationBoundaryHintTimer->start(NavigationBoundaryHintDisplayDuration);
         } else {
             navigationBoundaryHint->hide();
-            graphicsView->clearHDRBoundaryHintOverlay();
+            graphicsView->nativePresentation().clearHDRBoundaryHintOverlay();
         }
     });
     navigationBoundaryHintTimer = new QTimer(this);
@@ -374,7 +386,7 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
             setProperty("fovelleNavigationProbeActive", true);
             nextImageButton->setProperty("paintOpacity", 0.5);
             nextImageButtonRequestedVisible = true;
-            if (graphicsView->usesNativeHDRNavigationOverlay()) {
+            if (graphicsView->nativePresentation().usesNativeHDRNavigationOverlay()) {
                 nextImageButton->hide();
                 syncNavigationButtonOverlay(nextImageButton);
             } else {
@@ -398,8 +410,9 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
                 { QStringLiteral("has_graphics_effect"),
                   nextImageButton->graphicsEffect() != nullptr },
                 { QStringLiteral("presentation_surface"),
-                  graphicsView->usesNativeHDRNavigationOverlay() ? QStringLiteral("metal-sublayer")
-                                                                 : QStringLiteral("qt-widget") },
+                  graphicsView->nativePresentation().usesNativeHDRNavigationOverlay()
+                          ? QStringLiteral("metal-sublayer")
+                          : QStringLiteral("qt-widget") },
                 { QStringLiteral("qt_widget_visible"), nextImageButton->isVisible() },
             };
             qInfo().noquote() << "FOVELLE_NAV"
@@ -683,12 +696,12 @@ bool MainWindow::event(QEvent *event)
     if (activated && !qvApp->getIsApplicationQuitting()) {
         lastActivated.start();
         if (graphicsView)
-            graphicsView->setHDRPresentationActive(true);
+            graphicsView->nativePresentation().setHDRPresentationActive(true);
     } else if (deactivated && graphicsView) {
-        graphicsView->setHDRPresentationActive(false);
+        graphicsView->nativePresentation().setHDRPresentationActive(false);
     }
     if (isComparing() && (activated || deactivated)) {
-        comparison->candidateView()->setHDRPresentationActive(activated);
+        comparison->candidateView()->nativePresentation().setHDRPresentationActive(activated);
         if (deactivated) {
             comparison->cancelInput();
             comparison->cancelDividerDrag();
@@ -712,7 +725,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
         return QRect(graphicsView->mapTo(this, button->geometry().topLeft()), button->size());
     };
     const auto updateNativeHover = [this, &navigationWindowRect](const QPoint &position) {
-        if (!graphicsView->usesNativeHDRNavigationOverlay())
+        if (!graphicsView->nativePresentation().usesNativeHDRNavigationOverlay())
             return;
         const bool previousHovered = previousImageButtonRequestedVisible
                 && navigationWindowRect(previousImageButton).contains(position);
@@ -751,7 +764,8 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
         }
     } else if ((event->type() == QEvent::MouseButtonPress
                 || event->type() == QEvent::MouseButtonRelease)
-               && watchedWidget && graphicsView->usesNativeHDRNavigationOverlay()) {
+               && watchedWidget
+               && graphicsView->nativePresentation().usesNativeHDRNavigationOverlay()) {
         const auto *mouseEvent = static_cast<QMouseEvent *>(event);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
         const QPoint watchedPosition = mouseEvent->position().toPoint();
@@ -921,7 +935,7 @@ void MainWindow::hideNavigationBoundaryHint()
     navigationBoundaryHintTimer->stop();
     if (currentBoundaryHintOpacity <= 0.001) {
         navigationBoundaryHint->hide();
-        graphicsView->clearHDRBoundaryHintOverlay();
+        graphicsView->nativePresentation().clearHDRBoundaryHintOverlay();
         return;
     }
     navigationBoundaryHintAnimation->stop();
@@ -952,20 +966,22 @@ void MainWindow::syncNavigationBoundaryHintOverlay()
         return;
     auto *hint = static_cast<NavigationBoundaryHint *>(navigationBoundaryHint);
     if (currentBoundaryHintOpacity <= 0.001) {
-        if (graphicsView->usesNativeHDRNavigationOverlay()) {
-            graphicsView->setHDRBoundaryHintOverlay(hint->geometry(), hint->nativeImage());
-            graphicsView->setHDRBoundaryHintOpacity(0.0);
+        if (graphicsView->nativePresentation().usesNativeHDRNavigationOverlay()) {
+            graphicsView->nativePresentation().setHDRBoundaryHintOverlay(hint->geometry(),
+                                                                         hint->nativeImage());
+            graphicsView->nativePresentation().setHDRBoundaryHintOpacity(0.0);
             hint->hide();
         }
         return;
     }
 
-    if (graphicsView->usesNativeHDRNavigationOverlay()) {
-        graphicsView->setHDRBoundaryHintOverlay(hint->geometry(), hint->nativeImage());
-        graphicsView->setHDRBoundaryHintOpacity(currentBoundaryHintOpacity);
+    if (graphicsView->nativePresentation().usesNativeHDRNavigationOverlay()) {
+        graphicsView->nativePresentation().setHDRBoundaryHintOverlay(hint->geometry(),
+                                                                     hint->nativeImage());
+        graphicsView->nativePresentation().setHDRBoundaryHintOpacity(currentBoundaryHintOpacity);
         hint->hide();
     } else {
-        graphicsView->clearHDRBoundaryHintOverlay();
+        graphicsView->nativePresentation().clearHDRBoundaryHintOverlay();
         hint->show();
         hint->raise();
     }
@@ -1006,7 +1022,7 @@ void MainWindow::syncNavigationButtonOverlay(QPushButton *button)
     if (index < 0)
         return;
 
-    const bool nativeOverlay = graphicsView->usesNativeHDRNavigationOverlay();
+    const bool nativeOverlay = graphicsView->nativePresentation().usesNativeHDRNavigationOverlay();
     const bool requestedVisible =
             index == 0 ? previousImageButtonRequestedVisible : nextImageButtonRequestedVisible;
     if (!nativeOverlay) {
@@ -1024,7 +1040,7 @@ void MainWindow::syncNavigationButtonOverlay(QPushButton *button)
             graphicsView->viewport()->mapFrom(graphicsView, button->geometry().topLeft());
     const QRectF viewportRect(viewportOrigin, button->size());
     const bool hovered = index == 0 ? previousImageButtonHovered : nextImageButtonHovered;
-    graphicsView->setHDRNavigationOverlay(
+    graphicsView->nativePresentation().setHDRNavigationOverlay(
             index, viewportRect, button->property("paintOpacity").toReal(), index == 0, hovered,
             pressedNavigationButton == index, button->isEnabled());
 }
@@ -1033,8 +1049,8 @@ void MainWindow::syncNavigationButtonOverlays()
 {
     if (!graphicsView)
         return;
-    if (!graphicsView->usesNativeHDRNavigationOverlay()) {
-        graphicsView->clearHDRNavigationOverlays();
+    if (!graphicsView->nativePresentation().usesNativeHDRNavigationOverlay()) {
+        graphicsView->nativePresentation().clearHDRNavigationOverlays();
         syncNavigationButtonOverlay(previousImageButton);
         syncNavigationButtonOverlay(nextImageButton);
         return;
@@ -1053,7 +1069,7 @@ void MainWindow::setNavigationButtonVisible(QPushButton *button, QPropertyAnimat
                                                            : nextImageButtonRequestedVisible;
     button->setProperty("navigationRequestedVisible", visible);
     if (requestedVisible == visible) {
-        if (graphicsView->usesNativeHDRNavigationOverlay())
+        if (graphicsView->nativePresentation().usesNativeHDRNavigationOverlay())
             button->hide();
         else if (visible && button->property("paintOpacity").toReal() > 0.001)
             button->show();
@@ -1064,7 +1080,8 @@ void MainWindow::setNavigationButtonVisible(QPushButton *button, QPropertyAnimat
 
     if (visible) {
         animation->stop();
-        const bool nativeOverlay = graphicsView->usesNativeHDRNavigationOverlay();
+        const bool nativeOverlay =
+                graphicsView->nativePresentation().usesNativeHDRNavigationOverlay();
         if (!nativeOverlay && button->property("paintOpacity").toReal() <= 0.001)
             button->show();
         if (nativeOverlay)
@@ -1103,7 +1120,7 @@ void MainWindow::hideNavigationButtonsImmediately()
     previousImageButton->hide();
     nextImageButton->hide();
     if (graphicsView)
-        graphicsView->clearHDRNavigationOverlays();
+        graphicsView->nativePresentation().clearHDRNavigationOverlays();
 }
 
 void MainWindow::updateNavigationButtonVisibility(const QPoint &windowPosition)
@@ -1222,7 +1239,7 @@ void MainWindow::restoreImageFocusAfterInfo()
     // the focus handoff, using current eligibility rather than a saved flag.
     QTimer::singleShot(0, this, [this, canRestore]() {
         if (canRestore() && isActiveWindow() && graphicsView)
-            graphicsView->setHDRPresentationActive(true);
+            graphicsView->nativePresentation().setHDRPresentationActive(true);
     });
 }
 
@@ -1432,7 +1449,7 @@ void MainWindow::endNativeFullScreenTransition()
             setGeometry(geometryToRestore);
     }
     graphicsView->endFullScreenPanPreservation();
-    graphicsView->synchronizeNativeImageGeometryForFullScreenTransition();
+    graphicsView->nativePresentation().synchronizeNativeImageGeometryForFullScreenTransition();
     if (isComparing()) {
         comparison->candidateView()->endFullScreenPanPreservation();
         comparison->scheduleLayout();
@@ -1498,6 +1515,7 @@ void MainWindow::settingsUpdated()
         updateNavigationBoundaryHintGeometry();
     }
 
+    thumbnailStrip->setTheme(theme);
     thumbnailStrip->refresh();
 
     // repaint in case background color changed
@@ -1679,7 +1697,7 @@ void MainWindow::requestPopulateOpenWithMenu()
     const QPointer<MainWindow> owner(this);
     const auto sourceLifetime = graphicsView->getSourceLifetime();
     openWithTicket = QvAsync::run(
-            // The worker must never dereference a window, including during shutdown.
+            *this, // The worker must never dereference a window, including during shutdown.
             [filePath, sourceLifetime,
              provider = openWithItemProvider]() -> QList<OpenWith::OpenWithItem> {
                 Q_UNUSED(sourceLifetime);
@@ -2057,48 +2075,37 @@ QScreen *MainWindow::screenContaining(const QRect &rect)
 
 const QJsonObject MainWindow::getSessionState() const
 {
-    QJsonObject state;
-
-    state["geometry"] = QString(saveGeometry().toBase64());
-
-    state["windowOnTop"] = getWindowOnTop();
-
-    state["titlebarHidden"] = getTitlebarHidden();
-
+    WindowSession::State state;
+    state.geometry = saveGeometry();
+    state.windowOnTop = getWindowOnTop();
+    state.titlebarHidden = getTitlebarHidden();
     if (getIsPixmapLoaded()) {
-        state["path"] = getCurrentFileDetails().fileInfo.absoluteFilePath();
-
-        if (getCurrentFileDetails().folderFileInfoList.getIsRecursive())
-            state["baseDir"] = getCurrentFileDetails().folderFileInfoList.getBaseDir();
+        const auto &details = getCurrentFileDetails();
+        state.path = details.fileInfo.absoluteFilePath();
+        if (details.folderFileInfoList.getIsRecursive())
+            state.baseDir = details.folderFileInfoList.getBaseDir();
     }
-
-    state["graphicsView"] =
+    state.graphicsView =
             isComparing() ? comparison->originalSession() : graphicsView->getSessionState();
-
-    return state;
+    return WindowSession::encode(state);
 }
 
-void MainWindow::loadSessionState(const QJsonObject &state, const bool isInitialPhase)
+void MainWindow::loadSessionState(const QJsonObject &json, const bool isInitialPhase)
 {
+    const auto state = WindowSession::decode(json);
     if (isInitialPhase) {
-        restoreGeometry(QByteArray::fromBase64(state["geometry"].toString().toUtf8()));
-
-        graphicsView->loadSessionState(state["graphicsView"].toObject());
-
+        restoreGeometry(state.geometry);
+        graphicsView->loadSessionState(state.graphicsView);
         return;
     }
 
-    if (state["windowOnTop"].toBool() != getWindowOnTop())
+    if (state.windowOnTop != getWindowOnTop())
         toggleWindowOnTop();
-
-    if (state["titlebarHidden"].toBool() != getTitlebarHidden())
+    if (state.titlebarHidden != getTitlebarHidden())
         toggleTitlebarHidden();
-
-    const QString path = state["path"].toString();
-    const QString baseDir = state.contains("baseDir") ? state["baseDir"].toString() : "";
-    if (!path.isEmpty()) {
+    if (!state.path.isEmpty()) {
         graphicsView->setLoadIsFromSessionRestore(true);
-        openFile(path, baseDir);
+        openFile(state.path, state.baseDir);
     }
 }
 
@@ -2214,7 +2221,7 @@ void MainWindow::askDeleteFile(bool permanent)
 
     const QFileInfo &fileInfo = getCurrentFileDetails().fileInfo;
     const QString fileName = getCurrentFileDetails().fileInfo.fileName();
-    const auto target = captureDeleteTarget(fileInfo.absoluteFilePath());
+    const auto target = FileOperations::captureDeleteTarget(fileInfo.absoluteFilePath());
 
     if (!target || !fileInfo.isWritable()) {
         NativeDialogs::showMessage(
@@ -2250,33 +2257,17 @@ void MainWindow::askDeleteFile(bool permanent)
 
 void MainWindow::deleteFile(bool permanent)
 {
-    const auto target = captureDeleteTarget(getCurrentFileDetails().fileInfo.absoluteFilePath());
+    const auto target = FileOperations::captureDeleteTarget(
+            getCurrentFileDetails().fileInfo.absoluteFilePath());
     if (target)
         deleteTarget(*target, permanent);
 }
 
-std::optional<MainWindow::DeleteTarget> MainWindow::captureDeleteTarget(const QString &path)
-{
-    if (path.isEmpty())
-        return std::nullopt;
-    struct stat status;
-    if (::lstat(QFile::encodeName(path).constData(), &status) != 0)
-        return std::nullopt;
-    const QByteArray identity = QByteArray::number(qulonglong(status.st_dev)) + ':'
-            + QByteArray::number(qulonglong(status.st_ino)) + ':'
-            + QByteArray::number(qlonglong(status.st_size)) + ':'
-            + QByteArray::number(qlonglong(status.st_mtimespec.tv_sec)) + ':'
-            + QByteArray::number(qlonglong(status.st_mtimespec.tv_nsec));
-    return DeleteTarget{ QFileInfo(path).absoluteFilePath(), identity };
-}
-
 void MainWindow::deleteTarget(const DeleteTarget &target, bool permanent)
 {
-    const auto current = captureDeleteTarget(target.path);
-    const QByteArray currentTarget = current ? current->identity : QByteArray();
     const QString filePath = target.path;
     const QString fileName = QFileInfo(filePath).fileName();
-    if (currentTarget != target.identity) {
+    if (!FileOperations::matches(target)) {
         NativeDialogs::showMessage(QMessageBox::Critical, tr("Can't delete %1.").arg(fileName), { },
                                    QMessageBox::Ok, this);
         return;
@@ -2288,18 +2279,8 @@ void MainWindow::deleteTarget(const DeleteTarget &target, bool permanent)
     if (wasCurrent)
         graphicsView->closeImage(true);
 
-    bool success;
-    QString trashFilePath;
-    if (permanent) {
-        success = QFile::remove(filePath);
-    } else {
-        QFile file(filePath);
-        success = file.moveToTrash();
-        if (success)
-            trashFilePath = file.fileName();
-    }
-
-    if (!success || QFile::exists(filePath)) {
+    const auto deleted = FileOperations::remove(target, permanent);
+    if (!deleted.success) {
         if (wasCurrent) {
             graphicsView->loadFile(filePath, { }, sourceLifetime);
             cancelSlideshow();
@@ -2318,8 +2299,8 @@ void MainWindow::deleteTarget(const DeleteTarget &target, bool permanent)
     else if (wasCurrent && afterDelete == Qv::AfterDelete::MoveBack)
         previousFile();
 
-    if (!trashFilePath.isEmpty())
-        lastDeletedFiles.push({ trashFilePath, filePath });
+    if (!deleted.trashPath.isEmpty())
+        lastDeletedFiles.push({ deleted.trashPath, filePath });
 
     disableActions();
 }
@@ -2335,7 +2316,8 @@ void MainWindow::undoDelete()
         return;
 
     const QFileInfo fileInfo(lastDeletedFile.pathInTrash);
-    bool success = QFile::rename(lastDeletedFile.pathInTrash, lastDeletedFile.previousPath);
+    bool success =
+            FileOperations::restore(lastDeletedFile.pathInTrash, lastDeletedFile.previousPath);
     if (!success) {
         NativeDialogs::showMessage(QMessageBox::Critical,
                                    tr("Failed undoing deletion of %1.").arg(fileInfo.fileName()),
@@ -2558,14 +2540,18 @@ void MainWindow::firstFile()
 
 void MainWindow::previousFile()
 {
-    graphicsView->goToFile(Qv::GoToFileMode::Previous, 0,
-                           !slideshowTimer || !slideshowTimer->isActive());
+    const auto mode = Qv::GoToFileMode::Previous;
+    graphicsView->goToFile(
+            mode, 0,
+            FileNavigation::reportsBoundary(mode, slideshowTimer && slideshowTimer->isActive()));
 }
 
 void MainWindow::nextFile()
 {
-    graphicsView->goToFile(Qv::GoToFileMode::Next, 0,
-                           !slideshowTimer || !slideshowTimer->isActive());
+    const auto mode = Qv::GoToFileMode::Next;
+    graphicsView->goToFile(
+            mode, 0,
+            FileNavigation::reportsBoundary(mode, slideshowTimer && slideshowTimer->isActive()));
 }
 
 void MainWindow::lastFile()

@@ -1,11 +1,10 @@
 #include "qvimagecore.h"
-#include "qvapplication.h"
-#include "qvcocoafunctions.h"
+#include "filenavigation.h"
+#include "cocoaimagedecoder.h"
 #include <algorithm>
 #include <cstring>
 #include <QDir>
 #include <QUrl>
-#include <QSettings>
 #include <QCollator>
 #include <QIcon>
 #include <QGuiApplication>
@@ -14,7 +13,17 @@
 #include <QSvgRenderer>
 #include <QPainter>
 
-QVImageCore::QVImageCore(QObject *parent) : QObject(parent)
+QVImageCore::QVImageCore(QObject *parent)
+    : QVImageCore(ImageCoreSettings::forInstalledDecoders(), parent)
+{
+}
+
+QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
+                         DisplayColorSpace readDisplayColorSpace)
+    : QObject(parent),
+      fileEnumerator(settings, this),
+      displayColorSpace(std::move(readDisplayColorSpace)),
+      colorSpaceConversion(settings.colorSpaceConversion)
 {
     QImageReader::setAllocationLimit(8192); // 8 GiB
 
@@ -72,13 +81,6 @@ QVImageCore::QVImageCore(QObject *parent) : QObject(parent)
             largestDimension = largerDimension;
     }
     imageLoader.setLargestDimension(largestDimension);
-
-    // Connect to settings signal
-    connect(&qvApp->getSettingsManager(), &SettingsManager::settingsUpdated, this,
-            &QVImageCore::settingsUpdated);
-    connect(qvApp, &QVApplication::folderListingsInvalidated, this,
-            &QVImageCore::markFolderInfoDirty);
-    settingsUpdated();
 }
 
 QVImageCore::~QVImageCore()
@@ -108,6 +110,7 @@ void QVImageCore::loadFile(const QString &fileName, const bool isReloading, cons
     pendingSourceLifetime = std::move(sourceLifetime);
 
     fileResolutionTicket = QvAsync::run(
+            *this,
             [fileInfo, sourceLifetime = pendingSourceLifetime] {
                 Q_UNUSED(sourceLifetime);
                 return fileInfo.isDir();
@@ -195,6 +198,7 @@ bool QVImageCore::checkThumbnailListing()
     }
     const auto generation = folderScanGeneration;
     thumbnailScanTicket = QvAsync::run(
+            *this,
             [root, options = fileEnumerator.scanOptions()] {
                 return QVFileEnumerator::scan(root, options);
             },
@@ -426,55 +430,12 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
     if (fileList.isEmpty())
         return result;
 
-    int newIndex = currentFileDetails.loadedIndexInFolder;
-    int searchDirection = 0;
-
-    switch (mode) {
-    case Qv::GoToFileMode::Constant: {
-        newIndex = index;
-        break;
-    }
-    case Qv::GoToFileMode::First: {
-        newIndex = 0;
-        searchDirection = 1;
-        break;
-    }
-    case Qv::GoToFileMode::Previous: {
-        if (newIndex == 0) {
-            if (fileEnumerator.getIsLoopFoldersEnabled())
-                newIndex = fileList.size() - 1;
-            else
-                result.reachedEnd = true;
-        } else
-            newIndex--;
-        searchDirection = -1;
-        break;
-    }
-    case Qv::GoToFileMode::Next: {
-        if (fileList.size() - 1 == newIndex) {
-            if (fileEnumerator.getIsLoopFoldersEnabled())
-                newIndex = 0;
-            else
-                result.reachedEnd = true;
-        } else
-            newIndex++;
-        searchDirection = 1;
-        break;
-    }
-    case Qv::GoToFileMode::Last: {
-        newIndex = fileList.size() - 1;
-        searchDirection = -1;
-        break;
-    }
-    case Qv::GoToFileMode::Random: {
-        if (fileList.size() > 1) {
-            int randomIndex = QRandomGenerator::global()->bounded(fileList.size() - 1);
-            newIndex = randomIndex + (randomIndex >= newIndex ? 1 : 0);
-        }
-        searchDirection = 1;
-        break;
-    }
-    }
+    const auto destination =
+            FileNavigation::destination(mode, currentFileDetails.loadedIndexInFolder, index,
+                                        fileList.size(), fileEnumerator.getIsLoopFoldersEnabled());
+    result.reachedEnd = destination.reachedEnd;
+    const int newIndex = destination.index;
+    const int searchDirection = destination.direction;
 
     if (result.reachedEnd) {
         if (folderInfoDirty)
@@ -489,6 +450,7 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
 
     loadInProgress = true;
     fileResolutionTicket = QvAsync::run(
+            *this,
             [fileList, newIndex, searchDirection, loadedIndex, hasCurrentPath,
              sourceLifetime = loadedSourceLifetime]() -> QString {
                 Q_UNUSED(sourceLifetime);
@@ -654,25 +616,16 @@ void QVImageCore::refreshDesiredImages(const bool includePreloads)
 
 QColorSpace QVImageCore::getTargetColorSpace() const
 {
-    return colorSpaceConversion == Qv::ColorSpaceConversion::AutoDetect ? detectDisplayColorSpace()
-            : colorSpaceConversion == Qv::ColorSpaceConversion::SRgb    ? QColorSpace::SRgb
-            : colorSpaceConversion == Qv::ColorSpaceConversion::DisplayP3 ? QColorSpace::DisplayP3
-                                                                          : QColorSpace();
-}
-
-QColorSpace QVImageCore::detectDisplayColorSpace() const
-{
-    const auto *widget = qobject_cast<QWidget *>(parent());
-    QWindow *window = widget ? widget->window()->windowHandle() : nullptr;
-    if (!window)
+    switch (colorSpaceConversion) {
+    case Qv::ColorSpaceConversion::AutoDetect:
+        return displayColorSpace ? displayColorSpace() : QColorSpace();
+    case Qv::ColorSpaceConversion::SRgb:
+        return QColorSpace::SRgb;
+    case Qv::ColorSpaceConversion::DisplayP3:
+        return QColorSpace::DisplayP3;
+    case Qv::ColorSpaceConversion::Disabled:
         return { };
-
-    const QByteArray profileData = QVCocoaFunctions::getIccProfileForWindow(window);
-
-    if (!profileData.isEmpty()) {
-        return QColorSpace::fromIccProfile(profileData);
     }
-
     return { };
 }
 
@@ -786,18 +739,13 @@ QPixmap QVImageCore::scaleExpensively(const QSizeF desiredSize)
     return result;
 }
 
-void QVImageCore::settingsUpdated()
+void QVImageCore::applySettings(const ImageCoreSettings &settings)
 {
-    auto &settingsManager = qvApp->getSettingsManager();
-
-    // Update folder info to reflect enumeration settings.
-    fileEnumerator.loadSettings(false);
+    fileEnumerator.applySettings(settings);
     updateFolderInfo();
 
-    // color space conversion
-    Qv::ColorSpaceConversion oldColorSpaceConversion = colorSpaceConversion;
-    colorSpaceConversion =
-            settingsManager.getEnum<Qv::ColorSpaceConversion>("colorspaceconversion");
+    const auto oldColorSpaceConversion = colorSpaceConversion;
+    colorSpaceConversion = settings.colorSpaceConversion;
 
     if (colorSpaceConversion != oldColorSpaceConversion && currentFileDetails.isPixmapLoaded
         && !loadInProgress)
