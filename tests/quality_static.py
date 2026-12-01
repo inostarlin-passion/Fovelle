@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from cocoa_sources import IMPLEMENTATIONS, INTERFACES, read_sources
 
 from project_version import read_project_version
 
@@ -40,8 +41,8 @@ def main() -> int:
         "src/mainwindow.cpp",
         "src/qvapplication.cpp",
         "src/actionmanager.cpp",
-        "src/qvcocoafunctions.h",
-        "src/qvcocoafunctions.mm",
+        *INTERFACES,
+        *IMPLEMENTATIONS,
         "src/qvgraphicsview.h",
         "src/qvgraphicsview.cpp",
         "src/qvimageloader.cpp",
@@ -189,8 +190,8 @@ def main() -> int:
         "discrete wheel events use configured actions; unmodified phased touchpad streams pan in pixels, while native pinch remains a separate zoom path",
     )
 
-    cocoa_header = source["src/qvcocoafunctions.h"]
-    cocoa_mm = source["src/qvcocoafunctions.mm"]
+    cocoa_header = read_sources(repo, INTERFACES)
+    cocoa_mm = read_sources(repo)
     loader_cpp = source["src/qvimageloader.cpp"]
     native_decoder_contract = contains_all(
         cocoa_header + cocoa_mm + loader_cpp,
@@ -758,8 +759,8 @@ def main() -> int:
     )
 
     theme_cpp = (
-        source["src/qvcocoafunctions.mm"]
-        + source["src/qvcocoafunctions.h"]
+        read_sources(repo)
+        + read_sources(repo, INTERFACES)
         + source["src/qvnamespace.h"]
         + source["src/qvgraphicsview.cpp"]
         + window_cpp

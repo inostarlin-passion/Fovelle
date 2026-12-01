@@ -12,11 +12,11 @@ class ColorContracts(unittest.TestCase):
         self.assertIn('vectorImage.colorSpace', read('src/qvgraphicsimageitem.cpp'))
         self.assertIn('renderer->load(image.encodedData)', read('src/qvgraphicsimageitem.cpp'))
     def test_netpbm_and_multi_image(self):
-        self.assertIn('isStandardNetpbm', read('src/qvcocoafunctions.mm'))
-        self.assertIn('selectedImageIndex', read('src/qvcocoafunctions.mm'))
+        self.assertIn('isStandardNetpbm', read('src/cocoaimagedecoder.mm'))
+        self.assertIn('selectedImageIndex', read('src/cocoaimagedecoder.mm'))
         self.assertIn('nativeResult.isMultiFrameImage', read('src/qvimageloader.cpp'))
     def test_vector_and_provider_precision(self):
-        s = read('src/qvcocoafunctions.mm')
+        s = read('src/cocoaimagedecoder.mm')
         self.assertIn('createSDRImage', s)
         self.assertIn('QImage::Format_RGBA64_Premultiplied', s)
         self.assertIn('componentBitsForQImage', s)

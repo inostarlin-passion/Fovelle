@@ -133,8 +133,6 @@ public:
 
     static bool wouldTriggerAction(const QKeyEvent *event, const QList<QKeySequence> &shortcuts);
 
-    static QIcon getCacheableIcon(const QString &cacheKey, const QIcon &icon);
-
     const QList<SRecent> &getRecentsList() const { return recentsList; }
 
     const QHash<QString, QAction *> &getActionLibrary() const { return actionLibrary; }

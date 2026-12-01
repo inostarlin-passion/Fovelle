@@ -4,8 +4,9 @@ import unittest
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / 'src/qvcocoafunctions.mm').read_text()
-VIEW = (ROOT / 'src/qvgraphicsview.cpp').read_text()
+SOURCE = "\n".join((ROOT / 'src' / path).read_text() for path in
+                   ('cocoahdr.mm', 'cocoametalrenderer.mm', 'cocoaimageutils.mm'))
+VIEW = (ROOT / 'src/nativeimagepresentation.cpp').read_text()
 
 class BrightnessSourceContracts(unittest.TestCase):
     def test_BR01_timing(self):
@@ -59,7 +60,7 @@ class ColorRegressionSourceContracts(unittest.TestCase):
         self.assertNotIn('smoothstep', body)
         self.assertNotIn('CIColorKernel', body)
     def test_CR02_platform_adaptation(self):
-        body = SOURCE.split('static CIImage *hdrDisplayEndpoint')[1].split('static QVector<float> sampleLinearHDRImage')[0]
+        body = SOURCE.split('static CIImage *hdrDisplayEndpoint')[1].split('QVector<float> sampleLinearHDRImage')[0]
         for value in ('headroom >= contentHeadroom', 'imageByApplyingGainMap',
                       'CIToneMapHeadroom', 'inputSourceHeadroom', 'inputTargetHeadroom'):
             self.assertIn(value, body)

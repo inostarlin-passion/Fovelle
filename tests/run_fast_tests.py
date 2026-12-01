@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
     'ImageLoaderTests': {'testColorSvgWideGamut', 'testColorNetpbm',
                          'testVectorDisplayTargetSwitch', 'testVectorRequestBurstAndDestruction'},
+    'ImageLoaderLifecycleTests': {'testUninterruptibleReadDoesNotBlockLatestRequest'},
     'FeatureTests': {'testKeepZoomPersistsAcrossProcesses', 'testUpdateConfigurationValidation',
                      'testOpenWithWorkerTeardownContract', 'testOpenWithLatestRequest'},
     'GraphicsViewTests': {'testMousePanKeepsOverflowRangeAndContinuity', 'testKeepZoomAcrossNavigation'},
@@ -183,7 +184,13 @@ def main():
                 if group['suite'] == 'WindowBehaviorTests':
                     rows['testHDRFullScreenVisualContinuity'] = manifest['portable_fullscreen_rows']
             try:
-                record = run_suite(executable, group['suite'], group['functions'], stage_env,
+                component_targets = {
+                    'ImageLoaderLifecycleTests': 'fovelle_imageloader_lifecycle_tests',
+                    'ScrollHelperTests': 'fovelle_scrollhelper_tests',
+                }
+                target = component_targets.get(group['suite'])
+                runner = str(Path(executable).with_name(target)) if target else executable
+                record = run_suite(runner, group['suite'], group['functions'], stage_env,
                                    destination, required_rows=rows)
             except RuntimeError:
                 record = json.loads((destination / (group['suite'] + '.json')).read_text())

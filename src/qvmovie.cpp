@@ -6,7 +6,7 @@
 #include "asyncwork.h"
 #include <list>
 #include <QThread>
-#include "qvcocoafunctions.h"
+#include "cocoaimagedecoder.h"
 
 #include "qelapsedtimer.h"
 #include "qimage.h"
@@ -539,7 +539,7 @@ void QVMoviePrivate::loadAsyncFrame()
         pendingFrame.reset();
     }
     frameTicket = QvAsync::run(
-            [decoder, target, cached] { return cached ? *cached : decoder->read(target); },
+            *q, [decoder, target, cached] { return cached ? *cached : decoder->read(target); },
             [this, generation, target, q](QFrameInfo info) {
                 if (generation != playbackGeneration)
                     return;

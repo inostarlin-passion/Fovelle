@@ -1,4 +1,6 @@
 #include "qvgraphicsview.h"
+#include "nativeimagepresentation.h"
+#include "viewportpolicy.h"
 #include "qvgraphicsimageitem.h"
 #include "qvcomparison.h"
 #include "qvapplication.h"
@@ -26,17 +28,41 @@
 #include <limits>
 
 namespace {
-qreal containedFitScale(const QSizeF &content, const QSize &viewport)
+ImageCoreSettings imageCoreSettings(const QVApplication &app, const SettingsManager &settings)
 {
-    // QGraphicsView compares floating-point scene bounds before computing
-    // integer scrollbar ranges. Leave room for transform and inset rounding.
-    constexpr qreal roundingMargin = 1.0 - 8.0 * std::numeric_limits<qreal>::epsilon();
-    return qMin(viewport.width() / content.width(), viewport.height() / content.height())
-            * roundingMargin;
+    ImageCoreSettings snapshot;
+    snapshot.extensions = app.getFileExtensionSet();
+    snapshot.mimeTypes = app.getMimeTypeNameSet();
+    snapshot.colorSpaceConversion =
+            settings.getEnum<Qv::ColorSpaceConversion>("colorspaceconversion");
+    snapshot.loopFolders = settings.getBoolean("loopfoldersenabled");
+    snapshot.allowMimeContentDetection = settings.getBoolean("allowmimecontentdetection");
+    snapshot.skipHiddenFiles = settings.getBoolean("skiphidden");
+    return snapshot;
 }
 } // namespace
 
-QVGraphicsView::QVGraphicsView(QWidget *parent) : QGraphicsView(parent)
+QVGraphicsView::~QVGraphicsView() = default;
+
+NativeImagePresentation &QVGraphicsView::nativePresentation()
+{
+    return *presentation;
+}
+
+const NativeImagePresentation &QVGraphicsView::nativePresentation() const
+{
+    return *presentation;
+}
+
+QVGraphicsView::QVGraphicsView(QWidget *parent)
+    : QGraphicsView(parent),
+      presentation(std::make_unique<NativeImagePresentation>(*this)),
+      imageCore(imageCoreSettings(*qvApp, qvApp->getSettingsManager()), this, [this] {
+          const auto *handle = window()->windowHandle();
+          const auto profile =
+                  handle ? QVCocoaFunctions::getIccProfileForWindow(handle) : QByteArray();
+          return profile.isEmpty() ? QColorSpace() : QColorSpace::fromIccProfile(profile);
+      })
 {
     // GraphicsView setup
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -165,76 +191,7 @@ QVGraphicsView::QVGraphicsView(QWidget *parent) : QGraphicsView(parent)
     loadedPixmapItem = new QVGraphicsImageItem();
     scene->addItem(loadedPixmapItem);
 
-    hdrFrameRequestTimer = new QTimer(this);
-    hdrFrameRequestTimer->setSingleShot(true);
-    hdrFrameRequestTimer->setInterval(0);
-    connect(hdrFrameRequestTimer, &QTimer::timeout, this, &QVGraphicsView::updateHDRRenderer);
-    hdrPresentationTimer = new QTimer(this);
-    hdrPresentationTimer->setInterval(16);
-    connect(hdrPresentationTimer, &QTimer::timeout, this, [this]() {
-        if (!hdrRendererActive || !hdrRenderer) {
-            hdrPresentationTimer->stop();
-            return;
-        }
-        const auto rendererState = hdrRenderer->diagnostics();
-        if (rendererState.firstFramePresented
-            && qEnvironmentVariableIsSet("FOVELLE_HDR_TRANSITION_LOG")) {
-            qInfo().noquote()
-                    << "FOVELLE_HDR_TRANSITION"
-                    << QJsonDocument(
-                               QJsonObject{
-                                       { QStringLiteral("active_requested"),
-                                         rendererState.presentationActiveRequested },
-                                       { QStringLiteral("animation_in_flight"),
-                                         rendererState.presentationAnimationInFlight },
-                                       { QStringLiteral("fallback_visible"),
-                                         loadedPixmapItem->isVisible() },
-                                       { QStringLiteral("opacity"), rendererState.layerOpacity },
-                                       { QStringLiteral("transition_count"),
-                                         static_cast<qint64>(
-                                                 rendererState.presentationTransitionCount) },
-                                       { QStringLiteral("timestamp_ms"),
-                                         QDateTime::currentMSecsSinceEpoch() },
-                                       { QStringLiteral("wants_edr"),
-                                         rendererState.wantsExtendedDynamicRangeContent },
-                               })
-                               .toJson(QJsonDocument::Compact);
-        }
-        const bool nativeSDRPresentation = getCurrentFileDetails().isNativeSDRLoaded;
-        const bool fullyVisible = (hdrPresentationActive || nativeSDRPresentation)
-                && rendererState.firstFramePresented
-                && (nativeSDRPresentation || rendererState.transitionProgress >= 0.999F)
-                && rendererState.presentationActiveRequested
-                && !rendererState.presentationAnimationInFlight
-                && rendererState.layerOpacity >= 0.999F;
-        if (fullyVisible) {
-            loadedPixmapItem->setVisible(false);
-            hdrActivationCompleted = true;
-            // Once the opaque native image surface is visible, repainting the
-            // hidden QGraphicsScene only creates an additional Qt backing
-            // store transaction for every scrollbar change. The native image layer
-            // and its native navigation sublayers are now the sole viewport
-            // presentation path, so leave the Qt pixels parked until the next
-            // image load.
-            setViewportUpdateMode(QGraphicsView::NoViewportUpdate);
-            hdrPresentationTimer->stop();
-            logHDRState("final-frame-visible");
-            return;
-        }
-        setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
-        loadedPixmapItem->setVisible(true);
-        hdrActivationCompleted = false;
-        if (rendererState.firstFramePresented && !rendererState.presentationActiveRequested
-            && !rendererState.presentationAnimationInFlight) {
-            hdrPresentationTimer->stop();
-            logHDRState("inactive-sdr-visible");
-        }
-    });
-    hdrGeometryTimer = new QTimer(this);
-    hdrGeometryTimer->setSingleShot(true);
-    hdrGeometryTimer->setInterval(34);
-    connect(hdrGeometryTimer, &QTimer::timeout, this,
-            &QVGraphicsView::finishHDRGeometryStabilization);
+    presentation->initialize();
     const auto viewportScrollChanged = [this]() {
         // Keep fullscreen preservation tied to user-visible viewport changes,
         // but do not infer user input from valueChanged alone: QAbstractScrollArea
@@ -258,9 +215,9 @@ QVGraphicsView::QVGraphicsView(QWidget *parent) : QGraphicsView(parent)
         // only changes after the native surface is fully active as an input
         // burst; otherwise cold open needlessly keeps the display link and
         // drawable pool busy for another 160 ms.
-        if (hdrActivationCompleted)
-            hdrScrollInteractionClock.restart();
-        requestHDRRendererUpdate();
+        if (presentation->hdrActivationCompleted)
+            presentation->hdrScrollInteractionClock.restart();
+        presentation->requestHDRRendererUpdate();
         if (getCurrentFileDetails().isVectorLoaded) {
             // Every pan source eventually changes a scrollbar: mouse drag,
             // wheel/trackpad, keyboard, scrollbar thumb, and constraint
@@ -284,11 +241,16 @@ QVGraphicsView::QVGraphicsView(QWidget *parent) : QGraphicsView(parent)
             [this](const Qt::ApplicationState state) {
                 const bool active =
                         state == Qt::ApplicationActive && window() && window()->isActiveWindow();
-                if (active != hdrPresentationActive)
-                    setHDRPresentationActive(active);
+                if (active != presentation->activeRequested)
+                    presentation->setHDRPresentationActive(active);
             });
 
     // Connect to settings signal
+    connect(&qvApp->getSettingsManager(), &SettingsManager::settingsUpdated, &imageCore, [this] {
+        imageCore.applySettings(imageCoreSettings(*qvApp, qvApp->getSettingsManager()));
+    });
+    connect(qvApp, &QVApplication::folderListingsInvalidated, &imageCore,
+            &QVImageCore::markFolderInfoDirty);
     connect(&qvApp->getSettingsManager(), &SettingsManager::settingsUpdated, this,
             [this] { settingsUpdated(false); });
     settingsUpdated(true);
@@ -318,7 +280,7 @@ void QVGraphicsView::resizeEvent(QResizeEvent *event)
     if (getCurrentFileDetails().isPixmapLoaded) {
         const bool shouldRestoreCalculatedZoom = !calculatedZoomMode.has_value()
                 && lastCalculatedZoomMode.has_value() && lastCalculatedZoomLevel.has_value()
-                && zoomLevelsEquivalent(zoomLevel, lastCalculatedZoomLevel.value());
+                && ZoomPolicy::zoomLevelsEquivalent(zoomLevel, lastCalculatedZoomLevel.value());
 
         // A resize normally keeps the scene focal point fixed by moving the
         // scroll position by half of the viewport delta.  That is correct for
@@ -399,7 +361,7 @@ void QVGraphicsView::resizeEvent(QResizeEvent *event)
         // AppKit can present this resize before the coalesced frame timer runs.
         // Publish the final fit/pan geometry alongside the new native viewport.
         if (fullScreenPanPreservationActive)
-            synchronizeNativeImageGeometryForFullScreenTransition();
+            presentation->synchronizeNativeImageGeometryForFullScreenTransition();
     } else {
         QGraphicsView::resizeEvent(event);
         refreshVerticalScrollBarGeometry();
@@ -410,7 +372,7 @@ void QVGraphicsView::paintEvent(QPaintEvent *event)
 {
     static const bool sdrPerformanceLoggingEnabled =
             qEnvironmentVariableIsSet("FOVELLE_SDR_PERF_LOG");
-    const bool logSDRPerformance = sdrPerformanceLoggingEnabled && !hdrRendererActive;
+    const bool logSDRPerformance = sdrPerformanceLoggingEnabled && !presentation->hdrRendererActive;
     QElapsedTimer paintTimer;
     if (logSDRPerformance)
         paintTimer.start();
@@ -457,7 +419,7 @@ void QVGraphicsView::paintEvent(QPaintEvent *event)
                           << "expensive_scale_zoom=" << appliedExpensiveScaleZoomLevel
                           << "pixmap_size=" << loadedPixmapItem->pixmap().size();
     }
-    requestHDRRendererUpdate();
+    presentation->requestHDRRendererUpdate();
 }
 
 void QVGraphicsView::drawBackground(QPainter *painter, const QRectF &rect)
@@ -867,7 +829,8 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
                 : QPointF(event->angleDelta()) / 2.0;
         if (!trackpadDelta.isNull()) {
             cancelPostLayoutZoomAnchor();
-            panFromInput(nativeGesturePanScrollDelta(trackpadDelta, isRightToLeft()));
+            panFromInput(
+                    ViewportInput::nativeGesturePanScrollDelta(trackpadDelta, isRightToLeft()));
             constrainBoundsTimer->start();
         }
         event->accept();
@@ -880,22 +843,9 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
             isAltAction ? altHorizontalScrollAction : horizontalScrollAction;
     const Qv::ViewportScrollAction verticalAction =
             isAltAction ? altVerticalScrollAction : verticalScrollAction;
-    const bool hasHorizontalAction = horizontalAction != Qv::ViewportScrollAction::None;
-    const bool hasVerticalAction = verticalAction != Qv::ViewportScrollAction::None;
-    if (!hasHorizontalAction && !hasVerticalAction)
-        return;
-    const QPoint baseDelta = hasHorizontalAction && !hasVerticalAction
-            ? QPoint(event->angleDelta().x(), 0)
-            : !hasHorizontalAction && hasVerticalAction ? QPoint(0, event->angleDelta().y())
-                                                        : event->angleDelta();
-    const QPoint effectiveDelta =
-            horizontalAction == verticalAction && Qv::scrollActionIsSelfCompatible(horizontalAction)
-            ? baseDelta
-            : scrollAxisLocker.filterMovement(baseDelta, event->phase(),
-                                              hasHorizontalAction != hasVerticalAction);
-    const Qv::ViewportScrollAction effectiveAction = effectiveDelta.x() != 0 ? horizontalAction
-            : effectiveDelta.y() != 0                                        ? verticalAction
-                                      : Qv::ViewportScrollAction::None;
+    const auto [effectiveAction, effectiveDelta] =
+            ViewportInput::wheelAction(horizontalAction, verticalAction, event->angleDelta(),
+                                       event->phase(), scrollAxisLocker);
     if (effectiveAction == Qv::ViewportScrollAction::None)
         return;
     const bool hasShiftModifier = event->modifiers().testFlag(Qt::ShiftModifier);
@@ -1057,8 +1007,8 @@ void QVGraphicsView::resetDragState(bool constrain)
     setCursorVisible(true);
     if (constrain)
         scrollHelper->constrain();
-    if (hdrRendererActive)
-        requestHDRRendererUpdate();
+    if (presentation->hdrRendererActive)
+        presentation->requestHDRRendererUpdate();
 }
 
 void QVGraphicsView::executeDragAction(const Qv::ViewportDragAction action, const QPoint delta,
@@ -1079,24 +1029,17 @@ void QVGraphicsView::executeDragAction(const Qv::ViewportDragAction action, cons
 qreal QVGraphicsView::wheelZoomFactor(const int wheelDelta, const qreal zoomMultiplier,
                                       const bool useFractionalSteps)
 {
-    if (wheelDelta == 0)
-        return 1.0;
-
-    const qreal wheelSteps = useFractionalSteps ? static_cast<qreal>(wheelDelta) / 120.0
-                                                : (wheelDelta > 0 ? 1.0 : -1.0);
-    return qPow(zoomMultiplier, wheelSteps);
+    return ViewportInput::wheelZoomFactor(wheelDelta, zoomMultiplier, useFractionalSteps);
 }
 
 qreal QVGraphicsView::nativeGestureZoomFactor(const qreal value)
 {
-    return qMax(0.01, 1.0 + value);
+    return ViewportInput::nativeGestureZoomFactor(value);
 }
 
 qreal QVGraphicsView::boundedZoomLevel(const qreal requestedLevel)
 {
-    if (std::isnan(requestedLevel))
-        return Qv::MinimumZoomLevel;
-    return std::clamp(requestedLevel, Qv::MinimumZoomLevel, Qv::MaximumZoomLevel);
+    return ZoomPolicy::boundedZoomLevel(requestedLevel);
 }
 
 bool QVGraphicsView::usesVectorRendering() const
@@ -1126,7 +1069,7 @@ bool QVGraphicsView::hasPendingVectorRefinement() const
 
 QPointF QVGraphicsView::nativeGesturePanScrollDelta(const QPointF &delta, const bool isRightToLeft)
 {
-    return QPointF(-delta.x() * (isRightToLeft ? -1.0 : 1.0), -delta.y());
+    return ViewportInput::nativeGesturePanScrollDelta(delta, isRightToLeft);
 }
 
 QString QVGraphicsView::scrollBarStyleSheet(const Qv::Theme theme)
@@ -1158,8 +1101,7 @@ QString QVGraphicsView::scrollBarStyleSheet(const Qv::Theme theme)
 
 bool QVGraphicsView::zoomLevelsEquivalent(const qreal lhs, const qreal rhs)
 {
-    const qreal tolerance = qMax(1.0, qMax(qAbs(lhs), qAbs(rhs))) * 1e-9;
-    return qAbs(lhs - rhs) <= tolerance;
+    return ZoomPolicy::zoomLevelsEquivalent(lhs, rhs);
 }
 
 bool QVGraphicsView::shouldDisplaySmallImageAtOneToOne(const QSizeF &imageSize,
@@ -1167,9 +1109,8 @@ bool QVGraphicsView::shouldDisplaySmallImageAtOneToOne(const QSizeF &imageSize,
                                                        const bool settingEnabled,
                                                        const Qv::WindowResizeMode windowResizeMode)
 {
-    return settingEnabled && windowResizeMode == Qv::WindowResizeMode::Never && !imageSize.isEmpty()
-            && !viewportSize.isEmpty() && imageSize.width() < viewportSize.width()
-            && imageSize.height() < viewportSize.height();
+    return ZoomPolicy::shouldDisplaySmallImageAtOneToOne(imageSize, viewportSize, settingEnabled,
+                                                         windowResizeMode);
 }
 
 bool QVGraphicsView::hdrViewportGeometryEquivalent(const QSize &lhsViewportSize,
@@ -1193,134 +1134,6 @@ bool QVGraphicsView::hdrViewportGeometryEquivalent(const QSize &lhsViewportSize,
 bool QVGraphicsView::canReuseHDRPresentation(const bool firstFramePresented, const bool hdrPrepared)
 {
     return firstFramePresented && hdrPrepared;
-}
-
-bool QVGraphicsView::usesNativeHDRNavigationOverlay() const
-{
-    return hdrRendererActive && hdrRenderer && hdrRenderer->isAvailable();
-}
-
-bool QVGraphicsView::usesNativeSDRMetalRenderer() const
-{
-    return hdrRendererActive && getCurrentFileDetails().isNativeSDRLoaded && hdrRenderer
-            && hdrRenderer->diagnostics().sdrImageActive;
-}
-
-QVCocoaFunctions::HDRRendererDiagnostics QVGraphicsView::nativeMetalRendererDiagnostics() const
-{
-    return hdrRenderer ? hdrRenderer->diagnostics() : QVCocoaFunctions::HDRRendererDiagnostics{ };
-}
-
-void QVGraphicsView::setHDRPresentationActive(const bool active)
-{
-    if (hdrPresentationActive == active) {
-        if (active && hdrRendererActive && hdrRenderer)
-            hdrPresentationTimer->start();
-        return;
-    }
-    hdrPresentationActive = active;
-    const quint64 requestGeneration = ++hdrPresentationRequestGeneration;
-    if (!hdrRendererActive || !hdrRenderer)
-        return;
-
-    if (getCurrentFileDetails().isNativeSDRLoaded) {
-        // Native SDR does not need the HDR focus fallback. Its persistent
-        // layer also supplies the opaque viewport backdrop behind alpha PNGs;
-        // hiding it on deactivation would expose the window beneath.
-        hdrRenderer->setPresentationActive(true, false);
-        hdrPresentationTimer->start();
-        return;
-    }
-
-    // The SDR proxy must be committed behind the native HDR container before
-    // a fade-out begins. Re-enable viewport updates now, then begin that fade
-    // on the next display interval so there is no empty intermediate frame.
-    setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
-    loadedPixmapItem->setVisible(true);
-    viewport()->update();
-    hdrActivationCompleted = false;
-    hdrPresentationTimer->start();
-    QTimer::singleShot(active ? 0 : 16, this, [this, active, requestGeneration]() {
-        if (requestGeneration != hdrPresentationRequestGeneration || !hdrRendererActive
-            || !hdrRenderer)
-            return;
-        // Keep the aligned SDR proxy underneath the HDR surface throughout the
-        // reversible fade. On deactivation it becomes the crisp final image;
-        // on activation it remains the crisp base while the HDR brightness
-        // rises. Both directions use the renderer's same 450 ms opacity curve.
-        hdrRenderer->setPresentationActive(active, true);
-        // A timer tick before this queued handoff can observe the previous
-        // inactive renderer and stop polling. Wake it after applying the
-        // target so the HDR reveal can always finish.
-        hdrPresentationTimer->start();
-        logHDRState(active ? "window-activated" : "window-deactivated");
-    });
-}
-
-void QVGraphicsView::setHDRNavigationOverlay(const int index, const QRectF &viewportRect,
-                                             const qreal opacity, const bool previous,
-                                             const bool hovered, const bool pressed,
-                                             const bool enabled)
-{
-    if (hdrRenderer)
-        hdrRenderer->setNavigationOverlay(index, viewportRect, opacity, previous, hovered, pressed,
-                                          enabled);
-}
-
-void QVGraphicsView::clearHDRNavigationOverlays()
-{
-    if (hdrRenderer)
-        hdrRenderer->clearNavigationOverlays();
-}
-
-void QVGraphicsView::setNativeThumbnailContent(const QRect &rect, const QImage &background,
-                                               const QRectF &clip,
-                                               const QList<QVCocoaFunctions::ThumbnailTile> &tiles)
-{
-    if (hdrRenderer)
-        hdrRenderer->setThumbnailContent(rect, background, clip, tiles);
-}
-
-void QVGraphicsView::setNativeThumbnailTransitionSurface(const QRect &rect, const QImage &surface)
-{
-    if (hdrRenderer)
-        hdrRenderer->setThumbnailTransitionSurface(rect, surface);
-}
-
-void QVGraphicsView::setNativeThumbnailTransitionProgress(const qreal progress)
-{
-    if (hdrRenderer)
-        hdrRenderer->setThumbnailTransitionProgress(progress);
-}
-
-void QVGraphicsView::setNativeThumbnailOpacity(const qreal opacity)
-{
-    if (hdrRenderer)
-        hdrRenderer->setThumbnailOpacity(opacity);
-}
-
-void QVGraphicsView::clearNativeThumbnailSurface()
-{
-    if (hdrRenderer)
-        hdrRenderer->clearThumbnailSurface();
-}
-
-void QVGraphicsView::setHDRBoundaryHintOverlay(const QRectF &viewportRect, const QImage &image)
-{
-    if (hdrRenderer)
-        hdrRenderer->setBoundaryHintOverlay(viewportRect, image);
-}
-
-void QVGraphicsView::setHDRBoundaryHintOpacity(const qreal opacity)
-{
-    if (hdrRenderer)
-        hdrRenderer->setBoundaryHintOpacity(opacity);
-}
-
-void QVGraphicsView::clearHDRBoundaryHintOverlay()
-{
-    if (hdrRenderer)
-        hdrRenderer->clearBoundaryHintOverlay();
 }
 
 void QVGraphicsView::executeScrollAction(const Qv::ViewportScrollAction action, const QPoint delta,
@@ -1350,8 +1163,8 @@ void QVGraphicsView::executeScrollAction(const Qv::ViewportScrollAction action, 
         if (!getCurrentFileDetails().isPixmapLoaded)
             return;
 
-        const qreal zoomFactor =
-                wheelZoomFactor(getUniAxisDelta(), zoomMultiplier, useFractionalZoom);
+        const qreal zoomFactor = ViewportInput::wheelZoomFactor(getUniAxisDelta(), zoomMultiplier,
+                                                                useFractionalZoom);
 
         if (isCursorVisible)
             setCursorVisible(true);
@@ -1452,21 +1265,8 @@ void QVGraphicsView::beforeLoad()
         calculatedZoomMode.reset();
     lastMouseViewportPosition.reset();
 
-    // A native HDR presentation may have parked Qt viewport painting.  The
-    // SDR proxy for the next file must be paintable while its renderer is
-    // decoded and prepared.
-    setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
     isVectorMousePanActive = false;
-    hdrLayoutReady = false;
-    hdrActivationCompleted = false;
-    hdrPendingGeometryValid = false;
-    hdrGeometryTimer->stop();
-    setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
-    hdrFrameRequestTimer->stop();
-    hdrInteractionClock.invalidate();
-    hdrScrollInteractionClock.invalidate();
-    hdrInteractionZoomMilliseconds = 0.0;
-    hdrInteractionStep = -1;
+    presentation->prepareImageChange();
     vectorRefineTimer->stop();
     setVectorInteractionPresentation(false);
     lastCalculatedZoomMode.reset();
@@ -1485,13 +1285,12 @@ QvColor::Information QVGraphicsView::colorInformation() const
         return info;
     info.hasOutput = true;
     info.source = details.sourceColor;
-    const auto state =
-            hdrRenderer ? hdrRenderer->diagnostics() : QVCocoaFunctions::HDRRendererDiagnostics{ };
+    const auto state = presentation->nativeMetalRendererDiagnostics();
     // Use the same visible-handoff predicate as the viewport. A prepared but
     // unpresented drawable must not replace the Qt proxy's color information.
-    info.nativeOutput =
-            hdrRendererActive && state.firstFramePresented && !loadedPixmapItem->isVisible();
-    info.preview = hdrRendererActive && !info.nativeOutput;
+    info.nativeOutput = presentation->hdrRendererActive && state.firstFramePresented
+            && !loadedPixmapItem->isVisible();
+    info.preview = presentation->hdrRendererActive && !info.nativeOutput;
     info.outputSpace = info.nativeOutput ? state.outputColorSpaceName
                                          : QvColor::spaceName(details.actualColorSpace);
     return info;
@@ -1513,10 +1312,11 @@ QvColor::Information QVGraphicsView::fileInfoColorInformation() const
     if (info.hdrSource && hdr.decodedToHDR && std::isfinite(hdr.contentHeadroom)
         && hdr.contentHeadroom >= 1)
         info.contentHeadroom = hdr.contentHeadroom;
-    if (!info.hasOutput || !details.isNativeHDRLoaded || !hdrRendererActive || !hdrRenderer)
+    if (!info.hasOutput || !details.isNativeHDRLoaded || !presentation->hdrRendererActive
+        || !presentation->renderer)
         return info;
 
-    const auto state = hdrRenderer->diagnostics();
+    const auto state = presentation->nativeMetalRendererDiagnostics();
     // Opening File Info deactivates the image window and reveals its SDR
     // proxy. Report the current image's proven normal HDR output instead of
     // that temporary focus fallback. Never promote an unpresented image.
@@ -1530,37 +1330,12 @@ QvColor::Information QVGraphicsView::fileInfoColorInformation() const
     return info;
 }
 
-void QVGraphicsView::ensureHDRRenderer()
-{
-    if (hdrRenderer)
-        return;
-
-    // The native layer tree and CAMetalDisplayLink are only useful for a
-    // loaded image. Constructing them while an empty window is being created
-    // promotes the Cocoa view hierarchy and adds needless launch latency.
-    hdrRenderer = std::make_unique<QVCocoaFunctions::HDRRenderer>(viewport());
-    hdrRenderer->setBackgroundColor(viewportBackgroundBrush.color());
-    hdrRenderer->setCheckerboardBackground(checkerboardBackground);
-}
-
 void QVGraphicsView::postLoad()
 {
-    hdrLayoutReady = false;
-    hdrActivationCompleted = false;
-    hdrPendingGeometryValid = false;
-    hdrGeometryTimer->stop();
-    // Set the pixmap to the new image and reset the transform's scale to a known value
+    // Reset the transform before installing the incoming image.
     removeExpensiveScaling();
-    if (imageCore.getLoadedHDRImage() || imageCore.getLoadedSDRImage())
-        ensureHDRRenderer();
-
     const bool retainPrevious = !comparison || comparison->candidateView() != this;
-    if (imageCore.getLoadedHDRImage())
-        hdrRendererActive =
-                hdrRenderer && hdrRenderer->setImage(imageCore.getLoadedHDRImage(), retainPrevious);
-    else
-        hdrRendererActive = hdrRenderer
-                && hdrRenderer->setSDRImage(imageCore.getLoadedSDRImage(), retainPrevious);
+    presentation->configureImage(retainPrevious);
     updateViewportOpacityContract();
     // Keep the bounded SDR proxy visible until a correctly sized Metal frame
     // has actually reached the display. It is a seamless placeholder, not the
@@ -1575,20 +1350,7 @@ void QVGraphicsView::postLoad()
                 static_cast<qreal>(sourceSize.width()) / fallbackSize.width(),
                 static_cast<qreal>(sourceSize.height()) / fallbackSize.height()));
     }
-    hdrPresentationActive = window()->isActiveWindow();
-    if (hdrRendererActive) {
-        // Native SDR content and its opaque backdrop remain valid while the
-        // app is inactive; only HDR needs to follow the activation state.
-        const bool presentationActive =
-                hdrPresentationActive || getCurrentFileDetails().isNativeSDRLoaded;
-        hdrRenderer->setPresentationActive(presentationActive, true);
-        hdrPresentationTimer->start();
-    } else {
-        hdrPresentationTimer->stop();
-        hdrGeometryTimer->stop();
-        if (hdrRenderer)
-            hdrRenderer->clear();
-    }
+    presentation->updateActivationForImage();
     updateSceneRect();
     logViewportState("post-load-before-layout");
 
@@ -1634,7 +1396,7 @@ void QVGraphicsView::postLoad()
     // updateSceneRect, scrollbar policy and full-size titlebar layout can all
     // settle on later event-loop turns. Record the complete geometry now and
     // arm Metal only after it remains unchanged for two display intervals.
-    requestHDRRendererUpdate();
+    presentation->requestHDRRendererUpdate();
     QTimer::singleShot(0, this, [this]() { logViewportState("post-load-next-turn"); });
     loadIsFromSessionRestore = false;
     preservedLoadZoom.reset();
@@ -1648,22 +1410,22 @@ void QVGraphicsView::postLoad()
     // input or changes to persisted settings.
     const bool run120HzInteractionProbe =
             qEnvironmentVariableIsSet("FOVELLE_HDR_TEST_120HZ_INTERACTION");
-    if (hdrRendererActive && !hdrInteractionTestScheduled
+    if (presentation->hdrRendererActive && !hdrInteractionTestScheduled
         && (qEnvironmentVariableIsSet("FOVELLE_HDR_TEST_INTERACTION")
             || run120HzInteractionProbe)) {
         hdrInteractionTestScheduled = true;
         QTimer::singleShot(2400, this, [this, run120HzInteractionProbe]() {
-            if (!hdrRendererActive)
+            if (!presentation->hdrRendererActive)
                 return;
-            hdrInteractionClock.start();
+            presentation->hdrInteractionClock.start();
             QElapsedTimer zoomTimer;
             zoomTimer.start();
             zoomRelative(4.0, Qv::CalculateViewportCenterPos);
             fitOrConstrainImage();
-            hdrInteractionZoomMilliseconds = zoomTimer.nsecsElapsed() / 1000000.0;
-            hdrInteractionStep = 0;
-            logHDRState("test-interaction-start");
-            const auto probeStartDiagnostics = hdrRenderer->diagnostics();
+            presentation->hdrInteractionZoomMilliseconds = zoomTimer.nsecsElapsed() / 1000000.0;
+            presentation->hdrInteractionStep = 0;
+            presentation->logHDRState("test-interaction-start");
+            const auto probeStartDiagnostics = presentation->nativeMetalRendererDiagnostics();
 
             auto *panTimer = new QTimer(this);
             panTimer->setTimerType(Qt::PreciseTimer);
@@ -1674,15 +1436,16 @@ void QVGraphicsView::postLoad()
                         const int step = panTimer->property("step").toInt();
                         horizontalScrollBar()->setValue(horizontalScrollBar()->value() + 11);
                         verticalScrollBar()->setValue(verticalScrollBar()->value() + 7);
-                        hdrInteractionStep = step;
-                        logHDRState("test-interaction-step");
+                        presentation->hdrInteractionStep = step;
+                        presentation->logHDRState("test-interaction-step");
                         if (step >= 47) {
                             panTimer->stop();
                             panTimer->deleteLater();
-                            hdrInteractionStep = 48;
-                            requestHDRRendererUpdate();
-                            logHDRState("test-interaction-finished");
-                            const qint64 interactionElapsed = hdrInteractionClock.elapsed();
+                            presentation->hdrInteractionStep = 48;
+                            presentation->requestHDRRendererUpdate();
+                            presentation->logHDRState("test-interaction-finished");
+                            const qint64 interactionElapsed =
+                                    presentation->hdrInteractionClock.elapsed();
                             if (run120HzInteractionProbe) {
                                 // The verbose diagnostic stream perturbs an 8 ms test
                                 // interval. Emit one compact record after the final
@@ -1691,10 +1454,11 @@ void QVGraphicsView::postLoad()
                                 QTimer::singleShot(
                                         50, this,
                                         [this, interactionElapsed, probeStartDiagnostics]() {
-                                            if (!hdrRendererActive || !hdrRenderer)
+                                            if (!presentation->hdrRendererActive
+                                                || !presentation->renderer)
                                                 return;
                                             const auto finalDiagnostics =
-                                                    hdrRenderer->diagnostics();
+                                                    presentation->nativeMetalRendererDiagnostics();
                                             const double updatesPerSecond = interactionElapsed > 0
                                                     ? 48000.0 / interactionElapsed
                                                     : 0.0;
@@ -1726,8 +1490,8 @@ void QVGraphicsView::postLoad()
                                         });
                             }
                             QTimer::singleShot(250, this, [this]() {
-                                if (hdrRendererActive)
-                                    logHDRState("test-interaction-settled");
+                                if (presentation->hdrRendererActive)
+                                    presentation->logHDRState("test-interaction-settled");
                             });
                         } else {
                             panTimer->setProperty("step", step + 1);
@@ -1740,22 +1504,22 @@ void QVGraphicsView::postLoad()
     // Opt-in deterministic theme driver for system tests. It does not mutate
     // QSettings: both calls use the production renderer update path while the
     // opened image and its completed HDR activation remain intact.
-    if (hdrRendererActive && !hdrThemeTestScheduled
+    if (presentation->hdrRendererActive && !hdrThemeTestScheduled
         && qEnvironmentVariableIsSet("FOVELLE_HDR_TEST_THEME_SWITCH")) {
         hdrThemeTestScheduled = true;
-        applyHDRViewportBackground(Qv::Theme::Light);
+        presentation->applyHDRViewportBackground(Qv::Theme::Light);
         QTimer::singleShot(3000, this, [this]() {
-            if (!hdrRendererActive)
+            if (!presentation->hdrRendererActive)
                 return;
-            applyHDRViewportBackground(Qv::Theme::Dark);
-            logHDRState("test-theme-dark");
+            presentation->applyHDRViewportBackground(Qv::Theme::Dark);
+            presentation->logHDRState("test-theme-dark");
         });
     }
 
     // Opt-in focus-transition probe. It drives the same production state
     // method as WindowDeactivate/ApplicationStateChange while leaving the
     // window onscreen, so presentation-layer opacity can be sampled at 16 ms.
-    if (hdrRendererActive && !hdrFocusTransitionTestScheduled
+    if (presentation->hdrRendererActive && !hdrFocusTransitionTestScheduled
         && qEnvironmentVariableIsSet("FOVELLE_HDR_TEST_FOCUS_TRANSITION")) {
         hdrFocusTransitionTestScheduled = true;
         QTimer::singleShot(100, this, [this]() {
@@ -1767,9 +1531,9 @@ void QVGraphicsView::postLoad()
         // A process launched behind another app is not guaranteed to own the
         // initial key-window state. Start the probe on the same focused
         // renderer state before scheduling the corresponding deactivation.
-        QTimer::singleShot(0, this, [this]() { setHDRPresentationActive(true); });
-        QTimer::singleShot(1400, this, [this]() { setHDRPresentationActive(false); });
-        QTimer::singleShot(2200, this, [this]() { setHDRPresentationActive(true); });
+        QTimer::singleShot(0, this, [this]() { presentation->setHDRPresentationActive(true); });
+        QTimer::singleShot(1400, this, [this]() { presentation->setHDRPresentationActive(false); });
+        QTimer::singleShot(2200, this, [this]() { presentation->setHDRPresentationActive(true); });
     }
 
     if (turboNavMode.has_value()) {
@@ -1807,7 +1571,7 @@ qreal QVGraphicsView::boundedViewZoom(qreal level) const
 {
     if (comparison && std::isfinite(level) && level < Qv::MinimumZoomLevel)
         return qMax(comparisonMinimumZoom(), level);
-    return boundedZoomLevel(level);
+    return ZoomPolicy::boundedZoomLevel(level);
 }
 
 QPointF QVGraphicsView::comparisonImageCenter() const
@@ -1837,10 +1601,10 @@ void QVGraphicsView::restoreComparisonCenter(QPointF center)
 
 void QVGraphicsView::refreshComparisonPresentation()
 {
-    if (hdrRendererActive && hdrRenderer) {
-        hdrRenderer->refreshViewportFrame();
-        synchronizeNativeImageGeometryForFullScreenTransition();
-        requestHDRRendererUpdate();
+    if (presentation->hdrRendererActive && presentation->renderer) {
+        presentation->renderer->refreshViewportFrame();
+        presentation->synchronizeNativeImageGeometryForFullScreenTransition();
+        presentation->requestHDRRendererUpdate();
     }
 }
 
@@ -1882,13 +1646,7 @@ void QVGraphicsView::zoomOut()
 QPointF QVGraphicsView::projectZoomAnchor(const QRectF &imageViewportRect,
                                           const QPointF &requestedViewportPoint)
 {
-    if (!imageViewportRect.isValid() || imageViewportRect.isEmpty())
-        return requestedViewportPoint;
-
-    return QPointF(
-            qBound(imageViewportRect.left(), requestedViewportPoint.x(), imageViewportRect.right()),
-            qBound(imageViewportRect.top(), requestedViewportPoint.y(),
-                   imageViewportRect.bottom()));
+    return ZoomPolicy::projectZoomAnchor(imageViewportRect, requestedViewportPoint);
 }
 
 QPointF QVGraphicsView::projectZoomAnchorForTarget(const QRectF &currentImageViewportRect,
@@ -1897,56 +1655,9 @@ QPointF QVGraphicsView::projectZoomAnchorForTarget(const QRectF &currentImageVie
                                                    const QPointF &requestedViewportPoint,
                                                    const bool centerSmallerImage)
 {
-    const QPointF requested = projectZoomAnchor(currentImageViewportRect, requestedViewportPoint);
-    if (!currentImageViewportRect.isValid() || currentImageViewportRect.isEmpty()
-        || targetImageSize.isEmpty() || !targetUsableViewportRect.isValid()
-        || targetUsableViewportRect.isEmpty())
-        return requested;
-
-    const auto projectAxis =
-            [centerSmallerImage](const qreal oldOrigin, const qreal oldSize, const qreal targetSize,
-                                 const qreal viewportOrigin, const qreal viewportSize,
-                                 const qreal requestedAnchor) {
-                if (oldSize <= 0.0 || targetSize <= 0.0 || viewportSize <= 0.0)
-                    return requestedAnchor;
-
-                const qreal ratio = targetSize / oldSize;
-                if (qFuzzyCompare(ratio, 1.0))
-                    return requestedAnchor;
-
-                qreal minimumOrigin;
-                qreal maximumOrigin;
-                if (targetSize > viewportSize) {
-                    minimumOrigin = viewportOrigin + viewportSize - targetSize;
-                    maximumOrigin = viewportOrigin;
-                } else if (centerSmallerImage) {
-                    const qreal centeredOrigin = viewportOrigin + (viewportSize - targetSize) / 2.0;
-                    minimumOrigin = centeredOrigin;
-                    maximumOrigin = centeredOrigin;
-                } else {
-                    minimumOrigin = viewportOrigin;
-                    maximumOrigin = viewportOrigin + viewportSize - targetSize;
-                }
-
-                // If a is the old viewport coordinate of the scene point to preserve,
-                // the target image origin is
-                //   o1 = (1 - target/old) * a + (target/old) * o0.
-                // Invert that affine map and clamp the requested point to its
-                // feasible interval. This is the Euclidean projection onto a box.
-                const qreal slope = 1.0 - ratio;
-                if (qFuzzyIsNull(slope))
-                    return requestedAnchor;
-                const qreal first = (minimumOrigin - ratio * oldOrigin) / slope;
-                const qreal second = (maximumOrigin - ratio * oldOrigin) / slope;
-                return qBound(qMin(first, second), requestedAnchor, qMax(first, second));
-            };
-
-    return QPointF(projectAxis(currentImageViewportRect.left(), currentImageViewportRect.width(),
-                               targetImageSize.width(), targetUsableViewportRect.left(),
-                               targetUsableViewportRect.width(), requested.x()),
-                   projectAxis(currentImageViewportRect.top(), currentImageViewportRect.height(),
-                               targetImageSize.height(), targetUsableViewportRect.top(),
-                               targetUsableViewportRect.height(), requested.y()));
+    return ZoomPolicy::projectZoomAnchorForTarget(currentImageViewportRect, targetImageSize,
+                                                  targetUsableViewportRect, requestedViewportPoint,
+                                                  centerSmallerImage);
 }
 
 QVGraphicsView::ZoomPlan QVGraphicsView::makeZoomPlan(const qreal targetZoom,
@@ -1965,7 +1676,7 @@ QVGraphicsView::ZoomPlan QVGraphicsView::makeZoomPlan(const qreal targetZoom,
         // Preflight against the current viewport. The commit repeats the
         // projection after Qt has materialized the target AsNeeded topology,
         // because a cross-axis scrollbar changes the usable rectangle.
-        plan.plannedAnchorViewport = projectZoomAnchorForTarget(
+        plan.plannedAnchorViewport = ZoomPolicy::projectZoomAnchorForTarget(
                 plan.oldImageViewportRect, targetImageSize, QRectF(getUsableViewportRect()),
                 QPointF(targetPos.value()), true);
     }
@@ -2110,7 +1821,7 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
 
         if (plan.hasAnchor && plan.requestedViewport.has_value()) {
             const QRectF targetImage = imageViewportRect();
-            const QPointF targetAnchor = projectZoomAnchorForTarget(
+            const QPointF targetAnchor = ZoomPolicy::projectZoomAnchorForTarget(
                     plan.oldImageViewportRect, targetImage.size(), QRectF(getUsableViewportRect()),
                     QPointF(plan.requestedViewport.value()), true);
             const QPointF sceneAnchor = [&]() {
@@ -2155,8 +1866,8 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
             verticalScrollBarGeometryUpdatePending = false;
         }
         handleSmoothScalingChange();
-        if (hdrRendererActive)
-            requestHDRRendererUpdate();
+        if (presentation->hdrRendererActive)
+            presentation->requestHDRRendererUpdate();
     }
 
     setUpdatesEnabled(viewUpdatesEnabled);
@@ -2166,7 +1877,7 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
     // Nested viewport resizes return early while this zoom transaction runs.
     // Its final anchor/constraint is now ready for the native image layer.
     if (fullScreenPanPreservationActive)
-        synchronizeNativeImageGeometryForFullScreenTransition();
+        presentation->synchronizeNativeImageGeometryForFullScreenTransition();
     if (viewUpdatesEnabled || viewportUpdatesEnabled)
         viewport()->update();
 }
@@ -2177,7 +1888,7 @@ void QVGraphicsView::zoomRelative(const qreal relativeLevel, const std::optional
         comparison->relativeZoom(this, relativeLevel, mousePos);
         return;
     }
-    const qreal absoluteLevel = boundedZoomLevel(zoomLevel * relativeLevel);
+    const qreal absoluteLevel = ZoomPolicy::boundedZoomLevel(zoomLevel * relativeLevel);
     const std::optional<QPoint> pos = !mousePos.has_value() ? std::nullopt
             : zoomToCursor && isCursorVisible               ? mousePos
                                                             : Qv::CalculateViewportCenterPos;
@@ -2193,7 +1904,7 @@ void QVGraphicsView::zoomAbsolute(const qreal absoluteLevel, const std::optional
     const bool shouldRestoreCalculatedZoom = !isApplyingCalculation
             && !calculatedZoomMode.has_value() && lastCalculatedZoomMode.has_value()
             && lastCalculatedZoomLevel.has_value()
-            && zoomLevelsEquivalent(requestedLevel, lastCalculatedZoomLevel.value());
+            && ZoomPolicy::zoomLevelsEquivalent(requestedLevel, lastCalculatedZoomLevel.value());
     if (!keepsCalculatedZoomMode && calculatedZoomMode.has_value()) {
         calculatedZoomMode.reset();
         emit calculatedZoomModeChanged();
@@ -2300,12 +2011,13 @@ void QVGraphicsView::applyExpensiveScaling()
         const QSizeF backingSize =
                 getUnspecializedTransform().mapRect(loadedPixmapItem->boundingRect()).size();
         if (!fitViewport.isEmpty() && !backingSize.isEmpty()
-            && zoomLevel <= containedFitScale(getEffectiveOriginalSize(), fitViewport)) {
+            && zoomLevel
+                    <= ZoomPolicy::containedFitScale(getEffectiveOriginalSize(), fitViewport)) {
             // Resampling rounds the backing dimensions to whole device
             // pixels, which can put an otherwise fitted image over the edge.
             // Preserve intentional overflow at the minimum zoom level.
-            newTransformScale =
-                    qMin(newTransformScale, containedFitScale(backingSize, fitViewport));
+            newTransformScale = qMin(newTransformScale,
+                                     ZoomPolicy::containedFitScale(backingSize, fitViewport));
         }
     }
     setTransformScale(newTransformScale);
@@ -2381,12 +2093,13 @@ qreal QVGraphicsView::calculateZoomLevelForMode(const Qv::CalculatedZoomMode mod
     const auto windowResizeMode =
             qvApp->getSettingsManager().getEnum<Qv::WindowResizeMode>("windowresizemode");
     const bool keepSmallImageAtOneToOne = mode != Qv::CalculatedZoomMode::OriginalSize
-            && shouldDisplaySmallImageAtOneToOne(imageSize, usableViewportSize,
-                                                 showSmallImagesAtOneToOne, windowResizeMode);
+            && ZoomPolicy::shouldDisplaySmallImageAtOneToOne(imageSize, usableViewportSize,
+                                                             showSmallImagesAtOneToOne,
+                                                             windowResizeMode);
 
     qreal targetRatio = 1.0;
     if (!keepSmallImageAtOneToOne && mode == Qv::CalculatedZoomMode::ZoomToFit) {
-        targetRatio = containedFitScale(imageSize, viewSize);
+        targetRatio = ZoomPolicy::containedFitScale(imageSize, viewSize);
     } else if (!keepSmallImageAtOneToOne && mode == Qv::CalculatedZoomMode::FillWindow) {
         const LogicalPixelFitter fitter = getPixelFitter();
         const int imageOverflowX = fitter.snapWidth(imageSize.width()) - viewSize.width();
@@ -2404,7 +2117,7 @@ qreal QVGraphicsView::calculateZoomLevelForMode(const Qv::CalculatedZoomMode mod
     if (comparison && mode == Qv::CalculatedZoomMode::ZoomToFit && targetRatio > 0
         && targetRatio < Qv::MinimumZoomLevel)
         return targetRatio;
-    return boundedZoomLevel(targetRatio);
+    return ZoomPolicy::boundedZoomLevel(targetRatio);
 }
 
 std::optional<QPoint> QVGraphicsView::getCursorViewportPosition() const
@@ -2432,7 +2145,7 @@ bool QVGraphicsView::isImageAtFit() const
         return false;
 
     const qreal fitLevel = calculateZoomLevelForMode(Qv::CalculatedZoomMode::ZoomToFit);
-    if (qFuzzyIsNull(fitLevel) || !zoomLevelsEquivalent(zoomLevel, fitLevel))
+    if (qFuzzyIsNull(fitLevel) || !ZoomPolicy::zoomLevelsEquivalent(zoomLevel, fitLevel))
         return false;
 
     // A fit state is a geometry fact.  The target is committed synchronously,
@@ -2474,7 +2187,8 @@ void QVGraphicsView::toggleFitAnd100()
 
     // If fitting increases the current frame, preserve the cursor anchor.  A
     // fit that shrinks the frame is centered instead.
-    const bool zoomingIn = fitLevel > zoomLevel && !zoomLevelsEquivalent(fitLevel, zoomLevel);
+    const bool zoomingIn =
+            fitLevel > zoomLevel && !ZoomPolicy::zoomLevelsEquivalent(fitLevel, zoomLevel);
     const std::optional<QPoint> anchor = zoomingIn
             ? getCursorViewportPosition()
             : std::optional<QPoint>(Qv::CalculateViewportCenterPos);
@@ -2701,26 +2415,6 @@ void QVGraphicsView::endFullScreenPanPreservation()
         expensiveScaleTimer->start(50);
 }
 
-void QVGraphicsView::synchronizeNativeImageGeometryForFullScreenTransition()
-{
-    if (!hdrRendererActive || !hdrRenderer)
-        return;
-
-    const auto &details = getCurrentFileDetails();
-    const bool persistentHDRReady =
-            details.isNativeHDRLoaded && hdrRenderer->diagnostics().persistentHDRSurfaceReady;
-    if (!details.isNativeSDRLoaded && !persistentHDRReady)
-        return;
-
-    // Native full-screen resize delivery cannot wait for a zero-delay frame
-    // timer: the container may already have the new viewport while its image
-    // still has the old transform. Update the persistent image geometry in this
-    // layout transaction; the native backend reuses existing SDR tiles or the
-    // prepared half-float HDR image. Unprepared HDR keeps its reveal policy.
-    hdrFrameRequestTimer->stop();
-    updateHDRRenderer();
-}
-
 void QVGraphicsView::restoreFullScreenPanPreservation()
 {
     if (!fullScreenPanPreservationActive || calculatedZoomMode.has_value())
@@ -2859,7 +2553,8 @@ QRect QVGraphicsView::getScrollContentRect() const
 QPoint QVGraphicsView::zoomAnchorViewportPoint(const QPoint &requestedPoint) const
 {
     const QRect imageViewportRect = mapFromScene(scene()->itemsBoundingRect()).boundingRect();
-    const QPointF projected = projectZoomAnchor(QRectF(imageViewportRect), requestedPoint);
+    const QPointF projected =
+            ZoomPolicy::projectZoomAnchor(QRectF(imageViewportRect), requestedPoint);
     return QPoint(qRound(projected.x()), qRound(projected.y()));
 }
 
@@ -2938,274 +2633,6 @@ QPolygonF QVGraphicsView::getHDRViewportCorners() const
                                    QPointF(sourceSize.width(), sourceSize.height()),
                                    QPointF(0.0, sourceSize.height()) };
     return viewportTransform().map(sourceCorners);
-}
-
-void QVGraphicsView::stageHDRGeometry(const QSize &viewportSize, const QPolygonF &imageCorners)
-{
-    const auto rendererState =
-            hdrRenderer ? hdrRenderer->diagnostics() : QVCocoaFunctions::HDRRendererDiagnostics{ };
-    const bool nativeSDR = getCurrentFileDetails().isNativeSDRLoaded;
-    const bool reuseVisibleHDR = nativeSDR
-            ? rendererState.firstFramePresented
-            : canReuseHDRPresentation(rendererState.firstFramePresented, rendererState.hdrPrepared);
-    const bool invalidateUnpresentedGeometry = !nativeSDR && hdrLayoutReady && !reuseVisibleHDR;
-    // SDR has no gain-map/EDR preparation phase. Publish its latest geometry
-    // immediately and let CAMetalDisplayLink coalesce it; waiting two display
-    // intervals (and resetting an already submitted drawable) only adds cold-
-    // open latency without protecting any SDR invariant.
-    hdrLayoutReady = nativeSDR || reuseVisibleHDR;
-    hdrPendingGeometryValid = true;
-    hdrPendingViewportSize = viewportSize;
-    hdrPendingImageCorners = imageCorners;
-    const bool presentationFullyVisible = hdrPresentationActive
-            && rendererState.presentationActiveRequested
-            && !rendererState.presentationAnimationInFlight && rendererState.layerOpacity >= 0.999F;
-    loadedPixmapItem->setVisible(!reuseVisibleHDR || !presentationFullyVisible);
-
-    if (invalidateUnpresentedGeometry && hdrRenderer)
-        hdrRenderer->invalidateGeometry();
-
-    // Before the first prepared HDR frame, keep the complete Qt proxy visible
-    // while layout settles. Afterwards the source-space cached endpoints can
-    // be transformed directly for every zoom/pan geometry. Keep the last HDR
-    // drawable visible until its replacement is presented: returning to the
-    // SDR proxy would cause the reported brightness dip and restart.
-    if (nativeSDR)
-        hdrGeometryTimer->stop();
-    else
-        hdrGeometryTimer->start();
-    if (!hdrActivationCompleted)
-        hdrPresentationTimer->start();
-    // The last prepared Metal frame deliberately remains visible while an
-    // interactive replacement is pending.  Repainting the hidden Qt proxy at
-    // this point adds a second window surface update without changing any
-    // visible pixel.
-    if (!reuseVisibleHDR)
-        viewport()->update();
-    logHDRState(reuseVisibleHDR ? "geometry-reused" : "geometry-staged");
-}
-
-void QVGraphicsView::finishHDRGeometryStabilization()
-{
-    if (!hdrRendererActive || !hdrRenderer)
-        return;
-
-    const QSize viewportSize = viewport()->size();
-    const QPolygonF imageCorners = getHDRViewportCorners();
-    if (viewportSize.isEmpty() || imageCorners.size() < 4)
-        return;
-
-    if (!hdrPendingGeometryValid
-        || !hdrViewportGeometryEquivalent(hdrPendingViewportSize, hdrPendingImageCorners,
-                                          viewportSize, imageCorners)) {
-        stageHDRGeometry(viewportSize, imageCorners);
-        return;
-    }
-
-    hdrLayoutReady = true;
-    requestHDRRendererUpdate();
-    logHDRState("geometry-stable");
-}
-
-void QVGraphicsView::updateHDRRenderer()
-{
-    if (!hdrRendererActive || !hdrRenderer)
-        return;
-
-    const QSize viewportSize = viewport()->size();
-    const QPolygonF viewportCorners = getHDRViewportCorners();
-    if (viewportSize.isEmpty() || viewportCorners.size() < 4)
-        return;
-
-    if (!hdrPendingGeometryValid
-        || !hdrViewportGeometryEquivalent(hdrPendingViewportSize, hdrPendingImageCorners,
-                                          viewportSize, viewportCorners)) {
-        stageHDRGeometry(viewportSize, viewportCorners);
-        if (!hdrLayoutReady)
-            return;
-    }
-
-    if (!hdrLayoutReady)
-        return;
-
-    const auto beforeRender = hdrRenderer->diagnostics();
-
-    if ((hdrPresentationActive || getCurrentFileDetails().isNativeSDRLoaded)
-        && beforeRender.firstFramePresented && beforeRender.drawableGeometryMatches
-        && beforeRender.presentationActiveRequested && !beforeRender.presentationAnimationInFlight
-        && beforeRender.layerOpacity >= 0.999F)
-        loadedPixmapItem->setVisible(false);
-
-    // The renderer owns a presentation-clock-driven linear-light highlight ramp.
-    // Geometry requests never reset that clock.
-    const bool interactive = pressedMouseButton != Qt::NoButton
-            || (hdrScrollInteractionClock.isValid() && hdrScrollInteractionClock.elapsed() < 160)
-            || (hdrInteractionClock.isValid() && hdrInteractionStep >= 0
-                && hdrInteractionStep < 48);
-    hdrRenderer->render(viewportSize, viewportCorners, 1.0, interactive);
-    logHDRState("render");
-}
-
-void QVGraphicsView::requestHDRRendererUpdate()
-{
-    if (!hdrRendererActive || !hdrRenderer || hdrFrameRequestTimer->isActive())
-        return;
-    // All geometry and paint events publish only a dirty request. Qt collapses
-    // them on the next event-loop turn. CAMetalDisplayLink consumes only the
-    // newest state at a sustainable display cadence; Core Image encoding stays
-    // off-main and no GPU-completion callback gates the next request.
-    hdrFrameRequestTimer->start();
-}
-
-void QVGraphicsView::logHDRState(const char *phase) const
-{
-    if (!qEnvironmentVariableIsSet("FOVELLE_HDR_DIAGNOSTIC_LOG") || !hdrRenderer)
-        return;
-
-    const auto &fileDetails = getCurrentFileDetails();
-    const auto &metadata = fileDetails.hdrMetadata;
-    const auto renderer = hdrRenderer->diagnostics();
-    const QPoint viewportGlobalOrigin = viewport()->mapToGlobal(QPoint(0, 0));
-    QJsonArray imageCorners;
-    for (const QPointF &corner : getHDRViewportCorners())
-        imageCorners.append(QJsonArray{ corner.x(), corner.y() });
-    QJsonObject object{
-        { QStringLiteral("phase"), QString::fromLatin1(phase) },
-        { QStringLiteral("timestamp_ms"), QDateTime::currentMSecsSinceEpoch() },
-        { QStringLiteral("path"), fileDetails.fileInfo.absoluteFilePath() },
-        { QStringLiteral("source_kind"), metadata.sourceKind },
-        { QStringLiteral("type_identifier"), metadata.typeIdentifier },
-        { QStringLiteral("color_space"), metadata.colorSpaceName },
-        { QStringLiteral("transfer_function"), metadata.transferFunction },
-        { QStringLiteral("pixel_width"), metadata.pixelSize.width() },
-        { QStringLiteral("pixel_height"), metadata.pixelSize.height() },
-        { QStringLiteral("bits_per_component"), metadata.bitsPerComponent },
-        { QStringLiteral("is_raw"), metadata.isRaw },
-        { QStringLiteral("has_apple_gain_map"), metadata.hasAppleGainMap },
-        { QStringLiteral("has_iso_gain_map"), metadata.hasISOGainMap },
-        { QStringLiteral("decoded_to_hdr"), metadata.decodedToHDR },
-        { QStringLiteral("uses_raw_extended_dynamic_range"), metadata.usesRawExtendedDynamicRange },
-        { QStringLiteral("used_raw_preview"), metadata.usedRawPreview },
-        { QStringLiteral("uses_processed_raw_preview"), metadata.usesProcessedRawPreview },
-        { QStringLiteral("content_headroom"), renderer.contentHeadroom },
-        { QStringLiteral("decode_ms"), fileDetails.decodeMilliseconds },
-        { QStringLiteral("renderer_available"), renderer.rendererAvailable },
-        { QStringLiteral("image_active"), renderer.imageActive },
-        { QStringLiteral("rgba16_float"), renderer.usesRGBA16Float },
-        { QStringLiteral("extended_linear_display_p3"), renderer.usesExtendedLinearDisplayP3 },
-        { QStringLiteral("color_sync"), renderer.usesColorSync },
-        { QStringLiteral("wants_edr"), renderer.wantsExtendedDynamicRangeContent },
-        { QStringLiteral("opaque_drawable_clear"), renderer.clearsEntireDrawableOpaque },
-        { QStringLiteral("display_headroom_overridden"), renderer.displayHeadroomOverridden },
-        { QStringLiteral("display_current_headroom_overridden"),
-          renderer.displayCurrentHeadroomOverridden },
-        { QStringLiteral("layout_ready"), hdrLayoutReady },
-        { QStringLiteral("geometry_pending"), hdrPendingGeometryValid && !hdrLayoutReady },
-        { QStringLiteral("fallback_visible"), loadedPixmapItem->isVisible() },
-        { QStringLiteral("fallback_pixmap_width"), loadedPixmapItem->pixmap().width() },
-        { QStringLiteral("fallback_pixmap_height"), loadedPixmapItem->pixmap().height() },
-        { QStringLiteral("zoom_level"), zoomLevel },
-        { QStringLiteral("viewport_global_x"), viewportGlobalOrigin.x() },
-        { QStringLiteral("viewport_global_y"), viewportGlobalOrigin.y() },
-        { QStringLiteral("window_global_x"), renderer.nativeWindowGlobalX },
-        { QStringLiteral("window_global_y"), renderer.nativeWindowGlobalY },
-        { QStringLiteral("native_window_number"), renderer.nativeWindowNumber },
-        { QStringLiteral("viewport_logical_width"), viewport()->width() },
-        { QStringLiteral("viewport_logical_height"), viewport()->height() },
-        { QStringLiteral("viewport_device_pixel_ratio"), viewport()->devicePixelRatioF() },
-        { QStringLiteral("first_frame_submitted"), renderer.firstFrameSubmitted },
-        { QStringLiteral("first_frame_presented"), renderer.firstFramePresented },
-        { QStringLiteral("hdr_preparation_in_flight"), renderer.hdrPreparationInFlight },
-        { QStringLiteral("hdr_prepared"), renderer.hdrPrepared },
-        { QStringLiteral("core_image_managed_intermediates"),
-          renderer.usesCoreImageManagedIntermediates },
-        { QStringLiteral("core_image_cache_intermediates"), renderer.cachesIntermediates },
-        { QStringLiteral("prepared_geometry_active"), renderer.preparedGeometryActive },
-        { QStringLiteral("bootstrapping_edr"), renderer.bootstrappingEDR },
-        { QStringLiteral("hdr_activation_completed"), hdrActivationCompleted },
-        { QStringLiteral("layer_opacity"), renderer.layerOpacity },
-        { QStringLiteral("display_current_headroom"), renderer.displayCurrentHeadroom },
-        { QStringLiteral("display_potential_headroom"), renderer.displayPotentialHeadroom },
-        { QStringLiteral("display_rendering_headroom"), renderer.displayRenderingHeadroom },
-        { QStringLiteral("target_headroom"), renderer.targetHeadroom },
-        { QStringLiteral("layer_contents_headroom"), renderer.layerContentsHeadroom },
-        { QStringLiteral("layer_contents_headroom_tag_supported"),
-          renderer.usesLayerContentsHeadroomTag },
-        { QStringLiteral("uses_metal_display_link"), renderer.usesCAMetalDisplayLink },
-        { QStringLiteral("display_link_paused"), renderer.displayLinkPaused },
-        { QStringLiteral("encodes_metal_off_main_thread"), renderer.encodesMetalOffMainThread },
-        { QStringLiteral("display_link_interaction_pacing"),
-          renderer.usesDisplayLinkInteractionPacing },
-        { QStringLiteral("uses_persistent_hdr_surface"), renderer.usesPersistentHDRSurface },
-        { QStringLiteral("persistent_hdr_surface_ready"), renderer.persistentHDRSurfaceReady },
-        { QStringLiteral("presentation_active_requested"), renderer.presentationActiveRequested },
-        { QStringLiteral("presentation_animation_in_flight"),
-          renderer.presentationAnimationInFlight },
-        { QStringLiteral("presentation_transition_count"),
-          static_cast<qint64>(renderer.presentationTransitionCount) },
-        { QStringLiteral("persistent_hdr_surface_bytes"),
-          static_cast<qint64>(renderer.persistentHDRSurfaceBytes) },
-        { QStringLiteral("persistent_hdr_surface_preparation_ms"),
-          renderer.persistentHDRSurfacePreparationMilliseconds },
-        { QStringLiteral("compositor_geometry_update_count"),
-          static_cast<qint64>(renderer.compositorGeometryUpdateCount) },
-        { QStringLiteral("display_link_interactive_submission_count"),
-          static_cast<qint64>(renderer.displayLinkInteractiveSubmissionCount) },
-        { QStringLiteral("frame_in_flight"), renderer.frameInFlight },
-        { QStringLiteral("viewport_background_red"), renderer.backgroundRed },
-        { QStringLiteral("viewport_background_green"), renderer.backgroundGreen },
-        { QStringLiteral("viewport_background_blue"), renderer.backgroundBlue },
-        { QStringLiteral("background_update_count"),
-          static_cast<qint64>(renderer.backgroundUpdateCount) },
-        { QStringLiteral("image_corners"), imageCorners },
-        { QStringLiteral("transition_progress"), renderer.transitionProgress },
-        { QStringLiteral("requested_drawable_width"), renderer.requestedDrawableWidth },
-        { QStringLiteral("requested_drawable_height"), renderer.requestedDrawableHeight },
-        { QStringLiteral("actual_texture_width"), renderer.actualTextureWidth },
-        { QStringLiteral("actual_texture_height"), renderer.actualTextureHeight },
-        { QStringLiteral("drawable_geometry_matches"), renderer.drawableGeometryMatches },
-        { QStringLiteral("geometry_generation"), static_cast<qint64>(renderer.geometryGeneration) },
-        { QStringLiteral("geometry_reset_count"),
-          static_cast<qint64>(renderer.geometryResetCount) },
-        { QStringLiteral("render_request_count"),
-          static_cast<qint64>(renderer.renderRequestCount) },
-        { QStringLiteral("coalesced_render_request_count"),
-          static_cast<qint64>(renderer.coalescedRenderRequestCount) },
-        { QStringLiteral("display_link_callback_count"),
-          static_cast<qint64>(renderer.displayLinkCallbackCount) },
-        { QStringLiteral("display_link_rebuild_count"),
-          static_cast<qint64>(renderer.displayLinkRebuildCount) },
-        { QStringLiteral("deferred_display_link_callback_count"),
-          static_cast<qint64>(renderer.deferredDisplayLinkCallbackCount) },
-        { QStringLiteral("requested_render_generation"),
-          static_cast<qint64>(renderer.requestedRenderGeneration) },
-        { QStringLiteral("submitted_render_generation"),
-          static_cast<qint64>(renderer.submittedRenderGeneration) },
-        { QStringLiteral("render_count"), static_cast<qint64>(renderer.renderCount) },
-        { QStringLiteral("last_render_ms"), renderer.lastRenderMilliseconds },
-        { QStringLiteral("last_gpu_execution_ms"), renderer.lastGPUExecutionMilliseconds },
-        { QStringLiteral("interaction_step"), hdrInteractionStep },
-        { QStringLiteral("interaction_elapsed_ms"),
-          hdrInteractionClock.isValid() ? hdrInteractionClock.elapsed() : -1 },
-        { QStringLiteral("interaction_zoom_ms"), hdrInteractionZoomMilliseconds },
-        { QStringLiteral("first_visible_final_headroom"),
-          renderer.firstVisibleFrameUsesFinalHeadroom },
-        { QStringLiteral("presented_frame_count"),
-          static_cast<qint64>(renderer.presentedFrameCount) },
-        { QStringLiteral("frames_in_flight"), renderer.framesInFlight },
-        { QStringLiteral("last_presented_interval_ms"),
-          renderer.lastPresentedIntervalMilliseconds },
-        { QStringLiteral("last_request_to_present_ms"),
-          renderer.lastRequestToPresentationMilliseconds },
-        { QStringLiteral("missed_target_deadline_count"),
-          static_cast<qint64>(renderer.missedTargetDeadlineCount) },
-        { QStringLiteral("native_navigation_overlay"), renderer.usesNativeNavigationOverlay },
-        { QStringLiteral("native_navigation_visible_count"),
-          renderer.nativeNavigationVisibleCount },
-        { QStringLiteral("navigation_overlay_update_count"),
-          static_cast<qint64>(renderer.navigationOverlayUpdateCount) }
-    };
-    qInfo().noquote() << "FOVELLE_HDR" << QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
 QTransform QVGraphicsView::getUnspecializedTransform() const
@@ -3301,7 +2728,7 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
         break;
     case Qt::ZoomNativeGesture: {
         if (getCurrentFileDetails().isPixmapLoaded) {
-            const qreal relativeFactor = nativeGestureZoomFactor(event->value());
+            const qreal relativeFactor = ViewportInput::nativeGestureZoomFactor(event->value());
             if (!qFuzzyCompare(relativeFactor, 1.0)) {
                 if (comparison)
                     comparison->relativeZoom(this, relativeFactor, position);
@@ -3313,7 +2740,8 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
     }
     case Qt::PanNativeGesture: {
         if (getCurrentFileDetails().isPixmapLoaded && !event->delta().isNull()) {
-            panFromInput(nativeGesturePanScrollDelta(event->delta(), isRightToLeft()));
+            panFromInput(
+                    ViewportInput::nativeGesturePanScrollDelta(event->delta(), isRightToLeft()));
             constrainBoundsTimer->start();
         }
         break;
@@ -3509,35 +2937,11 @@ QRectF QVGraphicsView::getSceneRectForViewport() const
             ? mainWindow->getViewportPosition(comparison ? this : nullptr).obscuredHeight
             : 0;
     const QTransform displayTransform = transform();
-    const QSizeF image = displayTransform.mapRect(sceneRect).size();
-    QSizeF available = maximumViewportSize();
-    available.rheight() -= obscuredHeight;
-
-    // Qt calculates ranges with space reserved for a cross-axis scrollbar,
-    // but AlignCenter still uses the full size. Center any fitting axis
-    // ourselves so the far edge cannot end up outside the real viewport.
-    const int extent = style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, this);
-    const bool needsHorizontal = horizontalScrollBarPolicy() == Qt::ScrollBarAsNeeded
-            && image.width() > available.width();
-    const bool needsVertical = verticalScrollBarPolicy() == Qt::ScrollBarAsNeeded
-            && image.height() > available.height();
-    if (needsHorizontal)
-        available.rheight() -= extent;
-    if (needsVertical)
-        available.rwidth() -= extent;
-
-    // If a bar induces overflow in the other direction, neither axis has
-    // any room for centering. On a fitting axis the leading half of the free
-    // space stays within the range budget. The titlebar inset also lets a
-    // vertically overflowing image reach the visible top at its minimum.
-    const QPointF leadingPadding(qMax(0.0, (available.width() - image.width()) / 2.0),
-                                 obscuredHeight
-                                         + qMax(0.0, (available.height() - image.height()) / 2.0));
-    // Quarter turns and flips can map screen left/top to any scene edge.
-    const QTransform inverse = displayTransform.inverted();
-    const QPointF scenePadding = inverse.map(-leadingPadding) - inverse.map(QPointF());
-    return sceneRect.adjusted(qMin(0.0, scenePadding.x()), qMin(0.0, scenePadding.y()),
-                              qMax(0.0, scenePadding.x()), qMax(0.0, scenePadding.y()));
+    return ViewportLayout::sceneRect(
+            sceneRect, displayTransform, maximumViewportSize(), obscuredHeight,
+            style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, this),
+            horizontalScrollBarPolicy() == Qt::ScrollBarAsNeeded,
+            verticalScrollBarPolicy() == Qt::ScrollBarAsNeeded);
 }
 
 void QVGraphicsView::applyScrollBarTheme(const Qv::Theme theme)
@@ -3550,16 +2954,6 @@ void QVGraphicsView::applyScrollBarTheme(const Qv::Theme theme)
     }
 }
 
-void QVGraphicsView::applyHDRViewportBackground(const Qv::Theme theme)
-{
-    if (!hdrRenderer)
-        return;
-    hdrRenderer->setBackgroundColor(
-            Qv::viewportBackgroundColor(QVCocoaFunctions::resolvedTheme(theme)));
-    if (hdrRendererActive)
-        requestHDRRendererUpdate();
-}
-
 void QVGraphicsView::settingsUpdated(const bool isInitialLoad)
 {
     auto &settingsManager = qvApp->getSettingsManager();
@@ -3568,8 +2962,8 @@ void QVGraphicsView::settingsUpdated(const bool isInitialLoad)
     const Qv::Theme resolvedTheme = QVCocoaFunctions::resolvedTheme(theme);
     viewportBackgroundBrush = QBrush(Qv::viewportBackgroundColor(resolvedTheme));
     checkerboardBackground = settingsManager.getBoolean("checkerboardbackground");
-    if (hdrRenderer)
-        hdrRenderer->setCheckerboardBackground(checkerboardBackground);
+    if (presentation->renderer)
+        presentation->renderer->setCheckerboardBackground(checkerboardBackground);
     if (checkerboardBackground) {
         constexpr int checkerSize = 16;
         constexpr int tileSize = checkerSize * 2;
@@ -3587,7 +2981,7 @@ void QVGraphicsView::settingsUpdated(const bool isInitialLoad)
                                                                       : viewportBackgroundBrush);
     viewport()->update();
     applyScrollBarTheme(resolvedTheme);
-    applyHDRViewportBackground(theme);
+    presentation->applyHDRViewportBackground(theme);
 
     if (isInitialLoad
         || globalNavigationResetsZoom != settingsManager.getBoolean("navresetszoom")) {

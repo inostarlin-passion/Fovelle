@@ -1,0 +1,197 @@
+#ifndef COCOAMETALRENDERER_H
+#define COCOAMETALRENDERER_H
+
+#include "imageresources.h"
+#include "thumbnailpresentation.h"
+#include <QColor>
+#include <QPolygonF>
+#include <QTransform>
+#include <QVector>
+
+class QWidget;
+
+namespace QVCocoaFunctions {
+using ::ThumbnailTile;
+using QvImage::HDRImage;
+using QvImage::HDRImagePtr;
+using QvImage::HDRMetadata;
+using QvImage::SDRImage;
+using QvImage::SDRImagePtr;
+
+struct HDRRendererDiagnostics
+{
+    QString outputColorSpaceName;
+    QRectF nativeViewportFrame;
+    bool rendererAvailable{ false };
+    bool imageActive{ false };
+    bool sdrImageActive{ false };
+    bool isRaw{ false };
+    bool hasGainMap{ false };
+    bool usesRGBA16Float{ false };
+    bool usesExtendedLinearDisplayP3{ false };
+    bool usesColorSync{ false };
+    bool wantsExtendedDynamicRangeContent{ false };
+    bool clearsEntireDrawableOpaque{ false };
+    bool displayHeadroomOverridden{ false };
+    bool displayCurrentHeadroomOverridden{ false };
+    bool firstFrameSubmitted{ false };
+    bool firstFramePresented{ false };
+    bool hdrPreparationInFlight{ false };
+    bool hdrPrepared{ false };
+    bool usesCoreImageManagedIntermediates{ false };
+    bool preparedGeometryActive{ false };
+    bool bootstrappingEDR{ false };
+    bool cachesIntermediates{ false };
+    bool usesLayerContentsHeadroomTag{ false };
+    bool usesCAMetalDisplayLink{ false };
+    bool displayLinkPaused{ true };
+    bool encodesMetalOffMainThread{ false };
+    bool frameInFlight{ false };
+    bool usesNativeNavigationOverlay{ false };
+    bool nativeBoundaryHintVisible{ false };
+    bool nativeThumbnailVisible{ false };
+    quint64 thumbnailUploadCount{ 0 };
+    bool firstVisibleFrameUsesFinalHeadroom{ false };
+    bool usesDisplayLinkInteractionPacing{ false };
+    bool usesPersistentHDRSurface{ false };
+    bool persistentHDRSurfaceReady{ false };
+    bool usesMaterializedSDRTiles{ false };
+    bool usesSDRFullSingleImage{ false };
+    bool usesPersistentSDRTileSurface{ false };
+    bool displayCanPresent180FPS{ false };
+    bool presentationActiveRequested{ true };
+    bool presentationAnimationInFlight{ false };
+    bool holdingPreviousFrame{ false };
+    float contentHeadroom{ 1.0F };
+    float displayCurrentHeadroom{ 1.0F };
+    float displayPotentialHeadroom{ 1.0F };
+    float displayRenderingHeadroom{ 1.0F };
+    float targetHeadroom{ 1.0F };
+    float layerContentsHeadroom{ 0.0F };
+    float requestedFrameRateMinimum{ 0.0F };
+    float requestedFrameRateMaximum{ 0.0F };
+    float requestedFrameRatePreferred{ 0.0F };
+    int displayMaximumFramesPerSecond{ 0 };
+    int backgroundRed{ 0 };
+    int backgroundGreen{ 0 };
+    int backgroundBlue{ 0 };
+    quint64 backgroundUpdateCount{ 0 };
+    float transitionProgress{ 0.0F };
+    float presentedBrightnessProgress{ 0.0F };
+    double maximumPresentedBrightnessStep{ 0.0 };
+    quint64 presentedIntermediateBrightnessFrames{ 0 };
+    int requestedDrawableWidth{ 0 };
+    int requestedDrawableHeight{ 0 };
+    int actualTextureWidth{ 0 };
+    int actualTextureHeight{ 0 };
+    bool drawableGeometryMatches{ false };
+    float layerOpacity{ 0.0F };
+    quint64 geometryGeneration{ 0 };
+    quint64 geometryResetCount{ 0 };
+    quint64 renderRequestCount{ 0 };
+    quint64 coalescedRenderRequestCount{ 0 };
+    quint64 displayLinkCallbackCount{ 0 };
+    quint64 displayLinkRebuildCount{ 0 };
+    quint64 deferredDisplayLinkCallbackCount{ 0 };
+    quint64 requestedRenderGeneration{ 0 };
+    quint64 submittedRenderGeneration{ 0 };
+    quint64 presentedRenderGeneration{ 0 };
+    quint64 presentedFrameCount{ 0 };
+    quint64 missedTargetDeadlineCount{ 0 };
+    quint64 navigationOverlayUpdateCount{ 0 };
+    quint64 boundaryHintUpdateCount{ 0 };
+    quint64 displayLinkInteractiveSubmissionCount{ 0 };
+    quint64 compositorGeometryUpdateCount{ 0 };
+    quint64 compositorInteractiveSubmissionCount{ 0 };
+    quint64 presentationTransitionCount{ 0 };
+    quint64 persistentHDRSurfaceBytes{ 0 };
+    quint64 sdrAuthoritativePresentedFrameCount{ 0 };
+    quint64 sdrMaterializedBytes{ 0 };
+    int sdrTileCount{ 0 };
+    int sdrVisibleTileCount{ 0 };
+    int framesInFlight{ 0 };
+    int nativeWindowNumber{ 0 };
+    int nativeWindowGlobalX{ 0 };
+    int nativeWindowGlobalY{ 0 };
+    int nativeNavigationVisibleCount{ 0 };
+    quint64 renderCount{ 0 };
+    double lastRenderMilliseconds{ 0.0 };
+    double lastGPUExecutionMilliseconds{ 0.0 };
+    double persistentHDRSurfacePreparationMilliseconds{ 0.0 };
+    double lastPresentedIntervalMilliseconds{ 0.0 };
+    double lastRequestToPresentationMilliseconds{ 0.0 };
+    double maximumInteractiveRenderMilliseconds{ 0.0 };
+    double maximumInteractiveGPUExecutionMilliseconds{ 0.0 };
+};
+
+struct SDRFrameRatePolicy
+{
+    qreal minimum{ 0.0 };
+    qreal maximum{ 0.0 };
+    qreal preferred{ 0.0 };
+    bool displayCanPresent180FPS{ false };
+};
+
+class ComparisonDividerGuide
+{
+public:
+    ComparisonDividerGuide();
+    ~ComparisonDividerGuide();
+
+    void show(QWidget *relativeTo, const QRectF &rect, const QColor &color);
+    void hide();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+class HDRRenderer
+{
+public:
+    explicit HDRRenderer(QWidget *viewport);
+    ~HDRRenderer();
+
+    HDRRenderer(const HDRRenderer &) = delete;
+    HDRRenderer &operator=(const HDRRenderer &) = delete;
+
+    bool isAvailable() const;
+    bool setImage(const HDRImagePtr &image, bool retainPrevious = true);
+    bool setSDRImage(const SDRImagePtr &image, bool retainPrevious = true);
+    void setBackgroundColor(const QColor &color);
+    void setCheckerboardBackground(bool enabled);
+    void setPresentationActive(bool active, bool animated = true);
+    void invalidateGeometry();
+    void refreshViewportFrame();
+    void clear();
+    void render(const QSize &viewportSize, const QPolygonF &imageCorners, qreal transitionProgress,
+                bool interactive = false);
+    void setNavigationOverlay(int index, const QRectF &viewportRect, qreal opacity, bool previous,
+                              bool hovered, bool pressed, bool enabled);
+    void clearNavigationOverlays();
+    void setBoundaryHintOverlay(const QRectF &viewportRect, const QImage &image);
+    void setBoundaryHintOpacity(qreal opacity);
+    void clearBoundaryHintOverlay();
+    void setThumbnailContent(const QRectF &rect, const QImage &background, const QRectF &clip,
+                             const QList<ThumbnailTile> &tiles);
+    void setThumbnailTransitionSurface(const QRectF &rect, const QImage &image);
+    void setThumbnailTransitionProgress(qreal progress);
+    void setThumbnailOpacity(qreal opacity);
+    void clearThumbnailSurface();
+    HDRRendererDiagnostics diagnostics() const;
+    QVector<float> probePersistentHDRPixels() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+// A display below 180 Hz is a physical presentation limit, not a renderer
+// tuning problem. Cap it at its actual maximum; capable displays request a
+// sustainable 180...240 Hz interactive range.
+SDRFrameRatePolicy sdrFrameRatePolicy(qreal displayMaximumFramesPerSecond);
+} // namespace QVCocoaFunctions
+
+namespace CocoaMetalRenderer = QVCocoaFunctions;
+
+#endif

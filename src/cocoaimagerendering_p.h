@@ -1,0 +1,43 @@
+#ifndef COCOAIMAGERENDERING_P_H
+#define COCOAIMAGERENDERING_P_H
+
+#include "imageresources.h"
+#include <QVector>
+#import <CoreImage/CoreImage.h>
+
+namespace CocoaImageInternal {
+class NativeMetalImageGraph
+{
+public:
+    virtual ~NativeMetalImageGraph() = default;
+    virtual CIImage *hdrCIImage() const = 0;
+    virtual CIImage *sdrCIImage() const = 0;
+    virtual CIImage *gainMapCIImage() const = 0;
+    virtual const QvImage::HDRMetadata &rendererMetadata() const = 0;
+    virtual bool isHDR() const = 0;
+};
+
+class NativeSDRGraph : public QvImage::SDRImage, public NativeMetalImageGraph
+{
+public:
+    struct Tile
+    {
+        CIImage *image{ nil };
+        CGImageRef layerImage{ nullptr };
+        CGRect dataRect{ CGRectZero };
+        CGRect coreRect{ CGRectZero };
+        CGRect layerFrame{ CGRectZero };
+        CGRect layerContentsRect{ CGRectZero };
+    };
+
+    virtual const QVector<Tile> &sourceTiles() const = 0;
+    virtual CIImage *fullSingleCIImage() const = 0;
+    virtual quint64 materializedBytes() const = 0;
+};
+
+CIImage *hdrBrightnessDisplayImage(const NativeMetalImageGraph &image, CIImage *sdr, CIImage *hdr,
+                                   float headroom, float progress);
+QVector<float> sampleLinearHDRImage(CIImage *source);
+} // namespace CocoaImageInternal
+
+#endif

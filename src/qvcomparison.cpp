@@ -478,36 +478,36 @@ void QVComparison::startPending()
     const QString path = selectedPath;
     const quint64 request = selection;
 
-    job = QvAsync::run([path] { return QVImageLoader::readComparisonImage(path); },
-                       [this, request](QVImageLoader::Result result) {
-                           job.reset();
-                           if (request != selection) {
-                               result = { };
-                               startPending();
-                               return;
-                           }
-                           if (!isActive())
-                               return;
-                           selectedPath.clear();
-                           if (result.errorData) {
-                               setStatus(result.errorData->errorString, true);
-                               refreshHeaders();
-                               return;
-                           }
-                           cancelInput();
-                           candidateCenter = { 0.5, 0.5 };
-                           candidate->thumbnailImageCore().commitComparisonImage(result);
-                           candidate->setCalculatedZoomMode(Qv::CalculatedZoomMode::ZoomToFit,
-                                                            true);
-                           candidate->fitOrConstrainImage();
-                           candidate->centerImage();
-                           setStatus(QString());
-                           refreshHeaders();
-                           QAccessibleEvent loaded(candidate, QAccessible::NameChanged);
-                           QAccessible::updateAccessibility(&loaded);
-                           emit stateChanged();
-                       },
-                       0, QvAsync::Lane::Comparison);
+    job = QvAsync::run(
+            *this, [path] { return QVImageLoader::readComparisonImage(path); },
+            [this, request](QVImageLoader::Result result) {
+                job.reset();
+                if (request != selection) {
+                    result = { };
+                    startPending();
+                    return;
+                }
+                if (!isActive())
+                    return;
+                selectedPath.clear();
+                if (result.errorData) {
+                    setStatus(result.errorData->errorString, true);
+                    refreshHeaders();
+                    return;
+                }
+                cancelInput();
+                candidateCenter = { 0.5, 0.5 };
+                candidate->thumbnailImageCore().commitComparisonImage(result);
+                candidate->setCalculatedZoomMode(Qv::CalculatedZoomMode::ZoomToFit, true);
+                candidate->fitOrConstrainImage();
+                candidate->centerImage();
+                setStatus(QString());
+                refreshHeaders();
+                QAccessibleEvent loaded(candidate, QAccessible::NameChanged);
+                QAccessible::updateAccessibility(&loaded);
+                emit stateChanged();
+            },
+            0, QvAsync::Lane::Comparison);
 }
 
 void QVComparison::removeCandidate()

@@ -2,6 +2,8 @@
 #define QVTHUMBNAILSTRIP_H
 
 #include "asyncwork.h"
+#include "qvnamespace.h"
+#include "thumbnailpresentation.h"
 
 #include <QColor>
 #include <QImage>
@@ -12,8 +14,8 @@
 #include <QVariantAnimation>
 #include <QWidget>
 
-class MainWindow;
-class QVGraphicsView;
+class QAbstractScrollArea;
+class QVImageCore;
 class QPainter;
 class ThumbnailWatch;
 class QWheelEvent;
@@ -41,7 +43,8 @@ public:
         bool currentProxy = false;
     };
 
-    QVThumbnailStrip(MainWindow *window, QVGraphicsView *view);
+    QVThumbnailStrip(QWidget &window, QAbstractScrollArea &view, QVImageCore &core,
+                     ThumbnailPresentation &presentation, std::function<int()> obscuredHeight);
     ~QVThumbnailStrip() override;
 
     static QList<Cell> layout(const QRectF &viewport, int count, int current, bool loop);
@@ -60,6 +63,8 @@ public:
     void setSlideshowRunning(bool running);
     void setHoverEnabled(bool enabled);
     void refresh();
+    void imageCommitted();
+    void setTheme(Qv::Theme theme);
 
 #ifdef FOVELLE_HDR_SURFACE_TESTING
     quint64 backgroundRasterCount() const { return backgroundRasters; }
@@ -72,6 +77,8 @@ public:
 
 signals:
     void overlayGeometryChanged();
+    void messageRequested(const QString &message);
+    void cursorHoldRequested(bool hold);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -105,8 +112,12 @@ private:
     void cancelActivation();
     bool blocked() const;
 
-    MainWindow *window;
-    QVGraphicsView *view;
+    QWidget *window;
+    QAbstractScrollArea *view;
+    QVImageCore &imageCore;
+    ThumbnailPresentation &presentation;
+    std::function<int()> obscuredHeight;
+    Qv::Theme theme = Qv::Theme::System;
     QList<Cell> visibleCells;
     QRect panel;
     QImage background;

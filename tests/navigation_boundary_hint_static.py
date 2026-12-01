@@ -22,12 +22,14 @@ def check(identifier: str, passed: bool, detail: str) -> bool:
 
 def main() -> int:
     qv_view = read("src/qvgraphicsview.cpp")
+    presentation = read("src/nativeimagepresentation.cpp")
+    policy = read("src/filenavigation.cpp")
     qv_view_h = read("src/qvgraphicsview.h")
     image_core = read("src/qvimagecore.cpp")
     mainwindow = read("src/mainwindow.cpp")
     mainwindow_h = read("src/mainwindow.h")
-    cocoa = read("src/qvcocoafunctions.mm")
-    cocoa_h = read("src/qvcocoafunctions.h")
+    cocoa = read("src/cocoametalrenderer.mm")
+    cocoa_h = read("src/cocoametalrenderer.h")
     test_cpp = read("tests/tst_qviewtests.cpp")
 
     cases: list[bool] = []
@@ -35,15 +37,14 @@ def main() -> int:
     navigation = navigation.split("bool QVImageCore::hasPreviousFile()", 1)[0]
     cases.append(check(
         "S01",
-        bool(re.search(
-            r"case Qv::GoToFileMode::Previous:.*?if \(newIndex == 0\).*?"
-            r"else\s+result\.reachedEnd = true;.*?"
-            r"case Qv::GoToFileMode::Next:.*?if \(fileList\.size\(\) - 1 == newIndex\).*?"
-            r"else\s+result\.reachedEnd = true;.*?"
-            r"if \(result\.reachedEnd\)\s*\{.*?return result;.*?QvAsync::run",
-            navigation,
-            re.S,
-        )),
+        "FileNavigation::destination(" in navigation
+        and bool(re.search(
+            r"case Mode::Previous:.*?if \(current == 0\).*?return \{.*?-1, !wrap \};"
+            r".*?case Mode::Next:.*?if \(current == fileCount - 1\).*?return \{.*?1, !wrap \};",
+            policy, re.S,
+        ))
+        and navigation.index("return result;", navigation.index("if (result.reachedEnd)"))
+            < navigation.index("QvAsync::run"),
         "Previous and Next return the boundary result before searching for a file",
     ))
     cases.append(check(
@@ -105,7 +106,7 @@ def main() -> int:
         and "NavigationBoundaryHintAnimationDuration = 180" in mainwindow_h
         and "NavigationBoundaryHintDisplayDuration = 4000" in mainwindow_h
         and "viewport->height() - hintSize.height() - 24" in mainwindow
-        and "setHDRBoundaryHintOverlay" in qv_view
+        and "setHDRBoundaryHintOverlay" in presentation
         and "boundaryHintLayer" in cocoa
         and "setBoundaryHintOverlay" in cocoa_h
         and "hintAppearance" in test_cpp
@@ -117,10 +118,10 @@ def main() -> int:
     ))
 
     focus = (
-        "hdrRenderer->setPresentationActive(active, true);" in qv_view
-        and "Keep the aligned SDR proxy underneath the HDR surface throughout the" in qv_view
-        and "Both directions use the renderer's same 450 ms opacity curve." in qv_view
-        and "if (active != hdrPresentationActive)" in qv_view
+        "renderer->setPresentationActive(active, true);" in presentation
+        and "Keep the aligned SDR proxy underneath the HDR surface throughout the" in presentation
+        and "Both directions use the renderer's same 450 ms opacity curve." in presentation
+        and "if (active != presentation->activeRequested)" in qv_view
         and "QEvent::WindowDeactivate" in mainwindow
         and "setHDRPresentationActive(false)" in mainwindow
         and "testViewportImageRemainsSharpAfterFocusLoss" in test_cpp
@@ -141,9 +142,9 @@ def main() -> int:
         and "fixture.hasAlphaChannel()" in test_cpp
         and "nativeMetalRendererDiagnostics().presentationActiveRequested" in test_cpp
         and "QGraphicsView::NoViewportUpdate" in test_cpp
-        and "if (getCurrentFileDetails().isNativeSDRLoaded)" in qv_view
-        and "hdrRenderer->setPresentationActive(true, false)" in qv_view
-        and "hdrPresentationActive || nativeSDRPresentation" in qv_view
+        and "if (view.getCurrentFileDetails().isNativeSDRLoaded)" in presentation
+        and "renderer->setPresentationActive(true, false)" in presentation
+        and "activeRequested || nativeSDRPresentation" in presentation
     )
     cases.append(check(
         "AC-TRANSPARENT-RASTER-BACKGROUND",

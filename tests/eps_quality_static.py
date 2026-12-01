@@ -83,7 +83,7 @@ def main() -> int:
 
     repo = args.repo.resolve()
     output = (args.output or repo / "reports" / "evidence" / "eps_static.json").resolve()
-    native = (repo / "src" / "qvcocoafunctions.mm").read_text(encoding="utf-8")
+    native = (repo / "src" / "cocoaimagedecoder.mm").read_text(encoding="utf-8")
     application = (repo / "src" / "qvapplication.cpp").read_text(encoding="utf-8")
     loader = (repo / "src" / "qvimageloader.cpp").read_text(encoding="utf-8")
     image_core = (repo / "src" / "qvimagecore.cpp").read_text(encoding="utf-8")
@@ -119,7 +119,7 @@ def main() -> int:
             "native_support_predicate": support_predicate,
             "application_consumes_native_registry": "getAdditionalImageFormats" in application,
         },
-        ["src/qvcocoafunctions.mm", "src/qvapplication.cpp"],
+        ["src/cocoaimagedecoder.mm", "src/qvapplication.cpp"],
     )
 
     renderer_contract = all(
@@ -167,7 +167,7 @@ def main() -> int:
             "bounded_external_renderer": bounded_execution,
             "authoritative_postscript_not_preview": authoritative_content,
         },
-        ["src/qvcocoafunctions.mm"],
+        ["src/cocoaimagedecoder.mm"],
     )
 
     viewport_vector_contract = all(
@@ -284,7 +284,7 @@ def main() -> int:
             "extension_branch_absent": "eps" not in loader.lower(),
             "static_document_movie_guard": static_document_guard,
         },
-        ["src/qvimageloader.cpp", "src/qvimagecore.cpp", "src/qvcocoafunctions.mm"],
+        ["src/qvimageloader.cpp", "src/qvimagecore.cpp", "src/cocoaimagedecoder.mm"],
     )
 
     test_contracts = all(

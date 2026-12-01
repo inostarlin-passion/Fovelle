@@ -23,7 +23,10 @@ class ScrollConversionWindowContracts(unittest.TestCase):
         padding = source.split("QRectF QVGraphicsView::getSceneRectForViewport()", 1)[1]
         padding = padding.split("\nvoid QVGraphicsView::applyScrollBarTheme", 1)[0]
         self.assertIn("setAlignment(Qt::AlignLeft | Qt::AlignTop)", source)
-        self.assertIn("QSizeF available = maximumViewportSize()", padding)
+        self.assertIn("ViewportLayout::sceneRect(", padding)
+        self.assertIn("maximumViewportSize()", padding)
+        padding = (SRC / "viewportpolicy.cpp").read_text().split("namespace ViewportLayout {", 1)[1]
+        padding = padding.split("} // namespace ViewportLayout", 1)[0]
         self.assertIn("available.rheight() -= obscuredHeight", padding)
         self.assertRegex(padding, r"image.width\(\) > available.width\(\)[\s\S]*?available.rheight\(\) -= extent")
         self.assertRegex(padding, r"image.height\(\) > available.height\(\)[\s\S]*?available.rwidth\(\) -= extent")

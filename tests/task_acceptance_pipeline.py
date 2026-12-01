@@ -24,6 +24,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
+from cocoa_sources import read_sources
 from typing import Any
 
 from project_version import PROJECT_VERSION, read_project_version
@@ -678,7 +679,7 @@ def source_files(repo: Path) -> dict[str, str]:
         "actionmanager": read(repo, "src/actionmanager.cpp"),
         "settings": read(repo, "src/settingsmanager.cpp"),
         "mainwindow": read(repo, "src/mainwindow.cpp"),
-        "cocoa": read(repo, "src/qvcocoafunctions.mm"),
+        "cocoa": read_sources(repo),
         "tests": read(repo, "tests/tst_qviewtests.cpp"),
     }
 

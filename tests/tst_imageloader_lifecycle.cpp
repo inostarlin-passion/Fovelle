@@ -1,0 +1,454 @@
+#include "decodetestgate.h"
+#include "qvimageloader.h"
+#include "testimage.h"
+
+#include <QFileInfo>
+#include <QSemaphore>
+#include <QtTest>
+
+namespace {
+QVImageLoader::Result gatedRead(const std::shared_ptr<DecodeGate> &gate, const QString &path)
+{
+    gate->entered = true;
+    while (!gate->release && !QvAsync::isCanceled())
+        QThread::msleep(2);
+    gate->canceled = QvAsync::isCanceled();
+    QFileInfo info(path);
+    QVImageLoader::Result result;
+    result.absoluteFilePath = path;
+    result.fileSize = info.size();
+    result.lastModified = info.lastModified();
+    return result;
+}
+} // namespace
+
+class ImageLoaderLifecycleTests : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void testImageLoaderPriorities();
+    void testImageLoaderCacheAndAttachment();
+    void testImageLoaderRetainedDuringDelivery();
+    void testImageLoaderForegroundRequestPreservesCache();
+    void testImageLoaderSupersededForegroundDiscarded();
+    void testImageLoaderDisabledRetention();
+    void testImageLoaderCachedErrorRetry();
+    void testImageLoaderDestructionDuringLoad();
+    void testLoaderSupersessionCancellation();
+    void testLoaderCancellationLifecycle();
+    void testLoaderForegroundIsolation();
+    void testLoaderPoolBoundAndDrain();
+    void testUninterruptibleReadDoesNotBlockLatestRequest();
+};
+
+void ImageLoaderLifecycleTests::testImageLoaderPriorities()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString target = createTestImage(dir, "target", Qt::red);
+    const QString adjacentBefore = createTestImage(dir, "adjacent-before", Qt::green);
+    const QString adjacentAfter = createTestImage(dir, "adjacent-after", Qt::blue);
+    const QString extendedBefore = createTestImage(dir, "extended-before", Qt::cyan);
+    const QString extendedAfter = createTestImage(dir, "extended-after", Qt::magenta);
+    QVERIFY(!target.isEmpty());
+    QVERIFY(!adjacentBefore.isEmpty());
+    QVERIFY(!adjacentAfter.isEmpty());
+    QVERIFY(!extendedBefore.isEmpty());
+    QVERIFY(!extendedAfter.isEmpty());
+
+    QVImageLoader loader;
+    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
+    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
+    QVERIFY(startedSpy.isValid());
+    QVERIFY(readySpy.isValid());
+
+    const quint64 requestId = loader.requestImage(target);
+    loader.setDesiredImages({ { target, 0 },
+                              { adjacentBefore, 1 },
+                              { adjacentAfter, 1 },
+                              { extendedBefore, 2 },
+                              { extendedAfter, 2 } });
+
+    QCOMPARE(startedSpy.size(), 1);
+    QCOMPARE(startedSpy.at(0).at(0).toString(), target);
+    QCOMPARE(startedSpy.at(0).at(1).toInt(), 0);
+
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
+    QCOMPARE(readySpy.at(0).at(0).toULongLong(), requestId);
+    const auto result = qvariant_cast<QVImageLoader::Result>(readySpy.at(0).at(1));
+    QCOMPARE(result.absoluteFilePath, target);
+    QVERIFY(!result.image.isNull());
+
+    QTRY_COMPARE_WITH_TIMEOUT(startedSpy.size(), 5, 5000);
+    const QList<int> expectedPriorities{ 0, 1, 1, 2, 2 };
+    for (int i = 0; i < expectedPriorities.size(); ++i)
+        QCOMPARE(startedSpy.at(i).at(1).toInt(), expectedPriorities.at(i));
+}
+
+void ImageLoaderLifecycleTests::testImageLoaderCacheAndAttachment()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = createTestImage(dir, "image", Qt::yellow);
+    QVERIFY(!path.isEmpty());
+
+    QVImageLoader loader;
+    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
+    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
+    const QList<QVImageLoader::DesiredImage> desiredImages{ { path, 0 } };
+
+    loader.requestImage(path);
+    loader.setDesiredImages(desiredImages);
+    const quint64 attachedRequestId = loader.requestImage(path);
+    QCOMPARE(startedSpy.size(), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
+    QCOMPARE(readySpy.at(0).at(0).toULongLong(), attachedRequestId);
+
+    loader.requestImage(path);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 2, 5000);
+    QCOMPARE(startedSpy.size(), 1);
+
+    loader.setDesiredImages({ });
+    loader.requestImage(path);
+    loader.setDesiredImages(desiredImages);
+    QCOMPARE(startedSpy.size(), 2);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 3, 5000);
+}
+
+void ImageLoaderLifecycleTests::testImageLoaderRetainedDuringDelivery()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = createTestImage(dir, "image", Qt::yellow);
+    QVERIFY(!path.isEmpty());
+
+    QVImageLoader loader;
+    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
+    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
+    connect(&loader, &QVImageLoader::imageReady, this,
+            [&loader, path](quint64, const QVImageLoader::Result &) {
+                loader.setDesiredImages({ { path, 0 } });
+            });
+
+    loader.requestImage(path);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
+
+    loader.requestImage(path);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 2, 5000);
+    QCOMPARE(startedSpy.size(), 1);
+}
+
+void ImageLoaderLifecycleTests::testImageLoaderForegroundRequestPreservesCache()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString cachedPath = createTestImage(dir, "cached", Qt::green);
+    const QString foregroundPath = createTestImage(dir, "foreground", Qt::blue);
+    QVERIFY(!cachedPath.isEmpty());
+    QVERIFY(!foregroundPath.isEmpty());
+
+    QVImageLoader loader;
+    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
+    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
+
+    loader.requestImage(cachedPath);
+    loader.setDesiredImages({ { cachedPath, 0 } });
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
+
+    loader.requestImage(foregroundPath);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 2, 5000);
+    QCOMPARE(startedSpy.size(), 2);
+
+    loader.requestImage(cachedPath);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 3, 5000);
+    QCOMPARE(startedSpy.size(), 2);
+}
+
+void ImageLoaderLifecycleTests::testImageLoaderSupersededForegroundDiscarded()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString firstPath = createTestImage(dir, "first", Qt::red);
+    const QString secondPath = createTestImage(dir, "second", Qt::blue);
+    QVERIFY(!firstPath.isEmpty());
+    QVERIFY(!secondPath.isEmpty());
+
+    QVImageLoader loader;
+    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
+    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
+
+    loader.requestImage(firstPath);
+    const quint64 secondRequestId = loader.requestImage(secondPath);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
+    QCOMPARE(readySpy.at(0).at(0).toULongLong(), secondRequestId);
+
+    QThreadPool::globalInstance()->waitForDone();
+    QCoreApplication::processEvents();
+    loader.requestImage(firstPath);
+    QCOMPARE(startedSpy.size(), 3);
+}
+
+void ImageLoaderLifecycleTests::testImageLoaderDisabledRetention()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = createTestImage(dir, "image", Qt::black);
+    QVERIFY(!path.isEmpty());
+
+    QVImageLoader loader;
+    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
+    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
+
+    loader.requestImage(path);
+    loader.setDesiredImages({ });
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
+    QCOMPARE(startedSpy.size(), 1);
+
+    loader.requestImage(path);
+    loader.setDesiredImages({ });
+    QCOMPARE(startedSpy.size(), 2);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 2, 5000);
+}
+
+void ImageLoaderLifecycleTests::testImageLoaderCachedErrorRetry()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString path = dir.filePath("invalid.png");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write("not an image"), 12);
+    file.close();
+
+    QVImageLoader loader;
+    QSignalSpy startedSpy(&loader, &QVImageLoader::loadStarted);
+    QSignalSpy readySpy(&loader, &QVImageLoader::imageReady);
+    const QList<QVImageLoader::DesiredImage> desiredImages{ { path, 0 } };
+
+    loader.requestImage(path);
+    loader.setDesiredImages(desiredImages);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 1, 5000);
+    const auto firstResult = qvariant_cast<QVImageLoader::Result>(readySpy.at(0).at(1));
+    QVERIFY(firstResult.errorData.has_value());
+
+    loader.requestImage(path);
+    QCOMPARE(startedSpy.size(), 2);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.size(), 2, 5000);
+    const auto secondResult = qvariant_cast<QVImageLoader::Result>(readySpy.at(1).at(1));
+    QVERIFY(secondResult.errorData.has_value());
+}
+
+void ImageLoaderLifecycleTests::testImageLoaderDestructionDuringLoad()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString target = createTestImage(dir, "target", Qt::red);
+    const QString queuedPreload = createTestImage(dir, "queued-preload", Qt::blue);
+    QVERIFY(!target.isEmpty());
+    QVERIFY(!queuedPreload.isEmpty());
+
+    QStringList startedPaths;
+    auto *loader = new QVImageLoader;
+    connect(loader, &QVImageLoader::loadStarted, this,
+            [&startedPaths](const QString &path, int) { startedPaths.append(path); });
+
+    loader->requestImage(target);
+    loader->setDesiredImages({ { target, 0 }, { queuedPreload, 1 } });
+    QCOMPARE(startedPaths, QStringList{ target });
+
+    delete loader;
+    QThreadPool::globalInstance()->waitForDone();
+    QCoreApplication::processEvents();
+
+    QCOMPARE(startedPaths, QStringList{ target });
+}
+
+void ImageLoaderLifecycleTests::testLoaderSupersessionCancellation()
+{
+    QTemporaryDir dir;
+    auto gate = std::make_shared<DecodeGate>();
+    const auto cleanup = qScopeGuard([gate] {
+        gate->release = true;
+        QvAsync::drain(3000);
+    });
+    QVImageLoader loader(nullptr, [gate](const QString &path, int, bool) {
+        if (path.endsWith("old"))
+            return gatedRead(gate, path);
+        QFileInfo info(path);
+        QVImageLoader::Result r;
+        r.absoluteFilePath = path;
+        r.fileSize = info.size();
+        r.lastModified = info.lastModified();
+        return r;
+    });
+    QSignalSpy ready(&loader, &QVImageLoader::imageReady);
+    loader.requestImage(dir.filePath("old"));
+    QTRY_VERIFY_WITH_TIMEOUT(gate->entered.load(), 1000);
+    const auto latest = loader.requestImage(dir.filePath("latest"));
+    QTRY_VERIFY_WITH_TIMEOUT(gate->canceled.load(), 1000);
+    QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 1000);
+    QCOMPARE(ready.first().first().toULongLong(), latest);
+    QCoreApplication::processEvents();
+    QCOMPARE(ready.size(), 1);
+}
+
+void ImageLoaderLifecycleTests::testLoaderCancellationLifecycle()
+{
+    QTemporaryDir dir;
+    for (int mode = 0; mode < 3; ++mode) {
+        auto gate = std::make_shared<DecodeGate>();
+        auto calls = std::make_shared<std::atomic<int>>(0);
+        const auto cleanup = qScopeGuard([gate] {
+            gate->release = true;
+            QvAsync::drain(3000);
+        });
+        const QString path = dir.filePath(QString::number(mode));
+        QVImageLoader loader(nullptr, [gate, calls, path](const QString &p, int, bool) {
+            if (p == path && calls->fetch_add(1) == 0)
+                return gatedRead(gate, p);
+            QFileInfo info(p);
+            QVImageLoader::Result r;
+            r.absoluteFilePath = p;
+            r.fileSize = info.size();
+            r.lastModified = info.lastModified();
+            return r;
+        });
+        QSignalSpy ready(&loader, &QVImageLoader::imageReady);
+        if (mode == 0)
+            loader.requestImage(path);
+        else
+            loader.setDesiredImages({ { path, 1 } });
+        QTRY_VERIFY_WITH_TIMEOUT(gate->entered.load(), 1000);
+        if (mode == 0)
+            loader.clear();
+        else if (mode == 1)
+            loader.setDesiredImages({ });
+        else {
+            loader.requestImage(dir.filePath("other"));
+            QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 1000);
+            QVERIFY(!gate->canceled);
+            gate->release = true;
+            QVERIFY(QvAsync::drain(3000));
+            continue;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(gate->canceled.load(), 1000);
+        QCOMPARE(ready.size(), 0);
+        const auto id = loader.requestImage(path);
+        QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 1000);
+        QCOMPARE(ready.first().first().toULongLong(), id);
+    }
+}
+
+void ImageLoaderLifecycleTests::testLoaderForegroundIsolation()
+{
+    auto gate = std::make_shared<QSemaphore>();
+    auto entered = std::make_shared<std::atomic<int>>(0);
+    const auto cleanup = qScopeGuard([gate] {
+        gate->release(4);
+        QvAsync::drain(3000);
+    });
+    for (int i = 0; i < 4; ++i)
+        QvAsync::schedule([gate, entered] {
+            ++*entered;
+            gate->acquire();
+        });
+    QTRY_COMPARE_WITH_TIMEOUT(entered->load(), 4, 1000);
+    QTemporaryDir dir;
+    const QString path = createTestImage(dir, "isolated", Qt::red);
+    QVERIFY(!path.isEmpty());
+    auto obsoleteCalls = std::make_shared<std::atomic<int>>(0);
+    QVImageLoader obsolete(nullptr, [obsoleteCalls](const QString &, int, bool) {
+        ++*obsoleteCalls;
+        return QVImageLoader::Result{ };
+    });
+    obsolete.setDesiredImages({ { dir.filePath("obsolete"), 1 } });
+    obsolete.setDesiredImages({ });
+    QVImageLoader loader;
+    QSignalSpy ready(&loader, &QVImageLoader::imageReady);
+    loader.setDesiredImages({ { path, 1 } });
+    loader.requestImage(path);
+    QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 1000);
+    gate->release(4);
+    QVERIFY(QvAsync::drain(3000));
+    QCOMPARE(obsoleteCalls->load(), 0);
+    QCoreApplication::processEvents();
+    loader.requestImage(path, true);
+    QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 2, 1000);
+}
+
+void ImageLoaderLifecycleTests::testLoaderPoolBoundAndDrain()
+{
+    auto gate = std::make_shared<QSemaphore>();
+    auto entered = std::make_shared<std::atomic<int>>(0);
+    auto queuedCalls = std::make_shared<std::atomic<int>>(0);
+    const auto cleanup = qScopeGuard([gate] {
+        gate->release(2);
+        QvAsync::drain(3000);
+    });
+    for (int i = 0; i < 2; ++i)
+        QvAsync::schedule(
+                [gate, entered] {
+                    ++*entered;
+                    gate->acquire();
+                },
+                0, QvAsync::Lane::Foreground);
+    QTRY_COMPARE_WITH_TIMEOUT(entered->load(), 2, 1000);
+    QvAsync::schedule([queuedCalls] { ++*queuedCalls; }, 0, QvAsync::Lane::Foreground);
+    QTest::qWait(100);
+    QCOMPARE(queuedCalls->load(), 0);
+    const bool complete = QvAsync::drain(100);
+    QVERIFY(!complete);
+    gate->release(2);
+    QVERIFY(QvAsync::drain(3000));
+    QCOMPARE(queuedCalls->load(), 0);
+    QVERIFY(!QvAsync::isCanceled());
+    auto delivered = std::make_shared<std::atomic<int>>(0);
+    for (auto lane : { QvAsync::Lane::Shared, QvAsync::Lane::Foreground })
+        QvAsync::run(
+                *this, [] { return 1; }, [delivered](int value) { *delivered += value; }, 0, lane);
+    QTRY_COMPARE_WITH_TIMEOUT(delivered->load(), 2, 1000);
+}
+
+void ImageLoaderLifecycleTests::testUninterruptibleReadDoesNotBlockLatestRequest()
+{
+    auto started = std::make_shared<QSemaphore>();
+    auto release = std::make_shared<QSemaphore>();
+    const auto unblock = qScopeGuard([release] { release->release(); });
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString slow = createTestImage(dir, "slow", Qt::red);
+    const QString latest = createTestImage(dir, "latest", Qt::blue);
+    QVERIFY(!slow.isEmpty() && !latest.isEmpty());
+
+    QVImageLoader loader(nullptr, [=](const QString &path, int, bool) {
+        if (path == slow) {
+            started->release();
+            release->tryAcquire(1, 4000);
+        }
+        QVImageLoader::Result result;
+        result.absoluteFilePath = path;
+        result.image = QImage(path);
+        return result;
+    });
+    QSignalSpy ready(&loader, &QVImageLoader::imageReady);
+    loader.requestImage(slow);
+    QVERIFY(started->tryAcquire(1, 2000));
+    quint64 newest = 0;
+    for (int i = 0; i != 20; ++i)
+        newest = loader.requestImage(i == 19 ? latest : dir.filePath(QString::number(i)));
+    QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 2000);
+    QCOMPARE(ready.first().first().toULongLong(), newest);
+    QCOMPARE(qvariant_cast<QVImageLoader::Result>(ready.first().at(1)).image.pixelColor(0, 0),
+             QColor(Qt::blue));
+    release->release();
+    QVERIFY(QvAsync::drain(2000));
+    QCoreApplication::processEvents();
+    QCOMPARE(ready.size(), 1);
+}
+
+QTEST_GUILESS_MAIN(ImageLoaderLifecycleTests)
+#include "tst_imageloader_lifecycle.moc"

@@ -1,7 +1,12 @@
-#include "imageconversion.h"
+#include "conversioninternals_p.h"
+#include "imagedecoding.h"
+#include "conversionlimits.h"
+#include "conversionplanning.h"
+#include "conversionprotocol.h"
+#include "conversionworker.h"
 #include "colorinformation.h"
 #include "fileversion.h"
-#include "qvcocoafunctions.h"
+#include "cocoaimagedecoder.h"
 
 #include <QBuffer>
 #include <QColorSpace>
@@ -97,15 +102,18 @@ bool hasHdr(NSDictionary *props)
     return false;
 }
 
-bool decodeBound(QSize source, QSize output, bool high, bool transform, bool animation)
+bool decodeBound(std::optional<QSize> rasterSource, QSize output, bool high, bool transform,
+                 bool animation)
 {
-    const qint64 budget = conversionMemoryBudget() / 8 * 7;
-    const int inputBytes = high ? 16 : 8;
-    const int outputBytes = (transform ? 16 : (high ? 10 : 6)) + (animation ? 8 : 0);
-    const qint64 inputPixels = qint64(source.width()) * source.height();
-    const qint64 outputPixels = qint64(output.width()) * output.height();
-    return inputPixels <= budget / inputBytes
-            && outputPixels <= (budget - inputPixels * inputBytes) / outputBytes;
+    const auto budget = quint64(conversionMemoryBudget() / 8 * 7);
+    const int inputBytesPerPixel = high ? 16 : 8;
+    const int outputBytesPerPixel = (transform ? 16 : (high ? 10 : 6)) + (animation ? 8 : 0);
+    const auto inputBytes = rasterSource
+            ? ImageDecoding::decodedBytes(*rasterSource, inputBytesPerPixel)
+            : std::optional<quint64>(0);
+    const auto outputBytes = ImageDecoding::decodedBytes(output, outputBytesPerPixel);
+    return inputBytes && outputBytes && *inputBytes <= budget
+            && *outputBytes <= budget - *inputBytes;
 }
 
 QByteArray svgData(const uchar *bytes, qsizetype length)
@@ -324,7 +332,8 @@ struct Source
         QBuffer buffer;
         buffer.setData(content());
         buffer.open(QIODevice::ReadOnly);
-        QImageReader reader(&buffer);
+        ImageDecoding::Reader decoder(&buffer, { }, ImageDecoding::Orientation::Encoded);
+        auto &reader = decoder.qtReader();
         if (!reader.canRead() && QImageReader::supportedImageFormats().contains(suffix)) {
             reader.setFormat(suffix);
             buffer.seek(0);
@@ -651,7 +660,8 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
             continue; // The planner reports dimension limits for the selected frames.
         const bool flatten = source.alpha && (target == "jpg" || target == "bmp");
         const bool transform = size != output || flatten || source.wide || source.hdr;
-        const QSize decodedInput = source.type == "vector" ? QSize(0, 0) : size;
+        const auto decodedInput =
+                source.type == "vector" ? std::nullopt : std::optional<QSize>(size);
         if (!decodeBound(decodedInput, output, source.highDepth, transform,
                          source.type == "animation"))
             return failure("memory-budget");
@@ -923,9 +933,8 @@ struct Frames
                     decoded.convertToColorSpace(QColorSpace(QColorSpace::SRgb));
                 return decoded;
             }
-            QImageReader reader(&buffer, source.format.toLatin1());
-            reader.setAutoTransform(true);
-            QImage decoded = reader.read();
+            ImageDecoding::Reader reader(&buffer, source.format.toLatin1());
+            QImage decoded = reader.decode().image;
             if (!decoded.isNull() && !decoded.colorSpace().isValid())
                 decoded.setColorSpace(QColorSpace(QColorSpace::SRgb));
             return decoded;

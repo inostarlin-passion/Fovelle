@@ -1,7 +1,8 @@
 #include "qvapplication.h"
 #include "conversiondialog.h"
 #include "qvoptionsdialog.h"
-#include "qvcocoafunctions.h"
+#include "cocoawindow.h"
+#include "imageformats.h"
 #include "simplefonticonengine.h"
 #include "updatechecker.h"
 #include "nativedialogs.h"
@@ -90,7 +91,7 @@ QVApplication::QVApplication(int &argc, char **argv) : QApplication(argc, argv)
 
     // Set mac-specific application settings
     QVCocoaFunctions::setUserDefaults();
-    QVCocoaFunctions::registerWillPowerOffObserver();
+    QVCocoaFunctions::registerWillPowerOffObserver(*this, [this] { onSystemInitiatedQuit(); });
 
     hideIncompatibleActions();
     markConstruction("constructor-complete");
@@ -446,75 +447,11 @@ void QVApplication::ensureFilterLists() const
 
 void QVApplication::defineFilterLists()
 {
-    allFileExtensionSet.clear();
-    fileExtensionSet.clear();
-    mimeTypeNameSet.clear();
+    auto catalog = ImageFormats::discover();
+    allFileExtensionSet = catalog.extensions;
+    fileExtensionSet = std::move(catalog.extensions);
+    mimeTypeNameSet = std::move(catalog.mimeTypes);
     nameFilterList.clear();
-
-    const auto addExtension = [&](const QString &extension) {
-        if (allFileExtensionSet.contains(extension))
-            return;
-        allFileExtensionSet << extension;
-        fileExtensionSet << extension;
-    };
-
-    // Build extension list
-    const auto &byteArrayFormats = QImageReader::supportedImageFormats();
-    for (const auto &byteArray : byteArrayFormats) {
-        const auto fileExtension = "." + QString::fromUtf8(byteArray);
-
-        // Qt 5.15 seems to have added PDF support for QImageReader, but it is unreliable here.
-        if (fileExtension == ".pdf")
-            continue;
-
-        addExtension(fileExtension);
-
-        // Register additional file extensions that decoders support but don't advertise
-        if (fileExtension == ".jpg") {
-            addExtension(".jpe");
-            addExtension(".jfi");
-            addExtension(".jfif");
-        } else if (fileExtension == ".heic") {
-            addExtension(".heics");
-        } else if (fileExtension == ".heif") {
-            addExtension(".heifs");
-            addExtension(".hif");
-        } else if (fileExtension == ".j2k") {
-            addExtension(".j2c");
-        }
-    }
-
-    // Qt plugins are optional at runtime. On macOS, Image I/O supplies WebP
-    // and AVIF when the Qt image-format plugins are absent.
-    for (const auto &format : QVCocoaFunctions::getAdditionalImageFormats()) {
-        const QString fileExtension = "." + QString::fromUtf8(format);
-        addExtension(fileExtension);
-        if (format == "avif")
-            addExtension(".avifs");
-    }
-
-    // Image I/O exposes TIFF under both conventional filename tags. Keep both
-    // aliases visible in Settings even when a system UTI only reports one
-    // preferred tag.
-    if (QVCocoaFunctions::supportsAdditionalImageFormat("tif")
-        || QVCocoaFunctions::supportsAdditionalImageFormat("tiff")) {
-        addExtension(".tif");
-        addExtension(".tiff");
-    }
-
-    // Build mime type list
-    const auto &byteArrayMimeTypes = QImageReader::supportedMimeTypes();
-    for (const auto &byteArray : byteArrayMimeTypes) {
-        const QString mimeType = QString::fromUtf8(byteArray);
-
-        // Qt 5.15 seems to have added PDF support for QImageReader, but it is unreliable here.
-        if (mimeType == "application/pdf")
-            continue;
-
-        mimeTypeNameSet << mimeType;
-    }
-    for (const auto &mimeType : QVCocoaFunctions::getAdditionalImageMimeTypes())
-        mimeTypeNameSet << mimeType;
 
     // Build name filter list for file dialogs
     const auto extensions = Qv::setToSortedList(fileExtensionSet);

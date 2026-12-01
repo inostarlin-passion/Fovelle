@@ -7,7 +7,7 @@ class HDRInfoOutputContracts(unittest.TestCase):
         view = (ROOT / 'src/qvgraphicsview.cpp').read_text()
         self.assertTrue('QVGraphicsView::fileInfoColorInformation() const' in view,
                         'Dedicated normal-HDR information query is missing')
-        body = view.split('QVGraphicsView::fileInfoColorInformation() const')[1].split('void QVGraphicsView::ensureHDRRenderer')[0]
+        body = view.split('QVGraphicsView::fileInfoColorInformation() const')[1].split('void QVGraphicsView::postLoad')[0]
         for token in ('colorInformation()', 'info.hasOutput', 'isNativeHDRLoaded', 'hdrRendererActive',
                       'state.imageActive', 'state.firstFramePresented', 'outputColorSpaceName.isEmpty()',
                       'info.outputSpace = state.outputColorSpaceName', 'info.preview = false'):

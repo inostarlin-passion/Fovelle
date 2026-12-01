@@ -75,6 +75,22 @@ bool waitForPool(QThreadPool &instance, int timeoutMs)
     return instance.waitForDone(timeoutMs);
 }
 std::atomic<bool> stopping{ false };
+std::atomic<quint64> deliveryGeneration{ 0 };
+QMutex admissionMutex;
+QMutex drainMutex;
+
+class PoolExecutor final : public QvAsync::Executor
+{
+public:
+    bool submit(std::function<void()> work, int priority, QvAsync::Lane lane) override
+    {
+        QMutexLocker lock(&admissionMutex);
+        if (stopping.load())
+            return false;
+        threadPool(lane).start(std::move(work), priority);
+        return true;
+    }
+};
 thread_local QvAsync::Ticket currentTicket;
 QMutex childrenMutex;
 QSet<qint64> children;
@@ -84,12 +100,38 @@ void QvAsync::cancel(const Ticket &ticket)
     if (ticket)
         ticket->canceled.store(true);
 }
-void QvAsync::schedule(std::function<void()> work, int priority, Lane lane)
+QvAsync::Executor &QvAsync::defaultExecutor()
 {
-    threadPool(lane).start(std::move(work), priority);
+    static PoolExecutor executor;
+    return executor;
+}
+
+std::shared_ptr<QvAsync::CompletionRelay> QvAsync::relayFor(QObject &receiver)
+{
+    static const int deliveryType = qRegisterMetaType<Delivery>("QvAsync::Delivery");
+    Q_UNUSED(deliveryType);
+    // This object only emits signals. The receiver owns event dispatch, so
+    // the worker can release its last reference to the threadless sender.
+    auto relay = std::make_shared<CompletionRelay>();
+    relay->moveToThread(nullptr);
+    const quint64 generation = deliveryGeneration.load();
+    QObject::connect(
+            relay.get(), &CompletionRelay::ready, &receiver,
+            [generation](const Delivery &delivery) {
+                if (!stopping.load() && generation == deliveryGeneration.load())
+                    delivery();
+            },
+            Qt::QueuedConnection);
+    return relay;
+}
+
+bool QvAsync::schedule(std::function<void()> work, int priority, Lane lane)
+{
+    return defaultExecutor().submit(std::move(work), priority, lane);
 }
 bool QvAsync::trySchedule(std::function<void()> work, Lane lane)
 {
+    QMutexLocker lock(&admissionMutex);
     if (stopping.load())
         return false;
     auto *runnable = QRunnable::create(std::move(work));
@@ -98,9 +140,9 @@ bool QvAsync::trySchedule(std::function<void()> work, Lane lane)
     delete runnable;
     return false;
 }
-void QvAsync::setCurrentTicket(const Ticket &ticket)
+QvAsync::Ticket QvAsync::setCurrentTicket(Ticket ticket)
 {
-    currentTicket = ticket;
+    return std::exchange(currentTicket, std::move(ticket));
 }
 bool QvAsync::isCanceled()
 {
@@ -116,18 +158,25 @@ void QvAsync::unregisterChild(qint64 pid)
     QMutexLocker lock(&childrenMutex);
     children.remove(pid);
 }
-bool QvAsync::drain(int timeoutMs)
+namespace {
+bool drainPools(int timeoutMs, bool reopen)
 {
-    stopping.store(true);
+    QMutexLocker draining(&drainMutex);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    auto &thumbnailDecode = thumbnailPool(QvAsync::Lane::ThumbnailDecode);
+    auto &thumbnailMetadata = thumbnailPool(QvAsync::Lane::ThumbnailMetadata);
+    {
+        QMutexLocker admission(&admissionMutex);
+        stopping.store(true);
+        ++deliveryGeneration;
+    }
+    // Destruct captured values outside the admission lock.
     pool().clear();
     foregroundPool().clear();
     comparisonPool().clear();
-    auto &thumbnailDecode = thumbnailPool(Lane::ThumbnailDecode);
-    auto &thumbnailMetadata = thumbnailPool(Lane::ThumbnailMetadata);
     thumbnailDecode.clear();
     thumbnailMetadata.clear();
-    QElapsedTimer elapsed;
-    elapsed.start();
     const auto remaining = [&] {
         return timeoutMs < 0 ? -1 : qMax(0, timeoutMs - static_cast<int>(elapsed.elapsed()));
     };
@@ -138,13 +187,22 @@ bool QvAsync::drain(int timeoutMs)
     const bool comparisonComplete = waitForPool(comparisonPool(), remaining());
     const bool complete = sharedComplete && foregroundComplete && comparisonComplete
             && thumbnailDecodeComplete && thumbnailMetadataComplete;
-    if (complete)
+    if (complete && reopen) {
+        QMutexLocker admission(&admissionMutex);
         stopping.store(false);
+    }
     return complete;
 }
+} // namespace
+
+bool QvAsync::drain(int timeoutMs)
+{
+    return drainPools(timeoutMs, true);
+}
+
 void QvAsync::finishOrExit(int exitCode, int timeoutMs)
 {
-    if (drain(timeoutMs))
+    if (drainPools(timeoutMs, false))
         return;
     // No Qt destruction while an uninterruptible native decoder is using Qt.
     // The only writes here are temporary downloads and saved preferences;

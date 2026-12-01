@@ -1,25 +1,46 @@
 #ifndef ASYNCWORK_H
 #define ASYNCWORK_H
-#include <QCoreApplication>
-#include <QMetaObject>
+
+#include <QObject>
 #include <QScopeGuard>
 #include <atomic>
 #include <functional>
 #include <memory>
 
-// Only read-only, owner-independent work belongs here. Cancellation invalidates
-// delivery; native synchronous decoders may run until the process drain boundary.
 namespace QvAsync {
+enum class Lane { Shared, Foreground, Comparison, ThumbnailDecode, ThumbnailMetadata };
+
 struct State
 {
     std::atomic<bool> canceled{ false };
 };
 using Ticket = std::shared_ptr<State>;
+using Delivery = std::function<void()>;
+
+class Executor
+{
+public:
+    virtual ~Executor() = default;
+    virtual bool submit(std::function<void()> work, int priority, Lane lane) = 0;
+};
+
+class CompletionRelay final : public QObject
+{
+    Q_OBJECT
+
+signals:
+    void ready(QvAsync::Delivery delivery);
+};
+
+Executor &defaultExecutor();
+std::shared_ptr<CompletionRelay> relayFor(QObject &receiver);
 void cancel(const Ticket &ticket);
-void setCurrentTicket(const Ticket &ticket);
-enum class Lane { Shared, Foreground, Comparison, ThumbnailDecode, ThumbnailMetadata };
-void schedule(std::function<void()> work, int priority = 0, Lane lane = Lane::Shared);
+Ticket setCurrentTicket(Ticket ticket);
+bool schedule(std::function<void()> work, int priority = 0, Lane lane = Lane::Shared);
 bool trySchedule(std::function<void()> work, Lane lane);
+
+// Discard queued work and invalidate outstanding delivery before waiting for
+// the active lanes against one deadline. A timed-out executor stays closed.
 bool drain(int timeoutMs);
 void finishOrExit(int exitCode = 75, int timeoutMs = 1500);
 bool isCanceled();
@@ -27,32 +48,35 @@ void registerChild(qint64 pid);
 void unregisterChild(qint64 pid);
 
 template <class Work, class Completion>
-Ticket run(Work work, Completion completion, int priority = 0, Lane lane = Lane::Shared)
+Ticket run(QObject &receiver, Work work, Completion completion, int priority = 0,
+           Lane lane = Lane::Shared, Executor &executor = defaultExecutor())
 {
     auto ticket = std::make_shared<State>();
-    auto *application = QCoreApplication::instance();
-    schedule(
-            [ticket, application, work = std::move(work),
-             completion = std::move(completion)]() mutable {
-                if (ticket->canceled.load())
+    const auto relay = relayFor(receiver);
+    QObject::connect(
+            &receiver, &QObject::destroyed, relay.get(), [ticket] { cancel(ticket); },
+            Qt::DirectConnection);
+    const bool accepted = executor.submit(
+            [ticket, relay, work = std::move(work), completion = std::move(completion)]() mutable {
+                const auto previous = setCurrentTicket(ticket);
+                const auto restoreTicket = qScopeGuard([&] { setCurrentTicket(previous); });
+                if (isCanceled())
                     return;
-                setCurrentTicket(ticket);
-                const auto clearTicket = qScopeGuard([] { setCurrentTicket({ }); });
                 auto result = work();
-                if (ticket->canceled.load())
+                if (isCanceled())
                     return;
-                // Application destruction drains this pool before destroying Qt state.
-                QMetaObject::invokeMethod(
-                        application,
-                        [ticket, completion = std::move(completion),
-                         result = std::move(result)]() mutable {
-                            if (!ticket->canceled.load())
-                                completion(std::move(result));
-                        },
-                        Qt::QueuedConnection);
+                emit relay->ready([ticket, completion = std::move(completion),
+                                   result = std::move(result)]() mutable {
+                    if (!ticket->canceled.load())
+                        completion(std::move(result));
+                });
             },
             priority, lane);
+    if (!accepted)
+        cancel(ticket);
     return ticket;
 }
 } // namespace QvAsync
+
+Q_DECLARE_METATYPE(QvAsync::Delivery)
 #endif

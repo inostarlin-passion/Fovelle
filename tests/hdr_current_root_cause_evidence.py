@@ -11,6 +11,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from cocoa_sources import head_sources, read_sources
 
 from PIL import Image
 
@@ -95,11 +96,11 @@ def main() -> int:
     if missing:
         raise SystemExit(f"missing current root-cause input: {missing}")
 
-    before_cocoa = head_source(repo, "src/qvcocoafunctions.mm")
+    before_cocoa = head_sources(repo)
     before_view = head_source(repo, "src/qvgraphicsview.cpp")
     before_window = head_source(repo, "src/mainwindow.cpp")
-    after_cocoa = (repo / "src/qvcocoafunctions.mm").read_text(encoding="utf-8")
-    after_view = (repo / "src/qvgraphicsview.cpp").read_text(encoding="utf-8")
+    after_cocoa = read_sources(repo)
+    after_view = read_sources(repo, ("src/qvgraphicsview.cpp", "src/nativeimagepresentation.cpp"))
     after_window = (repo / "src/mainwindow.cpp").read_text(encoding="utf-8")
 
     reference_text = {
@@ -147,7 +148,7 @@ def main() -> int:
             )
         ),
         "only_final_headroom_can_become_first_visible": (
-            "hdrRenderer->render(viewportSize, viewportCorners, 1.0, interactive)" in after_view
+            "renderer->render(viewportSize, viewportCorners, 1.0, interactive)" in after_view
             and "firstVisibleFrameUsesFinalHeadroom" in after_cocoa
             and "isFinalHDRFrameReadyForReveal" in after_cocoa
             and "hdrTransitionTimer" not in after_view

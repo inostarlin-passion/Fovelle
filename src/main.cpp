@@ -1,5 +1,6 @@
 #include "mainwindow.h"
-#include "imageconversion.h"
+#include "conversioncommand.h"
+#include "conversionexecution.h"
 #include "qvapplication.h"
 #include "qvimageloader.h"
 #include <QCheckBox>

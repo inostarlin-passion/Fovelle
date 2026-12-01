@@ -15,11 +15,11 @@ class HDRInfoRestoreContracts(unittest.TestCase):
             self.assertTrue(token in body, token)
         self.assertNotIn('raise()', body)
         self.assertNotIn('processEvents', body)
-        view = (ROOT/'src/qvgraphicsview.cpp').read_text()
-        setter = view.split('void QVGraphicsView::setHDRPresentationActive(')[1].split('void QVGraphicsView::setHDRNavigationOverlay')[0]
-        handoff = setter.index('hdrRenderer->setPresentationActive(active, true)')
+        view = (ROOT/'src/nativeimagepresentation.cpp').read_text()
+        setter = view.split('void NativeImagePresentation::setHDRPresentationActive(')[1].split('void NativeImagePresentation::setHDRNavigationOverlay')[0]
+        handoff = setter.index('renderer->setPresentationActive(active, true)')
         self.assertTrue('hdrPresentationTimer->start()' in setter[handoff:])
-        same = setter.split('hdrPresentationActive = active')[0]
+        same = setter.split('activeRequested = active')[0]
         self.assertTrue('hdrPresentationTimer->start()' in same)
         cmake = (ROOT/'tests/CMakeLists.txt').read_text()
         self.assertTrue('FovelleHDRInfoRestoreStatic' in cmake)

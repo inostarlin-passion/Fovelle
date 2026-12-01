@@ -13,6 +13,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from cocoa_sources import IMPLEMENTATIONS, INTERFACES, read_sources
 
 
 def sha256(path: Path) -> str:
@@ -40,8 +41,8 @@ def main() -> int:
 
     repo = args.repo.resolve()
     build_dir = args.build_dir.resolve()
-    cocoa = (repo / "src/qvcocoafunctions.mm").read_text(encoding="utf-8")
-    cocoa_header = (repo / "src/qvcocoafunctions.h").read_text(encoding="utf-8")
+    cocoa = read_sources(repo)
+    cocoa_header = read_sources(repo, INTERFACES)
     view = (repo / "src/qvgraphicsview.cpp").read_text(encoding="utf-8")
     namespace_source = (repo / "src/qvnamespace.h").read_text(encoding="utf-8")
     main_window = (repo / "src/mainwindow.cpp").read_text(encoding="utf-8")
@@ -847,7 +848,7 @@ def main() -> int:
         clang_tidy_binary or "clang-tidy",
         "-p",
         str(build_dir),
-        str(repo / "src/qvcocoafunctions.mm"),
+        *(str(repo / path) for path in IMPLEMENTATIONS),
         str(repo / "src/qvgraphicsview.cpp"),
         str(repo / "src/qvimagecore.cpp"),
         str(repo / "src/qvimageloader.cpp"),
@@ -873,8 +874,7 @@ def main() -> int:
     diff_passed = diff.returncode == 0
 
     source_paths = [
-        repo / "src/qvcocoafunctions.h",
-        repo / "src/qvcocoafunctions.mm",
+        *(repo / path for path in INTERFACES + IMPLEMENTATIONS),
         repo / "src/qvnamespace.h",
         repo / "src/qvgraphicsview.cpp",
         repo / "src/mainwindow.cpp",

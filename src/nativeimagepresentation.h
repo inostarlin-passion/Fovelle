@@ -1,0 +1,70 @@
+#ifndef NATIVEIMAGEPRESENTATION_H
+#define NATIVEIMAGEPRESENTATION_H
+
+#include "cocoametalrenderer.h"
+#include "thumbnailpresentation.h"
+#include "qvnamespace.h"
+#include <QElapsedTimer>
+#include <QObject>
+
+class QVGraphicsView;
+class QTimer;
+
+class NativeImagePresentation final : public QObject, public ThumbnailPresentation
+{
+public:
+    explicit NativeImagePresentation(QVGraphicsView &view);
+
+    bool usesNativeSDRMetalRenderer() const;
+    QVCocoaFunctions::HDRRendererDiagnostics nativeMetalRendererDiagnostics() const;
+    bool usesNativeHDRNavigationOverlay() const override;
+    void setHDRPresentationActive(bool active);
+    void setHDRNavigationOverlay(int index, const QRectF &viewportRect, qreal opacity,
+                                 bool previous, bool hovered, bool pressed, bool enabled);
+    void clearHDRNavigationOverlays();
+    void setHDRBoundaryHintOverlay(const QRectF &viewportRect, const QImage &image);
+    void setHDRBoundaryHintOpacity(qreal opacity);
+    void clearHDRBoundaryHintOverlay();
+    void synchronizeNativeImageGeometryForFullScreenTransition();
+    void setNativeThumbnailContent(const QRect &rect, const QImage &background, const QRectF &clip,
+                                   const QList<ThumbnailTile> &tiles) override;
+    void setNativeThumbnailTransitionSurface(const QRect &rect, const QImage &surface) override;
+    void setNativeThumbnailTransitionProgress(qreal progress) override;
+    void setNativeThumbnailOpacity(qreal opacity) override;
+    void clearNativeThumbnailSurface() override;
+
+private:
+    friend class QVGraphicsView;
+
+    QTimer *hdrPresentationTimer;
+    QTimer *hdrGeometryTimer;
+    QTimer *hdrFrameRequestTimer;
+    QElapsedTimer hdrInteractionClock;
+    QElapsedTimer hdrScrollInteractionClock;
+    qreal hdrInteractionZoomMilliseconds{ 0.0 };
+    int hdrInteractionStep{ -1 };
+    bool hdrActivationCompleted{ false };
+    bool hdrRendererActive{ false };
+    bool hdrLayoutReady{ false };
+    bool hdrPendingGeometryValid{ false };
+    QSize hdrPendingViewportSize;
+    QPolygonF hdrPendingImageCorners;
+    void ensureHDRRenderer();
+    void stageHDRGeometry(const QSize &viewportSize, const QPolygonF &imageCorners);
+    void finishHDRGeometryStabilization();
+    void updateHDRRenderer();
+    void requestHDRRendererUpdate();
+    void logHDRState(const char *phase) const;
+    void applyHDRViewportBackground(Qv::Theme theme);
+    void initialize();
+    void prepareImageChange();
+    void configureImage(bool retainPrevious);
+    void updateActivationForImage();
+
+    QVGraphicsView &view;
+    std::unique_ptr<QVCocoaFunctions::HDRRenderer> renderer;
+    bool activeRequested = true;
+    quint64 requestGeneration = 0;
+};
+
+#endif

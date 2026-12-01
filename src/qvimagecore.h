@@ -1,9 +1,11 @@
 #ifndef QVIMAGECORE_H
 #define QVIMAGECORE_H
 
+#include "imageresources.h"
 #include "qvnamespace.h"
 #include "qvfileenumerator.h"
 #include "qvimageloader.h"
+#include "imagecoresettings.h"
 #include "qvmovie.h"
 #include <optional>
 #include <QObject>
@@ -38,7 +40,7 @@ public:
         QColorSpace actualColorSpace;
         QString cameraModel;
         QvColor::SourceInfo sourceColor;
-        QVCocoaFunctions::HDRMetadata hdrMetadata;
+        QvImage::HDRMetadata hdrMetadata;
         double decodeMilliseconds = 0.0;
         std::optional<ErrorData> errorData;
 
@@ -51,6 +53,9 @@ public:
     };
 
     explicit QVImageCore(QObject *parent = nullptr);
+    using DisplayColorSpace = std::function<QColorSpace()>;
+    explicit QVImageCore(const ImageCoreSettings &settings, QObject *parent = nullptr,
+                         DisplayColorSpace displayColorSpace = { });
     ~QVImageCore() override;
 
     void loadFile(const QString &fileName, bool isReloading = false, const QString &baseDir = "",
@@ -74,7 +79,7 @@ public:
     bool getSortDescending() const { return fileEnumerator.getSortDescending(); }
     void setSortDescending(const bool descending) { fileEnumerator.setSortDescending(descending); }
 
-    void settingsUpdated();
+    void applySettings(const ImageCoreSettings &settings);
 
     void shutdownAsyncWork();
 
@@ -89,8 +94,8 @@ public:
 
     const QPixmap &getLoadedPixmap() const { return loadedPixmap; }
     const Qv::VectorImageData &getLoadedVectorImage() const { return loadedVectorImage; }
-    const QVCocoaFunctions::SDRImagePtr &getLoadedSDRImage() const { return loadedSDRImage; }
-    const QVCocoaFunctions::HDRImagePtr &getLoadedHDRImage() const { return loadedHDRImage; }
+    const QvImage::SDRImagePtr &getLoadedSDRImage() const { return loadedSDRImage; }
+    const QvImage::HDRImagePtr &getLoadedHDRImage() const { return loadedHDRImage; }
     const QVMovie &getLoadedMovie() const { return loadedMovie; }
     const FileDetails &getCurrentFileDetails() const { return currentFileDetails; }
     bool hasFileOrPendingLoad() const { return fileOrLoadPending; }
@@ -117,7 +122,6 @@ protected:
     QList<QVImageLoader::DesiredImage> getDesiredImages(bool includePreloads = true) const;
     void refreshDesiredImages(bool includePreloads = true);
     QColorSpace getTargetColorSpace() const;
-    QColorSpace detectDisplayColorSpace() const;
     static void handleColorSpaceConversion(QImage &image, const QColorSpace &targetColorSpace);
 
 private:
@@ -127,18 +131,19 @@ private:
     QvAsync::Ticket fileResolutionTicket;
     std::shared_ptr<void> loadedSourceLifetime;
     std::shared_ptr<void> pendingSourceLifetime;
-    QVFileEnumerator fileEnumerator{ this };
+    QVFileEnumerator fileEnumerator;
     QVImageLoader imageLoader{ this };
     QTimer preloadDebounceTimer{ this };
 
     QPixmap loadedPixmap;
     Qv::VectorImageData loadedVectorImage;
-    QVCocoaFunctions::SDRImagePtr loadedSDRImage;
-    QVCocoaFunctions::HDRImagePtr loadedHDRImage;
+    QvImage::SDRImagePtr loadedSDRImage;
+    QvImage::HDRImagePtr loadedHDRImage;
     QVMovie loadedMovie;
 
     FileDetails currentFileDetails;
 
+    DisplayColorSpace displayColorSpace;
     Qv::ColorSpaceConversion colorSpaceConversion{ Qv::ColorSpaceConversion::AutoDetect };
 
     int largestDimension{ 1920 };

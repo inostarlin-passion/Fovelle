@@ -1,0 +1,194 @@
+#include "cocoahdr.h"
+#include "cocoaimageutils_p.h"
+
+#import <ColorSync/ColorSync.h>
+#import <Metal/Metal.h>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace CocoaImageInternal {
+QString QStringFromCFString(CFStringRef value)
+{
+    if (!value)
+        return { };
+
+    const CFIndex length = CFStringGetLength(value);
+    const CFIndex maximumSize =
+            CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
+    QByteArray utf8(static_cast<qsizetype>(maximumSize), Qt::Uninitialized);
+    if (!CFStringGetCString(value, utf8.data(), maximumSize, kCFStringEncodingUTF8))
+        return { };
+    return QString::fromUtf8(utf8.constData());
+}
+
+QByteArray normalizedExtension(const QByteArray &extension)
+{
+    QByteArray normalized = extension.toLower();
+    while (normalized.startsWith('.'))
+        normalized.remove(0, 1);
+    return normalized;
+}
+
+CGColorSpaceRef colorSyncSrgbColorSpace()
+{
+    ColorSyncProfileRef profile = ColorSyncProfileCreateWithName(kColorSyncSRGBProfile);
+    if (profile) {
+        CGColorSpaceRef colorSpace = CGColorSpaceCreateWithColorSyncProfile(profile, nullptr);
+        CFRelease(profile);
+        if (colorSpace)
+            return colorSpace;
+    }
+
+    return CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+}
+
+CGColorSpaceRef colorSyncDisplayP3ColorSpace(const bool extendedLinear)
+{
+    CGColorSpaceRef displayP3 = nullptr;
+    ColorSyncProfileRef profile = ColorSyncProfileCreateWithName(kColorSyncDisplayP3Profile);
+    if (profile) {
+        displayP3 = CGColorSpaceCreateWithColorSyncProfile(profile, nullptr);
+        CFRelease(profile);
+    }
+
+    if (!displayP3)
+        displayP3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+
+    if (!displayP3 || !extendedLinear)
+        return displayP3;
+
+    CGColorSpaceRef extended = CGColorSpaceCreateExtendedLinearized(displayP3);
+    CGColorSpaceRelease(displayP3);
+    return extended ? extended : CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearDisplayP3);
+}
+
+CIContext *metalCIContext(CGColorSpaceRef workingColorSpace, CGColorSpaceRef outputColorSpace)
+{
+    if (!workingColorSpace || !outputColorSpace)
+        return nil;
+
+    NSDictionary *options = @{
+        (id)kCIContextUseSoftwareRenderer : @NO,
+        (id)kCIContextWorkingColorSpace : (id)workingColorSpace,
+        (id)kCIContextOutputColorSpace : (id)outputColorSpace,
+        (id)kCIContextWorkingFormat : @(kCIFormatRGBAh)
+    };
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    CIContext *context = device ? [CIContext contextWithMTLDevice:device options:options]
+                                : [CIContext contextWithOptions:options];
+    [device release];
+    return context;
+}
+
+QColorSpace qColorSpaceFromCGColorSpace(CGColorSpaceRef colorSpace)
+{
+    if (!colorSpace)
+        return { };
+
+    CFDataRef iccData = CGColorSpaceCopyICCData(colorSpace);
+    if (!iccData)
+        return { };
+
+    const QByteArray data(reinterpret_cast<const char *>(CFDataGetBytePtr(iccData)),
+                          static_cast<qsizetype>(CFDataGetLength(iccData)));
+    const QColorSpace result = QColorSpace::fromIccProfile(data);
+    CFRelease(iccData);
+    return result;
+}
+
+QImage imageFromCGImage(CGImageRef cgImage, const int largestDimension, const bool interpolate)
+{
+    if (!cgImage)
+        return { };
+
+    const size_t sourceWidth = CGImageGetWidth(cgImage);
+    const size_t sourceHeight = CGImageGetHeight(cgImage);
+    if (sourceWidth == 0 || sourceHeight == 0)
+        return { };
+    const double boundedScale = largestDimension > 0
+            ? std::min(1.0,
+                       static_cast<double>(largestDimension) / std::max(sourceWidth, sourceHeight))
+            : 1.0;
+    const size_t width =
+            std::max<size_t>(1, static_cast<size_t>(std::lround(sourceWidth * boundedScale)));
+    const size_t height =
+            std::max<size_t>(1, static_cast<size_t>(std::lround(sourceHeight * boundedScale)));
+    QImage image(static_cast<int>(width), static_cast<int>(height),
+                 QImage::Format_RGBA8888_Premultiplied);
+    if (image.isNull())
+        return { };
+
+    CGColorSpaceRef colorSpace = CGImageGetColorSpace(cgImage);
+    const bool canPreserveSourceSpace = colorSpace
+            && CGColorSpaceGetModel(colorSpace) == kCGColorSpaceModelRGB
+            && !CGColorSpaceUsesExtendedRange(colorSpace) && !CGColorSpaceIsHDR(colorSpace);
+    colorSpace =
+            canPreserveSourceSpace ? CGColorSpaceRetain(colorSpace) : colorSyncSrgbColorSpace();
+    CGContextRef context =
+            CGBitmapContextCreate(image.bits(), width, height, 8, image.bytesPerLine(), colorSpace,
+                                  kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    if (!context) {
+        CGColorSpaceRelease(colorSpace);
+        return { };
+    }
+
+    // QImage allocates uninitialized pixels. Source-over would blend partial
+    // alpha against those bytes instead of copying the decoded source.
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
+    CGContextSetInterpolationQuality(context,
+                                     interpolate ? kCGInterpolationHigh : kCGInterpolationNone);
+    CGContextDrawImage(context,
+                       CGRectMake(0, 0, static_cast<CGFloat>(width), static_cast<CGFloat>(height)),
+                       cgImage);
+    CGContextRelease(context);
+    const QColorSpace qColorSpace = qColorSpaceFromCGColorSpace(colorSpace);
+    CGColorSpaceRelease(colorSpace);
+    if (qColorSpace.isValid())
+        image.setColorSpace(qColorSpace);
+    return image;
+}
+
+bool maximumCIImageRGBComponent(CIImage *source, CIContext *context, CGColorSpaceRef colorSpace,
+                                float &maximum)
+{
+    if (!source || !context || !colorSpace || CGRectIsEmpty(source.extent))
+        return false;
+
+    CIFilter *areaMaximum = [CIFilter filterWithName:@"CIAreaMaximum"];
+    [areaMaximum setValue:source forKey:kCIInputImageKey];
+    [areaMaximum setValue:[CIVector vectorWithCGRect:source.extent] forKey:kCIInputExtentKey];
+    CIImage *reduced = areaMaximum.outputImage;
+    if (!reduced)
+        return false;
+
+    float pixel[4]{ 0.0F, 0.0F, 0.0F, 0.0F };
+    [context render:reduced
+              toBitmap:pixel
+              rowBytes:sizeof(pixel)
+                bounds:CGRectMake(0, 0, 1, 1)
+                format:kCIFormatRGBAf
+            colorSpace:colorSpace];
+    maximum = std::max({ pixel[0], pixel[1], pixel[2] });
+    return std::isfinite(maximum);
+}
+
+QString colorSpaceName(CGColorSpaceRef colorSpace)
+{
+    if (!colorSpace)
+        return QStringLiteral("unspecified");
+    return QStringFromCFString(CGColorSpaceGetName(colorSpace));
+}
+
+} // namespace CocoaImageInternal
+
+QRect QVCocoaFunctions::coreImageTileRect(const QRect &topLeftPixelRect, const int sourceHeight)
+{
+    if (!topLeftPixelRect.isValid() || sourceHeight <= 0 || topLeftPixelRect.top() < 0
+        || topLeftPixelRect.bottom() >= sourceHeight)
+        return { };
+
+    return QRect(topLeftPixelRect.x(),
+                 sourceHeight - topLeftPixelRect.y() - topLeftPixelRect.height(),
+                 topLeftPixelRect.width(), topLeftPixelRect.height());
+}

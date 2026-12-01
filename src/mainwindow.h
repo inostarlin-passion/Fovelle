@@ -1,6 +1,8 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include "fileoperations.h"
+
 #include "qvinfodialog.h"
 #include "qvimagecore.h"
 #include "qvgraphicsview.h"
@@ -259,12 +261,7 @@ protected slots:
 private:
     friend class WindowBehaviorTests;
 
-    struct DeleteTarget
-    {
-        QString path;
-        QByteArray identity;
-    };
-    static std::optional<DeleteTarget> captureDeleteTarget(const QString &path);
+    using DeleteTarget = FileOperations::DeleteTarget;
     void deleteTarget(const DeleteTarget &target, bool permanent);
 
     static QStringList frameExportNameFilters();

@@ -11,6 +11,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from cocoa_sources import head_sources, read_sources
 
 from PIL import Image
 
@@ -94,10 +95,10 @@ def main() -> int:
         raise SystemExit(f"missing root-cause evidence: {missing}")
     jpeg_user, dng_user, jpeg_pre_fix, telemetry_path = paths
 
-    baseline_renderer = head_source(repo, "src/qvcocoafunctions.mm")
+    baseline_renderer = head_sources(repo)
     baseline_view = head_source(repo, "src/qvgraphicsview.cpp")
-    current_renderer = (repo / "src/qvcocoafunctions.mm").read_text(encoding="utf-8")
-    current_view = (repo / "src/qvgraphicsview.cpp").read_text(encoding="utf-8")
+    current_renderer = read_sources(repo)
+    current_view = read_sources(repo, ("src/qvgraphicsview.cpp", "src/nativeimagepresentation.cpp"))
     renderer_section = current_renderer[
         current_renderer.find("struct QVCocoaFunctions::HDRRenderer::Impl"):
         current_renderer.find("static void hideMenuShortcuts")

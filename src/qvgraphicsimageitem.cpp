@@ -1,6 +1,8 @@
 #include "qvgraphicsimageitem.h"
 
-#include "qvcocoafunctions.h"
+#include "cocoaimagedecoder.h"
+#include "cocoawindow.h"
+#include <QCoreApplication>
 
 #include <QColorSpace>
 #include <QDebug>
@@ -470,6 +472,7 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
 {
     activeAsyncRequest = request;
     asyncTileTicket = QvAsync::run(
+            *this,
             [request = std::move(request)]() mutable {
                 AsyncTileResult result;
                 result.generation = request.generation;

@@ -1,7 +1,8 @@
 #ifndef QVIMAGELOADER_H
 #define QVIMAGELOADER_H
 
-#include "qvcocoafunctions.h"
+#include "imageresources.h"
+#include "qvnamespace.h"
 #include "colorinformation.h"
 #include "asyncwork.h"
 #include <functional>
@@ -31,9 +32,9 @@ public:
         QImage image;
         QvColor::SourceInfo sourceColor;
         Qv::VectorImageData vectorImage;
-        QVCocoaFunctions::SDRImagePtr sdrImage;
-        QVCocoaFunctions::HDRImagePtr hdrImage;
-        QVCocoaFunctions::HDRMetadata hdrMetadata;
+        QvImage::SDRImagePtr sdrImage;
+        QvImage::HDRImagePtr hdrImage;
+        QvImage::HDRMetadata hdrMetadata;
         QString cameraModel;
         QString absoluteFilePath;
         qint64 fileSize = 0;

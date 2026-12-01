@@ -65,13 +65,13 @@ class ConversionTests(unittest.TestCase):
         for action in ("convertformat", "batchconvert"):
             self.assertGreaterEqual(actions.count(f'"{action}"'), 3)
         self.assertIn("--conversion-worker", (ROOT / "src/main.cpp").read_text())
-        self.assertIn("RENAME_EXCL", (ROOT / "src/imageconversion.cpp").read_text())
+        self.assertIn("RENAME_EXCL", (ROOT / "src/conversionexecution.cpp").read_text())
         self.assertIn("--conversion-run", (ROOT / "dist/scripts/smoke-release-artifact.py").read_text())
-        for path in ("CMakeLists.txt", "src/src.pri"):
-            self.assertIn("imageconversion.cpp", (ROOT / path).read_text())
+        for path in ("cmake/Components.cmake", "src/src.pri"):
+            self.assertIn("conversionplanning.cpp", (ROOT / path).read_text())
 
     def test_cl01_batch_naming_reuses_preflight_geometry(self):
-        engine = (ROOT / "src/imageconversion.cpp").read_text()
+        engine = (ROOT / "src/conversionplanning.cpp").read_text()
         self.assertIn("QJsonObject replanBatchNames(", engine)
         naming = engine.split("QJsonObject replanBatchNames(", 1)[1].split(
             "int pendingSources(", 1)[0]
@@ -90,8 +90,8 @@ class ConversionTests(unittest.TestCase):
         self.assertNotIn("sourceList", feedback)
 
     def test_cl10_no_uniform_dimension_ceiling(self):
-        for name in ("imageconversion.h", "imageconversion.cpp", "imageconversioncodecs.mm",
-                     "conversiondialog.cpp"):
+        for name in ("conversionlimits.h", "conversionlimits.cpp", "conversionplanning.cpp",
+                     "conversionexecution.cpp", "imageconversioncodecs.mm", "conversiondialog.cpp"):
             text = (ROOT / "src" / name).read_text()
             for token in ("MaxSide", "MaxPixels", "64000000"):
                 self.assertNotIn(token, text, name)
@@ -214,7 +214,7 @@ class ConversionTests(unittest.TestCase):
                     self.assertEqual(decoded.convert("RGB").getpixel((0, 0)), (255, 0, 0))
 
     def test_cw01_preview_measurement_contract(self):
-        parent = (ROOT / "src/imageconversion.cpp").read_text()
+        parent = (ROOT / "src/conversionplanning.cpp").read_text() + (ROOT / "src/conversioncommand.cpp").read_text()
         worker = (ROOT / "src/imageconversioncodecs.mm").read_text()
         panel = (ROOT / "src/conversiondialog.cpp").read_text()
         self.assertIn('request.value("probe").toBool()', parent)
@@ -393,7 +393,7 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(list(read_only.iterdir()), [])
 
     def test_fc01_removed_rename_output(self):
-        for filename in ("conversiondialog.cpp", "imageconversion.cpp", "imageconversion.h"):
+        for filename in ("conversiondialog.cpp", "conversionplanning.cpp", "conversionexecution.cpp", "conversionexecution.h"):
             source = (ROOT / "src" / filename).read_text()
             for token in ("Rename Output", "renameOutput(", "renameResult("):
                 self.assertNotIn(token, source)
@@ -506,7 +506,7 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(source.read_bytes()).digest(), original_hash)
 
     def test_cf01_exclusive_publication_contract(self):
-        source = (ROOT / "src/imageconversion.cpp").read_text()
+        source = (ROOT / "src/conversionexecution.cpp").read_text()
         self.assertIn("RENAME_EXCL", source)
         self.assertRegex(source, r"openat\(directory, destination\.constData\(\),\s*"
                                  r"O_WRONLY \| O_CREAT \| O_EXCL \| O_NOFOLLOW")

@@ -1,7 +1,8 @@
 #include "qvimageloader.h"
+#include "imagedecoding.h"
 #include "fileversion.h"
 #include "svgcolor.h"
-#include "qvcocoafunctions.h"
+#include "cocoaimagedecoder.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -145,6 +146,7 @@ quint64 QVImageLoader::requestVersionedImage(const QString &path, const QByteArr
     const auto read = readFunction;
     const int dimension = largestDimension;
     foregroundValidationTicket = QvAsync::run(
+            *this,
             [path, version, read, dimension, cached = std::move(cached)]() mutable {
                 if (fileVersion(path) == version) {
                     if (cached)
@@ -200,7 +202,7 @@ QVImageLoader::preloadAdmissionForFile(const QString &absoluteFilePath)
         return admission;
     }
 
-    QImageReader reader(absoluteFilePath);
+    ImageDecoding::Reader reader(absoluteFilePath, ImageDecoding::Orientation::Encoded);
     admission.pixelSize = reader.size();
     if (!admission.pixelSize.isValid())
         admission.pixelSize = QVCocoaFunctions::imagePixelSize(absoluteFilePath);
@@ -208,10 +210,8 @@ QVImageLoader::preloadAdmissionForFile(const QString &absoluteFilePath)
     if (!admission.pixelSize.isValid())
         return admission;
 
-    const quint64 width = static_cast<quint64>(admission.pixelSize.width());
-    const quint64 height = static_cast<quint64>(admission.pixelSize.height());
-    if (width == 0 || height == 0 || width > std::numeric_limits<quint64>::max() / height
-        || width * height > std::numeric_limits<quint64>::max() / 4ULL) {
+    const auto bytes = ImageDecoding::decodedBytes(admission.pixelSize, 4);
+    if (!bytes) {
         admission.allowed = false;
         admission.estimatedDecodedBytes = std::numeric_limits<quint64>::max();
         admission.reason = QStringLiteral("decoded-byte-overflow");
@@ -222,7 +222,7 @@ QVImageLoader::preloadAdmissionForFile(const QString &absoluteFilePath)
     // bound here; HDR/vector-specific work may cost more and is therefore never
     // underestimated in a way that could admit the supplied multi-gigapixel
     // neighbor.
-    admission.estimatedDecodedBytes = width * height * 4ULL;
+    admission.estimatedDecodedBytes = *bytes;
     if (admission.estimatedDecodedBytes > MaxPreloadDecodedBytes) {
         admission.allowed = false;
         admission.reason = QStringLiteral("decoded-byte-limit");
@@ -286,8 +286,8 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath,
         }
     }
 
-    QImageReader imageReader(absoluteFilePath);
-    imageReader.setAutoTransform(true);
+    ImageDecoding::Reader decoder(absoluteFilePath);
+    auto &imageReader = decoder.qtReader();
 
     bool isMultiFrameImage = false;
     const QVCocoaFunctions::NativeImageReadResult nativeResult =
@@ -349,8 +349,9 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath,
     } else if (useQtFallback) {
         isMultiFrameImage = !imageReader.supportsOption(QImageIOHandler::Animation)
                 && imageReader.imageCount() > 1;
-        image = imageReader.read();
-        errorString = imageReader.errorString();
+        auto decoded = decoder.decode();
+        image = std::move(decoded.image);
+        errorString = std::move(decoded.diagnostic);
     }
 
     if (image.isNull() && useNativeImageIO && !nativeResult.errorString.isEmpty()) {
@@ -455,7 +456,7 @@ void QVImageLoader::queueCachedDelivery(const quint64 requestId, const QString &
 {
     const auto version = entries.constFind(absoluteFilePath)->result->fileVersionStamp;
     foregroundValidationTicket = QvAsync::run(
-            [absoluteFilePath, version] { return fileVersion(absoluteFilePath) == version; },
+            *this, [absoluteFilePath, version] { return fileVersion(absoluteFilePath) == version; },
             [this, requestId, absoluteFilePath](bool matches) {
                 foregroundValidationTicket.reset();
                 if (!pendingRequest || pendingRequest->id != requestId)
@@ -560,6 +561,7 @@ void QVImageLoader::startJob(const QString &absoluteFilePath)
     const auto read = readFunction;
     const auto sourceLifetime = entryIt->sourceLifetime;
     entryIt->ticket = QvAsync::run(
+            *this,
             [read, absoluteFilePath, targetLargestDimension, isPreload, sourceLifetime] {
                 const auto initialVersion = fileVersion(absoluteFilePath);
                 auto result = read(absoluteFilePath, targetLargestDimension, isPreload);

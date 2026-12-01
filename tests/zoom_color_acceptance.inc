@@ -630,8 +630,8 @@ void ImageCoreAndMovieTests::testHDRPersistentSurfaceMetadata()
     qInfo() << "HDR_FIXTURE_READY" << fixture << "load_delay_ms=" << loadDelayMs
             << "wait_ms=" << loadTimer.elapsed() << "budget_ms=" << 15000;
     QVERIFY(loadTimer.elapsed() >= loadDelayMs);
-    view->setHDRPresentationActive(true);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().persistentHDRSurfaceReady, 30000);
+    view->nativePresentation().setHDRPresentationActive(true);
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().persistentHDRSurfaceReady, 30000);
     QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 3000);
     const auto baseline = nativeHDRSurfaceData(window.windowHandle());
     QVERIFY(!baseline.pixels.isEmpty());
@@ -640,7 +640,7 @@ void ImageCoreAndMovieTests::testHDRPersistentSurfaceMetadata()
     window.showFileInfo();
     auto *dialog = window.findChild<QVInfoDialog *>();
     QVERIFY(dialog);
-    view->setHDRPresentationActive(false);
+    view->nativePresentation().setHDRPresentationActive(false);
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1");
     QTest::qWait(700);
     // A partially recovered display requires a tone-mapped endpoint whose
@@ -649,9 +649,9 @@ void ImageCoreAndMovieTests::testHDRPersistentSurfaceMetadata()
     dialog->close();
     window.activateWindow();
     QVERIFY(QTest::qWaitForWindowActive(&window, 3000));
-    view->setHDRPresentationActive(true);
+    view->nativePresentation().setHDRPresentationActive(true);
     QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 3000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().persistentHDRSurfaceReady, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().persistentHDRSurfaceReady, 5000);
     QTest::qWait(300);
     const auto restored = nativeHDRSurfaceData(window.windowHandle());
     qInfo() << "HDR_SURFACE_TAG" << fixture << "source" << content
@@ -703,8 +703,8 @@ void ImageCoreAndMovieTests::testHDRHeadroomSurfaceRestores()
     QVERIFY(view);
     window.openFile(QString::fromUtf8(FOVELLE_TEST_FIXTURE_DIR) + "/portable-hdr/" + fixture);
     QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
-    view->setHDRPresentationActive(true);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().persistentHDRSurfaceReady, 8000);
+    view->nativePresentation().setHDRPresentationActive(true);
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().persistentHDRSurfaceReady, 8000);
     QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 3000);
     const auto baseline = nativeHDRSurfaceData(window.windowHandle());
     QVERIFY(!baseline.pixels.isEmpty());
@@ -715,13 +715,13 @@ void ImageCoreAndMovieTests::testHDRHeadroomSurfaceRestores()
             window.showFileInfo();
             auto *info = window.findChild<QVInfoDialog *>();
             QVERIFY(info);
-            view->setHDRPresentationActive(false);
+            view->nativePresentation().setHDRPresentationActive(false);
             qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1");
             QTest::qWait(700);
             info->close();
             window.activateWindow();
             QVERIFY(QTest::qWaitForWindowActive(&window, 3000));
-            view->setHDRPresentationActive(true);
+            view->nativePresentation().setHDRPresentationActive(true);
             QTest::qWait(700);
             QCOMPARE(nativeHDRSurfaceData(window.windowHandle()).pixels, baseline.pixels);
             QCOMPARE(nativeHDRSurfaceData(window.windowHandle()).identity, baseline.identity);
@@ -731,32 +731,32 @@ void ImageCoreAndMovieTests::testHDRHeadroomSurfaceRestores()
             QTemporaryDir dir;
             window.openFile(createQtRasterTestImage(dir, "replacement", Qt::red, QSize(20, 20)));
             QTRY_VERIFY_WITH_TIMEOUT(!window.getCurrentFileDetails().isNativeHDRLoaded, 5000);
-            QVERIFY(!view->nativeMetalRendererDiagnostics().persistentHDRSurfaceReady);
+            QVERIFY(!view->nativePresentation().nativeMetalRendererDiagnostics().persistentHDRSurfaceReady);
             return;
         }
     }
     window.showFileInfo();
     auto *dialog = window.findChild<QVInfoDialog *>();
     QVERIFY(dialog);
-    view->setHDRPresentationActive(false);
+    view->nativePresentation().setHDRPresentationActive(false);
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1");
     QTest::qWait(700); // background dwell with EDR no longer requested
-    view->setHDRPresentationActive(true); // return while File Info is still visible
-    QTRY_VERIFY_WITH_TIMEOUT(!view->nativeMetalRendererDiagnostics().persistentHDRSurfaceReady, 1500);
+    view->nativePresentation().setHDRPresentationActive(true); // return while File Info is still visible
+    QTRY_VERIFY_WITH_TIMEOUT(!view->nativePresentation().nativeMetalRendererDiagnostics().persistentHDRSurfaceReady, 1500);
     qputenv("FOVELLE_TEST_PAUSE_HEADROOM_MONITOR", "1");
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "4");
     window.resize(720, 540); // front render writes current=4 while old surface job is in flight
-    QTRY_COMPARE_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().displayRenderingHeadroom, 4.0F, 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().displayRenderingHeadroom, 4.0F, 3000);
     dialog->close();
     window.activateWindow();
     QVERIFY(QTest::qWaitForWindowActive(&window, 3000));
-    view->setHDRPresentationActive(true);
+    view->nativePresentation().setHDRPresentationActive(true);
     QTest::qWait(1800);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().persistentHDRSurfaceReady, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().persistentHDRSurfaceReady, 5000);
     qunsetenv("FOVELLE_TEST_PAUSE_HEADROOM_MONITOR");
     QTRY_COMPARE_WITH_TIMEOUT(nativeHDRSurfaceData(window.windowHandle()).pixels, baseline.pixels, 4000);
     QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 3000);
-    QVERIFY(view->nativeMetalRendererDiagnostics().wantsExtendedDynamicRangeContent);
+    QVERIFY(view->nativePresentation().nativeMetalRendererDiagnostics().wantsExtendedDynamicRangeContent);
     // Real reductions must still reduce the materialized pixels.
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1");
     QTRY_VERIFY_WITH_TIMEOUT(nativeHDRSurfaceData(window.windowHandle()).pixels != baseline.pixels, 5000);
@@ -768,7 +768,7 @@ void ImageCoreAndMovieTests::testHDRHeadroomSurfaceRestores()
     QTemporaryDir dir;
     window.openFile(createQtRasterTestImage(dir, "replacement", Qt::red, QSize(20, 20)));
     QTRY_VERIFY_WITH_TIMEOUT(!window.getCurrentFileDetails().isNativeHDRLoaded, 5000);
-    QVERIFY(!view->nativeMetalRendererDiagnostics().persistentHDRSurfaceReady);
+    QVERIFY(!view->nativePresentation().nativeMetalRendererDiagnostics().persistentHDRSurfaceReady);
     view->closeImage();
 }
 
@@ -803,7 +803,7 @@ void ImageCoreAndMovieTests::testHDRInfoCloseRestores()
     QVERIFY(view);
     window.openFile(QString::fromUtf8(FOVELLE_TEST_FIXTURE_DIR) + "/portable-hdr/" + fixture);
     QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
-    view->setHDRPresentationActive(true);
+    view->nativePresentation().setHDRPresentationActive(true);
     QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 5000);
     window.showFileInfo();
     auto *dialog = window.findChild<QVInfoDialog *>();
@@ -830,10 +830,10 @@ void ImageCoreAndMovieTests::testHDRInfoCloseRestores()
     } activationFilter;
     if (dropActivation)
         window.installEventFilter(&activationFilter);
-    view->setHDRPresentationActive(false);
+    view->nativePresentation().setHDRPresentationActive(false);
     QTest::qWait(700);
     QVERIFY(view->colorInformation().preview);
-    QVERIFY(!view->nativeMetalRendererDiagnostics().presentationActiveRequested);
+    QVERIFY(!view->nativePresentation().nativeMetalRendererDiagnostics().presentationActiveRequested);
     if (closePath == "close") dialog->close();
     else if (closePath == "reject") dialog->reject();
     else if (closePath == "escape" || closePath == "shortcut") {
@@ -847,10 +847,10 @@ void ImageCoreAndMovieTests::testHDRInfoCloseRestores()
     qInfo() << "HDR_INFO_CLOSE_STATE" << closePath << "app" << qvApp->applicationState()
             << "owner_active" << window.isActiveWindow() << "active" << QApplication::activeWindow()
             << "owner" << &window << "dialog" << dialog
-            << "requested" << view->nativeMetalRendererDiagnostics().presentationActiveRequested;
+            << "requested" << view->nativePresentation().nativeMetalRendererDiagnostics().presentationActiveRequested;
     QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 3000);
     QTest::qWait(700);
-    const auto state = view->nativeMetalRendererDiagnostics();
+    const auto state = view->nativePresentation().nativeMetalRendererDiagnostics();
     QVERIFY(state.presentationActiveRequested);
     QVERIFY(state.layerOpacity > 0.99);
     QVERIFY(state.wantsExtendedDynamicRangeContent);
@@ -881,7 +881,7 @@ void ImageCoreAndMovieTests::testHDRInfoCloseGuards()
     QVERIFY(view);
     owner->openFile(QString::fromUtf8(FOVELLE_TEST_FIXTURE_DIR) + "/portable-hdr/gain-map.jpg");
     QTRY_VERIFY_WITH_TIMEOUT(owner->getIsPixmapLoaded(), 5000);
-    view->setHDRPresentationActive(true);
+    view->nativePresentation().setHDRPresentationActive(true);
     QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 5000);
     owner->showFileInfo();
     auto *dialog = owner->findChild<QVInfoDialog *>();
@@ -891,7 +891,7 @@ void ImageCoreAndMovieTests::testHDRInfoCloseGuards()
     QT_WARNING_DISABLE_DEPRECATED
     QApplication::setActiveWindow(owner.get());
     QT_WARNING_POP
-    view->setHDRPresentationActive(false);
+    view->nativePresentation().setHDRPresentationActive(false);
     QTest::qWait(700);
     QWidget other;
     dialog->hide();
@@ -916,7 +916,7 @@ void ImageCoreAndMovieTests::testHDRInfoCloseGuards()
         QVERIFY(dialog->isVisible());
     else
         QVERIFY(!owner->isVisible());
-    QVERIFY(!view->nativeMetalRendererDiagnostics().presentationActiveRequested);
+    QVERIFY(!view->nativePresentation().nativeMetalRendererDiagnostics().presentationActiveRequested);
     owner->close();
     owner.reset();
     QTest::qWait(50); // context-bound recovery callbacks must not outlive owner
@@ -955,7 +955,7 @@ void ImageCoreAndMovieTests::testFileInfoColorFallback()
     QTRY_COMPARE_WITH_TIMEOUT(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), p3Path, 5000);
     QVERIFY(window.getCurrentFileDetails().isNativeSDRLoaded);
     QVERIFY(matchesLive());
-    view->setHDRPresentationActive(false);
+    view->nativePresentation().setHDRPresentationActive(false);
     QTest::qWait(150);
     QVERIFY(matchesLive());
     view->closeImage();
@@ -993,7 +993,7 @@ void ImageCoreAndMovieTests::testHDRInfoUsesNormalOutput()
     window.openFile(path);
     QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
     QVERIFY(window.getCurrentFileDetails().isNativeHDRLoaded);
-    view->setHDRPresentationActive(true);
+    view->nativePresentation().setHDRPresentationActive(true);
     QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 5000);
     const auto normal = view->colorInformation();
     QVERIFY(!normal.outputSpace.isEmpty());
@@ -1006,14 +1006,14 @@ void ImageCoreAndMovieTests::testHDRInfoUsesNormalOutput()
     for (int round = 0; round < 2; ++round) {
         // Use the production loss-of-key-window entry point, independent of
         // which window a CI desktop happens to leave focused.
-        view->setHDRPresentationActive(false);
+        view->nativePresentation().setHDRPresentationActive(false);
         QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().preview, 2000);
         QTest::qWait(700); // beyond fade and at least six information refreshes
         QCOMPARE(output->text(), normal.outputSpace);
         QVERIFY(!view->colorInformation().nativeOutput);
         QCOMPARE(view->colorInformation().source.iccData, normal.source.iccData);
         dialog->close();
-        view->setHDRPresentationActive(true);
+        view->nativePresentation().setHDRPresentationActive(true);
         QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 5000);
         window.showFileInfo();
     }
@@ -1056,7 +1056,7 @@ void ImageCoreAndMovieTests::testColorInformationFollowsPresentation()
     const auto source = view->colorInformation().source;
     QCOMPARE(source.iccState, QvColor::ICCState::Embedded);
     QCOMPARE(QColorSpace::fromIccProfile(source.iccData), QColorSpace(QColorSpace::DisplayP3));
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativeMetalRendererDiagnostics().firstFramePresented, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 5000);
     QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 5000);
     QCOMPARE(view->colorInformation().outputSpace, QString("Extended Linear Display P3"));
     QVInfoDialog info;

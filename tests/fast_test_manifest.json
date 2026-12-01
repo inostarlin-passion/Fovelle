@@ -148,11 +148,6 @@
       "functions": [
         "testCacheDetectsSameMetadataReplacement",
         "testCacheRetriesReplacementDuringRead",
-        "testImageLoaderPriorities",
-        "testImageLoaderCacheAndAttachment",
-        "testImageLoaderSupersededForegroundDiscarded",
-        "testImageLoaderCachedErrorRetry",
-        "testImageLoaderDestructionDuringLoad",
         "testImageLoaderLoadsEPS",
         "testEpsPanPixelGrid",
         "testEpsPanPartialTile",
@@ -164,11 +159,22 @@
         "testVectorDisplayTargetSwitch",
         "testVectorRequestBurstAndDestruction",
         "testColorSvgWideGamut",
-        "testColorNetpbm",
+        "testColorNetpbm"
+      ]
+    },
+    {
+      "suite": "ImageLoaderLifecycleTests",
+      "functions": [
+        "testImageLoaderPriorities",
+        "testImageLoaderCacheAndAttachment",
+        "testImageLoaderSupersededForegroundDiscarded",
+        "testImageLoaderCachedErrorRetry",
+        "testImageLoaderDestructionDuringLoad",
         "testLoaderSupersessionCancellation",
         "testLoaderCancellationLifecycle",
         "testLoaderForegroundIsolation",
-        "testLoaderPoolBoundAndDrain"
+        "testLoaderPoolBoundAndDrain",
+        "testUninterruptibleReadDoesNotBlockLatestRequest"
       ]
     },
     {

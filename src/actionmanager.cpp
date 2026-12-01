@@ -1,4 +1,6 @@
 #include "actionmanager.h"
+#include "iconcache.h"
+#include <QPointer>
 #include "conversiondialog.h"
 #include "qvapplication.h"
 #include "qvcocoafunctions.h"
@@ -52,7 +54,14 @@ ActionManager::ActionManager(QObject *parent) : QObject(parent)
     markConstruction("recents-ready");
 
     windowMenu = new QMenu(tr("Window"));
-    QVCocoaFunctions::setWindowMenu(windowMenu);
+    QVCocoaFunctions::setWindowMenu(
+            windowMenu, [manager = QPointer<SettingsManager>(&qvApp->getSettingsManager())] {
+                const auto language =
+                        manager ? manager->getString(QStringLiteral("language")) : QString();
+                return language == QStringLiteral("system")
+                        ? SettingsManager::languageCodeForLocale(QLocale::system())
+                        : language;
+            });
     markConstruction("constructor-complete");
 }
 
@@ -523,7 +532,7 @@ void ActionManager::updateRecentsMenu()
                 QIcon icon = provider.icon(fileInfo);
                 // Workaround for native menu slowness
                 if (!fileInfo.suffix().isEmpty())
-                    icon = getCacheableIcon("filetype:" + fileInfo.suffix(), icon);
+                    icon = cacheableIcon("filetype:" + fileInfo.suffix(), icon);
                 action->setIcon(icon);
                 action->setIconVisibleInMenu(true);
             } else {
@@ -1055,26 +1064,6 @@ void ActionManager::initializeActionLibrary()
         if (data.last().contains("disable"))
             value->setEnabled(false);
     }
-}
-
-QIcon ActionManager::getCacheableIcon(const QString &cacheKey, const QIcon &icon)
-{
-    static QMutex mutex;
-    static QCache<QString, QIcon> cache;
-    QMutexLocker locker(&mutex);
-    QIcon *cacheEntry = cache.take(cacheKey);
-    if (cacheEntry == nullptr) {
-        cacheEntry = new QIcon();
-        // Depending on the source icon's implementation (e.g. if it's backed by a file engine), it
-        // may not allow pixmap caching, so get a pixmap of each size once and copy it to a generic
-        // QIcon
-        const auto iconSizes = icon.availableSizes();
-        for (const auto &iconSize : iconSizes)
-            cacheEntry->addPixmap(icon.pixmap(iconSize));
-    }
-    QIcon cacheableIcon = *cacheEntry;
-    cache.insert(cacheKey, cacheEntry);
-    return cacheableIcon;
 }
 
 bool ActionManager::hasAncestor(QObject *object, QObject *ancestor)

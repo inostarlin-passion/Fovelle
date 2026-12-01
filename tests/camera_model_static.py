@@ -7,13 +7,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class CameraModelContracts(unittest.TestCase):
     def test_metadata_pipeline(self):
-        cocoa = (ROOT / 'src/qvcocoafunctions.mm').read_text()
+        cocoa = (ROOT / 'src/cocoaimagedecoder.mm').read_text()
         self.assertIn('kCGImagePropertyTIFFModel', cocoa)
         body = cocoa.split('QString sourceCameraModel(')[1].split('QSize sourcePixelSize')[0]
         for term in ('CFDictionaryGetTypeID()', 'CFStringGetTypeID()', 'CFRelease(properties)', '.trimmed()'):
             self.assertIn(term, body)
         self.assertNotIn('kCGImagePropertyTIFFMake', body)
-        for name in ('qvcocoafunctions.h', 'qvimageloader.h', 'qvimageloader.cpp',
+        for name in ('cocoaimagedecoder.h', 'qvimageloader.h', 'qvimageloader.cpp',
                      'qvimagecore.h', 'qvimagecore.cpp', 'mainwindow.cpp'):
             self.assertIn('cameraModel', (ROOT / 'src' / name).read_text())
         dialog = (ROOT / 'src/qvinfodialog.cpp').read_text()

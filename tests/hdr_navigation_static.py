@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1] / "src"
 
 class HDRNavigationContract(unittest.TestCase):
     def test_incoming_frame_replaces_retained_surface(self):
-        renderer = (ROOT / "qvcocoafunctions.mm").read_text()
+        renderer = (ROOT / "cocoametalrenderer.mm").read_text()
         replacement = renderer.split("bool setImageGraph(", 1)[1].split("void invalidateGeometry()", 1)[0]
         self.assertIn("holdingPreviousFrame", replacement)
         geometry = renderer.split("void invalidateGeometry()", 1)[1].split("void clearPreparedImages()", 1)[0]
@@ -20,7 +20,7 @@ class HDRNavigationContract(unittest.TestCase):
         self.assertIn("addPresentedHandler:", present)
 
     def test_brightness_clock_consumes_presented_time(self):
-        renderer = (ROOT / "qvcocoafunctions.mm").read_text()
+        renderer = (ROOT / "cocoametalrenderer.mm").read_text()
         self.assertIn("advanceHDRBrightnessClock", renderer)
         self.assertIn("frameFlow->lastPresentedTime.load()", renderer)
         self.assertIn("maximumPresentedBrightnessStep", renderer)

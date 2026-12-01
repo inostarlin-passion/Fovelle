@@ -15,6 +15,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
+from cocoa_sources import INTERFACES, read_sources
 from typing import Any
 
 from project_version import read_project_version
@@ -369,8 +370,8 @@ def static_contracts(repo: Path, specification_valid: bool) -> dict[str, dict[st
     mainwindow = read(repo, "src/mainwindow.cpp")
     graphicsview = read(repo, "src/qvgraphicsview.cpp")
     main_cpp = read(repo, "src/main.cpp")
-    cocoa = read(repo, "src/qvcocoafunctions.mm")
-    cocoa_header = read(repo, "src/qvcocoafunctions.h")
+    cocoa = read_sources(repo)
+    cocoa_header = read_sources(repo, INTERFACES)
     update_checker = read(repo, "src/updatechecker.cpp") + read(repo, "src/updatechecker.h")
     native_dialogs = read(repo, "src/nativedialogs.cpp") + read(repo, "src/nativedialogs.h")
     test_source = read(repo, "tests/tst_qviewtests.cpp")
