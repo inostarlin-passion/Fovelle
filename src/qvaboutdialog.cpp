@@ -1,14 +1,11 @@
 #include "qvaboutdialog.h"
 #include "ui_qvaboutdialog.h"
 
-#include "qvapplication.h"
 #include "nativedialogs.h"
+#include "qvapplication.h"
 
 #include <QPixmap>
-#include <QScreen>
 #include <QShowEvent>
-#include <QTextDocument>
-#include <QtMath>
 
 QVAboutDialog::QVAboutDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVAboutDialog)
 {
@@ -17,7 +14,6 @@ QVAboutDialog::QVAboutDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVAb
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowFlag(Qt::WindowContextHelpButtonHint, false);
     setWindowModality(Qt::ApplicationModal);
-    setMinimumWidth(360);
     layout()->setSizeConstraint(QLayout::SetFixedSize);
     const qreal scale = devicePixelRatioF();
     auto icon =
@@ -30,34 +26,22 @@ QVAboutDialog::QVAboutDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVAb
             &QVAboutDialog::checkForUpdatesButtonClicked);
 
     retranslateContent();
-    ui->infoLabel2->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    ui->infoLabel2->setOpenExternalLinks(true);
     updateCheckForUpdatesButtonState();
 }
 
 void QVAboutDialog::retranslateContent()
 {
-    const QString subtitleText = tr("version %1").arg(QCoreApplication::applicationVersion());
-    ui->subtitleLabel->setText(subtitleText);
+    ui->subtitleLabel->setText(tr("Version %1").arg(QCoreApplication::applicationVersion()));
 
-    const QString labelText2 = tr(
+    ui->infoLabel2->setText(tr(
             "Based on qView<br>"
             "Copyright © 2018–2025 jurplel and qView contributors<br>"
-            R"(Fovelle modifications © 2026 <a href="https://github.com/inostarlin-passion/Fovelle">Fovelle</a> contributors<br>)"
-            R"(Includes portions of commits from <a href="https://github.com/jdpurcell/qView">jdpurcell/qView</a> by jdpurcell<br><br>)"
-            "Licensed under GPLv3");
-
-    ui->infoLabel2->setText(labelText2);
-    QTextDocument credits;
-    credits.setDocumentMargin(0);
-    credits.setDefaultFont(ui->infoLabel2->font());
-    credits.setHtml(labelText2);
-    const auto margins = layout()->contentsMargins();
-    const int available = screen()
-            ? screen()->availableGeometry().width() - 24 - margins.left() - margins.right()
-            : 680;
-    ui->infoLabel2->setMinimumWidth(
-            qMin(qMax(312, available), qMax(312, qCeil(credits.idealWidth()) + 4)));
+            R"(Fovelle changes © 2026 <a href="https://github.com/inostarlin-passion/Fovelle">Fovelle</a> contributors<br><br>)"
+            R"(Includes parts of commits from <a href="https://github.com/jdpurcell/qView">jdpurcell’s qView fork</a>.<br><br>)"
+            "GNU General Public License, version 3 (GPLv3)"));
+    // Recompute the wrapped height when switching to a shorter translation.
+    ui->infoLabel2->setMinimumHeight(0);
+    ui->infoLabel2->setMinimumHeight(ui->infoLabel2->heightForWidth(ui->infoLabel2->width()));
 }
 
 QVAboutDialog::~QVAboutDialog()
@@ -67,8 +51,8 @@ QVAboutDialog::~QVAboutDialog()
 
 void QVAboutDialog::showEvent(QShowEvent *event)
 {
-    retranslateContent();
     NativeDialogs::applyTheme(this);
+    retranslateContent();
     QDialog::showEvent(event);
 }
 

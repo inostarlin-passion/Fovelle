@@ -104,8 +104,6 @@ jobs:
           killall Dock || true
 
       - name: Test
-        env:
-          FOVELLE_TEST_PROFILE: ci
         run: ctest --test-dir build --output-on-failure
 
       - name: Upload portable HDR execution evidence
@@ -116,7 +114,6 @@ jobs:
           retention-days: 7
           path: |
             build/test-results/portable-hdr/
-            build/test-results/fast/
             build/test-results/update-install/
             build/Testing/Temporary/LastTest.log
             build/ci-environment.json

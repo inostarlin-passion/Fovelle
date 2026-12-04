@@ -11681,29 +11681,30 @@ void ActionManagerTests::testAboutDialogIdentity()
     QVERIFY(subtitleLabel);
     QVERIFY(infoLabel);
     QVERIFY(infoLabel->wordWrap());
-    QTextDocument naturalCredits;
-    naturalCredits.setDocumentMargin(0);
-    naturalCredits.setDefaultFont(infoLabel->font());
-    naturalCredits.setHtml(infoLabel->text());
-    QVERIFY(infoLabel->width() >= qCeil(naturalCredits.idealWidth()));
+    QCOMPARE(infoLabel->textFormat(), Qt::RichText);
+    QVERIFY(infoLabel->openExternalLinks());
+    QVERIFY(infoLabel->alignment().testFlag(Qt::AlignLeading));
+    const int creditsWidth = infoLabel->width();
     QVERIFY(infoLabel->height() >= infoLabel->heightForWidth(infoLabel->width()));
     const auto *updates = dialog.findChild<QPushButton *>("checkForUpdatesButton");
     QVERIFY(updates && updates->isEnabled());
     QCOMPARE(dialog.windowTitle(), QString("About Fovelle"));
     QCOMPARE(logoLabel->text(), QString("Fovelle"));
-    QCOMPARE(subtitleLabel->text(), QStringLiteral("version ") + QStringLiteral(VERSION_STRING));
+    QCOMPARE(subtitleLabel->text(), QStringLiteral("Version ") + QStringLiteral(VERSION_STRING));
 
     const QString visibleText = QTextDocumentFragment::fromHtml(infoLabel->text()).toPlainText();
-    const QString expectedText =
-            "Based on qView\n"
-            "Copyright © 2018–2025 jurplel and qView contributors\n"
-            "Fovelle modifications © 2026 Fovelle contributors\n"
-            "Includes portions of commits from jdpurcell/qView by jdpurcell\n\n"
-            "Licensed under GPLv3";
+    const QString expectedText = "Based on qView\n"
+                                 "Copyright © 2018–2025 jurplel and qView contributors\n"
+                                 "Fovelle changes © 2026 Fovelle contributors\n\n"
+                                 "Includes parts of commits from jdpurcell’s qView fork.\n\n"
+                                 "GNU General Public License, version 3 (GPLv3)";
     QCOMPARE(visibleText, expectedText);
     QVERIFY(infoLabel->text().contains("https://github.com/inostarlin-passion/Fovelle"));
     QVERIFY(infoLabel->text().contains("https://github.com/jdpurcell/qView"));
     QVERIFY(!infoLabel->text().contains("interversehq.com"));
+    const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
+    if (!evidence.isEmpty())
+        QVERIFY(dialog.grab().save(QDir(evidence).filePath("about.png")));
 #ifdef FOVELLE_TRANSLATIONS_DIR
     for (const auto language : { "es", "ja", "zh_Hans", "zh_Hant" }) {
         QTranslator translator;
@@ -11714,14 +11715,13 @@ void ActionManagerTests::testAboutDialogIdentity()
                 qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
         QEvent change(QEvent::LanguageChange);
         QCoreApplication::sendEvent(&dialog, &change);
-        naturalCredits.setHtml(infoLabel->text());
-        QTRY_VERIFY(infoLabel->width() >= qCeil(naturalCredits.idealWidth()));
-        QVERIFY(infoLabel->height() >= infoLabel->heightForWidth(infoLabel->width()));
+        dialog.layout()->activate();
+        QCOMPARE(infoLabel->width(), creditsWidth);
+        QVERIFY(infoLabel->height() >= infoLabel->heightForWidth(creditsWidth));
+        QVERIFY(subtitleLabel->text()
+                != QStringLiteral("Version ") + QStringLiteral(VERSION_STRING));
     }
 #endif
-    const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
-    if (!evidence.isEmpty())
-        QVERIFY(dialog.grab().save(QDir(evidence).filePath("about.png")));
 }
 
 void ActionManagerTests::testWindowTitleIdentity()

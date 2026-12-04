@@ -29,17 +29,25 @@ if(FOVELLE_BUILD_TRANSLATIONS)
     endif()
 endif()
 
+option(FOVELLE_REQUIRE_PORTABLE_HDR "Require real portable HDR regressions (no skips)" ON)
+option(FOVELLE_EXTENDED_TESTS "Register the full historical regression matrix (long-running)" OFF)
+option(FOVELLE_REGRESSION_TESTS "Register the CI regression suite" OFF)
+
 function(fovelle_architecture_test component library)
     set(target fovelle_architecture_${component})
     add_executable(${target} architecture_${component}.cpp)
     target_link_libraries(${target} PRIVATE ${library} Qt${QT_VERSION_MAJOR}::Test)
-    add_test(NAME ${target} COMMAND ${target})
-    set_tests_properties(${target} PROPERTIES LABELS architecture TIMEOUT 0)
+    if(FOVELLE_EXTENDED_TESTS OR component STREQUAL "core")
+        add_test(NAME ${target} COMMAND ${target})
+        set_tests_properties(${target} PROPERTIES LABELS architecture TIMEOUT 0)
+    endif()
 endfunction()
 fovelle_architecture_test(async fovelle_async)
 fovelle_architecture_test(core fovelle_core)
 fovelle_architecture_test(platform fovelle_platform)
-set_tests_properties(fovelle_architecture_platform PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+if(FOVELLE_EXTENDED_TESTS)
+    set_tests_properties(fovelle_architecture_platform PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+endif()
 fovelle_architecture_test(viewport fovelle_viewport)
 fovelle_architecture_test(thumbnail fovelle_thumbnail)
 fovelle_architecture_test(conversion fovelle_conversion)
@@ -53,12 +61,10 @@ set_tests_properties(FovelleImageLoaderLifecycle PROPERTIES LABELS architecture 
 
 add_executable(fovelle_scrollhelper_tests tst_scrollhelper.cpp)
 target_link_libraries(fovelle_scrollhelper_tests PRIVATE fovelle_viewport Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME FovelleScrollHelper COMMAND fovelle_scrollhelper_tests)
-set_tests_properties(FovelleScrollHelper PROPERTIES LABELS architecture TIMEOUT 0)
-
-add_test(NAME FovelleArchitectureBoundaries COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/architecture_boundaries.py)
-set_tests_properties(FovelleArchitectureBoundaries PROPERTIES LABELS architecture TIMEOUT 0)
+if(FOVELLE_EXTENDED_TESTS)
+    add_test(NAME FovelleScrollHelper COMMAND fovelle_scrollhelper_tests)
+    set_tests_properties(FovelleScrollHelper PROPERTIES LABELS architecture TIMEOUT 0)
+endif()
 
 # This is an opt-in system-level reproduction driver. Unlike the QtTest target
 # above, it launches the real app and posts a fixed CoreGraphics HID drag
@@ -112,16 +118,129 @@ target_compile_definitions(fovelle_legacy_bt709_tests PRIVATE FOVELLE_TEST_LEGAC
 target_link_libraries(fovelle_legacy_bt709_tests PRIVATE
     Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Gui Qt${QT_VERSION_MAJOR}::Test ZLIB::ZLIB)
 
-option(FOVELLE_REQUIRE_PORTABLE_HDR "Require real portable HDR regressions (no skips)" ON)
-option(FOVELLE_EXTENDED_TESTS "Register the full historical regression matrix (long-running)" OFF)
-option(FOVELLE_REGRESSION_TESTS "Register the CI regression suite" OFF)
-
+# Default local smoke checks. CI runs the same registrations before adding
+# native update, HDR, conversion and localization coverage.
 add_test(NAME FovelleConversionOpening COMMAND fovelle_tests
-    testConversionEditorFocus testSingleConversionOpeningFrame testSingleConversionOpeningFallback
-    testConversionOpeningPlacement testConversionMenu)
+    testConversionEditorFocus testSingleConversionOpeningFrame testSingleConversionOpeningFallback)
 set_tests_properties(FovelleConversionOpening PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     LABELS "conversion-opening"
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
+add_test(NAME FovelleComparisonStability COMMAND fovelle_tests
+    testCompareFirstLoadKeepsReference testCompareReplacementKeepsReference
+    testCompareDividerRefitsReference)
+set_tests_properties(FovelleComparisonStability PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+    LABELS "compare;dynamic"
+    ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
+add_test(NAME FovelleSettingsGeneralScrollbar COMMAND fovelle_tests
+    testSettingsGeneralScrollbarOnOpen testSettingsGeneralScrollbarOnTabReturn
+    testSettingsGeneralScrollbarWithOverflow)
+set_tests_properties(FovelleSettingsGeneralScrollbar PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+    LABELS "settings;dynamic"
+    ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
+add_test(NAME FovelleLocalWindows COMMAND fovelle_tests
+    testStartupMenusReadyBeforeEvents testThumbnailContent:jpeg)
+set_tests_properties(FovelleLocalWindows PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
+add_test(NAME FovelleDefaultFitScrollBars
+    COMMAND fovelle_tests testDefaultFitScrollBars -v1)
+set_tests_properties(FovelleDefaultFitScrollBars PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
+    TIMEOUT 0 LABELS "default-fit")
+
+add_test(NAME FovelleAboutPresentation COMMAND fovelle_tests testAboutDialogIdentity)
+set_tests_properties(FovelleAboutPresentation PROPERTIES TIMEOUT 0
+    ENVIRONMENT "FOVELLE_TEST_SUITE=ActionManagerTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
+# Release acceptance is independent of the optional historical regression matrix.
+option(FOVELLE_ENABLE_UPDATE_INSTALL_TESTS "Run disposable Sparkle UI/install/relaunch fixtures on a logged-in macOS desktop" OFF)
+if(FOVELLE_ENABLE_UPDATE_INSTALL_TESTS OR FOVELLE_REGRESSION_TESTS)
+    add_test(NAME FovelleAboutUpdate
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_about_update_test.py
+            $<TARGET_FILE:fovelle_tests>)
+    set_tests_properties(FovelleAboutUpdate PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE LABELS "macos;update;native-ui")
+endif()
+if(FOVELLE_ENABLE_UPDATE_INSTALL_TESTS)
+    add_test(NAME FovelleUpdateInstall
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/update_acceptance.py
+            --build-dir ${CMAKE_BINARY_DIR}
+            --output ${CMAKE_BINARY_DIR}/test-results/update-install)
+    set_tests_properties(FovelleUpdateInstall PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE LABELS "macos;update;native-ui;installer")
+endif()
+
+if(FOVELLE_REGRESSION_TESTS OR FOVELLE_EXTENDED_TESTS)
+    add_test(NAME FovelleArchitectureBoundaries COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/architecture_boundaries.py)
+    set_tests_properties(FovelleArchitectureBoundaries PROPERTIES LABELS architecture TIMEOUT 0)
+
+    add_test(NAME FovelleConversionBatchQueue COMMAND fovelle_tests
+        testConversionBatchThumbnailRows testConversionBatchSourceIdentity
+        testConversionBatchDirectoryCaption)
+    set_tests_properties(FovelleConversionBatchQueue PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+        ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
+    if(FOVELLE_REGRESSION_TESTS AND NOT FOVELLE_REQUIRE_PORTABLE_HDR)
+        message(FATAL_ERROR "The regression profile requires portable HDR coverage")
+    endif()
+    if(FOVELLE_REQUIRE_PORTABLE_HDR)
+        add_test(NAME FovellePortableHDR COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_portable_hdr.py $<TARGET_FILE:fovelle_tests> --output ${CMAKE_BINARY_DIR}/test-results/portable-hdr)
+        set_tests_properties(FovellePortableHDR PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE LABELS "hdr;raw;real-fixtures;required;native-ui")
+    endif()
+
+    execute_process(COMMAND ${Python3_EXECUTABLE} -c "import PIL"
+                    RESULT_VARIABLE FOVELLE_CONVERSION_PILLOW OUTPUT_QUIET ERROR_QUIET)
+    if(FOVELLE_CONVERSION_PILLOW EQUAL 0)
+        if(NOT FOVELLE_EXTENDED_TESTS)
+            set(conversion_cases
+                test_cv02_static_formats
+                test_cv03_transparency
+                test_cv05_exclusive_publication
+                test_cv06_pages
+                test_cv07_animation
+                test_cv08_svg_and_raw
+                test_cv09_source_version
+                test_cv10_mixed_sources
+                test_cv11_metadata
+                test_cv12_high_depth
+                test_fc02_preflight_naming_and_conflicts
+                test_fc08_custom_orientation_rounding_and_limits
+                test_cw03_single_play_and_loop_limit
+                test_cw06_measured_output_bytes
+                test_cw07_estimate_limit_is_nonfatal)
+            list(TRANSFORM conversion_cases PREPEND "ConversionTests.")
+        endif()
+        add_test(NAME FovelleConversion
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/conversion_tests.py
+                    $<TARGET_FILE:Fovelle> ${conversion_cases})
+        # The app already has its packaged RPATH, but CI deploys Qt after testing.
+        set_tests_properties(FovelleConversion PROPERTIES TIMEOUT 0
+            ENVIRONMENT "FOVELLE_TEST_QT_CORE=$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Core>")
+    elseif(FOVELLE_REGRESSION_TESTS)
+        message(FATAL_ERROR "The regression profile requires Pillow; install tests/requirements.txt")
+    endif()
+
+    if(NOT FOVELLE_EXTENDED_TESTS)
+        add_test(NAME FovelleThumbnailDynamic COMMAND fovelle_tests
+            testThumbnailLiveReplacement testThumbnailSupersededValidation
+            testThumbnailLargeTiffRejected testThumbnailLargeWebp:lossy-vp8x)
+        set_tests_properties(FovelleThumbnailDynamic PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+            ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+    endif()
+
+    if(FOVELLE_BUILD_TRANSLATIONS)
+        add_test(NAME FovelleUiCatalogAudit COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/ui_catalog_audit.py $<TARGET_FILE:Qt${QT_VERSION_MAJOR}::lupdate>)
+        set_tests_properties(FovelleUiCatalogAudit PROPERTIES TIMEOUT 0)
+    endif()
+endif()
+
+if(NOT FOVELLE_EXTENDED_TESTS)
+    return()
+endif()
+
 add_test(NAME FovelleConversionOpeningStatic COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/conversion_opening_static.py)
 set_tests_properties(FovelleConversionOpeningStatic PROPERTIES TIMEOUT 0 LABELS "conversion-opening")
@@ -133,20 +252,6 @@ add_test(NAME FovelleHDRNavigationStatic COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/hdr_navigation_static.py)
 set_tests_properties(FovelleHDRNavigationStatic PROPERTIES TIMEOUT 0)
 
-add_test(NAME FovelleComparisonStability COMMAND fovelle_tests
-    testCompareCommandSpacing testCompareFileSpacing testCompareFirstLoadKeepsReference
-    testCompareReplacementKeepsReference testCompareDividerRefitsReference)
-set_tests_properties(FovelleComparisonStability PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
-    LABELS "compare;dynamic"
-    ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
-
-add_test(NAME FovelleSettingsGeneralScrollbar COMMAND fovelle_tests
-    testSettingsGeneralScrollbarOnOpen testSettingsGeneralScrollbarOnTabReturn
-    testSettingsGeneralScrollbarWithOverflow testSettingsGeneralOpensInsideWorkArea
-    testSettingsGeneralFitsHeight)
-set_tests_properties(FovelleSettingsGeneralScrollbar PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
-    LABELS "settings;dynamic"
-    ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovelleSettingsGeneralScrollbarStatic
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/settings_general_scrollbar_static.py)
 set_tests_properties(FovelleSettingsGeneralScrollbarStatic PROPERTIES TIMEOUT 0
@@ -159,38 +264,6 @@ add_test(NAME FovelleConversionAndComparisonFollowup COMMAND fovelle_tests
 set_tests_properties(FovelleConversionAndComparisonFollowup PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
-if(NOT FOVELLE_REGRESSION_TESTS AND NOT FOVELLE_EXTENDED_TESTS)
-    set(local_window_cases testStartupMenusReadyBeforeEvents testCompareActualSizeRepeat:portable
-        testSettingsShortcutsThemeChange testThumbnailContent:jpeg
-        testHDRNavigationContinuity:portable testHDRBrightnessPresentedClock
-        testHDRBrightnessOnDisplay:portable-jpeg)
-    if(FOVELLE_BUILD_TRANSLATIONS)
-        list(APPEND local_window_cases testUiCatalogsAtRuntime)
-    endif()
-    add_test(NAME FovelleLocalWindows COMMAND fovelle_tests ${local_window_cases})
-    add_test(NAME FovelleLocalGraphics COMMAND fovelle_tests testDefaultFitScrollBars)
-    add_test(NAME FovelleLocalImageCore COMMAND fovelle_tests testSourceColorMetadata)
-    add_test(NAME FovelleLocalFileInfo COMMAND fovelle_tests testFileInfoGroupedPresentation)
-    add_test(NAME FovelleLocalAbout COMMAND fovelle_tests testAboutDialogIdentity)
-    set_tests_properties(FovelleLocalWindows FovelleLocalGraphics FovelleLocalImageCore
-        FovelleLocalFileInfo FovelleLocalAbout PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
-        ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
-    set_property(TEST FovelleLocalWindows APPEND PROPERTY ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests")
-    set_property(TEST FovelleLocalGraphics APPEND PROPERTY ENVIRONMENT "FOVELLE_TEST_SUITE=GraphicsViewTests")
-    set_property(TEST FovelleLocalImageCore APPEND PROPERTY ENVIRONMENT "FOVELLE_TEST_SUITE=ImageCoreAndMovieTests")
-    set_property(TEST FovelleLocalFileInfo APPEND PROPERTY ENVIRONMENT "FOVELLE_TEST_SUITE=FeatureTests")
-    set_property(TEST FovelleLocalAbout APPEND PROPERTY ENVIRONMENT "FOVELLE_TEST_SUITE=ActionManagerTests")
-    add_test(NAME FovelleLocalContracts COMMAND ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/local_test_profile.py ${CMAKE_CTEST_COMMAND} ${CMAKE_BINARY_DIR})
-    set_tests_properties(FovelleLocalContracts PROPERTIES TIMEOUT 0)
-    return()
-endif()
-
-add_test(NAME FovelleConversionBatchQueue COMMAND fovelle_tests
-    testConversionBatchThumbnailRows testConversionBatchSourceIdentity
-    testConversionBatchDirectoryCaption)
-set_tests_properties(FovelleConversionBatchQueue PROPERTIES RUN_SERIAL TRUE
-    ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovelleScrollBarCoverage COMMAND fovelle_tests
     testZoomScrollBarsLeaveImageUncovered testRotatedVerticalScrollBarReachesTitlebar)
 set_tests_properties(FovelleScrollBarCoverage PROPERTIES RUN_SERIAL TRUE
@@ -203,13 +276,6 @@ add_test(NAME FovelleHDRNavigation COMMAND fovelle_tests
 set_tests_properties(FovelleHDRNavigation PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
-if(NOT FOVELLE_EXTENDED_TESTS)
-    add_test(NAME FovelleRegressionContracts COMMAND ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/local_test_profile.py ${CMAKE_CTEST_COMMAND} ${CMAKE_BINARY_DIR} --regression)
-    set_tests_properties(FovelleRegressionContracts PROPERTIES TIMEOUT 0)
-endif()
-
-if(FOVELLE_EXTENDED_TESTS)
 add_test(NAME FovelleTests
     COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/run_qt_test_suites.py
@@ -531,11 +597,6 @@ add_test(NAME FovelleRemediationStatic COMMAND ${Python3_EXECUTABLE} ${CMAKE_CUR
 add_test(NAME FovelleRemediationGateTests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/remediation_gate_tests.py)
 add_test(NAME FovelleRemediationDynamic COMMAND fovelle_tests)
 set_tests_properties(FovelleRemediationDynamic PROPERTIES ENVIRONMENT "FOVELLE_TEST_SUITE=RemediationTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1" TIMEOUT 0 RUN_SERIAL TRUE)
-if(FOVELLE_REQUIRE_PORTABLE_HDR)
-    add_test(NAME FovellePortableHDR COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_portable_hdr.py $<TARGET_FILE:fovelle_tests> --output ${CMAKE_BINARY_DIR}/test-results/portable-hdr)
-    set_tests_properties(FovellePortableHDR PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE LABELS "hdr;raw;real-fixtures;required;native-ui")
-endif()
-
 add_test(NAME FovelleDeploymentArtifact COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/remediation_delivery.py $<TARGET_BUNDLE_DIR:Fovelle>)
 set_tests_properties(FovelleDeploymentArtifact PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE LABELS "deployment;bundle;artifact;smoke")
 
@@ -621,81 +682,42 @@ add_test(NAME FovelleActionsFollowupStatic
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/actions_followup_static.py)
 set_tests_properties(FovelleActionsFollowupStatic PROPERTIES TIMEOUT 0 LABELS "ci;static;regression")
 
-else()
-    if(NOT FOVELLE_REQUIRE_PORTABLE_HDR)
-        message(FATAL_ERROR "The default test gate requires portable HDR coverage")
-    endif()
-    add_test(NAME FovelleFastTests
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_fast_tests.py
-            $<TARGET_FILE:fovelle_tests>
-            --output ${CMAKE_BINARY_DIR}/test-results/fast
-            --portable-output ${CMAKE_BINARY_DIR}/test-results/portable-hdr)
-    set_tests_properties(FovelleFastTests PROPERTIES
-        TIMEOUT 0 RUN_SERIAL TRUE LABELS "local;ci;fast"
-        ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
-endif()
-
 add_test(NAME FovelleLifecycleFixStatic
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/lifecycle_fix_static.py)
-if(FOVELLE_EXTENDED_TESTS)
-    add_test(NAME FovelleLifecycleFixWindow COMMAND fovelle_tests
-        testStartupMenusReadyBeforeEvents testLateMenuState testLateFullscreenMenu testLatePauseMenu -v1)
-    set_tests_properties(FovelleLifecycleFixWindow PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
-        TIMEOUT 0 RUN_SERIAL TRUE LABELS "lifecycle;acceptance")
-    add_test(NAME FovelleLifecycleFixWorker COMMAND fovelle_tests
-        testOpenWithWorkerTeardownContract testOpenWithLatestRequest testOpenWithShutdownProcess -v1)
-    set_tests_properties(FovelleLifecycleFixWorker PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=FeatureTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
-        TIMEOUT 0 RUN_SERIAL TRUE LABELS "lifecycle;acceptance")
-    add_test(NAME FovelleLifecycleFixDrain COMMAND fovelle_tests
-        testLoaderNonblockingShutdown testShutdownProcess -v1)
-    set_tests_properties(FovelleLifecycleFixDrain PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=RemediationTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
-        TIMEOUT 0 RUN_SERIAL TRUE LABELS "lifecycle;acceptance")
-endif()
+add_test(NAME FovelleLifecycleFixWindow COMMAND fovelle_tests
+    testStartupMenusReadyBeforeEvents testLateMenuState testLateFullscreenMenu testLatePauseMenu -v1)
+set_tests_properties(FovelleLifecycleFixWindow PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "lifecycle;acceptance")
+add_test(NAME FovelleLifecycleFixWorker COMMAND fovelle_tests
+    testOpenWithWorkerTeardownContract testOpenWithLatestRequest testOpenWithShutdownProcess -v1)
+set_tests_properties(FovelleLifecycleFixWorker PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=FeatureTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "lifecycle;acceptance")
+add_test(NAME FovelleLifecycleFixDrain COMMAND fovelle_tests
+    testLoaderNonblockingShutdown testShutdownProcess -v1)
+set_tests_properties(FovelleLifecycleFixDrain PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=RemediationTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "lifecycle;acceptance")
 
-# Release acceptance is independent of the optional historical regression matrix.
-option(FOVELLE_ENABLE_UPDATE_INSTALL_TESTS "Run disposable Sparkle UI/install/relaunch fixtures on a logged-in macOS desktop" OFF)
-if(FOVELLE_ENABLE_UPDATE_INSTALL_TESTS)
-    add_test(NAME FovelleAboutUpdate
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_about_update_test.py
-            $<TARGET_FILE:fovelle_tests>)
-    set_tests_properties(FovelleAboutUpdate PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE LABELS "macos;update;native-ui")
-    add_test(NAME FovelleUpdateInstall
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/update_acceptance.py
-            --build-dir ${CMAKE_BINARY_DIR}
-            --output ${CMAKE_BINARY_DIR}/test-results/update-install)
-    set_tests_properties(FovelleUpdateInstall PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE LABELS "macos;update;native-ui;installer")
-endif()
-
-
-if(FOVELLE_EXTENDED_TESTS)
-    add_test(NAME FovelleImportantFixesStatic
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/important_fixes_tests.py)
-    add_test(NAME FovelleImportantFixesLoader COMMAND fovelle_imageloader_lifecycle_tests
-        testLoaderSupersessionCancellation testLoaderCancellationLifecycle testLoaderForegroundIsolation
-        testLoaderPoolBoundAndDrain -v1)
-    set_tests_properties(FovelleImportantFixesLoader PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=ImageLoaderTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
-        TIMEOUT 0 RUN_SERIAL TRUE)
-    add_test(NAME FovelleImportantFixesWindow COMMAND fovelle_tests
-        testUndoDeleteRetry testUndoDeleteHistory testFrameExportFormats testFrameExportRejected
-        testFrameExportWrite testFrameExportSnapshot -v1)
-    set_tests_properties(FovelleImportantFixesWindow PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
-        TIMEOUT 0 RUN_SERIAL TRUE)
-endif()
+add_test(NAME FovelleImportantFixesStatic
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/important_fixes_tests.py)
+add_test(NAME FovelleImportantFixesLoader COMMAND fovelle_imageloader_lifecycle_tests
+    testLoaderSupersessionCancellation testLoaderCancellationLifecycle testLoaderForegroundIsolation
+    testLoaderPoolBoundAndDrain -v1)
+set_tests_properties(FovelleImportantFixesLoader PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=ImageLoaderTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
+    TIMEOUT 0 RUN_SERIAL TRUE)
+add_test(NAME FovelleImportantFixesWindow COMMAND fovelle_tests
+    testUndoDeleteRetry testUndoDeleteHistory testFrameExportFormats testFrameExportRejected
+    testFrameExportWrite testFrameExportSnapshot -v1)
+set_tests_properties(FovelleImportantFixesWindow PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
+    TIMEOUT 0 RUN_SERIAL TRUE)
 
 add_test(NAME FovelleDefaultFitScrollBarsStatic
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/default_fit_scrollbars_static.py)
 set_tests_properties(FovelleDefaultFitScrollBarsStatic PROPERTIES
-    TIMEOUT 0 LABELS "default-fit")
-
-add_test(NAME FovelleDefaultFitScrollBars
-    COMMAND fovelle_tests testDefaultFitScrollBars -v1)
-set_tests_properties(FovelleDefaultFitScrollBars PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
     TIMEOUT 0 LABELS "default-fit")
 
 add_test(NAME FovelleDefaultFitScrollBarsRefinement
@@ -704,24 +726,18 @@ set_tests_properties(FovelleDefaultFitScrollBarsRefinement PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;QT_SCALE_FACTOR=1.3;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
     TIMEOUT 0 LABELS "default-fit")
 
-# Include registrations without their own property block (for example static
-# lifecycle checks). Override inherited CTEST_TEST_TIMEOUT for every test.
-get_property(FOVELLE_REGISTERED_TESTS DIRECTORY PROPERTY TESTS)
-set_tests_properties(${FOVELLE_REGISTERED_TESTS} PROPERTIES TIMEOUT 0)
 
-if(FOVELLE_EXTENDED_TESTS)
-    add_test(NAME FovelleReviewFixesStatic
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/review_fixes_static.py)
-    add_test(NAME FovelleReviewFixes COMMAND fovelle_tests
-        testDeleteConfirmationKeepsTarget testDeleteConfirmationRejectsReplacement testEPSOutputLimit testEPSDiagnosticLimit testEPSResourceCompatibility testClipboardFullResolution testClipboardRepresentations testDownloadedSourcesRetire testSourceLeaseAsyncLifetime testSourceLeaseConsumers -v1)
-    add_test(NAME FovelleEPSRendererTimeout COMMAND fovelle_tests testEPSRendererTimeout -v1)
-    set_tests_properties(FovelleReviewFixesStatic FovelleReviewFixes FovelleEPSRendererTimeout
-        PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE)
-    set_tests_properties(FovelleEPSRendererTimeout PROPERTIES ENVIRONMENT
-        "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
-    set_tests_properties(FovelleReviewFixes PROPERTIES ENVIRONMENT
-        "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
-endif()
+add_test(NAME FovelleReviewFixesStatic
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/review_fixes_static.py)
+add_test(NAME FovelleReviewFixes COMMAND fovelle_tests
+    testDeleteConfirmationKeepsTarget testDeleteConfirmationRejectsReplacement testEPSOutputLimit testEPSDiagnosticLimit testEPSResourceCompatibility testClipboardFullResolution testClipboardRepresentations testDownloadedSourcesRetire testSourceLeaseAsyncLifetime testSourceLeaseConsumers -v1)
+add_test(NAME FovelleEPSRendererTimeout COMMAND fovelle_tests testEPSRendererTimeout -v1)
+set_tests_properties(FovelleReviewFixesStatic FovelleReviewFixes FovelleEPSRendererTimeout
+    PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE)
+set_tests_properties(FovelleEPSRendererTimeout PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+set_tests_properties(FovelleReviewFixes PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
 set(thumbnail_static_args)
 if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
@@ -741,37 +757,25 @@ set(thumbnail_repair_cases
     testThumbnailEmbeddedRaw
     testThumbnailPreviewStates testThumbnailLoopContinuity testThumbnailLoopDeduplication
     testThumbnailIncrementalDrawing)
-if(FOVELLE_EXTENDED_TESTS)
-    add_test(NAME FovelleThumbnailDynamic
-        COMMAND $<TARGET_FILE:fovelle_tests>
-            testThumbnailCenter testThumbnailCompact testThumbnailLoop testThumbnailHover
-            testThumbnailHide testThumbnailClick testThumbnailInvalidPress testThumbnailVersion
-            testThumbnailKeyboard testThumbnailPreview testThumbnailContent testThumbnailSingle testThumbnailPreference
-            testThumbnailKeyboardScroll testThumbnailKeyboardBounds testThumbnailKeyboardAfterWheel
-            testThumbnailBackendHandoff testThumbnailSupersededValidation
-            testThumbnailVersionChangesDuringRead testThumbnailPreferenceDoesNotRescan
-            testThumbnailFadeReversal testThumbnailFullscreenTransition
-            testThumbnailVersionedCacheReuse testThumbnailFocusRefreshesDirtyListing
-            testThumbnailNativeHDR testThumbnailDragOwnership
-            testThumbnailTransition testThumbnailWheelBrowse testThumbnailScrollMomentum
-            testThumbnailWheelOutside testThumbnailScrollBounds testThumbnailClickAfterScroll
-            testThumbnailNativeBrowse testThumbnailReopenRecenters
-            testThumbnailTransitionResize testThumbnailTransitionRetarget
-            testThumbnailLongPng testThumbnailRawOrientation
-            testThumbnailLargeTiff testThumbnailLargeTiffRejected
-            testThumbnailLargeWebp testThumbnailStreamingPng testThumbnailStreamingPngRejected
-            ${thumbnail_repair_cases})
-else()
-    add_test(NAME FovelleThumbnailDynamic
-        COMMAND fovelle_tests testThumbnailContent:jpeg testThumbnailContent:corrupt
-            testThumbnailLargeTiff testThumbnailLargeTiffRejected
-            testThumbnailKeyboardScroll testThumbnailKeyboardBounds:first-wraps
-            testThumbnailWheelBrowse testThumbnailTransitionRetarget
-            testThumbnailSupersededValidation testThumbnailVersionChangesDuringRead
-            testThumbnailLargeWebp:lossy-vp8x testThumbnailStreamingPng:oriented-adam7-rgba16
-            testThumbnailStreamingPngRejected:truncated testThumbnailRawOrientation:exif6
-            ${thumbnail_repair_cases})
-endif()
+add_test(NAME FovelleThumbnailDynamic
+    COMMAND $<TARGET_FILE:fovelle_tests>
+        testThumbnailCenter testThumbnailCompact testThumbnailLoop testThumbnailHover
+        testThumbnailHide testThumbnailClick testThumbnailInvalidPress testThumbnailVersion
+        testThumbnailKeyboard testThumbnailPreview testThumbnailContent testThumbnailSingle testThumbnailPreference
+        testThumbnailKeyboardScroll testThumbnailKeyboardBounds testThumbnailKeyboardAfterWheel
+        testThumbnailBackendHandoff testThumbnailSupersededValidation
+        testThumbnailVersionChangesDuringRead testThumbnailPreferenceDoesNotRescan
+        testThumbnailFadeReversal testThumbnailFullscreenTransition
+        testThumbnailVersionedCacheReuse testThumbnailFocusRefreshesDirtyListing
+        testThumbnailNativeHDR testThumbnailDragOwnership
+        testThumbnailTransition testThumbnailWheelBrowse testThumbnailScrollMomentum
+        testThumbnailWheelOutside testThumbnailScrollBounds testThumbnailClickAfterScroll
+        testThumbnailNativeBrowse testThumbnailReopenRecenters
+        testThumbnailTransitionResize testThumbnailTransitionRetarget
+        testThumbnailLongPng testThumbnailRawOrientation
+        testThumbnailLargeTiff testThumbnailLargeTiffRejected
+        testThumbnailLargeWebp testThumbnailStreamingPng testThumbnailStreamingPngRejected
+        ${thumbnail_repair_cases})
 set_tests_properties(FovelleThumbnailDynamic PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
     RUN_SERIAL TRUE TIMEOUT 0)
@@ -819,15 +823,7 @@ add_test(NAME FovelleSettingsDataModel COMMAND fovelle_tests
 set_tests_properties(FovelleSettingsDataModel PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "settings"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=FeatureTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
-execute_process(COMMAND ${Python3_EXECUTABLE} -c "import PIL"
-                RESULT_VARIABLE FOVELLE_CONVERSION_PILLOW OUTPUT_QUIET ERROR_QUIET)
 if(FOVELLE_CONVERSION_PILLOW EQUAL 0)
-    add_test(NAME FovelleConversion
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/conversion_tests.py
-                $<TARGET_FILE:Fovelle>)
-    # The app already has its packaged RPATH, but CI deploys Qt after testing.
-    set_tests_properties(FovelleConversion PROPERTIES TIMEOUT 0
-        ENVIRONMENT "FOVELLE_TEST_QT_CORE=$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Core>")
     add_test(NAME FovelleFormatCoverage COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/format_coverage.py $<TARGET_FILE:Fovelle> $<TARGET_FILE:fovelle_tests>)
     set_tests_properties(FovelleFormatCoverage PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE
@@ -848,9 +844,6 @@ set_tests_properties(FovelleConversionLifecycle PROPERTIES
 add_test(NAME FovelleFileInfoPresentation COMMAND fovelle_tests testFileInfoGroupedPresentation testFileInfoInspector)
 set_tests_properties(FovelleFileInfoPresentation PROPERTIES
     ENVIRONMENT "FOVELLE_TEST_SUITE=FeatureTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
-add_test(NAME FovelleAboutPresentation COMMAND fovelle_tests testAboutDialogIdentity)
-set_tests_properties(FovelleAboutPresentation PROPERTIES
-    ENVIRONMENT "FOVELLE_TEST_SUITE=ActionManagerTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovelleComparisonPresentation COMMAND fovelle_tests
     testCompareToolbarAndPaneRoles testCompareActualSizeClick testCompareActualSizeRepeat
     testCompareActualSizeLeavesFitMode)
@@ -861,9 +854,12 @@ add_test(NAME FovelleInspectorStatic COMMAND ${Python3_EXECUTABLE}
 add_test(NAME FovelleThemeZoomPlacementStatic COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/theme_zoom_placement_static.py)
 if(FOVELLE_BUILD_TRANSLATIONS)
-    add_test(NAME FovelleUiCatalogAudit COMMAND ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/ui_catalog_audit.py $<TARGET_FILE:Qt${QT_VERSION_MAJOR}::lupdate>)
     add_test(NAME FovelleUiCatalogRuntime COMMAND fovelle_tests testUiCatalogsAtRuntime)
     set_tests_properties(FovelleUiCatalogRuntime PROPERTIES
         ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 endif()
+
+# Include registrations without their own property block (for example static
+# lifecycle checks). Override inherited CTEST_TEST_TIMEOUT for every test.
+get_property(FOVELLE_REGISTERED_TESTS DIRECTORY PROPERTY TESTS)
+set_tests_properties(${FOVELLE_REGISTERED_TESTS} PROPERTIES TIMEOUT 0)

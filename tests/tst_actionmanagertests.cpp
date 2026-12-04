@@ -64,15 +64,15 @@ void ActionManagerTests::testAboutDialogIdentity()
     QVERIFY(infoLabel);
     QCOMPARE(dialog.windowTitle(), QString("About Fovelle"));
     QCOMPARE(logoLabel->text(), QString("Fovelle"));
-    QCOMPARE(subtitleLabel->text(), QStringLiteral("version ") + QStringLiteral(VERSION_STRING));
+    QCOMPARE(subtitleLabel->text(), QStringLiteral("Version ") + QStringLiteral(VERSION_STRING));
 
     const QString visibleText = QTextDocumentFragment::fromHtml(infoLabel->text()).toPlainText();
     QCOMPARE(visibleText,
              QString("Based on qView\n"
                      "Copyright © 2018–2025 jurplel and qView contributors\n"
-                     "Fovelle modifications © 2026 Fovelle contributors\n"
-                     "Includes portions of commits from jdpurcell/qView by jdpurcell\n\n"
-                     "Licensed under GPLv3"));
+                     "Fovelle changes © 2026 Fovelle contributors\n\n"
+                     "Includes parts of commits from jdpurcell’s qView fork.\n\n"
+                     "GNU General Public License, version 3 (GPLv3)"));
     QVERIFY(infoLabel->text().contains("https://github.com/inostarlin-passion/Fovelle"));
     QVERIFY(infoLabel->text().contains("https://github.com/jdpurcell/qView"));
     QVERIFY(!infoLabel->text().contains("interversehq.com"));

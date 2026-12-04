@@ -593,12 +593,8 @@ No write permission or file is read-only.</source>
         <translation>バージョン未指定</translation>
     </message>
     <message>
-        <source>version %1</source>
-        <translation>バージョン %1</translation>
-    </message>
-    <message>
-        <source>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle modifications © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;Includes portions of commits from &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; by jdpurcell&lt;br&gt;&lt;br&gt;Licensed under GPLv3</source>
-        <translation>qView をベースにしています&lt;br&gt;Copyright © 2018–2025 jurplel および qView 貢献者&lt;br&gt;Fovelle の変更 © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; 貢献者&lt;br&gt;&lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; の jdpurcell によるコミットの一部を含みます&lt;br&gt;&lt;br&gt;GPLv3 の下でライセンスされています</translation>
+        <source>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell’s qView fork&lt;/a&gt;.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
+        <translation>qView をベースに開発&lt;br&gt;Copyright © 2018–2025 jurplel と qView の貢献者&lt;br&gt;Copyright © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; の貢献者（Fovelle による変更部分）&lt;br&gt;&lt;br&gt;&lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; の jdpurcell によるコミットの一部を取り込んでいます。&lt;br&gt;&lt;br&gt;GNU 一般公衆利用許諾書 バージョン 3（GPLv3）に基づいて配布されています。</translation>
     </message>
 </context>
 <context>

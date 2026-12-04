@@ -45,7 +45,7 @@ class FastGateTests(unittest.TestCase):
         import re
         cmake = (runner.ROOT / 'tests/CMakeLists.txt').read_text()
         self.assertIn('option(FOVELLE_EXTENDED_TESTS', cmake)
-        self.assertIn('NAME FovelleFastTests', cmake)
+        self.assertNotIn('NAME FovelleFastTests', cmake)
         self.assertNotRegex(cmake, r'\bTIMEOUT\s+[1-9][0-9]*')
         self.assertNotIn('QTEST_FUNCTION_TIMEOUT', cmake)
         self.assertNotIn('budget_seconds', self.manifest())
@@ -62,13 +62,10 @@ class FastGateTests(unittest.TestCase):
 
     def test_long_regressions_stay_available_in_extended_gate(self):
         cmake = (runner.ROOT / 'tests/CMakeLists.txt').read_text()
-        for name in ('FovelleLifecycleFixWorker', 'FovelleEPSRendererTimeout'):
+        _, historical = cmake.split("if(NOT FOVELLE_EXTENDED_TESTS)\n    return()\nendif()", 1)
+        for name in ("FovelleLifecycleFixWorker", "FovelleEPSRendererTimeout"):
             with self.subTest(name=name):
-                before_registration = cmake.split('add_test(NAME ' + name, 1)[0]
-                self.assertIn('add_test(NAME ' + name, cmake)
-                self.assertEqual(before_registration.rsplit('endif()', 1)[-1]
-                                 .rsplit('if(', 1)[-1].splitlines()[0],
-                                 'FOVELLE_EXTENDED_TESTS)')
+                self.assertIn("add_test(NAME " + name, historical)
         selectors = {selector for group in self.manifest()['groups']
                      for selector in group['functions']}
         self.assertNotIn('testEPSRendererTimeout', selectors)

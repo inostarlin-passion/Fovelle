@@ -36,8 +36,12 @@
    </item>
    <item>
     <widget class="QLabel" name="infoLabel2">
-     <property name="minimumSize"><size><width>312</width><height>0</height></size></property>
-     <property name="alignment"><set>Qt::AlignHCenter|Qt::AlignTop</set></property>
+     <property name="minimumSize"><size><width>360</width><height>0</height></size></property>
+     <property name="maximumSize"><size><width>360</width><height>16777215</height></size></property>
+     <property name="alignment"><set>Qt::AlignLeading|Qt::AlignTop</set></property>
+     <property name="textFormat"><enum>Qt::RichText</enum></property>
+     <property name="textInteractionFlags"><set>Qt::TextBrowserInteraction</set></property>
+     <property name="openExternalLinks"><bool>true</bool></property>
      <property name="wordWrap"><bool>true</bool></property>
     </widget>
    </item>

@@ -7,31 +7,20 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCHITECTURE_TESTS = {
-    "FovelleArchitectureBoundaries", "FovelleImageLoaderLifecycle", "FovelleScrollHelper",
-    *(f"fovelle_architecture_{component}"
-      for component in ("async", "core", "platform", "viewport", "thumbnail", "conversion")),
-}
-GENERAL_SCROLLBAR_TESTS = {
-    "FovelleSettingsGeneralScrollbar", "FovelleSettingsGeneralScrollbarStatic",
-}
-SCROLL_CONVERSION_TESTS = {
-    "FovelleConversionBatchQueue", "FovelleScrollBarCoverage", "FovelleScrollConversionStatic",
-}
 LOCAL_TESTS = {
-    "FovelleConversionOpening", "FovelleConversionOpeningStatic", "FovelleLocalWindows",
-    "FovelleLocalGraphics", "FovelleLocalImageCore", "FovelleLocalFileInfo",
-    "FovelleLocalAbout", "FovelleLocalContracts", "FovelleHDRNavigationStatic",
-    "FovelleComparisonStability", "FovelleFormatContracts", "FovelleConversionAndComparisonFollowup",
+    "fovelle_architecture_core", "FovelleImageLoaderLifecycle",
+    "FovelleConversionOpening", "FovelleComparisonStability",
+    "FovelleSettingsGeneralScrollbar", "FovelleLocalWindows",
+    "FovelleDefaultFitScrollBars", "FovelleAboutPresentation",
 }
 REGRESSION_TESTS = {
-    "FovelleFastTests", "FovelleComparison16KHDR", "FovelleThumbnailDynamic",
-    "FovelleSettingsLayout", "FovelleConversionLifecycle", "FovelleRegressionContracts",
-    "FovelleHDRNavigation", "FovelleHDRNavigationStatic", "FovelleComparisonStability",
-    "FovelleFormatContracts", "FovelleConversionAndComparisonFollowup",
+    "FovelleArchitectureBoundaries", "FovelleConversionBatchQueue",
+    "FovellePortableHDR", "FovelleConversion", "FovelleThumbnailDynamic",
+    "FovelleAboutUpdate",
 }
+UPDATE_TESTS = {"FovelleAboutUpdate", "FovelleUpdateInstall"}
 COMPARISON_CASES = {
-    "testCompareCommandSpacing", "testCompareFileSpacing", "testCompareFirstLoadKeepsReference",
+    "testCompareFirstLoadKeepsReference",
     "testCompareReplacementKeepsReference", "testCompareDividerRefitsReference",
 }
 
@@ -53,6 +42,8 @@ def main():
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument("--regression", action="store_true")
     profile.add_argument("--extended", action="store_true")
+    parser.add_argument("--update-install", action="store_true")
+    parser.add_argument("--without-translations", action="store_true")
     args = parser.parse_args()
     check_focus()
     for workflow in ("build.yml", "release.yml", "release-compatibility.yml"):
@@ -62,18 +53,21 @@ def main():
         [args.ctest, "--test-dir", args.build_directory, "--show-only=json-v1"], text=True)
     registrations = {test["name"]: test for test in json.loads(listing)["tests"]}
     names = set(registrations)
-    required = GENERAL_SCROLLBAR_TESTS | ARCHITECTURE_TESTS
-    assert required <= names, sorted(required - names)
-    if args.extended or args.regression:
-        assert SCROLL_CONVERSION_TESTS <= names, sorted(SCROLL_CONVERSION_TESTS - names)
+    expected = LOCAL_TESTS.copy()
+    if args.regression or args.extended:
+        expected |= REGRESSION_TESTS
+        if not args.without_translations:
+            expected.add("FovelleUiCatalogAudit")
+    if args.update_install:
+        expected |= UPDATE_TESTS
     if args.extended:
-        assert {"FovelleTests", "FovelleComparisonDynamic"} <= names, names
-        assert "FovelleLocalWindows" not in names and "FovelleFastTests" not in names
-    elif args.regression:
-        assert REGRESSION_TESTS <= names, sorted(REGRESSION_TESTS - names)
-        assert "FovelleLocalWindows" not in names
+        expected.add("FovelleTests")
+        # Extended alone permits omitting Pillow and the portable HDR fixtures.
+        expected -= {"FovelleConversion", "FovellePortableHDR"} - names
+        if not args.update_install:
+            expected.remove("FovelleAboutUpdate")
+        assert expected <= names, sorted(expected - names)
     else:
-        expected = LOCAL_TESTS | required
         assert names == expected, sorted(names ^ expected)
     comparison = registrations["FovelleComparisonStability"]
     assert set(comparison["command"][1:]) == COMPARISON_CASES, comparison
