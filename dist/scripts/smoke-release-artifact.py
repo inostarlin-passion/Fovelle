@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the final extracted app with Cocoa and its bundled EPS runtime, without developer overrides."""
+"""Run the final installed app with Cocoa and its bundled EPS runtime, without developer overrides."""
 import argparse
 import json
 import os
@@ -77,7 +77,7 @@ def smoke(app, output):
         if (root / 'sample.png').read_bytes() != original:
             raise ValueError('Conversion changed its input')
     (output / 'smoke.json').write_text(json.dumps({'passed': True, 'checks': records}, indent=2) + '\n')
-    print('Final extracted app: Cocoa startup, PNG/SVG/EPS decode, six conversion formats and pinned Ghostscript passed')
+    print('Final installed app: Cocoa startup, PNG/SVG/EPS decode, six conversion formats and pinned Ghostscript passed')
 
 
 if __name__ == '__main__':

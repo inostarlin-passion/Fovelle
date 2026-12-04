@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -36,7 +37,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--app", type=Path, default=None, help="optional extracted signed app to inspect")
-    parser.add_argument("--zip", type=Path, default=None, help="optional final Universal zip to inspect")
+    parser.add_argument("--dmg", type=Path, default=None, help="optional final UDZO DMG to inspect")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
@@ -55,7 +56,7 @@ def main() -> int:
             **os.environ,
             "RELEASE_DRY_RUN": "true",
             "RELEASE_APP_PATH": "fixture/Fovelle.app",
-            "RELEASE_ZIP_PATH": "fixture/Fovelle-universal.zip",
+            "RELEASE_DMG_PATH": "fixture/Fovelle-universal.dmg",
             "NOTARIZATION_TIMEOUT": "45s",
         },
         check=False,
@@ -65,7 +66,7 @@ def main() -> int:
     dry_run_passed = (
         dry_run.returncode == 0
         and "Gatekeeper verification" in dry_output
-        and "Universal zip" in dry_output
+        and "UDZO DMG" in dry_output
         and "DRY_RUN_NOTARIZATION_TIMEOUT: 45s" in dry_output
         and dry_elapsed_seconds <= 5.0
     )
@@ -86,7 +87,7 @@ def main() -> int:
             **os.environ,
             "RELEASE_DRY_RUN": "true",
             "RELEASE_APP_PATH": "fixture/Fovelle.app",
-            "RELEASE_ZIP_PATH": "fixture/Fovelle-universal.zip",
+            "RELEASE_DMG_PATH": "fixture/Fovelle-universal.dmg",
             "NOTARIZATION_TIMEOUT": "forever",
         },
         check=False,
@@ -103,15 +104,16 @@ def main() -> int:
 
     artifact_validation = "deferred"
     artifact_observations: dict = {}
-    if args.app is not None and args.zip is not None:
+    if args.app is not None and args.dmg is not None:
         app = args.app.resolve()
-        release_zip = args.zip.resolve()
+        release_dmg = args.dmg.resolve()
         universal, macho_observations = universal_macho_files(app)
         signature = run("codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app))
         stapler = run("xcrun", "stapler", "validate", str(app))
         gatekeeper = run("spctl", "--assess", "--type", "execute", "--verbose=4", "--ignore-cache", str(app))
         with tempfile.TemporaryDirectory(prefix="fovelle-release-system-") as directory:
-            extract = run("ditto", "-x", "-k", str(release_zip), directory)
+            extract = run(sys.executable, str(repo / "dist/scripts/release_dmg.py"),
+                          "install", str(release_dmg), str(Path(directory) / app.name), "--signed")
             extracted_app = Path(directory) / app.name
             extracted_universal, extracted_macho_observations = universal_macho_files(extracted_app) if extracted_app.is_dir() else (False, [])
         artifact_validation = "executed"
@@ -121,7 +123,7 @@ def main() -> int:
             "codesign_return_code": signature.returncode,
             "stapler_return_code": stapler.returncode,
             "gatekeeper_return_code": gatekeeper.returncode,
-            "zip_extract_return_code": extract.returncode,
+            "dmg_install_return_code": extract.returncode,
             "extracted_app_universal": extracted_universal,
             "extracted_macho_files": extracted_macho_observations,
         }
@@ -153,8 +155,8 @@ def main() -> int:
         "artifact_observations": artifact_observations,
         "passed": all(case["status"] == "passed" for case in cases),
         "limitations": [
-            "Without --app and --zip, this local gate intentionally runs only the deterministic orchestration dry run; it does not consume Apple credentials.",
-            "The actual signed artifact gate runs inside the GitHub Release job after Apple notarization and extracts the exact uploaded zip.",
+            "Without --app and --dmg, this local gate intentionally runs only the deterministic orchestration dry run; it does not consume Apple credentials.",
+            "The actual signed artifact gate runs inside the GitHub Release job after Apple notarization and extracts the exact uploaded DMG.",
         ],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

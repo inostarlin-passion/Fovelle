@@ -98,11 +98,11 @@ class StaplerRetryTests(unittest.TestCase):
 
     def test_static_release_gates(self):
         script = (ROOT / 'dist/scripts/package-macos-release.sh').read_text()
-        for action, path in [('staple', 'APP_PATH'), ('validate', 'APP_PATH'), ('validate', 'VERIFIED_APP')]:
+        for action, path in [('staple', 'APP_PATH'), ('validate', 'APP_PATH'), ('staple', 'CANDIDATE'), ('validate', 'VERIFIED_APP')]:
             self.assertIn(f'python3 "$RELEASE_ROOT/dist/scripts/stapler-with-retry.py" {action} "${path}"', script)
         self.assertNotIn('xcrun stapler ', script)
         self.assertIn('set -euo pipefail', script)
-        start = script.index('VERIFIED_APP=')
+        start = script.index('VERIFIED_APP=', script.index('notarize "$CANDIDATE"'))
         positions = [script.index(text, start) for text in [
             'codesign --verify', 'stapler-with-retry.py" validate', 'spctl --assess',
             'bash "$RELEASE_ROOT/dist/scripts/generate-update-appcast.sh"']]

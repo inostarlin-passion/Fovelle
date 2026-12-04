@@ -18,9 +18,9 @@ jobs:
     uses: ./.github/workflows/build.yml
   release:
     needs: ci
-    permissions:
-      contents: write
-    name: Build and publish macOS release
+    name: Build signed macOS release candidate
+    outputs:
+      tag: ${{ steps.identity.outputs.tag }}
     # Run macOS jobs natively on Apple Silicon.
     runs-on: macos-15
     env:
@@ -69,10 +69,11 @@ jobs:
           cache: pip
           cache-dependency-path: |
             .github/requirements-ci.txt
+            .github/requirements-dmg.txt
             tests/requirements.txt
 
       - name: Install pinned build and test tools
-        run: python -m pip install --disable-pip-version-check -r .github/requirements-ci.txt
+        run: python -m pip install --disable-pip-version-check -r .github/requirements-ci.txt -r .github/requirements-dmg.txt
 
       - name: Install Qt
         uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125 # v4
@@ -151,13 +152,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Sign, notarize, validate, and package Fovelle
-        timeout-minutes: 45
+        timeout-minutes: 90
         env:
           FOVELLE_GENERATE_APPCAST: "true"
           SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
           RELEASE_APP_PATH: build/Fovelle.app
-          RELEASE_ZIP_PATH: Fovelle-${{ steps.identity.outputs.tag }}-macOS-universal.zip
+          RELEASE_DMG_PATH: Fovelle-${{ steps.identity.outputs.tag }}-macOS-universal.dmg
           NOTARIZATION_TIMEOUT: "30m"
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
@@ -169,10 +170,10 @@ jobs:
       - name: Upload verified release candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release-candidate
+          name: signed-release-candidate
           if-no-files-found: error
           path: |
-            Fovelle-${{ steps.identity.outputs.tag }}-macOS-universal.zip
+            Fovelle-${{ steps.identity.outputs.tag }}-macOS-universal.dmg
             build/update-release/appcast.xml
 
       - name: Upload final artifact evidence
@@ -186,8 +187,63 @@ jobs:
             build/test-results/update-install/
           if-no-files-found: ignore
 
+  verify-install:
+    name: Verify download, installation and replacement on clean macOS
+    needs: release
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      RELEASE_TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.7'
+          cache: pip
+          cache-dependency-path: .github/requirements-dmg.txt
+      - run: python -m pip install --disable-pip-version-check -r .github/requirements-dmg.txt
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-release-candidate
+          path: candidate
+      - name: Verify downloaded release candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python dist/scripts/verify-dmg-install.py "candidate/Fovelle-${RELEASE_TAG}-macOS-universal.dmg" \
+            --tag "$RELEASE_TAG" --appcast candidate/build/update-release/appcast.xml \
+            --output build/test-results/dmg-install
+      - name: Upload installation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dmg-install-evidence
+          path: build/test-results/dmg-install/
+          if-no-files-found: ignore
+      - name: Upload accepted release candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-candidate
+          path: |
+            candidate/*.dmg
+            candidate/build/update-release/appcast.xml
+          if-no-files-found: error
+
+  publish:
+    name: Publish verified DMG
+    if: github.event_name == 'push'
+    needs: verify-install
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-candidate
+          path: candidate
       - name: Create GitHub Release
-        if: github.event_name == 'push'
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
         with:
           tag_name: ${{ github.ref_name }}
@@ -196,7 +252,7 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            Fovelle-${{ github.ref_name }}-macOS-universal.zip
-            build/update-release/appcast.xml
+            candidate/Fovelle-${{ github.ref_name }}-macOS-universal.dmg
+            candidate/build/update-release/appcast.xml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

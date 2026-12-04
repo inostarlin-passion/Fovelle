@@ -57,7 +57,7 @@ class FastGateTests(unittest.TestCase):
             self.assertNotIn('timeout-minutes:', step.group(1), name)
             self.assertNotIn('--timeout', step.group(1), name)
         release = (runner.ROOT / '.github/workflows/release.yml').read_text()
-        self.assertIn('timeout-minutes: 45', release)
+        self.assertIn('timeout-minutes: 90', release)
         self.assertIn('NOTARIZATION_TIMEOUT: "30m"', release)
 
     def test_long_regressions_stay_available_in_extended_gate(self):

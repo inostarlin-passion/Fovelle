@@ -10,6 +10,14 @@ Fovelle incorporates portions of commits from [jdpurcell/qView](https://github.c
 
 macOS 15.0 or later.
 
+## Install on macOS
+
+1. Download the Universal `.dmg` from [GitHub Releases](https://github.com/inostarlin-passion/Fovelle/releases/latest).
+2. Double-click the disk image and drag **Fovelle** onto **Applications**.
+3. Open Fovelle from Applications and eject the disk image.
+
+To upgrade manually, quit Fovelle, drag the new copy to Applications, and choose **Replace** when Finder prompts. You can also use **Fovelle → Check for Updates**.
+
 ## Key Features
 
 - Single-image and batch format conversion to BMP, GIF, JPEG, PNG, TIFF, and WebP, with resizing and quality controls. Still-image exports use the first frame, and GIF and WebP can retain animation when the output supports the source timing.

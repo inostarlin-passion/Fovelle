@@ -934,7 +934,7 @@ def main() -> int:
             '--timeout "$NOTARIZATION_TIMEOUT"',
             "--verbose",
             "no release artifact was created",
-            "timeout-minutes: 45",
+            "timeout-minutes: 90",
             'NOTARIZATION_TIMEOUT: "30m"',
         ),
     )
@@ -947,7 +947,7 @@ def main() -> int:
             "duration_validation": "validate_notarization_timeout" in release_script,
             "observable_notary_output": "--verbose" in release_script,
             "fail_closed_timeout": "no release artifact was created" in release_script,
-            "workflow_step_timeout": "timeout-minutes: 45" in release_workflow,
+            "workflow_step_timeout": "timeout-minutes: 90" in release_workflow,
             "workflow_notarization_timeout": 'NOTARIZATION_TIMEOUT: "30m"' in release_workflow,
             "shell_syntax_return_code": release_syntax.returncode,
         },

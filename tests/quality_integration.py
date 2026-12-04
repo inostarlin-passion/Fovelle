@@ -651,7 +651,7 @@ def main() -> int:
             "validate_notarization_timeout",
             '--timeout "$NOTARIZATION_TIMEOUT"',
             "--verbose",
-            "timeout-minutes: 45",
+            "timeout-minutes: 90",
             'NOTARIZATION_TIMEOUT: "30m"',
         ),
     )
@@ -663,7 +663,7 @@ def main() -> int:
             "finite_notarization_timeout": 'NOTARIZATION_TIMEOUT="${NOTARIZATION_TIMEOUT:-30m}"' in release_script and '--timeout "$NOTARIZATION_TIMEOUT"' in release_script,
             "duration_validation": "validate_notarization_timeout" in release_script,
             "observable_notary_output": "--verbose" in release_script,
-            "workflow_step_timeout": "timeout-minutes: 45" in workflow,
+            "workflow_step_timeout": "timeout-minutes: 90" in workflow,
             "workflow_notarization_timeout": 'NOTARIZATION_TIMEOUT: "30m"' in workflow,
         },
         "the integrated Release path cannot wait indefinitely for Apple notarization and exposes bounded progress",

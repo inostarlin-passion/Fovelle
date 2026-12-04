@@ -184,7 +184,7 @@ class DynamicTests(unittest.TestCase):
             key_file.chmod(0o600)
             public = base64.b64encode(public_der[-32:]).decode()
             observed = {'feed_requests': 0, 'downloads': 0, 'progress_before_feed_response': False}
-            archive = work/'new.zip'
+            archive = work/('new.dmg' if mode == 'install' else 'new.zip')
             feed = b''
             class Handler(http.server.BaseHTTPRequestHandler):
                 def log_message(self, *args): pass
@@ -208,7 +208,7 @@ class DynamicTests(unittest.TestCase):
                     try:
                         for offset in range(0, len(payload), 65536):
                             self.wfile.write(payload[offset:offset+65536]); self.wfile.flush()
-                            if self.path != '/appcast.xml': time.sleep(0.05)
+                            if self.path == '/'+archive.name: time.sleep(0.05)
                     except (BrokenPipeError, ConnectionResetError): pass
             server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
             server.daemon_threads = True
@@ -235,16 +235,22 @@ class DynamicTests(unittest.TestCase):
             (newer/'Contents/Resources').mkdir()
             (newer/'Contents/Resources/padding').write_bytes(os.urandom(2*1024*1024))
             subprocess.run(['codesign', '--force', '--sign', '-', str(newer)], check=True, capture_output=True)
-            subprocess.run(['ditto', '-c', '-k', '--keepParent', str(newer), str(archive)], check=True)
+            if mode == 'install':
+                (newer.parent / 'Applications').symlink_to('/Applications')
+                subprocess.run(['hdiutil', 'create', '-srcfolder', str(newer.parent),
+                                '-fs', 'HFS+', '-format', 'UDZO', '-volname', 'UpdateFixture',
+                                str(archive)], check=True, capture_output=True)
+            else:
+                subprocess.run(['ditto', '-c', '-k', '--keepParent', str(newer), str(archive)], check=True)
             if mode == 'install':
                 release_env = dict(os.environ, SPARKLE_PRIVATE_ED_KEY=key_file.read_text(),
-                    RELEASE_TAG='v2.0.0', RELEASE_ZIP_PATH=str(archive), RELEASE_APP_PATH=str(newer),
+                    RELEASE_TAG='v2.0.0', RELEASE_ARCHIVE_PATH=str(archive), RELEASE_APP_PATH=str(newer),
                     FOVELLE_APPCAST_OUTPUT_DIR=str(work/'published'), FOVELLE_SPARKLE_ROOT=str(SPARKLE))
                 subprocess.run(['bash', str(ROOT/'dist/scripts/generate-update-appcast.sh')],
                     env=release_env, check=True, capture_output=True)
                 import xml.etree.ElementTree as ET
                 enclosure = ET.parse(work/'published/appcast.xml').find('.//enclosure')
-                self.assertEqual(enclosure.attrib['url'], 'https://github.com/inostarlin-passion/Fovelle/releases/download/v2.0.0/new.zip')
+                self.assertEqual(enclosure.attrib['url'], 'https://github.com/inostarlin-passion/Fovelle/releases/download/v2.0.0/new.dmg')
                 self.assertIn('{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature', enclosure.attrib)
                 generated_signature = enclosure.attrib['{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature']
                 subprocess.run([str(SPARKLE/'bin/sign_update'), '--ed-key-file', str(key_file),
@@ -262,7 +268,7 @@ class DynamicTests(unittest.TestCase):
                 offset = entry.header_offset+30+filename_length+extra_length+100
                 data[offset] ^= 0xff
                 archive.write_bytes(data)
-            feed = (f'''<?xml version="1.0"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Fixture</title><item><title>Version {version}</title><sparkle:version>{version}</sparkle:version><enclosure url="{url}/new.zip" length="{archive.stat().st_size}" type="application/octet-stream" sparkle:edSignature="{signature}"/></item></channel></rss>''').encode()
+            feed = (f'''<?xml version="1.0"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Fixture</title><item><title>Version {version}</title><sparkle:version>{version}</sparkle:version><enclosure url="{url}/{archive.name}" length="{archive.stat().st_size}" type="application/octet-stream" sparkle:edSignature="{signature}"/></item></channel></rss>''').encode()
             if malformed: feed = b'<invalid'
             older = make_app(work/'old', '1.0.0')
             original = hashlib.sha256((older/'Contents/Info.plist').read_bytes()).hexdigest()

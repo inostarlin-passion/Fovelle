@@ -224,8 +224,8 @@ def main() -> int:
         for marker in (
             "spctl --assess --type execute",
             "codesign --verify --deep --strict",
-            "ditto -x -k",
-            "RELEASE_ZIP_PATH",
+            'install "$CANDIDATE"',
+            "RELEASE_DMG_PATH",
         )
     )
     add_check(
@@ -235,10 +235,10 @@ def main() -> int:
         {
             "gatekeeper": "spctl --assess --type execute" in script,
             "codesign_verify": "codesign --verify --deep --strict" in script,
-            "final_zip_extracted": "ditto -x -k" in script,
-            "zip_path": "RELEASE_ZIP_PATH" in script,
+            "final_dmg_installed": 'install "$CANDIDATE"' in script,
+            "dmg_path": "RELEASE_DMG_PATH" in script,
         },
-        "the exact final zip is extracted and checked for architecture, signature, stapled ticket, and Gatekeeper acceptance",
+        "the exact final DMG is mounted and copied and checked for architecture, signature, stapled ticket, and Gatekeeper acceptance",
     )
 
     secret_logging_contract = "set -x" not in script and all(f'echo "${name}"' not in script for name in secret_names)
@@ -262,7 +262,7 @@ def main() -> int:
             **os.environ,
             "RELEASE_DRY_RUN": "true",
             "RELEASE_APP_PATH": "fixture/Fovelle.app",
-            "RELEASE_ZIP_PATH": "fixture/Fovelle-universal.zip",
+            "RELEASE_DMG_PATH": "fixture/Fovelle-universal.dmg",
             "NOTARIZATION_TIMEOUT": "30m",
         },
         check=False,
@@ -270,7 +270,7 @@ def main() -> int:
     dry_output = dry_run.stdout + dry_run.stderr
     dry_run_contract = (
         dry_run.returncode == 0
-        and "Universal zip" in dry_output
+        and "UDZO DMG" in dry_output
         and "Developer ID Application" in dry_output
         and "DRY_RUN_NOTARIZATION_TIMEOUT: 30m" in dry_output
     )
@@ -291,7 +291,7 @@ def main() -> int:
             **os.environ,
             "RELEASE_DRY_RUN": "true",
             "RELEASE_APP_PATH": "fixture/Fovelle.app",
-            "RELEASE_ZIP_PATH": "fixture/Fovelle-universal.zip",
+            "RELEASE_DMG_PATH": "fixture/Fovelle-universal.dmg",
             "NOTARIZATION_TIMEOUT": "45s",
         },
         check=False,
@@ -305,7 +305,7 @@ def main() -> int:
             **os.environ,
             "RELEASE_DRY_RUN": "true",
             "RELEASE_APP_PATH": "fixture/Fovelle.app",
-            "RELEASE_ZIP_PATH": "fixture/Fovelle-universal.zip",
+            "RELEASE_DMG_PATH": "fixture/Fovelle-universal.dmg",
             "NOTARIZATION_TIMEOUT": "forever",
         },
         check=False,
@@ -322,7 +322,7 @@ def main() -> int:
         )
     ) and all(
         marker in workflow
-        for marker in ("timeout-minutes: 45", 'NOTARIZATION_TIMEOUT: "30m"')
+        for marker in ("timeout-minutes: 90", 'NOTARIZATION_TIMEOUT: "30m"')
     )
     timeout_behavior = (
         custom_timeout.returncode == 0
@@ -341,7 +341,7 @@ def main() -> int:
             "notary_verbose_output": "--verbose" in script,
             "workflow_notarization_timeout": 'NOTARIZATION_TIMEOUT: "30m"' in workflow,
             "failure_is_fail_closed": "no release artifact was created" in script,
-            "workflow_step_timeout": "timeout-minutes: 45" in workflow,
+            "workflow_step_timeout": "timeout-minutes: 90" in workflow,
             "custom_timeout_dry_run": custom_timeout.returncode == 0 and "DRY_RUN_NOTARIZATION_TIMEOUT: 45s" in (custom_timeout.stdout + custom_timeout.stderr),
             "invalid_timeout_rejected": invalid_timeout.returncode != 0 and "NOTARIZATION_TIMEOUT" in (invalid_timeout.stdout + invalid_timeout.stderr),
         },

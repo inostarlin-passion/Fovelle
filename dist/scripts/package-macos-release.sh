@@ -45,7 +45,7 @@ version_is_at_most() {
 }
 
 APP_PATH="${RELEASE_APP_PATH:-build/Fovelle.app}"
-RELEASE_ZIP_PATH="${RELEASE_ZIP_PATH:-Fovelle-${GITHUB_REF_NAME:-local}-macOS-universal.zip}"
+RELEASE_DMG_PATH="${RELEASE_DMG_PATH:-Fovelle-${GITHUB_REF_NAME:-local}-macOS-universal.dmg}"
 RELEASE_DRY_RUN="${RELEASE_DRY_RUN:-false}"
 NOTARIZATION_TIMEOUT="${NOTARIZATION_TIMEOUT:-30m}"
 EXPECTED_MACOS_DEPLOYMENT_TARGET="${FOVELLE_EXPECTED_MACOS_DEPLOYMENT_TARGET:-15.0}"
@@ -72,9 +72,9 @@ if [[ "${RELEASE_VALIDATE_VERSION_ONLY:-false}" == "true" ]]; then
 fi
 
 if [[ "$RELEASE_DRY_RUN" == "true" ]]; then
-    echo "DRY_RUN: macdeployqt -> Developer ID Application signing -> notarization -> stapling -> Gatekeeper verification -> Universal zip"
+    echo "DRY_RUN: macdeployqt -> Developer ID Application signing -> notarization -> stapling -> app ticket -> UDZO DMG -> Developer ID signing -> notarization -> DMG ticket -> Gatekeeper verification"
     echo "DRY_RUN_APP_PATH: $APP_PATH"
-    echo "DRY_RUN_RELEASE_ZIP_PATH: $RELEASE_ZIP_PATH"
+    echo "DRY_RUN_RELEASE_DMG_PATH: $RELEASE_DMG_PATH"
     echo "DRY_RUN_NOTARIZATION_TIMEOUT: $NOTARIZATION_TIMEOUT"
     echo "DRY_RUN_EXPECTED_MACOS_DEPLOYMENT_TARGET: $EXPECTED_MACOS_DEPLOYMENT_TARGET"
     exit 0
@@ -92,6 +92,8 @@ elif [[ "${FOVELLE_GENERATE_APPCAST:-false}" == "true" ]]; then
 fi
 
 [[ -d "$APP_PATH" ]] || fail "application bundle does not exist: $APP_PATH"
+[[ "$RELEASE_DMG_PATH" == *.dmg ]] || fail "RELEASE_DMG_PATH must end in .dmg"
+python3 -c 'import dmgbuild, PIL' || fail "install .github/requirements-dmg.txt and Pillow before packaging"
 
 RELEASE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 if [[ "${FOVELLE_GENERATE_APPCAST:-false}" == "true" ]]; then
@@ -162,16 +164,15 @@ assert_universal_app() {
 
 assert_universal_app "$APP_PATH"
 
-# PRs exercise the same deployment/source-runtime/contract/ZIP/smoke path without secrets.
+# PRs exercise the same deployment, DMG, copied-app and smoke path without secrets.
 if [[ "$RELEASE_UNSIGNED" == "true" ]]; then
     python3 "$RELEASE_ROOT/dist/scripts/verify-macos-bundle.py" "$APP_PATH" --sign-adhoc
-    ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RELEASE_ZIP_PATH"
     VERIFY_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/fovelle-compatibility.XXXXXX")"
     trap 'rm -rf "$VERIFY_ROOT"' EXIT
-    ditto -x -k "$RELEASE_ZIP_PATH" "$VERIFY_ROOT"
+    python3 "$RELEASE_ROOT/dist/scripts/release_dmg.py" build "$APP_PATH" "$RELEASE_DMG_PATH"
     VERIFIED_APP="$VERIFY_ROOT/$(basename "$APP_PATH")"
+    python3 "$RELEASE_ROOT/dist/scripts/release_dmg.py" install "$RELEASE_DMG_PATH" "$VERIFIED_APP"
     assert_macos_deployment_target "$VERIFIED_APP"
-    codesign --verify --deep --strict "$VERIFIED_APP"
     python3 "$RELEASE_ROOT/dist/scripts/smoke-release-artifact.py" "$VERIFIED_APP"
     exit 0
 fi
@@ -278,27 +279,29 @@ echo "$CODE_SIGNATURE" | grep -q "Timestamp=" || fail "secure signing timestamp 
 
 echo "Submitting the signed app to Apple notarization"
 ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$NOTARIZATION_ZIP_PATH"
-echo "Notarization wait timeout: $NOTARIZATION_TIMEOUT"
-if ! xcrun notarytool submit "$NOTARIZATION_ZIP_PATH" \
-    --apple-id "$APPLE_ID" \
-    --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-    --team-id "$APPLE_TEAM_ID" \
-    --wait \
-    --timeout "$NOTARIZATION_TIMEOUT" \
-    --verbose; then
-    fail "Apple notarization failed or exceeded timeout ($NOTARIZATION_TIMEOUT); no release artifact was created. Inspect the submission ID above with notarytool info/log."
-fi
+notarize() {
+    echo "Notarizing $1 (timeout: $NOTARIZATION_TIMEOUT)"
+    xcrun notarytool submit "$1" \
+        --apple-id "$APPLE_ID" \
+        --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+        --team-id "$APPLE_TEAM_ID" \
+        --wait --timeout "$NOTARIZATION_TIMEOUT" --verbose || fail "Apple notarization failed for $1. Inspect the submission ID above with notarytool info/log."
+}
+notarize "$NOTARIZATION_ZIP_PATH"
 python3 "$RELEASE_ROOT/dist/scripts/stapler-with-retry.py" staple "$APP_PATH"
 python3 "$RELEASE_ROOT/dist/scripts/stapler-with-retry.py" validate "$APP_PATH"
 spctl --assess --type execute --verbose=4 --ignore-cache "$APP_PATH"
 
-rm -f "$RELEASE_ZIP_PATH"
-ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RELEASE_ZIP_PATH"
+# Keep an incomplete or rejected candidate out of the published output path.
+CANDIDATE="$TEMP_ROOT/$(basename "$RELEASE_DMG_PATH")"
+python3 "$RELEASE_ROOT/dist/scripts/release_dmg.py" build "$APP_PATH" "$CANDIDATE"
+codesign --force --timestamp --keychain "$KEYCHAIN_PATH" --sign "$SIGNING_IDENTITY" "$CANDIDATE"
+notarize "$CANDIDATE"
+python3 "$RELEASE_ROOT/dist/scripts/stapler-with-retry.py" staple "$CANDIDATE"
 
 mkdir -p "$VERIFY_ROOT"
-ditto -x -k "$RELEASE_ZIP_PATH" "$VERIFY_ROOT"
 VERIFIED_APP="$VERIFY_ROOT/$(basename "$APP_PATH")"
-[[ -d "$VERIFIED_APP" ]] || fail "release zip did not contain the expected app bundle"
+python3 "$RELEASE_ROOT/dist/scripts/release_dmg.py" install "$CANDIDATE" "$VERIFIED_APP" --signed
 assert_universal_app "$VERIFIED_APP"
 assert_macos_deployment_target "$VERIFIED_APP"
 codesign --verify --deep --strict --verbose=2 "$VERIFIED_APP"
@@ -308,13 +311,15 @@ spctl --assess --type execute --verbose=4 --ignore-cache "$VERIFIED_APP"
 python3 "$RELEASE_ROOT/dist/scripts/smoke-release-artifact.py" "$VERIFIED_APP"
 
 # The enclosing app is signed only after Sparkle helpers/XPC bundles and framework.
-# Publish appcast only after the notarized archive has passed all verification.
+# Sign the final stapled image bytes for Sparkle after local verification.
 if [[ "${FOVELLE_GENERATE_APPCAST:-false}" == "true" ]]; then
-    bash "$RELEASE_ROOT/dist/scripts/generate-update-appcast.sh"
+    RELEASE_ARCHIVE_PATH="$CANDIDATE" bash "$RELEASE_ROOT/dist/scripts/generate-update-appcast.sh"
     python3 "$RELEASE_ROOT/dist/scripts/validate-release.py" --tag "$RELEASE_TAG" \
         --app "$VERIFIED_APP" --appcast "$RELEASE_ROOT/build/update-release/appcast.xml" \
-        --archive "$RELEASE_ZIP_PATH"
+        --archive "$CANDIDATE"
 fi
 
-echo "Release package created: $RELEASE_ZIP_PATH"
-shasum -a 256 "$RELEASE_ZIP_PATH"
+mkdir -p "$(dirname "$RELEASE_DMG_PATH")"
+mv -f "$CANDIDATE" "$RELEASE_DMG_PATH"
+echo "Release package created: $RELEASE_DMG_PATH"
+shasum -a 256 "$RELEASE_DMG_PATH"

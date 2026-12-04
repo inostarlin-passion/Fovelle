@@ -44,10 +44,10 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'CFBundleVersion'):
                 identity.validate('v1.3.4', '1.3.4', app=app)
             info.write_bytes(plistlib.dumps({'CFBundleVersion': '1.3.4', 'CFBundleShortVersionString': '1.3.4'}))
-            archive = root / 'Fovelle.zip'
+            archive = root / 'Fovelle.dmg'
             archive.write_bytes(b'archive fixture')
             feed = root / 'appcast.xml'
-            text = '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><sparkle:version>1.3.4</sparkle:version><enclosure url="https://github.com/inostarlin-passion/Fovelle/releases/download/v1.3.4/Fovelle.zip" length="15" sparkle:edSignature="fixture"/></item></channel></rss>'
+            text = '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><sparkle:version>1.3.4</sparkle:version><enclosure url="https://github.com/inostarlin-passion/Fovelle/releases/download/v1.3.4/Fovelle.dmg" length="15" sparkle:edSignature="fixture"/></item></channel></rss>'
             feed.write_text(text)
             with mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'inostarlin-passion/Fovelle'}):
                 identity.validate('v1.3.4', '1.3.4', app, feed, archive)
@@ -145,8 +145,12 @@ class ReleaseTests(unittest.TestCase):
         steps = release['jobs']['release']['steps']
         package = next(s for s in steps if s.get('name') == 'Sign, notarize, validate, and package Fovelle')
         self.assertNotIn('if', package)  # manual runs must sign and notarize too
-        publish = next(s for s in steps if s.get('uses', '').startswith('softprops/'))
-        self.assertEqual(publish['if'], "github.event_name == 'push'")
+        publish_job = release['jobs']['publish']
+        self.assertEqual(publish_job['if'], "github.event_name == 'push'")
+        self.assertEqual(publish_job['needs'], 'verify-install')
+        self.assertEqual(release['jobs']['verify-install']['needs'], 'release')
+        publish = next(s for s in publish_job['steps'] if s.get('uses', '').startswith('softprops/'))
+        self.assertIn('-macOS-universal.dmg', publish['with']['files'])
         self.assertEqual(publish['with']['prerelease'], 'false')
         self.assertTrue(any('validate-release.py' in s.get('run', '') for s in steps))
         config = next(s for s in steps if s.get('name') == 'Configure')['run']
@@ -155,8 +159,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(any('package-macos-release.sh' in s.get('run', '') and
                             s.get('env', {}).get('RELEASE_UNSIGNED') == 'true' for s in compat))
         package = (ROOT / 'dist/scripts/package-macos-release.sh').read_text()
-        self.assertGreater(package.index('smoke-release-artifact.py', package.index('TEMP_ROOT="${RUNNER_TEMP')),
-                           package.index('VERIFIED_APP="$VERIFY_ROOT/$(basename'))
+        signed = package[package.index('# Keep an incomplete'): ]
+        positions = [signed.index(token) for token in ('notarize "$CANDIDATE"',
+            'staple "$CANDIDATE"', 'install "$CANDIDATE"', 'smoke-release-artifact.py',
+            'generate-update-appcast.sh')]
+        self.assertEqual(positions, sorted(positions))
         cmake = (ROOT / 'tests/CMakeLists.txt').read_text()
         self.assertGreater(cmake.index('add_test(NAME FovelleUpdateInstall'), cmake.index('# Release acceptance is independent'))
 

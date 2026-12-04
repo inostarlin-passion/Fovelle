@@ -130,10 +130,10 @@ class RunnerPolicyTests(unittest.TestCase):
                     if 'permissions' in job:
                         self.assertEqual(file, 'release.yml')
                         self.assertEqual(job['permissions'], {'contents': 'write'})
-                if job.get('steps'):
+                if job.get('steps') and job is not workflow['jobs'].get('publish'):
                     uploads = [s for s in job['steps'] if s.get('uses', '').startswith('actions/upload-artifact@')]
                     self.assertTrue(any(s.get('if') == 'always()' for s in uploads), file)
-        self.assertEqual(self.workflows['release.yml']['jobs']['release']['permissions'], {'contents': 'write'})
+        self.assertEqual(self.workflows['release.yml']['jobs']['publish']['permissions'], {'contents': 'write'})
         requirements = (ROOT / '.github/requirements-ci.txt').read_text()
         for package, key in [('cmake', 'cmake'), ('ninja', 'ninja'), ('clang-tidy', 'llvm')]:
             self.assertIn(package + '==' + self.policy[key], requirements)
