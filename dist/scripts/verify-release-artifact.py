@@ -39,8 +39,10 @@ def validate_slice(load, *, main, minimum, sdk_major):
     return {'minos': match[1], 'sdk': sdk[1] if sdk else None}
 
 
-def verify(app, minimum='15.0', sdk_major='15', version=None):
+def verify(app, minimum='15.0', sdk_major='15', version=None, architecture=None):
     app = Path(app).resolve()
+    if (app / 'Contents/Resources/ghostscript/lib/gs').exists():
+        raise ValueError('Duplicate Ghostscript executable under ghostscript/lib')
     bundle.verify(app)
     with (app / 'Contents/Info.plist').open('rb') as stream:
         info = plistlib.load(stream)
@@ -59,7 +61,9 @@ def verify(app, minimum='15.0', sdk_major='15', version=None):
             if stream.read(4) not in MAGIC:
                 continue
         architectures = subprocess.check_output(['lipo', '-archs', str(path)], text=True).split()
-        if not {'arm64', 'x86_64'} <= set(architectures):
+        if architecture and architectures != [architecture]:
+            raise ValueError(f'Expected only {architecture} in {path}: {architectures}')
+        if not architecture and not {'arm64', 'x86_64'} <= set(architectures):
             raise ValueError(f'non-Universal Mach-O: {path}: {architectures}')
         for arch in architectures:
             load = subprocess.check_output(['otool', '-arch', arch, '-l', str(path)], text=True)
@@ -79,11 +83,13 @@ def main():
     parser.add_argument('--minimum', default='15.0')
     parser.add_argument('--sdk-major', default='15')
     parser.add_argument('--version')
+    parser.add_argument('--architecture', choices=('arm64', 'x86_64'),
+                        help='Verify a thin local package instead of a Universal release')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     report = {'passed': False}
     try:
-        report['slices'] = verify(args.app, args.minimum, args.sdk_major, args.version)
+        report['slices'] = verify(args.app, args.minimum, args.sdk_major, args.version, args.architecture)
         report['passed'] = True
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         report['error'] = str(error)

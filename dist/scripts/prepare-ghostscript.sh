@@ -105,16 +105,19 @@ if [[ -z "$ghostscript" || ! -d "$runtime_root/share/ghostscript" ]]; then
     cpp_command="$compiler -E"
     export MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET"
     export SDKROOT="$sdk_path"
-    export CFLAGS="${CFLAGS:+$CFLAGS }-isysroot $sdk_path -mmacosx-version-min=$DEPLOYMENT_TARGET"
-    export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-isysroot $sdk_path -mmacosx-version-min=$DEPLOYMENT_TARGET"
+    export CFLAGS="${CFLAGS:+$CFLAGS }-Os -isysroot $sdk_path -mmacosx-version-min=$DEPLOYMENT_TARGET"
+    export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-Os -isysroot $sdk_path -mmacosx-version-min=$DEPLOYMENT_TARGET"
     export LDFLAGS="${LDFLAGS:+$LDFLAGS }-isysroot $sdk_path -mmacosx-version-min=$DEPLOYMENT_TARGET ${compiler_flags[*]}"
     (
         cd "$source_root"
         # Ghostscript documents separate CC and CPP settings for multi-arch
         # macOS builds because configure's preprocessor probes do not accept
         # multiple -arch options.
+        # The EPS loader uses pdfwrite to retain vector output.
         ./configure \
             --prefix="$install_root" \
+            --disable-contrib \
+            --with-drivers=pdfwrite \
             --without-tesseract \
             --disable-fontconfig \
             --disable-dbus \
@@ -206,6 +209,16 @@ resolve_dependency() {
 copy_dependencies() {
     local object="$1"
     local dependency
+    local dependencies
+    # otool emits a separate unindented heading for each architecture. Use
+    # only dependency rows and keep spaces inside install names intact.
+    dependencies="$(otool -arch all -L "$object" | awk '
+        /^[[:space:]].* \(compatibility version / {
+            sub(/^[[:space:]]+/, "")
+            sub(/ \(compatibility version .*/, "")
+            print
+        }
+    ' | LC_ALL=C sort -u)"
     while IFS= read -r dependency; do
         [[ -n "$dependency" ]] || continue
         [[ "$dependency" == /usr/lib/* || "$dependency" == /System/* ]] && continue
@@ -229,7 +242,7 @@ copy_dependencies() {
             replacement="@loader_path/../lib/$name"
         fi
         install_name_tool -change "$dependency" "$replacement" "$object" || true
-    done < <(otool -L "$object" | tail -n +2 | awk '{print $1}')
+    done <<< "$dependencies"
 }
 
 if file -b "$STAGE/bin/gs" | grep -q 'Mach-O'; then

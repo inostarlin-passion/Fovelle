@@ -106,6 +106,44 @@ class ReleaseTests(unittest.TestCase):
                 shutil.copy2(root / 'x86_64.o', app / 'Contents/MacOS/Fovelle')
                 with self.assertRaisesRegex(ValueError, 'non-Universal'):
                     contract.verify(app, sdk_major=sdk_major)
+                records = contract.verify(app, sdk_major=sdk_major, architecture='x86_64')
+                self.assertEqual({r['architecture'] for r in records}, {'x86_64'})
+
+    @unittest.skipUnless(shutil.which('xcrun') and shutil.which('lipo'), 'Apple toolchain required')
+    def test_ghostscript_stager_ignores_slice_headers_and_keeps_dylibs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / 'runtime with spaces'
+            (runtime / 'share/ghostscript').mkdir(parents=True)
+            (runtime / 'bin').mkdir()
+            library = runtime / 'libfixture.dylib'
+            source = root / 'fixture.c'
+            source.write_text('int fixture(void) { return 0; }\n')
+            clang = ['xcrun', 'clang', '-arch', 'x86_64', '-arch', 'arm64', '-mmacosx-version-min=15.0']
+            subprocess.run([*clang, '-dynamiclib', str(source), '-install_name', str(library),
+                            '-o', str(library)], check=True, capture_output=True)
+            source.write_text('int fixture(void);\nint main(void) { return fixture(); }\n')
+            worker = runtime / 'bin/gs'
+            subprocess.run([*clang, str(source), str(library), '-o', str(worker)], check=True, capture_output=True)
+
+            app = root / 'Fovelle.app'
+            staged = app / 'Contents/Resources/ghostscript'
+            env = dict(os.environ, FOVELLE_GHOSTSCRIPT=str(worker), FOVELLE_GHOSTSCRIPT_FORCE_SOURCE='false',
+                       FOVELLE_GHOSTSCRIPT_DEPLOYMENT_TARGET='15.0', FOVELLE_GHOSTSCRIPT_ARCHITECTURES='x86_64;arm64',
+                       TMPDIR=directory)
+            subprocess.run(['bash', str(ROOT / 'dist/scripts/prepare-ghostscript.sh'), '--output', str(staged)],
+                           env=env, check=True, capture_output=True)
+            self.assertEqual({p.name for p in (staged / 'lib').iterdir()}, {library.name})
+            self.assertEqual(set(subprocess.check_output(['lipo', '-archs', str(staged / 'bin/gs')],
+                                                         text=True).split()), {'arm64', 'x86_64'})
+            for arch in ('arm64', 'x86_64'):
+                deps = subprocess.check_output(['otool', '-arch', arch, '-L', str(staged / 'bin/gs')], text=True)
+                self.assertIn('@loader_path/../lib/libfixture.dylib', deps)
+                self.assertNotIn(str(library), deps)
+
+            shutil.copy2(staged / 'bin/gs', staged / 'lib/gs')
+            with self.assertRaisesRegex(ValueError, 'Duplicate Ghostscript'):
+                contract.verify(app)
 
     @unittest.skipUnless(shutil.which('clang-tidy'), 'clang-tidy required')
     def test_tidy_warning_blocks_cpp_and_objcpp(self):
