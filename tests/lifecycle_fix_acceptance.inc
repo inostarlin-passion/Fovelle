@@ -10,11 +10,12 @@ void WindowBehaviorTests::testStartupMenusReadyBeforeEvents()
     const auto cleanup = qScopeGuard([window] { window->close(); delete window; });
     auto &manager = qvApp->getActionManager();
     const auto actions = manager.getAllClonesOfAction("fullscreen", window);
-    QCOMPARE(actions.size(), 2); // window menu and virtual keyboard actions
-    QVERIFY(!window->actions().isEmpty());
+    QCOMPARE(actions.size(), 1);
+    QVERIFY(window->actions().contains(actions.constFirst()));
+    QCOMPARE(actions.constFirst()->shortcutContext(), Qt::WindowShortcut);
     window->hide();
     window->show();
-    QCOMPARE(manager.getAllClonesOfAction("fullscreen", window).size(), 2);
+    QCOMPARE(manager.getAllClonesOfAction("fullscreen", window).size(), 1);
 }
 
 // D4: deterministic single-flight and stale-result suppression, with cleanup
@@ -87,7 +88,7 @@ void FeatureTests::testOpenWithShutdownProcess()
         if (!done) { child.kill(); child.waitForFinished(); }
         QVERIFY2(done, child.readAll().constData());
         QCOMPARE(child.exitStatus(), QProcess::NormalExit);
-        QCOMPARE(child.exitCode(), delay > 1500 ? 75 : 0);
+        QCOMPARE(child.exitCode(), delay > QvAsync::ShutdownGraceMs ? 75 : 0);
         QSettings saved(dir.filePath("saved.ini"), QSettings::IniFormat);
         QCOMPARE(saved.value("saved").toBool(), true);
         qInfo() << "OPENWITH_PROCESS delay_ms=" << delay << "exit=" << child.exitCode()

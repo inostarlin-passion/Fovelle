@@ -14,6 +14,10 @@
 #include <QtGui/qimagereader.h>
 #include <memory>
 
+namespace QvImage {
+class AnimatedImage;
+}
+
 QT_REQUIRE_CONFIG(movie);
 
 QT_BEGIN_NAMESPACE
@@ -34,6 +38,12 @@ class QVMovie : public QObject
     Q_PROPERTY(int speed READ speed WRITE setSpeed)
     Q_PROPERTY(CacheMode cacheMode READ cacheMode WRITE setCacheMode)
 public:
+    struct PlaybackSource
+    {
+        bool animated = false;
+        std::shared_ptr<QvImage::AnimatedImage> native;
+    };
+
     enum MovieState { NotRunning, Paused, Running };
     Q_ENUM(MovieState)
     enum CacheMode { CacheNone, CacheAll };
@@ -47,11 +57,14 @@ public:
     ~QVMovie();
 
     static QList<QByteArray> supportedFormats();
+    static PlaybackSource probePlayback(const QString &fileName, QImageReader &reader);
 
     void setDevice(QIODevice *device);
     QIODevice *device() const;
 
     void setFileName(const QString &fileName, std::shared_ptr<void> sourceLifetime = { });
+    void setPreparedFileName(const QString &fileName, const PlaybackSource &source,
+                             std::shared_ptr<void> sourceLifetime);
     QString fileName() const;
 
     void setFormat(const QByteArray &format);

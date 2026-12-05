@@ -95,16 +95,18 @@ private:
     QVGraphicsView *active;
     QWidget *referencePane;
     QWidget *candidatePane = nullptr;
-    QWidget *toolbar;
+    void ensureControls();
+
+    QWidget *toolbar = nullptr;
     PaneHeader referenceHeader{ }, candidateHeader{ };
     QLabel *status = nullptr;
     QPushButton *choose = nullptr;
     QPushButton *remove = nullptr;
-    QPushButton *swapButton;
-    QPushButton *fitBothButton;
-    QPushButton *actualSizeButton;
-    QCheckBox *zoomLink;
-    QCheckBox *panLink;
+    QPushButton *swapButton = nullptr;
+    QPushButton *fitBothButton = nullptr;
+    QPushButton *actualSizeButton = nullptr;
+    QCheckBox *zoomLink = nullptr;
+    QCheckBox *panLink = nullptr;
     QSplitter *splitter;
     QTimer *layoutTimer;
     QJsonObject referenceSession;

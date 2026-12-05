@@ -7,7 +7,13 @@
 namespace QvFile {
 enum class LinkMode { Follow, DirectoryEntry };
 
-inline QByteArray version(const QString &path, LinkMode links = LinkMode::Follow)
+struct Stamp
+{
+    QByteArray version;
+    qint64 bytes = 0;
+};
+
+inline Stamp stamp(const QString &path, LinkMode links = LinkMode::Follow)
 {
     struct stat info;
     const auto encoded = QFile::encodeName(path);
@@ -16,7 +22,7 @@ inline QByteArray version(const QString &path, LinkMode links = LinkMode::Follow
     if (status != 0 || (links == LinkMode::Follow && !S_ISREG(info.st_mode)))
         return { };
 
-    return QByteArray::number(qulonglong(info.st_dev)) + ':'
+    QByteArray version = QByteArray::number(qulonglong(info.st_dev)) + ':'
             + QByteArray::number(qulonglong(info.st_ino)) + ':'
             + QByteArray::number(qlonglong(info.st_size)) + ':'
 #ifdef Q_OS_MACOS
@@ -28,6 +34,12 @@ inline QByteArray version(const QString &path, LinkMode links = LinkMode::Follow
             + QByteArray::number(qlonglong(info.st_mtime)) + ':'
             + QByteArray::number(qlonglong(info.st_ctime));
 #endif
+    return { std::move(version), info.st_size };
+}
+
+inline QByteArray version(const QString &path, LinkMode links = LinkMode::Follow)
+{
+    return stamp(path, links).version;
 }
 } // namespace QvFile
 

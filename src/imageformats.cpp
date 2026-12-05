@@ -2,9 +2,10 @@
 #include "cocoaimagedecoder.h"
 #include <QImageReader>
 
-ImageFormats::Catalog ImageFormats::discover()
+namespace {
+ImageFormats::Catalog installedCatalog()
 {
-    Catalog catalog;
+    ImageFormats::Catalog catalog;
     const auto addExtension = [&](const QString &extension) {
         catalog.extensions.insert(extension);
     };
@@ -67,5 +68,12 @@ ImageFormats::Catalog ImageFormats::discover()
     for (const auto &mimeType : QVCocoaFunctions::getAdditionalImageMimeTypes())
         catalog.mimeTypes << mimeType;
 
+    return catalog;
+}
+} // namespace
+
+ImageFormats::Catalog ImageFormats::discover()
+{
+    static const auto catalog = installedCatalog();
     return catalog;
 }

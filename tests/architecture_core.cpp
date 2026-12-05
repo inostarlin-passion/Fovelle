@@ -76,6 +76,41 @@ private slots:
                                   5000);
     }
 
+    void directoryDeltaMatchesFullScan()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto touch = [](const QString &path) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly);
+        };
+        QVFileEnumerator::ScanOptions options;
+        options.collator.setNumericMode(true);
+        options.extensions = { ".jpg" };
+        const auto old = dir.filePath("旧件 3.jpg");
+        const auto moved = dir.filePath("新件 10.jpg");
+        const auto initial = dir.filePath("新件 2.jpg");
+        const auto hidden = dir.filePath(".hidden.jpg");
+        options.skipHiddenFiles = true;
+        QVERIFY(touch(old));
+        QVERIFY(touch(initial));
+        auto listing = QVFileEnumerator::scan(dir.path(), options);
+        QCOMPARE(listing.size(), 2);
+
+        QVERIFY(QFile::rename(old, moved));
+        QVERIFY(touch(hidden));
+        const auto updated =
+                QVFileEnumerator::scanChanges(listing, options, { old, moved, hidden });
+        QVERIFY(updated);
+        const auto rescanned = QVFileEnumerator::scan(dir.path(), options);
+        QCOMPARE(updated->size(), rescanned.size());
+        for (int i = 0; i < rescanned.size(); ++i)
+            QCOMPARE(updated->at(i).absoluteFilePath, rescanned.at(i).absoluteFilePath);
+        QCOMPARE(updated->indexOfPath(QFileInfo(moved)), 1);
+        QCOMPARE(updated->indexOfPath(QFileInfo(old)), -1);
+        QVERIFY(!QVFileEnumerator::scanChanges(*updated, options, { initial, hidden }));
+    }
+
     void injectedSettings()
     {
         QTemporaryDir dir;

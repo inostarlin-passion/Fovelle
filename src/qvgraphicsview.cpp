@@ -28,11 +28,10 @@
 #include <limits>
 
 namespace {
-ImageCoreSettings imageCoreSettings(const QVApplication &app, const SettingsManager &settings)
+ImageCoreSettings imageCoreSettings(const SettingsManager &settings)
 {
     ImageCoreSettings snapshot;
-    snapshot.extensions = app.getFileExtensionSet();
-    snapshot.mimeTypes = app.getMimeTypeNameSet();
+    snapshot.discoverFormatsOnScan = true;
     snapshot.colorSpaceConversion =
             settings.getEnum<Qv::ColorSpaceConversion>("colorspaceconversion");
     snapshot.loopFolders = settings.getBoolean("loopfoldersenabled");
@@ -57,7 +56,7 @@ const NativeImagePresentation &QVGraphicsView::nativePresentation() const
 QVGraphicsView::QVGraphicsView(QWidget *parent)
     : QGraphicsView(parent),
       presentation(std::make_unique<NativeImagePresentation>(*this)),
-      imageCore(imageCoreSettings(*qvApp, qvApp->getSettingsManager()), this, [this] {
+      imageCore(imageCoreSettings(qvApp->getSettingsManager()), this, [this] {
           const auto *handle = window()->windowHandle();
           const auto profile =
                   handle ? QVCocoaFunctions::getIccProfileForWindow(handle) : QByteArray();
@@ -246,11 +245,12 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
             });
 
     // Connect to settings signal
-    connect(&qvApp->getSettingsManager(), &SettingsManager::settingsUpdated, &imageCore, [this] {
-        imageCore.applySettings(imageCoreSettings(*qvApp, qvApp->getSettingsManager()));
-    });
+    connect(&qvApp->getSettingsManager(), &SettingsManager::settingsUpdated, &imageCore,
+            [this] { imageCore.applySettings(imageCoreSettings(qvApp->getSettingsManager())); });
     connect(qvApp, &QVApplication::folderListingsInvalidated, &imageCore,
             &QVImageCore::markFolderInfoDirty);
+    connect(qvApp, &QVApplication::applicationBecameInactive, &imageCore,
+            &QVImageCore::recheckUnwatchedListing);
     connect(&qvApp->getSettingsManager(), &SettingsManager::settingsUpdated, this,
             [this] { settingsUpdated(false); });
     settingsUpdated(true);

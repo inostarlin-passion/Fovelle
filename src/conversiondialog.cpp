@@ -217,9 +217,7 @@ public:
         setWindowTitle(localized("Format Conversion"));
         NativeDialogs::applyTheme(this);
         setAcceptDrops(true);
-        pool.setMaxThreadCount(1);
-        thumbnails.setMaxThreadCount(1);
-        estimates.setMaxThreadCount(1);
+        publicationPool.setMaxThreadCount(1);
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(20, 18, 20, 16);
         layout->setSpacing(13);
@@ -553,10 +551,6 @@ public:
             if (!fitOnPreview || !sourceList->topLevelItemCount())
                 openingPlacement.reset();
         });
-        connect(&preview, &QFutureWatcher<QJsonObject>::finished, this,
-                [this] { finishPreview(); });
-        connect(&sizeMeasurement, &QFutureWatcher<QJsonObject>::finished, this,
-                [this] { finishSizeMeasurement(); });
         connect(&job, &QFutureWatcher<QJsonObject>::finished, this, [this] { finishJob(); });
         connect(add, &QPushButton::clicked, this, [this] {
             append(QFileDialog::getOpenFileNames(this, localized("Choose Images")));
@@ -703,12 +697,14 @@ public:
     ~Panel() override
     {
         cancelled = true;
-        probeCancelled = true;
+        probeCancelled->store(true);
         cancelSizeMeasurement();
-        pool.waitForDone();
-        estimates.waitForDone();
-        thumbnails.clear();
-        thumbnails.waitForDone();
+        QvAsync::cancel(previewTicket);
+        cancelThumbnails();
+        // Normal quit waits asynchronously for the running job's decision.
+        // Forced destruction still lets an in-flight file publication finish.
+        if (running)
+            publicationPool.waitForDone();
     }
 
     void configure(QWidget *owner, bool singleMode, const QString &path = { },
@@ -734,7 +730,7 @@ public:
         losslessOnly = false;
         lifetime = std::move(token);
         ++thumbnailGeneration;
-        thumbnails.clear();
+        cancelThumbnails();
         sourceList->clear();
         singleThumbnail->clear();
         defaultName =
@@ -968,50 +964,55 @@ private:
         directory->setCursorPosition(0);
     }
 
+    void cancelThumbnails()
+    {
+        for (const auto &ticket : thumbnailTickets)
+            QvAsync::cancel(ticket);
+        thumbnailTickets.clear();
+    }
+
     void requestThumbnail(const QString &path, const QByteArray &version)
     {
         const auto generation = thumbnailGeneration;
-        const bool singleMode = single;
-        const int edge = (singleMode ? 54 : 24) * 2;
-        thumbnails.start([this, path, version, generation, edge, singleMode] {
-            QImage image;
-            if (QVCocoaFunctions::thumbnailMayReadContent(path)) {
-                bool fallback = false;
-                bool limited = false;
-                image = QVCocoaFunctions::readThumbnail(path, edge, QFileInfo(path).size(),
-                                                        fallback, limited);
-            }
-            if (image.isNull() && !singleMode)
-                return;
-            QMetaObject::invokeMethod(
-                    this,
-                    [this, path, version, generation, image] {
-                        if (generation != thumbnailGeneration)
-                            return;
-                        QPixmap pixmap;
-                        if (!image.isNull()) {
-                            pixmap = QPixmap::fromImage(image);
-                            pixmap.setDevicePixelRatio(2);
+        const int edge = (single ? 54 : 24) * 2;
+        thumbnailTickets.append(QvAsync::run(
+                *this,
+                [path, edge, token = lifetime] {
+                    Q_UNUSED(token);
+                    if (!QVCocoaFunctions::thumbnailMayReadContent(path))
+                        return QImage();
+                    bool fallback = false;
+                    bool limited = false;
+                    return QVCocoaFunctions::readThumbnail(path, edge, QFileInfo(path).size(),
+                                                           fallback, limited);
+                },
+                [this, path, version, generation](QImage image) {
+                    if (generation != thumbnailGeneration)
+                        return;
+                    QPixmap pixmap;
+                    if (!image.isNull()) {
+                        pixmap = QPixmap::fromImage(std::move(image));
+                        pixmap.setDevicePixelRatio(2);
+                    }
+                    if (single) {
+                        if (!pixmap.isNull())
+                            singleThumbnail->setPixmap(pixmap);
+                        if (singleOpening) {
+                            singleOpening->thumbnailReady = true;
+                            presentPreparedSingle();
                         }
-                        if (single) {
-                            if (!pixmap.isNull())
-                                singleThumbnail->setPixmap(pixmap);
-                            if (singleOpening) {
-                                singleOpening->thumbnailReady = true;
-                                presentPreparedSingle();
-                            }
-                            return;
-                        }
-                        for (int row = 0; row < sourceList->topLevelItemCount(); ++row) {
-                            auto *item = sourceList->topLevelItem(row);
-                            if (item->data(NameColumn, Qt::UserRole).toString() == path
-                                && item->data(NameColumn, SourceVersionRole).toByteArray()
-                                        == version)
-                                item->setIcon(ThumbnailColumn, QIcon(pixmap));
-                        }
-                    },
-                    Qt::QueuedConnection);
-        });
+                        return;
+                    }
+                    if (pixmap.isNull())
+                        return;
+                    for (int row = 0; row < sourceList->topLevelItemCount(); ++row) {
+                        auto *item = sourceList->topLevelItem(row);
+                        if (item->data(NameColumn, Qt::UserRole).toString() == path
+                            && item->data(NameColumn, SourceVersionRole).toByteArray() == version)
+                            item->setIcon(ThumbnailColumn, QIcon(pixmap));
+                    }
+                },
+                0, QvAsync::Lane::ConversionThumbnail));
     }
 
     QLineEdit *dimension(const char *id, const QString &label)
@@ -1230,7 +1231,7 @@ private:
     void changed()
     {
         ++revision;
-        probeCancelled = true;
+        probeCancelled->store(true);
         cancelSizeMeasurement();
         measuredSizes.clear();
         losslessOnly = false;
@@ -1336,25 +1337,32 @@ private:
             return;
         probing = true;
         probeRevision = revision;
-        probeCancelled = false;
+        probeCancelled = std::make_shared<std::atomic_bool>(false);
         namesOnlyPreview = !single && plan.value("options").isObject();
+        const auto completion = [this](QJsonObject incoming) {
+            finishPreview(std::move(incoming));
+        };
         if (namesOnlyPreview) {
-            const auto validatedGeometry = plan;
-            const auto suffix = batchSuffix();
-            preview.setFuture(QtConcurrent::run(&pool, [this, validatedGeometry, suffix] {
-                return ImageConversion::replanBatchNames(validatedGeometry, suffix, probeCancelled);
-            }));
+            previewTicket = QvAsync::run(
+                    *this,
+                    [validatedGeometry = plan, suffix = batchSuffix(), cancel = probeCancelled] {
+                        return ImageConversion::replanBatchNames(validatedGeometry, suffix,
+                                                                 *cancel);
+                    },
+                    completion, 0, QvAsync::Lane::ConversionPreview);
         } else {
-            const auto draft = request();
-            const auto token = lifetime;
-            preview.setFuture(QtConcurrent::run(&pool, [this, draft, token] {
-                auto inspected = ImageConversion::preflight(draft, probeCancelled);
-                return ImageConversion::measureSizes(std::move(inspected), probeCancelled, true);
-            }));
+            previewTicket = QvAsync::run(
+                    *this,
+                    [draft = request(), token = lifetime, cancel = probeCancelled] {
+                        Q_UNUSED(token);
+                        auto inspected = ImageConversion::preflight(draft, *cancel);
+                        return ImageConversion::measureSizes(std::move(inspected), *cancel, true);
+                    },
+                    completion, 0, QvAsync::Lane::ConversionPreview);
         }
     }
 
-    void finishPreview()
+    void finishPreview(QJsonObject incoming)
     {
         probing = false;
         if (running || showingResult)
@@ -1364,7 +1372,6 @@ private:
                 startPreview();
             return;
         }
-        const auto incoming = preview.result();
         if (namesOnlyPreview && namesCurrent()
             && incoming.value("options").toObject().value("suffix") != batchSuffix())
             return;
@@ -1460,6 +1467,8 @@ private:
         if (sizeMeasureCancel)
             sizeMeasureCancel->store(true);
         sizeMeasureCancel.reset();
+        QvAsync::cancel(sizeMeasurementTicket);
+        sizeMeasurementTicket.reset();
     }
 
     void startSizeMeasurement(const QJsonArray &items)
@@ -1474,18 +1483,22 @@ private:
         cancelSizeMeasurement();
         sizeMeasurementRevision = revision;
         sizeMeasureCancel = std::make_shared<std::atomic_bool>(false);
-        sizeMeasurement.setFuture(QtConcurrent::run(
-                &estimates, [draft = plan, cancel = sizeMeasureCancel, token = lifetime]() mutable {
+        sizeMeasurementTicket = QvAsync::run(
+                *this,
+                [draft = plan, cancel = sizeMeasureCancel, token = lifetime]() mutable {
+                    Q_UNUSED(token);
                     return ImageConversion::measureSizes(std::move(draft), *cancel);
-                }));
+                },
+                [this](QJsonObject result) { finishSizeMeasurement(result); }, 0,
+                QvAsync::Lane::ConversionEstimate);
     }
 
-    void finishSizeMeasurement()
+    void finishSizeMeasurement(const QJsonObject &result)
     {
         if (!sizeMeasureCancel || sizeMeasurementRevision != revision || running || showingResult)
             return;
         sizeMeasureCancel.reset();
-        const auto measured = sizeMeasurement.result().value("items").toArray();
+        const auto measured = result.value("items").toArray();
         for (const auto &entry : measured) {
             const auto item = entry.toObject();
             const auto estimate = qRound64(item.value("estimatedBytes").toDouble());
@@ -1773,7 +1786,7 @@ private:
     {
         openingPlacement.reset();
         autoPreview.stop();
-        probeCancelled = true;
+        probeCancelled->store(true);
         cancelSizeMeasurement();
         ++revision;
         cancelled = false;
@@ -1789,7 +1802,7 @@ private:
         fitWindow();
         const auto task = plan;
         const auto token = lifetime;
-        job.setFuture(QtConcurrent::run(&pool, [this, task, token] {
+        job.setFuture(QtConcurrent::run(&publicationPool, [this, task, token] {
             return ImageConversion::execute(
                     task, cancelled, [this](int completed, int total, const QString &source) {
                         QMetaObject::invokeMethod(
@@ -2020,15 +2033,18 @@ private:
         bool thumbnailReady = false;
     };
     std::optional<SingleOpening> singleOpening;
-    QThreadPool pool, thumbnails, estimates;
-    QFutureWatcher<QJsonObject> preview, sizeMeasurement, job;
+    QThreadPool publicationPool;
+    QFutureWatcher<QJsonObject> job;
+    QvAsync::Ticket previewTicket, sizeMeasurementTicket;
+    QList<QvAsync::Ticket> thumbnailTickets;
     QJsonObject plan;
     QJsonArray records;
     QHash<QString, int> qualityByFormat;
     QHash<QString, qint64> measuredSizes;
     std::shared_ptr<void> lifetime;
     std::shared_ptr<std::atomic_bool> sizeMeasureCancel;
-    std::atomic_bool cancelled{ false }, probeCancelled{ false };
+    std::atomic_bool cancelled{ false };
+    std::shared_ptr<std::atomic_bool> probeCancelled = std::make_shared<std::atomic_bool>(false);
     std::function<void(bool)> exitDecision;
     QPointer<QDialog> exitPrompt;
     QSize reference;

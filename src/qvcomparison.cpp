@@ -159,6 +159,32 @@ QVComparison::QVComparison(QVGraphicsView *view, QWidget *parent)
     : QWidget(parent), reference(view), active(view)
 {
     auto *layout = paneLayout(this);
+    splitter = new ComparisonSplitter(this);
+    splitter->setObjectName(QStringLiteral("comparisonSplitter"));
+    splitter->setChildrenCollapsible(false);
+    splitter->setOpaqueResize(false);
+    splitter->setLayoutDirection(Qt::LeftToRight);
+    layout->addWidget(splitter, 1);
+
+    referencePane = new QWidget(splitter);
+    auto *pane = paneLayout(referencePane);
+    pane->addWidget(reference, 1);
+    splitter->addWidget(referencePane);
+
+    layoutTimer = new QTimer(this);
+    layoutTimer->setSingleShot(true);
+    connect(layoutTimer, &QTimer::timeout, this, &QVComparison::restoreLayout);
+    connect(splitter, &QSplitter::splitterMoved, this, [this] { restoreLayout(); });
+    connect(reference, &QVGraphicsView::zoomLevelChanged, this, &QVComparison::refreshHeaders);
+    reference->viewport()->installEventFilter(this);
+    connect(&reference->thumbnailImageCore(), &QVImageCore::imageRequestStarted, this,
+            &QVComparison::stateChanged);
+}
+
+void QVComparison::ensureControls()
+{
+    if (toolbar)
+        return;
     toolbar = new QWidget(this);
     toolbar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto *controls = new QHBoxLayout(toolbar);
@@ -190,28 +216,9 @@ QVComparison::QVComparison(QVGraphicsView *view, QWidget *parent)
     commandControls->addWidget(exitButton);
     controls->addLayout(linkControls, 1);
     controls->addLayout(commandControls);
-    layout->addWidget(toolbar);
+    static_cast<QVBoxLayout *>(layout())->insertWidget(0, toolbar);
     toolbar->hide();
 
-    splitter = new ComparisonSplitter(this);
-    splitter->setObjectName(QStringLiteral("comparisonSplitter"));
-    splitter->setChildrenCollapsible(false);
-    splitter->setOpaqueResize(false);
-    splitter->setLayoutDirection(Qt::LeftToRight);
-    layout->addWidget(splitter, 1);
-
-    referencePane = new QWidget(splitter);
-    auto *pane = paneLayout(referencePane);
-    referenceHeader = makePaneHeader(referencePane, tr("Reference"), "comparisonReferenceRole");
-    referenceHeader.widget->hide();
-    pane->addWidget(referenceHeader.widget);
-    pane->addWidget(reference, 1);
-    splitter->addWidget(referencePane);
-
-    layoutTimer = new QTimer(this);
-    layoutTimer->setSingleShot(true);
-    connect(layoutTimer, &QTimer::timeout, this, &QVComparison::restoreLayout);
-    connect(splitter, &QSplitter::splitterMoved, this, [this] { restoreLayout(); });
     connect(zoomLink, &QCheckBox::toggled, this, &QVComparison::stateChanged);
     connect(panLink, &QCheckBox::toggled, this, &QVComparison::stateChanged);
     connect(fitBothButton, &QPushButton::clicked, this,
@@ -220,10 +227,8 @@ QVComparison::QVComparison(QVGraphicsView *view, QWidget *parent)
             [this] { zoomBoth(Qv::CalculatedZoomMode::OriginalSize); });
     connect(swapButton, &QPushButton::clicked, this, &QVComparison::swap);
     connect(exitButton, &QPushButton::clicked, this, &QVComparison::exitRequested);
-    connect(reference, &QVGraphicsView::zoomLevelChanged, this, &QVComparison::refreshHeaders);
-    reference->viewport()->installEventFilter(this);
-    connect(&reference->thumbnailImageCore(), &QVImageCore::imageRequestStarted, this,
-            &QVComparison::stateChanged);
+    referenceHeader = makePaneHeader(referencePane, tr("Reference"), "comparisonReferenceRole");
+    static_cast<QVBoxLayout *>(referencePane->layout())->insertWidget(0, referenceHeader.widget);
 }
 
 QVComparison::PaneHeader QVComparison::makePaneHeader(QWidget *parent, const QString &role,
@@ -281,25 +286,28 @@ bool QVComparison::canSwap() const
 
 bool QVComparison::syncZoom() const
 {
-    return zoomLink->isChecked();
+    return !zoomLink || zoomLink->isChecked();
 }
 bool QVComparison::syncPan() const
 {
-    return panLink->isChecked();
+    return !panLink || panLink->isChecked();
 }
 void QVComparison::setSyncZoom(bool value)
 {
-    zoomLink->setChecked(value);
+    if (zoomLink)
+        zoomLink->setChecked(value);
 }
 void QVComparison::setSyncPan(bool value)
 {
-    panLink->setChecked(value);
+    if (panLink)
+        panLink->setChecked(value);
 }
 
 void QVComparison::enter()
 {
     if (isActive() || !canStart())
         return;
+    ensureControls();
     resumeReferenceAnimation = reference->getLoadedMovie().state() == QVMovie::Running;
     if (resumeReferenceAnimation)
         reference->setPaused(true);

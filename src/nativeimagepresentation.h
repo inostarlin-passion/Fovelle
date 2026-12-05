@@ -28,8 +28,8 @@ public:
     void synchronizeNativeImageGeometryForFullScreenTransition();
     void setNativeThumbnailContent(const QRect &rect, const QImage &background, const QRectF &clip,
                                    const QList<ThumbnailTile> &tiles) override;
-    void setNativeThumbnailTransitionSurface(const QRect &rect, const QImage &surface) override;
-    void setNativeThumbnailTransitionProgress(qreal progress) override;
+    void setNativeThumbnailSelection(const QRectF &rect, const QColor &color,
+                                     qreal opacity) override;
     void setNativeThumbnailOpacity(qreal opacity) override;
     void clearNativeThumbnailSurface() override;
 

@@ -143,6 +143,7 @@ public:
 signals:
     void windowOnTopChanged();
     void folderListingsInvalidated();
+    void applicationBecameInactive();
 
 protected:
     SessionSaveDecision getSessionSaveDecision() const;

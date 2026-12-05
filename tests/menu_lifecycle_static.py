@@ -20,7 +20,7 @@ for function in ['ensureMenus', 'ensureContextMenu']:
 assert 'QvAsync::finishOrExit();' in shutdown
 assert 'shutdownBackgroundWork();' in shutdown
 assert 'QSettings().sync();' in shutdown
-assert 'int timeoutMs = 1500' in header
+assert 'ShutdownGraceMs = 250' in header
 print(f'PASS: audited {len(keys)} literal actions plus recent/Open With menu entries; obsolete sort actions absent; dynamic writers: {sorted(writers)}; shutdown safety preserved')
 
 assert not any(k.startswith(('sortmode', 'sortdirection')) for k in keys)

@@ -1094,9 +1094,12 @@ void FeatureTests::testKeepZoomSurvivesStartupMigration()
 {
     QFETCH(int, stored);
     ScopedSettingPreserver marker(QStringLiteral("firstlaunch"));
+    const QString revision = QStringLiteral("settingsMigrationRevision");
+    ScopedSettingPreserver migratedRevision(revision);
     ScopedOptionValues options({ { "navresetszoom", true }, { "navigationregionsenabled", true } });
     QSettings disk;
     disk.setValue("firstlaunch", true);
+    disk.remove(revision);
     if (stored < 0)
         disk.remove("options/navresetszoom");
     else

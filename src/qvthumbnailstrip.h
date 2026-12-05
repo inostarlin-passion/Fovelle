@@ -56,7 +56,7 @@ public:
     int previewCount() const;
     qreal browseIndex() const { return browsePosition; }
     qreal transitionProgress() const { return selectionProgress; }
-    QRect panelRect() const { return panel; }
+    QRect panelRect() const { return isHidden() ? QRect() : panel; }
     void focusStrip();
     bool dismissFocus();
     void suppress(bool suppressed);
@@ -89,24 +89,24 @@ private:
     int slotAt(const QPoint &pos) const;
     void updatePointer(const QPoint &pos, bool canEnter);
     void animateTo(bool visible);
-    void hideImmediately();
+    void hideImmediately(bool releaseContent = false);
     bool rebuild();
     QRectF cellClip() const;
     void refreshVisible(bool imageCommitted);
     void finishTransition();
-    QImage transitionSnapshot() const;
+    void updateSelectionRendering();
     bool canBrowseAt(const QPointF &position) const;
     bool handleWheel(QWheelEvent *event);
     bool handleNativeBrowse(QNativeGestureEvent *event);
     void scrollBy(qreal slotDelta);
+    bool shiftVisibleCells(qreal previous, qreal next);
     void requestPreviews();
     void updateRendering(bool contentChanged, const QRect &changedCell = { });
     void drawContent(QPainter &painter) const;
     QString previewStatusText(PreviewStatus status) const;
     void syncWatch();
     void filesChanged(bool rescan, const QSet<QString> &paths, bool all = false);
-    void submitValidation();
-    void syncAccessibleButtons();
+    void syncAccessibleButtons(const QRect &changedCell);
     void moveFocus(int step);
     void activate(int slot);
     void cancelActivation();
@@ -124,7 +124,7 @@ private:
     QColor panelForeground;
     QColor panelTint;
     QColor panelFocus;
-    QImage outgoingSurface;
+    QRectF selectionRect;
     QImage animatedContent;
     QPoint lastPointer{ -1, -1 };
     QPoint pressedPosition;
@@ -132,11 +132,8 @@ private:
     QTimer leaveTimer;
     QTimer gestureTimer;
     QTimer validationTimer;
-    QTimer validationAdmission;
     QTimer directoryChangeTimer;
     std::unique_ptr<ThumbnailWatch> watch;
-    QvAsync::Ticket validationTicket;
-    std::function<void(const QByteArray &)> validationDone;
     QTimer wheelSequenceTimer;
     QVariantAnimation fade;
     QVariantAnimation selectionFade;
@@ -145,7 +142,6 @@ private:
     qreal opacityValue = 0;
     qreal targetOpacity = 0;
     quint64 previewGeneration = 0;
-    quint64 activationGeneration = 0;
     quint64 listVersion = 0;
     int currentIndex = -1;
     int hoverSlot = -1;
@@ -163,10 +159,12 @@ private:
     ScrollOwner wheelOwner = ScrollOwner::None;
     ScrollOwner nativeGestureOwner = ScrollOwner::None;
     bool nativeSurface = false;
-    bool outgoingDirty = false;
+    bool scrollRenderPending = false;
     bool accessibilityActive = false;
     bool currentSourceChanged = false;
     bool watchNeedsCatchup = false;
+    bool fullListingCheck = false;
+    QSet<QString> listingChanges;
 #ifdef FOVELLE_HDR_SURFACE_TESTING
     quint64 backgroundRasters = 0;
     quint64 tileRasters = 0;

@@ -16,16 +16,16 @@ class ThumbnailWiring(unittest.TestCase):
         self.assertIn("[navigationOverlayLayer addSublayer:thumbnailLayer]", cocoa)
         self.assertIn("setThumbnailOpacity", cocoa)
 
-    def test_background_budget_and_versioned_foreground(self):
+    def test_background_budget_and_versioned_activation(self):
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
         self.assertIn("24 * 1024 * 1024", strip)
         self.assertIn("QvAsync::Lane::ThumbnailDecode", strip)
-        self.assertIn("QvAsync::Lane::ThumbnailMetadata", strip)
         loader = (ROOT / "src/qvimageloader.cpp").read_text()
         versioned = loader.split("QVImageLoader::requestVersionedImage", 1)[1].split(
             "void QVImageLoader::", 1)[0]
-        self.assertIn("QvAsync::Lane::Foreground", versioned)
-        self.assertGreaterEqual(versioned.count("fileVersion("), 2)
+        self.assertIn("QvAsync::Lane::ThumbnailActivation", versioned)
+        self.assertLess(versioned.index("readVersion(path)"), versioned.index("read(path,"))
+        self.assertLess(versioned.index("read(path,"), versioned.index("fileVersion(path) == verified"))
 
     def test_native_preview_has_independent_admission(self):
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
@@ -52,11 +52,10 @@ class ThumbnailWiring(unittest.TestCase):
         for action in ("activate(", "openThumbnail(", "goToFile("):
             self.assertNotIn(action, wheel + scroll)
         cocoa = (ROOT / "src/cocoametalrenderer.mm").read_text()
-        progress = cocoa.split("    void setThumbnailTransitionProgress(", 1)[1].split(
-            "    void ", 1)[0]
-        self.assertIn("thumbnailOutgoingLayer.opacity", progress)
-        self.assertIn("thumbnailContentLayer.opacity", progress)
-        self.assertNotIn("createNativeImageCGImage", progress)
+        selection = cocoa.split("    void setThumbnailSelection(", 1)[1].split("    void ", 1)[0]
+        self.assertIn("thumbnailSelectionLayer.opacity", selection)
+        self.assertNotIn("uploadThumbnailImage", selection)
+        self.assertNotIn("transitionSnapshot", strip)
 
     def test_keyboard_movement_and_versioned_activation_are_separate(self):
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
@@ -75,7 +74,7 @@ class ThumbnailWiring(unittest.TestCase):
         activate = strip.split("void QVThumbnailStrip::activate(", 1)[1].split(
             "void QVThumbnailStrip::", 1
         )[0]
-        self.assertIn("core.openThumbnail(index, path, snapshot, verified)", activate)
+        self.assertIn("core.openThumbnail(cell.index, cell.path, listVersion, cell.version", activate)
 
     def test_large_png_and_webp_admission(self):
         cocoa = (ROOT / "src/cocoaimagedecoder.mm").read_text()
@@ -107,7 +106,7 @@ class ThumbnailWiring(unittest.TestCase):
             self.assertIn("qvpngthumbnail.cpp", (ROOT / name).read_text())
 
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
-        self.assertIn("isQuickThumbnail(path, fileBytes)", strip)
+        self.assertIn("isQuickThumbnail(path)", strip)
         self.assertIn("QVImageLoader::fileVersion(path) != version", strip)
 
     def test_large_tiff_admission_is_format_scoped(self):
@@ -136,7 +135,7 @@ class ThumbnailWiring(unittest.TestCase):
                       "kCGImagePropertyColorModelCMYK"):
             self.assertIn(guard, large)
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
-        guards = ("thumbnailMayReadContent", "isQuickThumbnail(path, fileBytes)", "readThumbnail(",
+        guards = ("thumbnailMayReadContent", "isQuickThumbnail(path)", "readThumbnail(",
                   "QVImageLoader::fileVersion(path) != version")
         positions = [strip.index(guard) for guard in guards]
         self.assertEqual(positions, sorted(positions))
@@ -164,26 +163,27 @@ class ThumbnailRepairs(unittest.TestCase):
             "void QVThumbnailStrip::", 1)[0]
         self.assertIn("invalidate", changed)
         self.assertIn("directoryChangeTimer.start()", changed)
-        self.assertIn("checkThumbnailListing()", self.strip)
+        self.assertIn("checkThumbnailListing(fullListingCheck ? QSet<QString>() : listingChanges)", self.strip)
         self.assertIn("QVImageLoader::fileVersion(path) != version", self.strip)
 
-    def test_decode_uses_two_independent_bounded_slots_and_cancels_orphans(self):
-        self.assertIn("bool fastRunning", self.strip)
-        self.assertIn("bool slowRunning", self.strip)
+    def test_decode_reserves_a_fast_slot_and_cancels_orphans(self):
+        self.assertIn("if (fastRunning == 0)", self.strip)
+        self.assertIn("slowRunning < 2", self.strip)
         self.assertIn("QvAsync::Lane::ThumbnailDecode", self.strip)
         self.assertIn("QvAsync::cancel(job.ticket)", self.strip)
         self.assertIn("const bool canceled", self.strip)
         self.assertIn("if (!canceled)", self.strip)
 
     def test_metadata_admission_and_timeout_cancellation(self):
-        self.assertIn("ThumbnailMetadata", self.async_code)
-        self.assertIn("tryStart(runnable)", self.async_code)
-        self.assertIn("QvAsync::trySchedule", self.strip)
-        self.assertIn("QvAsync::cancel(validationTicket)", self.strip)
+        self.assertIn("ThumbnailActivation", self.async_code)
+        self.assertIn("validationTimer.start(800)", self.strip)
+        self.assertIn("imageCore.cancelThumbnailValidation()", self.strip)
+        self.assertNotIn("validationAdmission", self.strip)
         loader = (ROOT / "src/qvimageloader.cpp").read_text()
         versioned = loader.split("QVImageLoader::requestVersionedImage", 1)[1].split(
             "void QVImageLoader::", 1)[0]
-        self.assertGreaterEqual(versioned.count("fileVersion(path) == version"), 2)
+        self.assertIn("verified == version", versioned)
+        self.assertIn("fileVersion(path) == verified", versioned)
 
     def test_over_budget_raw_is_embedded_only(self):
         raw = self.native.split("QImage readEmbeddedRawStripThumbnail(", 1)[1].split(

@@ -8,7 +8,16 @@
 #include <memory>
 
 namespace QvAsync {
-enum class Lane { Shared, Foreground, Comparison, ThumbnailDecode, ThumbnailMetadata };
+enum class Lane {
+    Shared,
+    Foreground,
+    Comparison,
+    ThumbnailDecode,
+    ThumbnailActivation,
+    ConversionPreview,
+    ConversionEstimate,
+    ConversionThumbnail
+};
 
 struct State
 {
@@ -37,12 +46,12 @@ std::shared_ptr<CompletionRelay> relayFor(QObject &receiver);
 void cancel(const Ticket &ticket);
 Ticket setCurrentTicket(Ticket ticket);
 bool schedule(std::function<void()> work, int priority = 0, Lane lane = Lane::Shared);
-bool trySchedule(std::function<void()> work, Lane lane);
 
 // Discard queued work and invalidate outstanding delivery before waiting for
 // the active lanes against one deadline. A timed-out executor stays closed.
 bool drain(int timeoutMs);
-void finishOrExit(int exitCode = 75, int timeoutMs = 1500);
+inline constexpr int ShutdownGraceMs = 250;
+void finishOrExit(int exitCode = 75, int timeoutMs = ShutdownGraceMs);
 bool isCanceled();
 void registerChild(qint64 pid);
 void unregisterChild(qint64 pid);

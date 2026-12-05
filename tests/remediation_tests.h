@@ -946,7 +946,7 @@ private slots:
             child.start(QCoreApplication::applicationFilePath(), { });
             QVERIFY(child.waitForFinished(5000));
             QCOMPARE(child.exitStatus(), QProcess::NormalExit);
-            QCOMPARE(child.exitCode(), delay > 1500 ? 75 : 0);
+            QCOMPARE(child.exitCode(), delay > QvAsync::ShutdownGraceMs ? 75 : 0);
             QSettings settings(dir.filePath("saved.ini"), QSettings::IniFormat);
             QCOMPARE(settings.value("saved").toBool(), true);
         }

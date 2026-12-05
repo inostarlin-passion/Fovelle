@@ -16005,6 +16005,12 @@ void WindowBehaviorTests::testNavigationButtonSizingAndNoDelay()
 
     MainWindow window;
     window.setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(!window.findChild<QPushButton *>("previousImageButton"));
+    QTemporaryDir dir;
+    const auto path = createTestImage(dir, "navigation-controls", Qt::red);
+    QVERIFY(!path.isEmpty());
+    window.openFile(path);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
     auto *previousButton = window.findChild<QPushButton *>("previousImageButton");
     auto *nextButton = window.findChild<QPushButton *>("nextImageButton");
     QVERIFY(previousButton);
@@ -16195,6 +16201,12 @@ void WindowBehaviorTests::testNavigationButtonUsesTransparentPaintOnlyFade()
 {
     MainWindow window;
     window.setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(!window.findChild<QPushButton *>("previousImageButton"));
+    QTemporaryDir dir;
+    const auto path = createTestImage(dir, "navigation-controls", Qt::red);
+    QVERIFY(!path.isEmpty());
+    window.openFile(path);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
     auto *previousButton = window.findChild<QPushButton *>("previousImageButton");
     auto *nextButton = window.findChild<QPushButton *>("nextImageButton");
     auto *previousAnimation =

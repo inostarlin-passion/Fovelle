@@ -156,7 +156,7 @@ bool QVApplication::event(QEvent *event)
         if (stateEvent->applicationState() == Qt::ApplicationActive)
             settingsManager.loadSettings();
         else if (stateEvent->applicationState() == Qt::ApplicationInactive)
-            invalidateFolderListings();
+            emit applicationBecameInactive();
     } else if (event->type() == QEvent::Quit) {
         if (ConversionDialog::deferExit([](bool proceed) {
                 if (proceed)
@@ -609,17 +609,8 @@ void QVApplication::onAboutToQuit()
             window->shutdownBackgroundWork();
     }
 
-    // Keep the existing safety boundary for legacy/global futures, but avoid
-    // entering the blocking wait when no global worker is active. Open With
-    // and image work use the separately managed QvAsync pool.
-    QThreadPool *threadPool = QThreadPool::globalInstance();
-    const int activeThreadsBeforeDrain = threadPool->activeThreadCount();
-    if (activeThreadsBeforeDrain > 0)
-        threadPool->waitForDone();
-
     if (traceQuit)
         qInfo().noquote() << QStringLiteral("FOVELLE_EXIT phase=about-to-quit-complete "
-                                            "active_threads=%1 elapsed_ms=%2")
-                                     .arg(activeThreadsBeforeDrain)
+                                            "elapsed_ms=%1")
                                      .arg(quitTimer.elapsed());
 }

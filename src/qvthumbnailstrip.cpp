@@ -1,5 +1,6 @@
 #include "qvthumbnailstrip.h"
 #include "imagedecoding.h"
+#include "fileversion.h"
 
 #include "cocoaimagedecoder.h"
 #include "cocoawindow.h"
@@ -41,25 +42,6 @@ constexpr qint64 MaxEstimatedBytes = 64 * 1024 * 1024;
 constexpr int Gap = 8;
 constexpr int Padding = 8;
 constexpr int BottomMargin = 14;
-
-QImage fitTransitionSurface(const QImage &image, const QSize &size, const qreal dpr)
-{
-    const QSize pixels(qCeil(size.width() * dpr), qCeil(size.height() * dpr));
-    if (image.size() == pixels && image.devicePixelRatioF() == dpr)
-        return image;
-
-    QImage fitted(pixels, image.format());
-    fitted.setDevicePixelRatio(dpr);
-    fitted.setColorSpace(image.colorSpace());
-    fitted.fill(Qt::transparent);
-    const QSizeF logicalSize = QSizeF(image.size()) / image.devicePixelRatioF();
-    QPainter painter(&fitted);
-    painter.drawImage(
-            QPointF((size.width() - logicalSize.width()) / 2, size.height() - logicalSize.height()),
-            image);
-    painter.end();
-    return fitted;
-}
 
 using PreviewStatus = QVThumbnailStrip::PreviewStatus;
 
@@ -114,13 +96,14 @@ QImage readQtPreview(const QString &path, const QSize &size, const qint64 fileBy
     return decoder.decode().image;
 }
 
-bool isQuickThumbnail(const QString &path, qint64 fileBytes)
+bool canProbeQuickThumbnail(const QString &path, qint64 fileBytes)
 {
-    if (fileBytes > 8 * 1024 * 1024)
-        return false;
     const auto suffix = QFileInfo(path).suffix().toLower();
-    if (suffix != "png" && suffix != "jpg" && suffix != "jpeg")
-        return false;
+    return fileBytes <= 8 * 1024 * 1024 && (suffix == "png" || suffix == "jpg" || suffix == "jpeg");
+}
+
+bool isQuickThumbnail(const QString &path)
+{
     ImageDecoding::Reader decoder(path, ImageDecoding::Orientation::Encoded);
     auto &reader = decoder.qtReader();
     const auto format = reader.format();
@@ -135,7 +118,8 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
 {
     if (QvAsync::isCanceled())
         return { };
-    const auto version = QVImageLoader::fileVersion(path);
+    const auto file = QvFile::stamp(path);
+    const auto &version = file.version;
     if (version.isEmpty())
         return { };
     const QString key = path + QLatin1Char('\n') + QString::fromLatin1(version) + QLatin1Char('\n')
@@ -151,9 +135,14 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
 
     Preview result;
     result.version = version;
+    const qint64 fileBytes = file.bytes;
+    // Check the volume and download status at the point the decoder uses the file.
+    if (!slow && fileBytes > 0 && !canProbeQuickThumbnail(path, fileBytes)) {
+        result.needsSlowDecode = true;
+        return result;
+    }
     if (QVCocoaFunctions::thumbnailMayReadContent(path)) {
-        const qint64 fileBytes = QFileInfo(path).size();
-        if (!slow && fileBytes > 0 && !isQuickThumbnail(path, fileBytes)) {
+        if (!slow && fileBytes > 0 && !isQuickThumbnail(path)) {
             result.needsSlowDecode = true;
             return result;
         }
@@ -276,21 +265,20 @@ private:
 
     void start()
     {
-        start(false, fastRunning);
-        start(true, slowRunning);
+        if (fastRunning == 0)
+            start(false);
+        while (slowRunning < 2 && start(true)) { }
     }
 
-    void start(bool slow, bool &running)
+    bool start(bool slow)
     {
-        if (running)
-            return;
         const auto job = std::find_if(jobs.begin(), jobs.end(), [slow](const Job &job) {
             return !job.running && job.slow == slow && !job.subscribers.isEmpty();
         });
         if (job == jobs.end())
-            return;
+            return false;
 
-        running = true;
+        ++(slow ? slowRunning : fastRunning);
         job->running = true;
         const auto relay = QvAsync::relayFor(*this);
         const bool admitted = QvAsync::schedule(
@@ -307,13 +295,14 @@ private:
                 0, QvAsync::Lane::ThumbnailDecode);
         if (!admitted) {
             job->running = false;
-            running = false;
+            --(slow ? slowRunning : fastRunning);
         }
+        return admitted;
     }
 
     void complete(quint64 id, const Preview &preview, bool slow)
     {
-        (slow ? slowRunning : fastRunning) = false;
+        --(slow ? slowRunning : fastRunning);
         const auto job = std::find_if(jobs.begin(), jobs.end(),
                                       [id](const Job &candidate) { return candidate.id == id; });
         if (job != jobs.end()) {
@@ -324,6 +313,7 @@ private:
             } else {
                 auto subscribers = std::move(job->subscribers);
                 jobs.erase(job);
+                start();
                 if (!canceled) {
                     // One callback can change another window's state, so take weak references
                     // before delivering any results.
@@ -343,8 +333,8 @@ private:
     QList<Job> jobs;
     std::shared_ptr<PreviewCache> cache = std::make_shared<PreviewCache>();
     quint64 nextId = 0;
-    bool fastRunning = false;
-    bool slowRunning = false;
+    int fastRunning = 0;
+    int slowRunning = 0;
 };
 
 PreviewQueue &previewQueue()
@@ -365,6 +355,13 @@ public:
         setFocusPolicy(Qt::NoFocus);
     }
 
+    QString path;
+    QString root;
+    int index = -1;
+    qsizetype listingSize = -1;
+    int current = -1;
+    std::optional<PreviewStatus> status;
+
 protected:
     void paintEvent(QPaintEvent *) override { }
 };
@@ -379,6 +376,7 @@ public:
     }
 
     ~ThumbnailWatch() { stop(); }
+    bool isActive() const { return stream != nullptr; }
 
     bool observe(const QString &path, const QString &physicalRoot, bool recurse)
     {
@@ -449,8 +447,13 @@ private:
                 continue;
             if (flag
                 & (kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved
-                   | kFSEventStreamEventFlagItemRenamed))
+                   | kFSEventStreamEventFlagItemRenamed)) {
                 rescan = true;
+                if ((flag & kFSEventStreamEventFlagItemIsDir)
+                    || (watch.recursive && (flag & kFSEventStreamEventFlagItemIsSymlink))
+                    || relative == QStringLiteral("qv-recurse.txt"))
+                    all = true;
+            }
             if (flag
                 & (kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved
                    | kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemModified
@@ -533,13 +536,13 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
     directoryChangeTimer.setSingleShot(true);
     directoryChangeTimer.setInterval(100);
     connect(&directoryChangeTimer, &QTimer::timeout, this, [this] {
-        if (!imageCore.checkThumbnailListing())
+        if (!imageCore.checkThumbnailListing(fullListingCheck ? QSet<QString>() : listingChanges)) {
             directoryChangeTimer.start();
+            return;
+        }
+        fullListingCheck = false;
+        listingChanges.clear();
     });
-    validationAdmission.setSingleShot(true);
-    validationAdmission.setInterval(25);
-    connect(&validationAdmission, &QTimer::timeout, this, &QVThumbnailStrip::submitValidation);
-
     for (auto *timer :
          { &enterTimer, &leaveTimer, &gestureTimer, &validationTimer, &wheelSequenceTimer })
         timer->setSingleShot(true);
@@ -575,10 +578,8 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
     selectionFade.setStartValue(0.0);
     selectionFade.setEndValue(1.0);
     connect(&selectionFade, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
-        if (outgoingSurface.isNull())
-            return;
         selectionProgress = value.toReal();
-        updateRendering(false);
+        updateSelectionRendering();
     });
     connect(&selectionFade, &QVariantAnimation::finished, this,
             &QVThumbnailStrip::finishTransition);
@@ -589,18 +590,24 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
         cancelActivation();
         updateRendering(true);
     });
-    connect(&imageCore, &QVImageCore::thumbnailOpenRejected, this, [this] {
+    connect(&imageCore, &QVImageCore::thumbnailOpenVerified, &validationTimer, &QTimer::stop);
+    connect(&imageCore, &QVImageCore::thumbnailOpenRejected, this, [this](bool unavailable) {
         const auto path = waitingPath;
         cancelActivation();
-        emit messageRequested(tr("The image changed. Choose it again."));
-        if (!path.isEmpty())
-            filesChanged(false, { path.normalized(QString::NormalizationForm_C) });
+        if (unavailable) {
+            emit messageRequested(tr("The image is no longer available."));
+            imageCore.markFolderInfoDirty();
+        } else {
+            emit messageRequested(tr("The image changed. Choose it again."));
+            if (!path.isEmpty())
+                filesChanged(false, { path.normalized(QString::NormalizationForm_C) });
+        }
     });
 }
 
 QVThumbnailStrip::~QVThumbnailStrip()
 {
-    QvAsync::cancel(validationTicket);
+    imageCore.cancelThumbnailValidation();
     previewQueue().unsubscribe(this);
 }
 
@@ -625,24 +632,37 @@ void QVThumbnailStrip::syncWatch()
     const auto &listing = details.folderFileInfoList;
     if (!details.isPixmapLoaded || imageCore.getSourceLifetime()) {
         watch->observe({ }, { }, false);
+        imageCore.setThumbnailListingWatched(false);
         watchNeedsCatchup = false;
+        fullListingCheck = false;
+        listingChanges.clear();
+        directoryChangeTimer.stop();
         return;
     }
     if (watch->observe(listing.getBaseDir(), listing.getPhysicalBaseDir(),
                        listing.getIsRecursive())) {
         watchNeedsCatchup = true;
+        fullListingCheck = true;
+        listingChanges.clear();
         if (targetOpacity > 0) {
             watchNeedsCatchup = false;
             directoryChangeTimer.start();
         }
     }
+    imageCore.setThumbnailListingWatched(watch->isActive() && listing.isLocal()
+                                         && !listing.getIsRecursive());
 }
 
 void QVThumbnailStrip::filesChanged(bool rescan, const QSet<QString> &paths, bool all)
 {
     auto &core = imageCore;
-    if (rescan && !directoryChangeTimer.isActive())
-        directoryChangeTimer.start();
+    if (rescan) {
+        fullListingCheck |= all;
+        if (!fullListingCheck)
+            listingChanges.unite(paths);
+        if (!directoryChangeTimer.isActive())
+            directoryChangeTimer.start();
+    }
 
     QSet<QString> invalidate;
     QRect affected;
@@ -736,7 +756,7 @@ int QVThumbnailStrip::slotAt(const QPoint &pos) const
 
 bool QVThumbnailStrip::hitTest(const QPoint &pos) const
 {
-    return canBrowseAt(pos) && outgoingSurface.isNull() && slotAt(pos) >= 0;
+    return canBrowseAt(pos) && slotAt(pos) >= 0;
 }
 
 int QVThumbnailStrip::previewCount() const
@@ -855,35 +875,18 @@ void QVThumbnailStrip::refreshVisible(const bool imageCommitted)
         }
         const int next = core.getCurrentFileDetails().loadedIndexInFolder;
         const bool changed = currentIndex != next;
-        QImage previous;
-        if (imageCommitted && changed && listVersion == core.thumbnailListVersion()
-            && opacityValue > 0.001 && !QVCocoaFunctions::reduceThumbnailMotion()) {
-            previous = transitionSnapshot();
-        }
-        if (imageCommitted && changed)
+        if (imageCommitted && changed) {
+            const bool animate = listVersion == core.thumbnailListVersion() && opacityValue > 0.001
+                    && !QVCocoaFunctions::reduceThumbnailMotion();
+            selectionFade.stop();
+            selectionProgress = animate ? 0 : 1;
             browsePosition = next;
+            if (animate)
+                selectionFade.start();
+        }
         rebuild();
         requestPreviews();
-        const qreal dpr = view->viewport()->devicePixelRatioF();
-        if (!previous.isNull()) {
-            selectionFade.stop();
-            outgoingSurface = fitTransitionSurface(previous, panel.size(), dpr);
-            outgoingDirty = true;
-            selectionProgress = 0;
-            updateRendering(true);
-            selectionFade.start();
-        } else {
-            if (imageCommitted && changed) {
-                finishTransition();
-            } else if (!outgoingSurface.isNull()) {
-                const auto fitted = fitTransitionSurface(outgoingSurface, panel.size(), dpr);
-                if (fitted.cacheKey() != outgoingSurface.cacheKey()) {
-                    outgoingSurface = fitted;
-                    outgoingDirty = true;
-                }
-            }
-            updateRendering(true);
-        }
+        updateRendering(true);
     }
     if (!blocked())
         updatePointer(lastPointer, true);
@@ -971,23 +974,18 @@ void QVThumbnailStrip::animateTo(const bool visible)
         updatePointer(lastPointer, false);
 }
 
-void QVThumbnailStrip::hideImmediately()
+void QVThumbnailStrip::hideImmediately(bool releaseContent)
 {
     enterTimer.stop();
     leaveTimer.stop();
     fade.stop();
     selectionFade.stop();
-    outgoingSurface = { };
-    outgoingDirty = false;
     selectionProgress = 1;
     browsePosition = -1;
     ++previewGeneration;
-    if (!visibleCells.isEmpty())
+    const bool hadPanel = !isHidden();
+    if (hadPanel)
         previewQueue().unsubscribe(this);
-    visibleCells.clear();
-    const bool hadPanel = !panel.isEmpty();
-    panel = { };
-    background = { };
     animatedContent = { };
     pressedSlot = -1;
     hoverSlot = -1;
@@ -995,8 +993,17 @@ void QVThumbnailStrip::hideImmediately()
     targetOpacity = 0;
     opacityValue = 0;
     emit cursorHoldRequested(false);
-    presentation.clearNativeThumbnailSurface();
-    nativeSurface = false;
+    if (releaseContent) {
+        visibleCells.clear();
+        panel = { };
+        background = { };
+        if (nativeSurface) {
+            presentation.clearNativeThumbnailSurface();
+            nativeSurface = false;
+        }
+    } else if (nativeSurface && hadPanel) {
+        presentation.setNativeThumbnailOpacity(0);
+    }
     accessibilityActive = false;
     reportedAccessibleFocus = nullptr;
     hide();
@@ -1227,119 +1234,52 @@ void QVThumbnailStrip::activate(const int slot)
 {
     auto &core = imageCore;
     if (slot < 0 || slot >= visibleCells.size() || !waitingPath.isEmpty()
-        || !outgoingSurface.isNull() || core.thumbnailNavigationBusy()
-        || !core.thumbnailListingReady())
+        || core.thumbnailNavigationBusy() || !core.thumbnailListingReady())
         return;
     const auto &cell = visibleCells.at(slot);
     if (cell.index < 0 || cell.index == currentIndex)
         return;
-    const QString path = cell.path;
-    const int index = cell.index;
-    const auto version = cell.version;
-    const quint64 snapshot = listVersion;
-    const quint64 request = ++activationGeneration;
-    const auto done = [owner = QPointer<QVThumbnailStrip>(this), request, snapshot, path, index,
-                       version](const QByteArray &verified) {
-        if (!owner || owner->activationGeneration != request)
-            return;
-        owner->validationTimer.stop();
-        auto &core = owner->imageCore;
-        if (verified.isEmpty()) {
-            owner->cancelActivation();
-            emit owner->messageRequested(tr("The image is no longer available."));
-            core.markFolderInfoDirty();
-        } else if (!version.isEmpty() && version != verified) {
-            owner->cancelActivation();
-            emit owner->messageRequested(tr("The image changed. Choose it again."));
-            owner->filesChanged(false, { path.normalized(QString::NormalizationForm_C) });
-        } else if (!core.openThumbnail(index, path, snapshot, verified)) {
-            owner->cancelActivation();
-        }
-    };
-    waitingPath = path;
-    validationDone = done;
-    validationTimer.start(800);
-    submitValidation();
-    updateRendering(true);
-}
-
-void QVThumbnailStrip::submitValidation()
-{
-    if (!validationTimer.isActive() || !validationDone)
-        return;
-    const auto ticket = std::make_shared<QvAsync::State>();
-    std::function<QByteArray(const QString &)> reader = QVImageLoader::fileVersion;
+    QVImageLoader::VersionReader readVersion = QVImageLoader::fileVersion;
 #ifdef FOVELLE_HDR_SURFACE_TESTING
     if (validationReader)
-        reader = validationReader;
+        readVersion = validationReader;
 #endif
-    const auto relay = QvAsync::relayFor(*this);
-    const bool admitted = QvAsync::trySchedule(
-            [this, relay, path = waitingPath, ticket, reader = std::move(reader)] {
-                const auto verified = reader(path);
-                if (ticket->canceled.load())
-                    return;
-                emit relay->ready([this, verified, ticket] {
-                    if (validationTicket != ticket || ticket->canceled.load())
-                        return;
-                    validationTicket.reset();
-                    auto done = std::move(validationDone);
-                    done(verified);
-                });
-            },
-            QvAsync::Lane::ThumbnailMetadata);
-    if (admitted)
-        validationTicket = ticket;
-    else
-        validationAdmission.start();
+    if (!core.openThumbnail(cell.index, cell.path, listVersion, cell.version,
+                            std::move(readVersion)))
+        return;
+    waitingPath = cell.path;
+    validationTimer.start(800);
+    updateRendering(true);
 }
 
 void QVThumbnailStrip::cancelActivation()
 {
-    ++activationGeneration;
     validationTimer.stop();
-    validationAdmission.stop();
-    QvAsync::cancel(validationTicket);
-    validationTicket.reset();
-    validationDone = { };
+    imageCore.cancelThumbnailValidation();
     if (waitingPath.isEmpty())
         return;
     waitingPath.clear();
     updateRendering(true);
 }
 
-QImage QVThumbnailStrip::transitionSnapshot() const
-{
-    if (background.isNull())
-        return { };
-
-    QImage snapshot(background.size(), background.format());
-    snapshot.setDevicePixelRatio(background.devicePixelRatioF());
-    snapshot.setColorSpace(background.colorSpace());
-    snapshot.fill(Qt::transparent);
-    QPainter painter(&snapshot);
-    if (!outgoingSurface.isNull()) {
-        painter.setOpacity(1 - selectionProgress);
-        painter.drawImage(QPoint(), outgoingSurface);
-    }
-    painter.setOpacity(selectionProgress);
-    if (animatedContent.isNull())
-        drawContent(painter);
-    else
-        painter.drawImage(QPoint(), animatedContent);
-    painter.end();
-    return snapshot;
-}
-
 void QVThumbnailStrip::finishTransition()
 {
-    if (outgoingSurface.isNull())
+    if (selectionProgress == 1)
         return;
     selectionFade.stop();
-    outgoingSurface = { };
-    outgoingDirty = false;
     selectionProgress = 1;
-    updateRendering(false);
+    updateSelectionRendering();
+}
+
+void QVThumbnailStrip::updateSelectionRendering()
+{
+    if (isHidden() || selectionRect.isEmpty())
+        return;
+    if (nativeSurface) {
+        presentation.setNativeThumbnailSelection(selectionRect, panelForeground, selectionProgress);
+    } else {
+        update(selectionRect.toAlignedRect().adjusted(-2, -2, 2, 2));
+    }
 }
 
 bool QVThumbnailStrip::canBrowseAt(const QPointF &position) const
@@ -1442,11 +1382,44 @@ void QVThumbnailStrip::scrollBy(const qreal slotDelta)
 
     finishTransition();
     pressedSlot = -1;
-    browsePosition = next;
-    if (rebuild())
+    const qreal previous = std::exchange(browsePosition, next);
+    if (shiftVisibleCells(previous, next))
         requestPreviews();
     hoverSlot = slotAt(lastPointer);
-    updateRendering(true, cellClip().toAlignedRect());
+    if (!scrollRenderPending) {
+        scrollRenderPending = true;
+        QTimer::singleShot(0, this, [this] {
+            scrollRenderPending = false;
+            if (targetOpacity > 0)
+                updateRendering(true, cellClip().toAlignedRect());
+        });
+    }
+}
+
+bool QVThumbnailStrip::shiftVisibleCells(qreal previous, qreal next)
+{
+    const bool loop = imageCore.thumbnailLoopEnabled();
+    const auto anchor = [loop](qreal position) {
+        return loop ? qRound(position) : qFloor(position);
+    };
+    const int origin = anchor(previous);
+    const qreal previousFraction = previous - origin;
+    const qreal nextFraction = next - origin;
+    if (visibleCells.isEmpty() || origin != anchor(next) || qFuzzyIsNull(previousFraction)
+        || qFuzzyIsNull(nextFraction) || (previousFraction > 0) != (nextFraction > 0))
+        return rebuild();
+
+    const auto clip = cellClip();
+    const qreal delta = (previous - next) * (visibleCells.first().rect.width() + Gap);
+    bool edgeChanged = false;
+    for (auto &cell : visibleCells) {
+        const bool wasVisible = clip.intersects(cell.rect);
+        cell.rect.translate(delta, 0);
+        edgeChanged |= wasVisible != clip.intersects(cell.rect);
+    }
+    if (edgeChanged && focusSlot >= 0)
+        rebuild();
+    return edgeChanged;
 }
 
 QString QVThumbnailStrip::previewStatusText(PreviewStatus status) const
@@ -1515,16 +1488,18 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, const QRect &c
         redrawAll |= textColorChanged;
 
         const QRectF clip = cellClip();
+        selectionRect = { };
         for (int i = 0; i < visibleCells.size(); ++i) {
             auto &cell = visibleCells[i];
             if (cell.index < 0 || !clip.intersects(cell.rect))
                 continue;
             const bool hovered = i == hoverSlot;
             const bool focused = i == focusSlot;
-            const bool current = cell.index == currentIndex;
+            if (cell.index == currentIndex && !focused)
+                selectionRect = cell.rect.adjusted(1, 1, -1, -1).translated(-panel.topLeft());
             const bool waiting = cell.path == waitingPath;
-            const int style = int(cell.status) * 16 + int(hovered) + 2 * int(focused)
-                    + 4 * int(current) + 8 * int(waiting);
+            const int style =
+                    int(cell.status) * 8 + int(hovered) + 2 * int(focused) + 4 * int(waiting);
             const auto source = cell.preview.cacheKey();
             const QSize tilePixels(qCeil(cell.rect.width() * scale),
                                    qCeil(cell.rect.height() * scale));
@@ -1563,9 +1538,9 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, const QRect &c
                 painter.drawText(label, Qt::AlignCenter | Qt::TextWordWrap,
                                  extension + QLatin1Char('\n') + previewStatusText(cell.status));
             }
-            if (current || focused) {
+            if (focused) {
                 painter.setBrush(Qt::NoBrush);
-                painter.setPen(QPen(focused ? focus : foreground, 2));
+                painter.setPen(QPen(focus, 2));
                 painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4);
             }
             if (waiting) {
@@ -1592,20 +1567,19 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, const QRect &c
             }
             presentation.setNativeThumbnailContent(panel, background, clip, tiles);
         }
-        if (!outgoingSurface.isNull() && (outgoingDirty || !nativeSurface)) {
-            presentation.setNativeThumbnailTransitionSurface(panel, outgoingSurface);
-            outgoingDirty = false;
-        }
-        presentation.setNativeThumbnailTransitionProgress(selectionProgress);
+        if (contentChanged || !nativeSurface)
+            presentation.setNativeThumbnailSelection(selectionRect, panelForeground,
+                                                     selectionProgress);
         presentation.setNativeThumbnailOpacity(opacityValue);
     } else if (nativeSurface) {
         presentation.clearNativeThumbnailSurface();
     }
     nativeSurface = native;
-    const bool active = targetOpacity > 0 && opacityValue > 0.001 && outgoingSurface.isNull();
+    const bool active = targetOpacity > 0 && opacityValue > 0.001;
     if (contentChanged || accessibilityActive != active) {
+        const bool activationChanged = accessibilityActive != active;
         accessibilityActive = active;
-        syncAccessibleButtons();
+        syncAccessibleButtons(activationChanged ? QRect() : changedCell);
     }
     if (!native) {
         const QRect dirty = redrawAll
@@ -1614,7 +1588,7 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, const QRect &c
         // Qt painting applies opacity to each draw. Flatten the overlapping
         // pieces only while a group opacity is needed and patch dirty pixels
         // when a tile changes during that animation.
-        if (opacityValue >= 1 && outgoingSurface.isNull()) {
+        if (opacityValue >= 1) {
             animatedContent = { };
         } else {
             const bool allocate = animatedContent.size() != background.size()
@@ -1641,7 +1615,7 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, const QRect &c
     }
 }
 
-void QVThumbnailStrip::syncAccessibleButtons()
+void QVThumbnailStrip::syncAccessibleButtons(const QRect &changedCell)
 {
     while (accessibleButtons.size() < visibleCells.size()) {
         const int index = accessibleButtons.size();
@@ -1650,7 +1624,7 @@ void QVThumbnailStrip::syncAccessibleButtons()
         accessibleButtons.append(button);
     }
     const bool enabled = targetOpacity > 0 && opacityValue > 0.001 && !blocked()
-            && outgoingSurface.isNull() && imageCore.thumbnailListingReady();
+            && imageCore.thumbnailListingReady();
     const auto &listing = imageCore.getCurrentFileDetails().folderFileInfoList;
     for (int i = 0; i < accessibleButtons.size(); ++i) {
         auto *button = accessibleButtons.at(i);
@@ -1660,17 +1634,34 @@ void QVThumbnailStrip::syncAccessibleButtons()
             continue;
         }
         const auto &cell = visibleCells.at(i);
-        const QString name = QDir(listing.getBaseDir()).relativeFilePath(cell.path);
-        button->setAccessibleName(
-                cell.index == currentIndex
-                        ? tr("%1, current image, %2 of %3")
-                                  .arg(name)
-                                  .arg(cell.index + 1)
-                                  .arg(listing.size())
-                        : tr("%1, %2 of %3").arg(name).arg(cell.index + 1).arg(listing.size()));
-        button->setAccessibleDescription(previewStatusText(cell.status));
-        button->setGeometry(
-                cell.rect.intersected(cellClip()).toAlignedRect().translated(-panel.topLeft()));
+        if (!changedCell.isNull() && !changedCell.intersects(cell.rect.toAlignedRect()))
+            continue;
+        auto *accessible = static_cast<ThumbnailAccessibleButton *>(button);
+        if (accessible->path != cell.path || accessible->index != cell.index
+            || accessible->listingSize != listing.size() || accessible->current != currentIndex
+            || accessible->root != listing.getBaseDir()) {
+            accessible->path = cell.path;
+            accessible->index = cell.index;
+            accessible->listingSize = listing.size();
+            accessible->current = currentIndex;
+            accessible->root = listing.getBaseDir();
+            const QString name = QDir(accessible->root).relativeFilePath(cell.path);
+            button->setAccessibleName(
+                    cell.index == currentIndex
+                            ? tr("%1, current image, %2 of %3")
+                                      .arg(name)
+                                      .arg(cell.index + 1)
+                                      .arg(listing.size())
+                            : tr("%1, %2 of %3").arg(name).arg(cell.index + 1).arg(listing.size()));
+        }
+        if (accessible->status != cell.status) {
+            accessible->status = cell.status;
+            button->setAccessibleDescription(previewStatusText(cell.status));
+        }
+        const auto geometry =
+                cell.rect.intersected(cellClip()).toAlignedRect().translated(-panel.topLeft());
+        if (button->geometry() != geometry)
+            button->setGeometry(geometry);
         button->setEnabled(waitingPath.isEmpty());
         button->show();
     }
@@ -1687,15 +1678,19 @@ void QVThumbnailStrip::paintEvent(QPaintEvent *)
     if (presentation.usesNativeHDRNavigationOverlay() || background.isNull())
         return;
     QPainter painter(this);
-    if (!outgoingSurface.isNull()) {
-        painter.setOpacity(opacityValue * (1 - selectionProgress));
-        painter.drawImage(QPoint(), outgoingSurface);
-    }
-    painter.setOpacity(opacityValue * selectionProgress);
+    painter.setOpacity(opacityValue);
     if (animatedContent.isNull())
         drawContent(painter);
     else
         painter.drawImage(QPoint(), animatedContent);
+    if (!selectionRect.isEmpty()) {
+        painter.setClipRect(cellClip().translated(-panel.topLeft()), Qt::IntersectClip);
+        painter.setOpacity(opacityValue * selectionProgress);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(panelForeground, 2));
+        painter.drawRoundedRect(selectionRect, 4, 4);
+    }
 }
 
 bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
@@ -1712,7 +1707,7 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
         wheelOwner = ScrollOwner::None;
         nativeGestureOwner = ScrollOwner::None;
         cancelActivation();
-        hideImmediately();
+        hideImmediately(type == QEvent::Hide || type == QEvent::Close);
     }
     if (watched == qApp && type == QEvent::DynamicPropertyChange) {
         const auto *change = static_cast<QDynamicPropertyChangeEvent *>(event);
@@ -1825,7 +1820,7 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
                 return true;
             }
             if (type != QEvent::MouseButtonRelease && mouse->modifiers() == Qt::NoModifier
-                && canBrowseAt(pos) && (slotAt(pos) >= 0 || !outgoingSurface.isNull())) {
+                && canBrowseAt(pos) && slotAt(pos) >= 0) {
                 ownsPress = true;
                 pressedSlot = type == QEvent::MouseButtonPress && hitTest(pos) ? slotAt(pos) : -1;
                 pressedPosition = pos;

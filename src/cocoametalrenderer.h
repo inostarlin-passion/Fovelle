@@ -174,8 +174,7 @@ public:
     void clearBoundaryHintOverlay();
     void setThumbnailContent(const QRectF &rect, const QImage &background, const QRectF &clip,
                              const QList<ThumbnailTile> &tiles);
-    void setThumbnailTransitionSurface(const QRectF &rect, const QImage &image);
-    void setThumbnailTransitionProgress(qreal progress);
+    void setThumbnailSelection(const QRectF &rect, const QColor &color, qreal opacity);
     void setThumbnailOpacity(qreal opacity);
     void clearThumbnailSurface();
     HDRRendererDiagnostics diagnostics() const;

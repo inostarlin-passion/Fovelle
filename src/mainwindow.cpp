@@ -286,55 +286,8 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
     });
     markConstruction("graphics-view-ready");
 
-    thumbnailStrip = new QVThumbnailStrip(*this, *graphicsView, graphicsView->thumbnailImageCore(),
-                                          graphicsView->nativePresentation(),
-                                          [this] { return getViewportPosition().obscuredHeight; });
-    thumbnailStrip->setTheme(qvApp->getSettingsManager().getEnum<Qv::Theme>("theme"));
-    connect(graphicsView, &QVGraphicsView::fileChanged, thumbnailStrip,
-            &QVThumbnailStrip::imageCommitted);
-    connect(thumbnailStrip, &QVThumbnailStrip::messageRequested, this,
-            &MainWindow::showThumbnailMessage);
-    connect(thumbnailStrip, &QVThumbnailStrip::cursorHoldRequested, graphicsView,
-            &QVGraphicsView::holdThumbnailCursor);
-    thumbnailStrip->setHoverEnabled(
-            qvApp->getSettingsManager().getBoolean("thumbnailhoverenabled"));
-    connect(&qvApp->getSettingsManager(), &SettingsManager::thumbnailHoverChanged, thumbnailStrip,
-            &QVThumbnailStrip::setHoverEnabled);
-    connect(thumbnailStrip, &QVThumbnailStrip::overlayGeometryChanged, this, [this] {
-        if (navigationBoundaryHint)
-            updateNavigationBoundaryHintGeometry();
-    });
-    initializeNavigationButtons();
-
-    navigationBoundaryHint = new NavigationBoundaryHint(graphicsView->viewport());
-    navigationBoundaryHint->setProperty("transitionDurationMs",
-                                        NavigationBoundaryHintAnimationDuration);
-    navigationBoundaryHint->setProperty("displayDurationMs", NavigationBoundaryHintDisplayDuration);
-    navigationBoundaryHint->hide();
-    navigationBoundaryHintAnimation = new QPropertyAnimation(this, "boundaryHintOpacity", this);
-    navigationBoundaryHintAnimation->setObjectName(
-            QStringLiteral("navigationBoundaryHintOpacityAnimation"));
-    navigationBoundaryHintAnimation->setDuration(NavigationBoundaryHintAnimationDuration);
-    navigationBoundaryHintAnimation->setEasingCurve(QEasingCurve::InOutQuad);
-    connect(navigationBoundaryHintAnimation, &QPropertyAnimation::finished, this, [this]() {
-        if (navigationBoundaryHintAnimation->endValue().toReal() > 0.5) {
-            navigationBoundaryHintTimer->start(NavigationBoundaryHintDisplayDuration);
-        } else {
-            navigationBoundaryHint->hide();
-            graphicsView->nativePresentation().clearHDRBoundaryHintOverlay();
-        }
-    });
-    navigationBoundaryHintTimer = new QTimer(this);
-    navigationBoundaryHintTimer->setObjectName(
-            QStringLiteral("navigationBoundaryHintDisplayTimer"));
-    navigationBoundaryHintTimer->setSingleShot(true);
-    navigationBoundaryHintTimer->setInterval(NavigationBoundaryHintDisplayDuration);
-    connect(navigationBoundaryHintTimer, &QTimer::timeout, this, [this]() {
-        navigationBoundaryHintAnimation->stop();
-        navigationBoundaryHintAnimation->setStartValue(currentBoundaryHintOpacity);
-        navigationBoundaryHintAnimation->setEndValue(0.0);
-        navigationBoundaryHintAnimation->start();
-    });
+    connect(&graphicsView->thumbnailImageCore(), &QVImageCore::imageRequestStarted, this,
+            &MainWindow::ensureThumbnailStrip);
     connect(graphicsView, &QVGraphicsView::navigationBoundaryReached, this,
             &MainWindow::showNavigationBoundaryHint);
 
@@ -475,7 +428,7 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
             leaveComparison();
             return;
         }
-        if (thumbnailStrip->dismissFocus())
+        if (thumbnailStrip && thumbnailStrip->dismissFocus())
             return;
         if (windowState().testFlag(Qt::WindowFullScreen))
             exitFullScreen();
@@ -595,21 +548,29 @@ void MainWindow::ensureMenus()
     mainMenuBar = actionManager.buildMenuBar(this);
     setMenuBar(mainMenuBar);
 
-    // Stop actions conflicting with the window's actions.
-    const auto menubarActions = ActionManager::getAllNestedActions(mainMenuBar->actions());
-    for (auto action : menubarActions)
-        action->setShortcutContext(Qt::WidgetShortcut);
-
     connect(mainMenuBar, &QMenuBar::triggered, this, [this](QAction *triggeredAction) {
         ActionManager::actionTriggered(triggeredAction, this);
     });
 
-    // Add all actions to this window so keyboard shortcuts are always
-    // triggered using a virtual menu whose triggered signal is window-scoped.
+    // Register the visible menu actions with the window's shortcut map as well.
+    // Only commands with no menu entry need their own window action.
+    QSet<QString> registered;
+    const auto menuActions = ActionManager::getAllNestedActions(mainMenuBar->actions());
+    for (auto *action : menuActions) {
+        const auto data = action->data().toStringList();
+        if (action->menu() || data.isEmpty() || !actionManager.getAction(data.constFirst()))
+            continue;
+        action->setShortcutContext(Qt::WindowShortcut);
+        addAction(action);
+        registered.insert(data.constFirst());
+    }
+
     virtualMenu = new QMenu(this);
-    const auto &actionKeys = actionManager.getActionLibrary().keys();
-    for (const QString &key : actionKeys)
-        actionManager.addCloneOfAction(virtualMenu, key);
+    const auto &library = actionManager.getActionLibrary();
+    for (auto it = library.cbegin(); it != library.cend(); ++it) {
+        if (!registered.contains(it.key()))
+            actionManager.addCloneOfAction(virtualMenu, it.key());
+    }
     addActions(virtualMenu->actions());
     connect(virtualMenu, &QMenu::triggered, this, [this](QAction *triggeredAction) {
         ActionManager::actionTriggered(triggeredAction, this);
@@ -830,6 +791,67 @@ bool MainWindow::areNavigationButtonsSupported(const int windowWidth)
     return windowWidth >= NavigationButtonMinimumWindowWidth;
 }
 
+void MainWindow::ensureThumbnailStrip()
+{
+    if (thumbnailStrip)
+        return;
+    thumbnailStrip = new QVThumbnailStrip(*this, *graphicsView, graphicsView->thumbnailImageCore(),
+                                          graphicsView->nativePresentation(),
+                                          [this] { return getViewportPosition().obscuredHeight; });
+    thumbnailStrip->setTheme(qvApp->getSettingsManager().getEnum<Qv::Theme>("theme"));
+    connect(graphicsView, &QVGraphicsView::fileChanged, thumbnailStrip,
+            &QVThumbnailStrip::imageCommitted);
+    connect(thumbnailStrip, &QVThumbnailStrip::messageRequested, this,
+            &MainWindow::showThumbnailMessage);
+    connect(thumbnailStrip, &QVThumbnailStrip::cursorHoldRequested, graphicsView,
+            &QVGraphicsView::holdThumbnailCursor);
+    thumbnailStrip->setHoverEnabled(
+            qvApp->getSettingsManager().getBoolean("thumbnailhoverenabled"));
+    connect(&qvApp->getSettingsManager(), &SettingsManager::thumbnailHoverChanged, thumbnailStrip,
+            &QVThumbnailStrip::setHoverEnabled);
+    connect(thumbnailStrip, &QVThumbnailStrip::overlayGeometryChanged, this, [this] {
+        if (navigationBoundaryHint)
+            updateNavigationBoundaryHintGeometry();
+    });
+}
+
+void MainWindow::ensureImageNavigation()
+{
+    if (previousImageButton)
+        return;
+    initializeNavigationButtons();
+
+    navigationBoundaryHint = new NavigationBoundaryHint(graphicsView->viewport());
+    navigationBoundaryHint->setProperty("transitionDurationMs",
+                                        NavigationBoundaryHintAnimationDuration);
+    navigationBoundaryHint->setProperty("displayDurationMs", NavigationBoundaryHintDisplayDuration);
+    navigationBoundaryHint->hide();
+    navigationBoundaryHintAnimation = new QPropertyAnimation(this, "boundaryHintOpacity", this);
+    navigationBoundaryHintAnimation->setObjectName(
+            QStringLiteral("navigationBoundaryHintOpacityAnimation"));
+    navigationBoundaryHintAnimation->setDuration(NavigationBoundaryHintAnimationDuration);
+    navigationBoundaryHintAnimation->setEasingCurve(QEasingCurve::InOutQuad);
+    connect(navigationBoundaryHintAnimation, &QPropertyAnimation::finished, this, [this]() {
+        if (navigationBoundaryHintAnimation->endValue().toReal() > 0.5) {
+            navigationBoundaryHintTimer->start(NavigationBoundaryHintDisplayDuration);
+        } else {
+            navigationBoundaryHint->hide();
+            graphicsView->nativePresentation().clearHDRBoundaryHintOverlay();
+        }
+    });
+    navigationBoundaryHintTimer = new QTimer(this);
+    navigationBoundaryHintTimer->setObjectName(
+            QStringLiteral("navigationBoundaryHintDisplayTimer"));
+    navigationBoundaryHintTimer->setSingleShot(true);
+    navigationBoundaryHintTimer->setInterval(NavigationBoundaryHintDisplayDuration);
+    connect(navigationBoundaryHintTimer, &QTimer::timeout, this, [this]() {
+        navigationBoundaryHintAnimation->stop();
+        navigationBoundaryHintAnimation->setStartValue(currentBoundaryHintOpacity);
+        navigationBoundaryHintAnimation->setEndValue(0.0);
+        navigationBoundaryHintAnimation->start();
+    });
+}
+
 void MainWindow::initializeNavigationButtons()
 {
     auto createButton = [this](const bool previous, const QString &objectName,
@@ -910,6 +932,7 @@ void MainWindow::showThumbnailMessage(const QString &message)
 
 void MainWindow::showNavigationHint(const QString &message, const QString &id)
 {
+    ensureImageNavigation();
     auto *hint = static_cast<NavigationBoundaryHint *>(navigationBoundaryHint);
     hint->setMessage(message);
     hint->setMessageId(id);
@@ -932,6 +955,8 @@ void MainWindow::showNavigationHint(const QString &message, const QString &id)
 
 void MainWindow::hideNavigationBoundaryHint()
 {
+    if (!navigationBoundaryHint)
+        return;
     navigationBoundaryHintTimer->stop();
     if (currentBoundaryHintOpacity <= 0.001) {
         navigationBoundaryHint->hide();
@@ -951,7 +976,7 @@ void MainWindow::updateNavigationBoundaryHintGeometry()
     QWidget *viewport = graphicsView->viewport();
     const QSize hintSize = navigationBoundaryHint->sizeHint();
     const int x = qMax(0, (viewport->width() - hintSize.width()) / 2);
-    const QRect stripRect = thumbnailStrip->panelRect();
+    const QRect stripRect = thumbnailStrip ? thumbnailStrip->panelRect() : QRect();
     const int y = qMax(0,
                        stripRect.isEmpty() ? viewport->height() - hintSize.height() - 24
                                            : stripRect.top() - hintSize.height() - 8);
@@ -1299,7 +1324,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     QSettings settings;
     settings.setValue("geometry", saveGeometry());
 
-    unregisterFromApplication();
+    qvApp->deleteFromActiveWindows(this);
     QMainWindow::closeEvent(event);
 }
 
@@ -1419,7 +1444,8 @@ void MainWindow::fullscreenChanged()
 void MainWindow::beginNativeFullScreenTransition()
 {
     if (!isClosing) {
-        thumbnailStrip->suppress(true);
+        if (thumbnailStrip)
+            thumbnailStrip->suppress(true);
         if (!isFullScreen() && !isMaximized() && !normalGeometryBeforeFullScreen.isValid())
             normalGeometryBeforeFullScreen = geometry();
         if (qEnvironmentVariableIsSet("FOVELLE_DIAGNOSTIC_LOG"))
@@ -1454,7 +1480,7 @@ void MainWindow::endNativeFullScreenTransition()
         comparison->candidateView()->endFullScreenPanPreservation();
         comparison->scheduleLayout();
     }
-    if (!isClosing)
+    if (!isClosing && thumbnailStrip)
         thumbnailStrip->suppress(isComparing());
 }
 
@@ -1515,8 +1541,10 @@ void MainWindow::settingsUpdated()
         updateNavigationBoundaryHintGeometry();
     }
 
-    thumbnailStrip->setTheme(theme);
-    thumbnailStrip->refresh();
+    if (thumbnailStrip) {
+        thumbnailStrip->setTheme(theme);
+        thumbnailStrip->refresh();
+    }
 
     // repaint in case background color changed
     update();
@@ -1540,6 +1568,8 @@ void MainWindow::openRecent(int i)
 
 void MainWindow::fileChanged(const bool isRestoringState)
 {
+    if (getIsPixmapLoaded())
+        ensureImageNavigation();
     hideNavigationBoundaryHint();
     openWithPopulatedFilePath.clear();
     disableActions();
@@ -1589,7 +1619,7 @@ void MainWindow::syncSortParameters()
 
 void MainWindow::focusThumbnails()
 {
-    if (!isComparing())
+    if (!isComparing() && thumbnailStrip)
         QTimer::singleShot(0, thumbnailStrip, &QVThumbnailStrip::focusStrip);
 }
 
@@ -2398,8 +2428,10 @@ void MainWindow::toggleComparison()
     if (isClosing || !comparison || !comparison->canStart())
         return;
     cancelSlideshow();
-    thumbnailStrip->dismissFocus();
-    thumbnailStrip->suppress(true);
+    if (thumbnailStrip) {
+        thumbnailStrip->dismissFocus();
+        thumbnailStrip->suppress(true);
+    }
     hideNavigationButtonsImmediately();
     hideNavigationBoundaryHint();
     comparison->enter();
@@ -2410,7 +2442,7 @@ void MainWindow::leaveComparison()
     if (!isComparing())
         return;
     comparison->leave();
-    if (!isClosing)
+    if (!isClosing && thumbnailStrip)
         thumbnailStrip->suppress(false);
     syncThumbnailActions();
 }
@@ -2676,7 +2708,8 @@ void MainWindow::toggleSlideshow()
         slideshowTimer->start();
     else
         slideshowTimer->stop();
-    thumbnailStrip->setSlideshowRunning(isStarting);
+    if (thumbnailStrip)
+        thumbnailStrip->setSlideshowRunning(isStarting);
     syncSlideshowAction();
 }
 

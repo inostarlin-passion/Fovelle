@@ -176,6 +176,10 @@ bool SettingsManager::isDefault(const QString &key) const
 void SettingsManager::migrateOldSettings()
 {
     QSettings migrationMarker;
+    constexpr int settingsRevision = 1;
+    const auto revisionKey = QStringLiteral("settingsMigrationRevision");
+    if (migrationMarker.value(revisionKey).toInt() == settingsRevision)
+        return;
     if (!migrationMarker.contains("firstlaunch")) {
         copyFromOfficial();
         // The legacy import is a one-time operation. Without this marker a
@@ -280,6 +284,8 @@ void SettingsManager::migrateOldSettings()
         if (settings.value(it.key()) != it.value())
             settings.setValue(it.key(), it.value());
     }
+    settings.endGroup();
+    settings.setValue(revisionKey, settingsRevision);
 }
 
 void SettingsManager::copyFromOfficial()

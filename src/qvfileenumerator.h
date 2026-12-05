@@ -4,6 +4,8 @@
 #include "imagecoresettings.h"
 #include "asyncwork.h"
 #include <QSet>
+#include <QHash>
+#include <optional>
 #include <QCollator>
 #include <QList>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
@@ -29,8 +31,11 @@ public:
         CompatibleFileList() = default;
 
         explicit CompatibleFileList(const QString &baseDir, const bool isRecursive,
-                                    const QString &physicalBaseDir = { })
-            : baseDir(baseDir), physicalBaseDir(physicalBaseDir), isRecursive(isRecursive)
+                                    const QString &physicalBaseDir = { }, bool local = false)
+            : baseDir(baseDir),
+              physicalBaseDir(physicalBaseDir),
+              isRecursive(isRecursive),
+              local(local)
         {
         }
 
@@ -38,11 +43,18 @@ public:
         QString getPhysicalBaseDir() const { return physicalBaseDir; }
 
         bool getIsRecursive() const { return isRecursive; }
+        bool isLocal() const { return local; }
+        int indexOfPath(const QFileInfo &file) const;
 
     private:
+        friend class QVFileEnumerator;
+        void rebuildPathIndex();
+        QMultiHash<QString, int> pathIndex;
+
         QString baseDir;
         QString physicalBaseDir;
         bool isRecursive{ false };
+        bool local = false;
     };
 
     explicit QVFileEnumerator(QObject *parent = nullptr);
@@ -58,9 +70,12 @@ public:
         bool skipHiddenFiles = false;
         quint32 randomSeed = 0;
         QCollator collator;
+        bool discoverFormatsOnScan = false;
     };
     ScanOptions scanOptions() const;
     static CompatibleFileList scan(const QString &dirPath, const ScanOptions &options);
+    static std::optional<CompatibleFileList>
+    scanChanges(CompatibleFileList current, const ScanOptions &options, const QSet<QString> &paths);
     CompatibleFileList getCompatibleFiles(const QString &dirPath) const;
     QvAsync::Ticket scanAsync(const QString &dirPath, QObject *receiver,
                               std::function<void(CompatibleFileList)> completion,
@@ -76,12 +91,6 @@ signals:
     void sortParametersChanged();
 
 protected:
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-    static qint64 getFileTimeSortKey(const QDirListing::DirEntry &dirEntry,
-                                     const QFileDevice::FileTime type);
-#else
-    static qint64 getFileTimeSortKey(const QFileInfo &fileInfo, const QFileDevice::FileTime type);
-#endif
     qint64 getRandomSortKey(const QString &filePath) const;
 
 private:
@@ -92,6 +101,7 @@ private:
 
     QSet<QString> extensions;
     QSet<QString> mimeTypes;
+    bool discoverFormatsOnScan = false;
     bool isLoopFoldersEnabled{ false };
     Qv::SortMode sortMode{ Qv::SortMode::Name };
     bool sortDescending{ false };

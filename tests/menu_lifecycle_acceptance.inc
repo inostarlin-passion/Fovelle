@@ -33,7 +33,10 @@ void WindowBehaviorTests::testLateMenuState()
     auto &manager = qvApp->getActionManager();
     const auto check = [&](const QString &key, const QString &text, bool checked) {
         const auto actions = manager.getAllClonesOfAction(key, &window);
-        QVERIFY2(actions.size() >= 3, qPrintable(key)); // main, virtual, context
+        QCOMPARE(actions.size(), 2);
+        QCOMPARE(std::count_if(actions.cbegin(), actions.cend(), [&](QAction *action) {
+                     return window.actions().contains(action);
+                 }), 1);
         for (QAction *action : actions) {
             if (!text.isEmpty()) QCOMPARE(action->text(), text);
             if (action->isCheckable()) QCOMPARE(action->isChecked(), checked);
@@ -85,7 +88,7 @@ void WindowBehaviorTests::testLateFullscreenMenu()
     QTRY_VERIFY_WITH_TIMEOUT(window.isFullScreen(), 5000);
     window.getContextMenuForTesting();
     auto actions = qvApp->getActionManager().getAllClonesOfAction("fullscreen", &window);
-    QVERIFY(actions.size() >= 3);
+    QCOMPARE(actions.size(), 2);
     bool allExit = true;
     for (auto *action : actions) allExit &= action->text() == MainWindow::tr("Exit F&ull Screen");
     window.toggleFullScreen();
@@ -108,7 +111,7 @@ void WindowBehaviorTests::testLatePauseMenu()
     window.pause();
     window.getContextMenuForTesting();
     const auto actions = qvApp->getActionManager().getAllClonesOfAction("pause", &window);
-    QVERIFY(actions.size() >= 3);
+    QCOMPARE(actions.size(), 2);
     for (auto *action : actions) {
         QCOMPARE(action->text(), MainWindow::tr("Res&ume"));
         QVERIFY(action->isEnabled());

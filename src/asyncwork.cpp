@@ -4,7 +4,6 @@
 #include <QSet>
 #include <QSettings>
 #include <QThreadPool>
-#include <QRunnable>
 #include <QElapsedTimer>
 #include <cstdlib>
 #include <csignal>
@@ -47,11 +46,27 @@ QThreadPool &thumbnailPool(QvAsync::Lane lane)
 {
     struct Pool : QThreadPool
     {
-        Pool() { setMaxThreadCount(2); }
+        explicit Pool(int concurrency) { setMaxThreadCount(concurrency); }
     };
-    static Pool decode;
-    static Pool metadata;
+    static Pool decode(3);
+    static Pool metadata(2);
     return lane == QvAsync::Lane::ThumbnailDecode ? decode : metadata;
+}
+
+QThreadPool &conversionPool(QvAsync::Lane lane)
+{
+    struct Pool : QThreadPool
+    {
+        Pool() { setMaxThreadCount(1); }
+    };
+    static Pool preview;
+    static Pool estimate;
+    static Pool thumbnail;
+    if (lane == QvAsync::Lane::ConversionPreview)
+        return preview;
+    if (lane == QvAsync::Lane::ConversionEstimate)
+        return estimate;
+    return thumbnail;
 }
 
 QThreadPool &threadPool(QvAsync::Lane lane)
@@ -62,8 +77,12 @@ QThreadPool &threadPool(QvAsync::Lane lane)
     case QvAsync::Lane::Comparison:
         return comparisonPool();
     case QvAsync::Lane::ThumbnailDecode:
-    case QvAsync::Lane::ThumbnailMetadata:
+    case QvAsync::Lane::ThumbnailActivation:
         return thumbnailPool(lane);
+    case QvAsync::Lane::ConversionPreview:
+    case QvAsync::Lane::ConversionEstimate:
+    case QvAsync::Lane::ConversionThumbnail:
+        return conversionPool(lane);
     case QvAsync::Lane::Shared:
         return pool();
     }
@@ -129,17 +148,6 @@ bool QvAsync::schedule(std::function<void()> work, int priority, Lane lane)
 {
     return defaultExecutor().submit(std::move(work), priority, lane);
 }
-bool QvAsync::trySchedule(std::function<void()> work, Lane lane)
-{
-    QMutexLocker lock(&admissionMutex);
-    if (stopping.load())
-        return false;
-    auto *runnable = QRunnable::create(std::move(work));
-    if (threadPool(lane).tryStart(runnable))
-        return true;
-    delete runnable;
-    return false;
-}
 QvAsync::Ticket QvAsync::setCurrentTicket(Ticket ticket)
 {
     return std::exchange(currentTicket, std::move(ticket));
@@ -164,29 +172,29 @@ bool drainPools(int timeoutMs, bool reopen)
     QMutexLocker draining(&drainMutex);
     QElapsedTimer elapsed;
     elapsed.start();
-    auto &thumbnailDecode = thumbnailPool(QvAsync::Lane::ThumbnailDecode);
-    auto &thumbnailMetadata = thumbnailPool(QvAsync::Lane::ThumbnailMetadata);
+    using QvAsync::Lane;
+    QThreadPool *const lanes[] = { &pool(),
+                                   &foregroundPool(),
+                                   &comparisonPool(),
+                                   &thumbnailPool(Lane::ThumbnailDecode),
+                                   &thumbnailPool(Lane::ThumbnailActivation),
+                                   &conversionPool(Lane::ConversionPreview),
+                                   &conversionPool(Lane::ConversionEstimate),
+                                   &conversionPool(Lane::ConversionThumbnail) };
     {
         QMutexLocker admission(&admissionMutex);
         stopping.store(true);
         ++deliveryGeneration;
     }
     // Destruct captured values outside the admission lock.
-    pool().clear();
-    foregroundPool().clear();
-    comparisonPool().clear();
-    thumbnailDecode.clear();
-    thumbnailMetadata.clear();
+    for (auto *lane : lanes)
+        lane->clear();
     const auto remaining = [&] {
         return timeoutMs < 0 ? -1 : qMax(0, timeoutMs - static_cast<int>(elapsed.elapsed()));
     };
-    const bool sharedComplete = waitForPool(pool(), remaining());
-    const bool foregroundComplete = waitForPool(foregroundPool(), remaining());
-    const bool thumbnailDecodeComplete = waitForPool(thumbnailDecode, remaining());
-    const bool thumbnailMetadataComplete = waitForPool(thumbnailMetadata, remaining());
-    const bool comparisonComplete = waitForPool(comparisonPool(), remaining());
-    const bool complete = sharedComplete && foregroundComplete && comparisonComplete
-            && thumbnailDecodeComplete && thumbnailMetadataComplete;
+    bool complete = true;
+    for (auto *lane : lanes)
+        complete &= waitForPool(*lane, remaining());
     if (complete && reopen) {
         QMutexLocker admission(&admissionMutex);
         stopping.store(false);
@@ -205,8 +213,9 @@ void QvAsync::finishOrExit(int exitCode, int timeoutMs)
     if (drainPools(timeoutMs, false))
         return;
     // No Qt destruction while an uninterruptible native decoder is using Qt.
-    // The only writes here are temporary downloads and saved preferences;
-    // windows cancel/delete downloads before this boundary.
+    // Read-only jobs and journal recovery can be abandoned at this boundary.
+    // Windows cancel downloads and the conversion panel finishes publication
+    // before teardown reaches this point.
     QSettings().sync();
     {
         QMutexLocker lock(&childrenMutex);

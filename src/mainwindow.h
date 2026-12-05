@@ -280,6 +280,8 @@ private:
     bool isComparing() const;
     QVGraphicsView *viewForZoom() const;
     void ensureMenus();
+    void ensureThumbnailStrip();
+    void ensureImageNavigation();
     void unregisterFromApplication();
     void syncMenuState();
     void syncTitlebarAction();

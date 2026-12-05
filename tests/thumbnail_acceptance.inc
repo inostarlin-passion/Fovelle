@@ -12,7 +12,7 @@ struct ThumbnailWindow
     QTemporaryDir dir;
     MainWindow window;
     QVGraphicsView *view = window.findChild<QVGraphicsView *>("graphicsView");
-    QVThumbnailStrip *strip = window.findChild<QVThumbnailStrip *>();
+    QVThumbnailStrip *strip = nullptr;
     bool originalQuit = qvApp->quitOnLastWindowClosed();
     QString first;
     QString next;
@@ -33,6 +33,8 @@ struct ThumbnailWindow
             createTestImage(dir, QStringLiteral("%1").arg(i, 2, 10, QLatin1Char('0')), Qt::yellow,
                             QSize(120, 80));
         window.openFile(first);
+        strip = window.findChild<QVThumbnailStrip *>();
+        Q_ASSERT(strip);
     }
 
     ~ThumbnailWindow()
@@ -624,7 +626,7 @@ void WindowBehaviorTests::testThumbnailTransition()
     fixture.window.nextFile();
     QTRY_VERIFY(fixture.strip->transitionProgress() > 0 && fixture.strip->transitionProgress() < 1);
     QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), fixture.next);
-    QVERIFY(!fixture.strip->hitTest(fixture.nextCenter()));
+    QVERIFY(fixture.strip->hitTest(fixture.nextCenter()));
     QTRY_COMPARE(fixture.strip->transitionProgress(), 1.0);
     QVERIFY(qAbs(fixture.cellCenter(1).x() - fixture.strip->panelRect().center().x()) <= 1);
 }
@@ -1613,7 +1615,7 @@ void WindowBehaviorTests::testThumbnailValidationRetry()
     fixture.hover();
     QTRY_COMPARE(fixture.strip->opacity(), 1.0);
     QTRY_VERIFY(!thumbnailCell(fixture, third).preview.isNull());
-    ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailMetadata, 2);
+    ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailActivation, 2);
     QTRY_COMPARE(busy.entered->available(), 2);
     QTest::mouseClick(fixture.view->viewport(), Qt::LeftButton, { }, fixture.nextCenter());
     QTest::qWait(950);
@@ -1725,8 +1727,8 @@ void WindowBehaviorTests::testThumbnailPreviewStates()
     QTRY_VERIFY(fixture.strip->available());
     QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 1000));
     {
-        ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, 2);
-        QTRY_COMPARE(busy.entered->available(), 2);
+        ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, 3);
+        QTRY_COMPARE(busy.entered->available(), 3);
         fixture.strip->focusStrip();
         QCOMPARE(thumbnailCell(fixture, broken).status, Status::Loading);
     }
@@ -1816,8 +1818,8 @@ void WindowBehaviorTests::testThumbnailIncrementalDrawing()
     QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 1000));
     const auto changed = native ? fixture.next : fixture.first;
     {
-        ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, 2);
-        QTRY_COMPARE(busy.entered->available(), 2);
+        ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, 3);
+        QTRY_COMPARE(busy.entered->available(), 3);
         QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 1000));
         QTRY_VERIFY(fixture.strip->available());
         fixture.strip->focusStrip();

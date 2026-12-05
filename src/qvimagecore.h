@@ -66,9 +66,13 @@ public:
     GoToFileResult goToFile(const Qv::GoToFileMode mode, const int index = 0);
     void markFolderInfoDirty();
     void refreshThumbnailListing();
-    bool checkThumbnailListing();
+    bool checkThumbnailListing(const QSet<QString> &paths = { });
+    void setThumbnailListingWatched(bool watched) { thumbnailListingWatched = watched; }
+    void recheckUnwatchedListing();
     bool openThumbnail(int index, const QString &path, quint64 listVersion,
-                       const QByteArray &fileVersion);
+                       const QByteArray &fileVersion,
+                       QVImageLoader::VersionReader readVersion = QVImageLoader::fileVersion);
+    void cancelThumbnailValidation();
     quint64 thumbnailListVersion() const { return folderScanGeneration; }
     bool thumbnailListingReady() const { return !folderInfoDirty && pendingFolderPath.isEmpty(); }
     bool thumbnailNavigationBusy() const { return loadInProgress || openDirectoryAfterScan; }
@@ -113,7 +117,8 @@ signals:
     void folderInfoChanged();
     void thumbnailListingChanged();
     void imageRequestStarted();
-    void thumbnailOpenRejected();
+    void thumbnailOpenRejected(bool unavailable);
+    void thumbnailOpenVerified();
 
 protected:
     void loadPixmap(const ReadData &readData, bool comparisonImage = false);
@@ -152,6 +157,8 @@ private:
     bool loadInProgress{ false };
     bool pendingLoadDebouncesPreloading{ false };
     bool fileOrLoadPending{ false };
+    bool thumbnailValidating = false;
+    bool thumbnailListingWatched = false;
     bool folderInfoDirty{ false };
     bool comparisonPreloadsSuspended{ false };
     quint64 folderScanGeneration = 0;

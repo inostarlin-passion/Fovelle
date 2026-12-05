@@ -422,7 +422,11 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         thumbnailLayer.hidden = YES;
         thumbnailLayer.zPosition = 5.0;
         thumbnailLayer.allowsGroupOpacity = YES;
-        thumbnailOutgoingLayer = [CALayer layer];
+        thumbnailSelectionLayer = [CALayer layer];
+        thumbnailSelectionLayer.zPosition = 1;
+        thumbnailSelectionLayer.borderWidth = 2;
+        thumbnailSelectionLayer.cornerRadius = 4;
+        thumbnailSelectionLayer.hidden = YES;
         thumbnailContentLayer = [CALayer layer];
         thumbnailContentLayer.geometryFlipped = YES;
         thumbnailContentLayer.allowsGroupOpacity = YES;
@@ -432,7 +436,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         thumbnailCellsLayer.masksToBounds = YES;
         [thumbnailContentLayer addSublayer:thumbnailBackgroundLayer];
         [thumbnailContentLayer addSublayer:thumbnailCellsLayer];
-        [thumbnailLayer addSublayer:thumbnailOutgoingLayer];
+        [thumbnailCellsLayer addSublayer:thumbnailSelectionLayer];
         [thumbnailLayer addSublayer:thumbnailContentLayer];
         [navigationOverlayLayer addSublayer:thumbnailLayer];
         boundaryHintLayer = [[CALayer layer] retain];
@@ -955,31 +959,28 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         [CATransaction commit];
     }
 
-    void setThumbnailTransitionSurface(const QRectF &rect, const QImage &image)
+    void setThumbnailSelection(const QRectF &rect, const QColor &color, qreal opacity)
     {
-        if (!thumbnailLayer || image.isNull())
-            return;
-        syncViewportLayerGeometry();
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        thumbnailLayer.frame = thumbnailFrame(rect, CGRectGetHeight(navigationOverlayLayer.bounds));
-        thumbnailOutgoingLayer.frame = thumbnailLayer.bounds;
-        uploadThumbnailImage(thumbnailOutgoingLayer, image);
-        [CATransaction commit];
-    }
-
-    void setThumbnailTransitionProgress(const qreal progress)
-    {
-        const float bounded = std::clamp<float>(progress, 0.0F, 1.0F);
-        if (thumbnailContentLayer.opacity == bounded
-            && (bounded < 1.0F || !thumbnailOutgoingLayer.contents))
+        if (!thumbnailSelectionLayer)
             return;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        thumbnailOutgoingLayer.opacity = 1.0F - bounded;
-        thumbnailContentLayer.opacity = bounded;
-        if (bounded >= 1.0F)
-            thumbnailOutgoingLayer.contents = nil;
+        if (thumbnailSelectionColor != color) {
+            thumbnailSelectionColor = color;
+            thumbnailSelectionLayer.borderColor = [NSColor colorWithSRGBRed:color.redF()
+                                                                      green:color.greenF()
+                                                                       blue:color.blueF()
+                                                                      alpha:color.alphaF()]
+                                                          .CGColor;
+        }
+        const auto clip = thumbnailCellsLayer.frame;
+        const qreal panelHeight = CGRectGetHeight(thumbnailLayer.bounds);
+        const QPointF clipOrigin(clip.origin.x, panelHeight - CGRectGetMaxY(clip));
+        const auto frame = thumbnailFrame(rect.translated(-clipOrigin), clip.size.height);
+        if (!CGRectEqualToRect(thumbnailSelectionLayer.frame, frame))
+            thumbnailSelectionLayer.frame = frame;
+        thumbnailSelectionLayer.hidden = rect.isEmpty();
+        thumbnailSelectionLayer.opacity = std::clamp<CGFloat>(opacity, 0.0, 1.0);
         [CATransaction commit];
     }
 
@@ -1003,7 +1004,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         thumbnailCellLayers.clear();
         thumbnailBackgroundKey = 0;
         thumbnailBackgroundLayer.contents = nil;
-        thumbnailOutgoingLayer.contents = nil;
+        thumbnailSelectionLayer.hidden = YES;
         state.nativeThumbnailVisible = false;
         [CATransaction commit];
     }
@@ -2610,7 +2611,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     CALayer *navigationOverlayLayer{ nil };
     CALayer *boundaryHintLayer{ nil };
     CALayer *thumbnailLayer{ nil };
-    CALayer *thumbnailOutgoingLayer{ nil };
+    CALayer *thumbnailSelectionLayer{ nil };
+    QColor thumbnailSelectionColor;
     CALayer *thumbnailContentLayer{ nil };
     CALayer *thumbnailBackgroundLayer{ nil };
     CALayer *thumbnailCellsLayer{ nil };
@@ -2783,17 +2785,11 @@ void QVCocoaFunctions::HDRRenderer::setThumbnailContent(const QRectF &rect,
         impl->setThumbnailContent(rect, background, clip, tiles);
 }
 
-void QVCocoaFunctions::HDRRenderer::setThumbnailTransitionSurface(const QRectF &rect,
-                                                                  const QImage &image)
+void QVCocoaFunctions::HDRRenderer::setThumbnailSelection(const QRectF &rect, const QColor &color,
+                                                          qreal opacity)
 {
     if (impl)
-        impl->setThumbnailTransitionSurface(rect, image);
-}
-
-void QVCocoaFunctions::HDRRenderer::setThumbnailTransitionProgress(const qreal progress)
-{
-    if (impl)
-        impl->setThumbnailTransitionProgress(progress);
+        impl->setThumbnailSelection(rect, color, opacity);
 }
 
 void QVCocoaFunctions::HDRRenderer::setThumbnailOpacity(const qreal opacity)

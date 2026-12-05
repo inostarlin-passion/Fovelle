@@ -19,5 +19,5 @@ assert 'backgroundThreadPool' not in h and 'QFutureWatcher' not in h
 assert 'QvAsync::run(' in request and 'QPointer<MainWindow>' in request
 assert 'provider = openWithItemProvider' in request
 assert 'QSettings().sync();' in a and 'QvAsync::finishOrExit();' in a
-assert 'int timeoutMs = 1500' in (r/'src/asyncwork.h').read_text()
+assert 'ShutdownGraceMs = 250' in (r/'src/asyncwork.h').read_text()
 print('PASS S2: cancellation, weak owner, application drain and persistence retained')

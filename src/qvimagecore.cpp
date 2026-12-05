@@ -35,6 +35,13 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
         emit animatedFrameChanged(rect);
     });
 
+    connect(&imageLoader, &QVImageLoader::versionedImageVerified, this, [this](quint64 requestId) {
+        if (requestId == pendingLoadRequestId) {
+            thumbnailValidating = false;
+            emit thumbnailOpenVerified();
+        }
+    });
+
     connect(&imageLoader, &QVImageLoader::imageReady, this,
             [this](const quint64 requestId, const ReadData &readData) {
                 if (requestId != pendingLoadRequestId)
@@ -42,11 +49,12 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
 
                 const bool debouncePreloading = pendingLoadDebouncesPreloading;
                 pendingLoadRequestId = 0;
+                thumbnailValidating = false;
                 loadInProgress = false;
                 pendingLoadDebouncesPreloading = false;
                 pendingSourceLifetime.reset();
                 if (readData.versionMismatch) {
-                    emit thumbnailOpenRejected();
+                    emit thumbnailOpenRejected(readData.versionUnavailable);
                     refreshDesiredImages();
                     return;
                 }
@@ -96,6 +104,7 @@ void QVImageCore::loadFile(const QString &fileName, const bool isReloading, cons
 
     cancelFileResolution();
     imageLoader.cancelPendingRequest();
+    thumbnailValidating = false;
     pendingLoadRequestId = 0;
     openDirectoryAfterScan = false;
     preloadDebounceTimer.stop();
@@ -129,11 +138,8 @@ void QVImageCore::loadFile(const QString &fileName, const bool isReloading, cons
                 const QString directory =
                         baseDir.isEmpty() ? QFileInfo(path).absolutePath() : baseDir;
                 const auto &listing = currentFileDetails.folderFileInfoList;
-                const bool inCurrentListing =
-                        std::any_of(listing.cbegin(), listing.cend(),
-                                    [&path](const QVFileEnumerator::CompatibleFile &file) {
-                                        return file.absoluteFilePath == path;
-                                    });
+                const bool inCurrentListing = listing.getBaseDir() == directory
+                        || listing.indexOfPath(QFileInfo(path)) >= 0;
                 // Preserve the base directory of a recursive listing.
                 if (!baseDir.isEmpty() || (!inCurrentListing && listing.getBaseDir() != directory))
                     updateFolderInfo(directory);
@@ -183,7 +189,13 @@ void QVImageCore::refreshThumbnailListing()
         updateFolderInfo();
 }
 
-bool QVImageCore::checkThumbnailListing()
+void QVImageCore::recheckUnwatchedListing()
+{
+    if (!thumbnailListingWatched)
+        markFolderInfoDirty();
+}
+
+bool QVImageCore::checkThumbnailListing(const QSet<QString> &paths)
 {
     if (asyncWorkShutDown)
         return true;
@@ -199,23 +211,27 @@ bool QVImageCore::checkThumbnailListing()
     const auto generation = folderScanGeneration;
     thumbnailScanTicket = QvAsync::run(
             *this,
-            [root, options = fileEnumerator.scanOptions()] {
-                return QVFileEnumerator::scan(root, options);
-            },
-            [this, generation](QVFileEnumerator::CompatibleFileList files) {
-                thumbnailScanTicket.reset();
-                if (folderScanGeneration != generation || !thumbnailListingReady())
-                    return;
-                const auto &current = currentFileDetails.folderFileInfoList;
+            [root, options = fileEnumerator.scanOptions(), paths,
+             current = currentFileDetails.folderFileInfoList]()
+                    -> std::optional<QVFileEnumerator::CompatibleFileList> {
+                if (!paths.isEmpty())
+                    return QVFileEnumerator::scanChanges(current, options, paths);
+                auto files = QVFileEnumerator::scan(root, options);
                 if (current.getIsRecursive() == files.getIsRecursive()
                     && current.getPhysicalBaseDir() == files.getPhysicalBaseDir()
                     && std::equal(current.cbegin(), current.cend(), files.cbegin(), files.cend(),
                                   [](const auto &a, const auto &b) {
                                       return a.absoluteFilePath == b.absoluteFilePath;
                                   }))
+                    return std::nullopt;
+                return files;
+            },
+            [this, generation](std::optional<QVFileEnumerator::CompatibleFileList> files) {
+                thumbnailScanTicket.reset();
+                if (!files || folderScanGeneration != generation || !thumbnailListingReady())
                     return;
                 ++folderScanGeneration;
-                currentFileDetails.folderFileInfoList = std::move(files);
+                currentFileDetails.folderFileInfoList = std::move(*files);
                 currentFileDetails.updateLoadedIndexInFolder();
                 refreshDesiredImages(!preloadDebounceTimer.isActive());
                 emit folderInfoChanged();
@@ -224,23 +240,35 @@ bool QVImageCore::checkThumbnailListing()
 }
 
 bool QVImageCore::openThumbnail(const int index, const QString &path, const quint64 listVersion,
-                                const QByteArray &fileVersion)
+                                const QByteArray &fileVersion,
+                                QVImageLoader::VersionReader readVersion)
 {
     const auto &listing = currentFileDetails.folderFileInfoList;
     if (asyncWorkShutDown || thumbnailNavigationBusy() || !thumbnailListingReady()
         || listVersion != folderScanGeneration || !currentFileDetails.isPixmapLoaded || index < 0
         || index >= listing.size() || index == currentFileDetails.loadedIndexInFolder
-        || listing.at(index).absoluteFilePath != path || fileVersion.isEmpty()) {
+        || listing.at(index).absoluteFilePath != path) {
         return false;
     }
 
     preloadDebounceTimer.stop();
     pendingLoadDebouncesPreloading = false;
     loadInProgress = true;
-    pendingLoadRequestId = imageLoader.requestVersionedImage(path, fileVersion);
-    if (!pendingLoadRequestId)
-        loadInProgress = false;
-    return pendingLoadRequestId != 0;
+    pendingLoadRequestId =
+            imageLoader.requestVersionedImage(path, fileVersion, std::move(readVersion));
+    thumbnailValidating = loadInProgress = pendingLoadRequestId != 0;
+    return thumbnailValidating;
+}
+
+void QVImageCore::cancelThumbnailValidation()
+{
+    if (!thumbnailValidating)
+        return;
+    thumbnailValidating = false;
+    loadInProgress = false;
+    pendingLoadRequestId = 0;
+    imageLoader.cancelPendingRequest();
+    refreshDesiredImages();
 }
 
 void QVImageCore::shutdownAsyncWork()
@@ -249,6 +277,7 @@ void QVImageCore::shutdownAsyncWork()
         return;
 
     asyncWorkShutDown = true;
+    thumbnailValidating = false;
     cancelFileResolution();
     QvAsync::cancel(thumbnailScanTicket);
     thumbnailScanTicket.reset();
@@ -350,16 +379,14 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
     // Vector documents own their repaint lifecycle. In particular, do not
     // probe a DOS EPS through QImageReader after the native loader has already
     // supplied the authoritative PDF result.
-    const bool staticImage = loadedVectorImage.isValid() || readData.sourceColor.isRaw
-            || readData.isMultiFrameImage || comparisonImage;
-    loadedMovie.setFileName(staticImage ? QString()
-                                        : currentFileDetails.fileInfo.absoluteFilePath(),
-                            readData.sourceLifetime);
     loadedSourceLifetime = readData.sourceLifetime;
-
-    if (!staticImage && loadedMovie.supportsAnimation() && loadedMovie.isValid()
-        && loadedMovie.frameCount() != 1)
+    if (!comparisonImage && readData.playback.animated) {
+        loadedMovie.setPreparedFileName(readData.absoluteFilePath, readData.playback,
+                                        readData.sourceLifetime);
         loadedMovie.start();
+    } else {
+        loadedMovie.setFileName(QString());
+    }
 
     currentFileDetails.isMovieLoaded = loadedMovie.state() == QVMovie::Running;
 
@@ -372,10 +399,6 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
         currentFileDetails.isNativeHDRLoaded = false;
         currentFileDetails.hdrMetadata = { };
     }
-
-    if (!currentFileDetails.isMovieLoaded)
-        if (auto device = loadedMovie.device())
-            device->close();
 
     emit fileChanged();
 }
@@ -393,6 +416,7 @@ void QVImageCore::closeImage(const bool stayInDir)
     imageLoader.clear();
     pendingSourceLifetime.reset();
     pendingLoadRequestId = 0;
+    thumbnailValidating = false;
     loadInProgress = false;
     pendingLoadDebouncesPreloading = false;
     fileOrLoadPending = false;
@@ -756,18 +780,5 @@ void QVImageCore::applySettings(const ImageCoreSettings &settings)
 
 void QVImageCore::FileDetails::updateLoadedIndexInFolder()
 {
-    const QString targetPath = fileInfo.absoluteFilePath().normalized(QString::NormalizationForm_D);
-    for (int i = 0; i < folderFileInfoList.length(); i++) {
-        // Compare absoluteFilePath first because it's way faster, but double-check with
-        // QFileInfo::operator== because it respects file system case sensitivity rules
-        QString candidatePath =
-                folderFileInfoList[i].absoluteFilePath.normalized(QString::NormalizationForm_D);
-        if (candidatePath == targetPath
-            || (candidatePath.compare(targetPath, Qt::CaseInsensitive) == 0
-                && QFileInfo(folderFileInfoList[i].absoluteFilePath) == fileInfo)) {
-            loadedIndexInFolder = i;
-            return;
-        }
-    }
-    loadedIndexInFolder = -1;
+    loadedIndexInFolder = folderFileInfoList.indexOfPath(fileInfo);
 }

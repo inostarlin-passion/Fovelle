@@ -127,44 +127,51 @@ QByteArray QVImageLoader::fileVersion(const QString &path)
     return QvFile::version(path);
 }
 
-quint64 QVImageLoader::requestVersionedImage(const QString &path, const QByteArray &version)
+quint64 QVImageLoader::requestVersionedImage(const QString &path, const QByteArray &version,
+                                             VersionReader readVersion)
 {
-    if (asyncWorkShutDown || version.isEmpty())
+    if (asyncWorkShutDown)
         return 0;
 
     QvAsync::cancel(foregroundValidationTicket);
     std::optional<Result> cached;
     const auto entry = entries.constFind(path);
     if (entry != entries.cend() && entry->state == State::Cached && entry->result
-        && !entry->result->errorData && entry->result->fileVersionStamp == version) {
+        && !entry->result->errorData)
         cached = entry->result;
-    }
     pendingRequest.reset();
     cancelUnwantedJobs();
 
     const auto requestId = ++nextRequestId;
     const auto read = readFunction;
     const int dimension = largestDimension;
+    const auto relay = QvAsync::relayFor(*this);
     foregroundValidationTicket = QvAsync::run(
             *this,
-            [path, version, read, dimension, cached = std::move(cached)]() mutable {
-                if (fileVersion(path) == version) {
-                    if (cached)
+            [this, path, version, read, dimension, cached = std::move(cached), relay, requestId,
+             readVersion = std::move(readVersion)]() mutable {
+                const QByteArray verified = readVersion(path);
+                if (!QvAsync::isCanceled() && !verified.isEmpty()
+                    && (version.isEmpty() || verified == version)) {
+                    if (cached && cached->fileVersionStamp == verified)
                         return std::move(*cached);
+                    emit relay->ready(
+                            [this, requestId] { emit versionedImageVerified(requestId); });
                     auto result = read(path, dimension, false);
-                    if (fileVersion(path) == version)
+                    if (!QvAsync::isCanceled() && fileVersion(path) == verified)
                         return result;
                 }
                 Result rejected;
                 rejected.absoluteFilePath = path;
                 rejected.versionMismatch = true;
+                rejected.versionUnavailable = verified.isEmpty();
                 return rejected;
             },
             [this, requestId](const Result &result) {
                 foregroundValidationTicket.reset();
                 emit imageReady(requestId, result);
             },
-            0, QvAsync::Lane::Foreground);
+            0, QvAsync::Lane::ThumbnailActivation);
     emit loadStarted(path, 0);
     return requestId;
 }
@@ -392,11 +399,14 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath,
     result.sourceIsFile = fileInfo.isFile();
     result.isMultiFrameImage = isMultiFrameImage;
     result.intrinsicSize = intrinsicSize;
-    result.decodeMilliseconds = decodeTimer.nsecsElapsed() / 1000000.0;
 
     if (result.image.isNull() && !result.vectorImage.isValid() && !result.sdrImage
         && !result.hdrImage)
         result.errorData = ErrorData{ imageReader.error(), errorString };
+    if (!result.errorData && !result.vectorImage.isValid() && !nativeResult.isRaw
+        && !isMultiFrameImage && !QvAsync::isCanceled())
+        result.playback = QVMovie::probePlayback(absoluteFilePath, imageReader);
+    result.decodeMilliseconds = decodeTimer.nsecsElapsed() / 1000000.0;
 
     return result;
 }

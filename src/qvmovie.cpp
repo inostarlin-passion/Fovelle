@@ -156,7 +156,7 @@ public:
     QVMovie *q_ptr = nullptr;
     std::shared_ptr<void> sourceLifetime;
     std::unique_ptr<QImageReader> reader = nullptr;
-    std::unique_ptr<QVCocoaFunctions::AnimatedImage> nativeAnimation;
+    std::shared_ptr<QVCocoaFunctions::AnimatedImage> nativeAnimation;
     int speed = 100;
 
     QVMovie::MovieState movieState = QVMovie::NotRunning;
@@ -746,9 +746,28 @@ void QVMovie::setFileName(const QString &fileName, std::shared_ptr<void> sourceL
 {
     stop();
     Q_D(QVMovie);
-    d->absoluteFilePath = QDir(fileName).absolutePath();
+    d->absoluteFilePath = fileName.isEmpty() ? QString() : QDir(fileName).absolutePath();
     d->reader->setFileName(fileName);
     d->configureNativeAnimation();
+    d->reset();
+    d->sourceLifetime = std::move(sourceLifetime);
+}
+
+QVMovie::PlaybackSource QVMovie::probePlayback(const QString &fileName, QImageReader &reader)
+{
+    if (auto native = nativeAnimationFor(fileName))
+        return { native->frameCount() != 1, std::move(native) };
+    return { reader.supportsAnimation() && reader.canRead() && reader.imageCount() != 1, { } };
+}
+
+void QVMovie::setPreparedFileName(const QString &fileName, const PlaybackSource &source,
+                                  std::shared_ptr<void> sourceLifetime)
+{
+    stop();
+    Q_D(QVMovie);
+    d->absoluteFilePath = fileName;
+    d->reader->setFileName(fileName);
+    d->nativeAnimation = source.native;
     d->reset();
     d->sourceLifetime = std::move(sourceLifetime);
 }

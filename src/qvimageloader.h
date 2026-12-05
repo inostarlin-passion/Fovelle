@@ -14,6 +14,7 @@
 #include <QImage>
 #include <QObject>
 #include <QThreadPool>
+#include "qvmovie.h"
 
 class QVImageLoader : public QObject
 {
@@ -41,10 +42,12 @@ public:
         QDateTime lastModified;
         bool sourceIsFile = false;
         bool isMultiFrameImage = false;
+        QVMovie::PlaybackSource playback;
         QSize intrinsicSize;
         double decodeMilliseconds = 0.0;
         QByteArray fileVersionStamp;
         bool versionMismatch = false;
+        bool versionUnavailable = false;
         bool preloadRejected = false;
         quint64 estimatedDecodedBytes = 0;
         QString preloadRejectionReason;
@@ -78,7 +81,9 @@ public:
                          std::shared_ptr<void> sourceLifetime = { });
     static QByteArray fileVersion(const QString &path);
     static Result readComparisonImage(const QString &path);
-    quint64 requestVersionedImage(const QString &path, const QByteArray &version);
+    using VersionReader = std::function<QByteArray(const QString &)>;
+    quint64 requestVersionedImage(const QString &path, const QByteArray &version,
+                                  VersionReader readVersion = fileVersion);
     void setDesiredImages(const QList<DesiredImage> &desiredImages);
     void cancelPendingRequest();
     void clear();
@@ -89,6 +94,7 @@ public:
 
 signals:
     void imageReady(quint64 requestId, const QVImageLoader::Result &result);
+    void versionedImageVerified(quint64 requestId);
     void loadStarted(const QString &absoluteFilePath, int priority);
     void preloadSkipped(const QString &absoluteFilePath, qint64 fileSize,
                         quint64 estimatedDecodedBytes, const QString &reason);

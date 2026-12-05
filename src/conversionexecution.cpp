@@ -159,7 +159,7 @@ struct Staging
     }
 };
 
-void recoverStaging()
+void recoverStaging(const std::function<bool()> &isCanceled)
 {
     const QDir registry(cleanupLocation());
     const Descriptor root(open(QFile::encodeName(registry.absolutePath()),
@@ -169,6 +169,8 @@ void recoverStaging()
     const auto names = registry.entryList(QStringList{ ".fovelle-conversion-*.json" },
                                           QDir::Files | QDir::Hidden | QDir::NoSymLinks);
     for (const auto &entryName : names) {
+        if (isCanceled && isCanceled())
+            return;
         const QByteArray name = QFile::encodeName(entryName);
         const Descriptor journal(
                 openat(root.fd, name.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
@@ -336,9 +338,9 @@ QJsonObject commit(int stage, int directory, const QString &directoryPath, const
 }
 } // namespace
 
-void cleanAbandoned()
+void cleanAbandoned(const std::function<bool()> &isCanceled)
 {
-    recoverStaging();
+    recoverStaging(isCanceled);
 }
 
 bool accessibleOutput(const QString &path, const QString &identity)

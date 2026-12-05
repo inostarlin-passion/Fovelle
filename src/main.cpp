@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "conversioncommand.h"
 #include "conversionexecution.h"
+#include "asyncwork.h"
 #include "qvapplication.h"
 #include "qvimageloader.h"
 #include <QCheckBox>
@@ -14,7 +15,6 @@
 #include <QTabBar>
 #include <QTableWidget>
 #include <QTimer>
-#include <QThreadPool>
 
 namespace {
 class StartupTrace
@@ -75,7 +75,7 @@ int main(int argc, char *argv[])
     QVApplication app(argc, argv);
     startupTrace.mark("application-constructed");
     QTimer::singleShot(0, &app, [] {
-        QThreadPool::globalInstance()->start([] { ImageConversion::cleanAbandoned(); });
+        QvAsync::schedule([] { ImageConversion::cleanAbandoned(QvAsync::isCanceled); }, -1);
     });
     const bool systemProbe = qEnvironmentVariableIsSet("FOVELLE_SYSTEM_PROBE");
     const bool settingsSystemProbe = qEnvironmentVariableIsSet("FOVELLE_SETTINGS_SYSTEM_PROBE");

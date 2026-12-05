@@ -136,17 +136,11 @@ void NativeImagePresentation::setNativeThumbnailContent(const QRect &rect, const
         renderer->setThumbnailContent(rect, background, clip, tiles);
 }
 
-void NativeImagePresentation::setNativeThumbnailTransitionSurface(const QRect &rect,
-                                                                  const QImage &surface)
+void NativeImagePresentation::setNativeThumbnailSelection(const QRectF &rect, const QColor &color,
+                                                          qreal opacity)
 {
     if (renderer)
-        renderer->setThumbnailTransitionSurface(rect, surface);
-}
-
-void NativeImagePresentation::setNativeThumbnailTransitionProgress(const qreal progress)
-{
-    if (renderer)
-        renderer->setThumbnailTransitionProgress(progress);
+        renderer->setThumbnailSelection(rect, color, opacity);
 }
 
 void NativeImagePresentation::setNativeThumbnailOpacity(const qreal opacity)
