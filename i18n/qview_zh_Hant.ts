@@ -814,6 +814,14 @@ No write permission or file is read-only.</source>
 <context>
     <name>QVGraphicsView</name>
     <message>
+        <source>Horizontal scroll bar</source>
+        <translation>水平捲軸</translation>
+    </message>
+    <message>
+        <source>Vertical scroll bar</source>
+        <translation>垂直捲軸</translation>
+    </message>
+    <message>
         <source>Error</source>
         <translation type="vanished">錯誤</translation>
     </message>

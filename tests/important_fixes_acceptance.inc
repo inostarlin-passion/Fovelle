@@ -1,4 +1,3 @@
-// Each AC and its six-part specification is documented in reports/test_case_specification.md.
 namespace {
 void closeFixAlerts(MainWindow &window)
 {

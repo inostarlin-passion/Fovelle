@@ -642,10 +642,10 @@ void QVComparison::relativeZoom(QVGraphicsView *source, qreal factor, std::optio
         return;
     activate(source);
     auto *peer = linkedView(source, syncZoom());
-    qreal minimum = source->comparisonMinimumZoom() / source->getZoomLevel();
+    qreal minimum = source->minimumViewZoom() / source->getZoomLevel();
     qreal maximum = Qv::MaximumZoomLevel / source->getZoomLevel();
     if (peer) {
-        minimum = qMax(minimum, peer->comparisonMinimumZoom() / peer->getZoomLevel());
+        minimum = qMax(minimum, peer->minimumViewZoom() / peer->getZoomLevel());
         maximum = qMin(maximum, Qv::MaximumZoomLevel / peer->getZoomLevel());
     }
     const qreal common = qBound(minimum, factor, maximum);
@@ -675,9 +675,8 @@ void QVComparison::absoluteZoom(QVGraphicsView *source, qreal level)
     if (!hasImage(source))
         return;
     auto *peer = linkedView(source, syncZoom());
-    const qreal minimum = peer
-            ? qMax(source->comparisonMinimumZoom(), peer->comparisonMinimumZoom())
-            : source->comparisonMinimumZoom();
+    const qreal minimum = peer ? qMax(source->minimumViewZoom(), peer->minimumViewZoom())
+                               : source->minimumViewZoom();
     level = qBound(minimum, level, Qv::MaximumZoomLevel);
     source->zoomAbsolute(level, Qv::CalculateViewportCenterPos);
     rememberCenter(source);

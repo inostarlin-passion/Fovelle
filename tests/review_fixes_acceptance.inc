@@ -1,5 +1,3 @@
-// Atomic acceptance cases and their six-part specifications are in
-// reports/test_case_specification.md (2026-11-05).
 #include <csignal>
 #include <cerrno>
 namespace {

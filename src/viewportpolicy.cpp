@@ -33,8 +33,8 @@ bool shouldDisplaySmallImageAtOneToOne(const QSizeF &imageSize, const QSize &vie
                                        const Qv::WindowResizeMode windowResizeMode)
 {
     return settingEnabled && windowResizeMode == Qv::WindowResizeMode::Never && !imageSize.isEmpty()
-            && !viewportSize.isEmpty() && imageSize.width() < viewportSize.width()
-            && imageSize.height() < viewportSize.height();
+            && !viewportSize.isEmpty() && imageSize.width() <= viewportSize.width()
+            && imageSize.height() <= viewportSize.height();
 }
 
 QPointF projectZoomAnchor(const QRectF &imageViewportRect, const QPointF &requestedViewportPoint)

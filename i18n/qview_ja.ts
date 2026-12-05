@@ -647,6 +647,17 @@ No write permission or file is read-only.</source>
     </message>
 </context>
 <context>
+    <name>QVGraphicsView</name>
+    <message>
+        <source>Horizontal scroll bar</source>
+        <translation>水平スクロールバー</translation>
+    </message>
+    <message>
+        <source>Vertical scroll bar</source>
+        <translation>垂直スクロールバー</translation>
+    </message>
+</context>
+<context>
     <name>QVInfoDialog</name>
     <message>
         <source>File Info</source>

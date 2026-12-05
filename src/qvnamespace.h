@@ -14,10 +14,8 @@ namespace Qv {
 
 inline constexpr int SessionStateVersion = 1;
 
-// All zoom entry points use this one contract.  A maximum of 64.0 is
-// presented to users as 6400%; keeping it in scene-transform units avoids
-// format-specific limits and makes session restore obey the same bound as
-// wheel, pinch, keyboard, and custom zoom input.
+// Manual zoom normally starts at 1%. Fit can go lower when the image needs it.
+// The upper bound of 64.0 is presented as 6400% for all zoom entry points.
 inline constexpr qreal MinimumZoomLevel = 0.01;
 inline constexpr qreal MaximumZoomLevel = 64.0;
 

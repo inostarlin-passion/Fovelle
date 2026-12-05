@@ -647,6 +647,17 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     </message>
 </context>
 <context>
+    <name>QVGraphicsView</name>
+    <message>
+        <source>Horizontal scroll bar</source>
+        <translation>Barra de desplazamiento horizontal</translation>
+    </message>
+    <message>
+        <source>Vertical scroll bar</source>
+        <translation>Barra de desplazamiento vertical</translation>
+    </message>
+</context>
+<context>
     <name>QVInfoDialog</name>
     <message>
         <source>File Info</source>

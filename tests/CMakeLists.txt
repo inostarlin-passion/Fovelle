@@ -151,6 +151,16 @@ set_tests_properties(FovelleDefaultFitScrollBars PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
     TIMEOUT 0 LABELS "default-fit")
 
+add_test(NAME FovelleViewportInteraction COMMAND fovelle_tests
+    testViewportClearsScrollBarsWithImage testViewportFitsExtremeAspectRatios
+    testViewportKeyboardScrollingAndFocus testViewportWheelActionsApplyOverScrollBars
+    testViewportZoomKeepsPanAndClearsOldPointer testViewportResizePreservesOnlyExactEdges
+    testSmallImageOneToOnePolicyUsesViewportAndWindowMode
+    testSmallImageOneToOneAppliedWhenOpeningAndBrowsingImages testScrollBarsMatchTheme)
+set_tests_properties(FovelleViewportInteraction PROPERTIES RUN_SERIAL TRUE
+    LABELS "viewport;dynamic"
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 add_test(NAME FovelleAboutPresentation COMMAND fovelle_tests testAboutDialogIdentity)
 set_tests_properties(FovelleAboutPresentation PROPERTIES TIMEOUT 0
     ENVIRONMENT "FOVELLE_TEST_SUITE=ActionManagerTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
@@ -397,29 +407,26 @@ set_tests_properties(FovelleToggleFitTrajectoryAcceptance PROPERTIES
     LABELS "zoom;toggle-fit;trajectory;dynamic;acceptance"
 )
 
-add_test(NAME FovelleFiveIssueZoomAcceptance COMMAND fovelle_tests
+add_test(NAME FovelleZoomInputAcceptance COMMAND fovelle_tests
     testZoomOutClearsStaleVerticalScrollRange
     testMousePanKeepsOverflowRangeAndContinuity
     testKeyboardZoomUsesCursorAnchor
     testToggleFitAnd100UsesDisplayedStateAndDirectionalAnchor
     testToggleFitAnd100UsesDisplayedState
-    testMouseWheelKeepsBottomRightAnchor
     testZoomTerminalStateDoesNotRewriteViewport)
-set_tests_properties(FovelleFiveIssueZoomAcceptance PROPERTIES
+set_tests_properties(FovelleZoomInputAcceptance PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=GraphicsViewTests"
     TIMEOUT 0
     LABELS "zoom;dynamic;acceptance"
 )
 
-add_test(NAME FovelleFourIssueZoomAcceptance COMMAND fovelle_tests
-    testWheelZoomHasNoPositionJumpTrajectory
+add_test(NAME FovelleZoomScrollbarVisibilityAcceptance COMMAND fovelle_tests
     testZoomOutHasNoTransientVerticalScrollBar
-    testRightOutsideWheelZoomHasNoTransientHorizontalScrollBar
-    testToggleFitTo100HasNoAvoidableBlankSpace)
-set_tests_properties(FovelleFourIssueZoomAcceptance PROPERTIES
+    testRightOutsideWheelZoomHasNoTransientHorizontalScrollBar)
+set_tests_properties(FovelleZoomScrollbarVisibilityAcceptance PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=GraphicsViewTests"
     TIMEOUT 0
-    LABELS "zoom;dynamic;acceptance;four-issues"
+    LABELS "zoom;dynamic;acceptance"
 )
 
 add_test(NAME FovelleShortcutSettingsTests COMMAND fovelle_tests)

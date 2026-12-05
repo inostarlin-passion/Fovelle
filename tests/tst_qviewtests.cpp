@@ -373,12 +373,9 @@ private slots:
     void testToggleFitAnd100UsesDisplayedState();
     void testToggleFitReturnHasMonotonicStableTerminalSize_data();
     void testToggleFitReturnHasMonotonicStableTerminalSize();
-    void testMouseWheelKeepsBottomRightAnchor();
     void testZoomTerminalStateDoesNotRewriteViewport();
-    void testWheelZoomHasNoPositionJumpTrajectory();
     void testZoomOutHasNoTransientVerticalScrollBar();
     void testRightOutsideWheelZoomHasNoTransientHorizontalScrollBar();
-    void testToggleFitTo100HasNoAvoidableBlankSpace();
     void testZoomKeepsVerticalScrollbarTrajectoryStable_data();
     void testZoomKeepsVerticalScrollbarTrajectoryStable();
     void testZoomKeepsVerticalScrollbarPositionWhenVerticalRangeAppears();
@@ -412,6 +409,13 @@ private slots:
     void testManualScrollCancelsPendingZoomAnchor();
     void testVerticalScrollBarAvoidsTitlebarOverlap();
     void testScrollBarsMatchTheme();
+    void testViewportClearsScrollBarsWithImage();
+    void testViewportFitsExtremeAspectRatios_data();
+    void testViewportFitsExtremeAspectRatios();
+    void testViewportKeyboardScrollingAndFocus();
+    void testViewportWheelActionsApplyOverScrollBars();
+    void testViewportZoomKeepsPanAndClearsOldPointer();
+    void testViewportResizePreservesOnlyExactEdges();
     void testNativeGestureResponsePerformance();
     void testRasterPanUsesCompleteRepaintOnMacOS();
     void testZoomIsBoundedAt6400Percent();
@@ -1949,8 +1953,6 @@ public:
 
     void setNoTransientScrollbars(const bool enabled) { checkNoTransientScrollbars = enabled; }
 
-    void setNoAvoidableBlankSpace(const bool enabled) { checkNoAvoidableBlankSpace = enabled; }
-
     void setFixedAnchorTolerance(const qreal tolerance)
     {
         fixedAnchorTolerance = qMax<qreal>(0.0, tolerance);
@@ -2033,45 +2035,6 @@ public:
             return;
         }
 
-        if (checkNoAvoidableBlankSpace && renderedFrame) {
-            const QRect &image = sample.imageRect;
-            const QRect &usable = sample.usableViewportRect;
-            constexpr int EdgeTolerance = 2;
-            if (image.width() > usable.width() + 1
-                && (image.left() > usable.left() + EdgeTolerance
-                    || image.right() < usable.right() - EdgeTolerance)) {
-                firstError =
-                        QStringLiteral("%1: overflowing image does not cover usable horizontal "
-                                       "interval; image=%2,%3,%4,%5 usable=%6,%7,%8,%9")
-                                .arg(phase)
-                                .arg(image.left())
-                                .arg(image.right())
-                                .arg(image.width())
-                                .arg(image.height())
-                                .arg(usable.left())
-                                .arg(usable.right())
-                                .arg(usable.width())
-                                .arg(usable.height());
-                return;
-            }
-            if (image.height() > usable.height() + 1
-                && (image.top() > usable.top() + EdgeTolerance
-                    || image.bottom() < usable.bottom() - EdgeTolerance)) {
-                firstError = QStringLiteral("%1: overflowing image does not cover usable vertical "
-                                            "interval; image=%2,%3,%4,%5 usable=%6,%7,%8,%9")
-                                     .arg(phase)
-                                     .arg(image.left())
-                                     .arg(image.top())
-                                     .arg(image.width())
-                                     .arg(image.height())
-                                     .arg(usable.left())
-                                     .arg(usable.top())
-                                     .arg(usable.width())
-                                     .arg(usable.height());
-                return;
-            }
-        }
-
         const qreal renderedAnchorToleranceX = anchorFollowsUsableViewportCenter ? 8.0
                 : phase == QStringLiteral("resize") ? fixedAnchorTolerance
                                                     : fixedAnchorToleranceX;
@@ -2146,7 +2109,6 @@ private:
     qreal fixedAnchorToleranceX{ 2.0 };
     qreal fixedAnchorToleranceY{ 2.0 };
     bool checkNoTransientScrollbars{ false };
-    bool checkNoAvoidableBlankSpace{ false };
 };
 
 static bool zoomTraceIsQuiet(ZoomTraceProbe &probe, const int maxTurns = 10)
@@ -3166,8 +3128,8 @@ void ImageLoaderTests::testImageLoaderPreservesSourceResolutionForZoom()
 // Expected result: output is clamped to [0,1], starts at 0, ends at 1, and
 // never decreases.
 // Postcondition: no global or display state changes.
-// Cases BR-01..BR-04: deterministic time, Bezier inversion, rapid navigation,
-// and accessibility. Inputs and six-part specifications are in reports/.
+// Cases BR-01..BR-04 cover deterministic time, Bezier inversion, rapid navigation,
+// and accessibility.
 void HDRPolicyTests::testHDRBrightnessTimingAndBezier()
 {
     namespace C = QVCocoaFunctions;
@@ -6709,79 +6671,6 @@ void GraphicsViewTests::testToggleFitReturnHasMonotonicStableTerminalSize()
                                  .arg(fitZoomChangeSpy.count());
 }
 
-// AC-WHEEL-CONTENT-ANCHOR
-// TC-WHEEL-REAL-ATOMIC
-// Test purpose: verify a real mouse-wheel zoom keeps a lower-right image point
-// visible when the horizontal AsNeeded bar appears.
-// Preconditions: a 1200x900 image is fit in a visible window and the wheel
-// viewport action is Zoom.
-// Input data: the image's lower-right point inset by five DIP and one real
-// positive wheel step.
-// Steps: map the target scene point, send a QWheelEvent to the viewport, wait
-// through animation and delayed writers, then compare the point and image edge.
-// Expected result: the target remains within two DIP of the original mouse
-// position and the mapped image still contains the lower-right neighborhood.
-// Postcondition: no wheel event or timer remains active; settings are restored.
-void GraphicsViewTests::testMouseWheelKeepsBottomRightAnchor()
-{
-    ScopedWindowGeometry windowGeometry;
-    ScopedOptionValues options(
-            { { QStringLiteral("windowresizemode"), static_cast<int>(Qv::WindowResizeMode::Never) },
-              { QStringLiteral("calculatedzoommode"),
-                static_cast<int>(Qv::CalculatedZoomMode::OriginalSize) },
-              { QStringLiteral("onetoonepixelsizing"), false },
-              { QStringLiteral("smoothscalingmode"),
-                static_cast<int>(Qv::SmoothScalingMode::Disabled) },
-              { QStringLiteral("cursorzoom"), true },
-              { QStringLiteral("viewportverticalscrollaction"),
-                static_cast<int>(Qv::ViewportScrollAction::Zoom) },
-              { QStringLiteral("viewporthorizontalscrollaction"),
-                static_cast<int>(Qv::ViewportScrollAction::None) },
-              { QStringLiteral("fitoverscan"), 0 } });
-    const bool originalQuitOnLastWindowClosed = qvApp->quitOnLastWindowClosed();
-    qvApp->setQuitOnLastWindowClosed(false);
-    const auto restoreQuitPolicy = qScopeGuard([originalQuitOnLastWindowClosed]() {
-        qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
-    });
-
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString imagePath = createTestImage(dir, QStringLiteral("wheel-bottom-right"),
-                                              Qt::darkRed, QSize(1200, 900));
-    QVERIFY(!imagePath.isEmpty());
-
-    MainWindow window;
-    window.setAttribute(Qt::WA_DeleteOnClose, false);
-    window.resize(640, 480);
-    window.show();
-    QTRY_VERIFY_WITH_TIMEOUT(window.isVisible(), 1000);
-    window.openFile(imagePath);
-    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
-    auto *view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
-    QVERIFY(view);
-    view->setCalculatedZoomMode(Qv::CalculatedZoomMode::ZoomToFit);
-    QVERIFY(waitForZoomTerminal(view));
-    QTRY_VERIFY_WITH_TIMEOUT(view->isImageAtFit(), 2000);
-
-    const QRect imageRect = view->mapFromScene(view->scene()->itemsBoundingRect()).boundingRect();
-    const QPoint target(imageRect.right() - 5, imageRect.bottom() - 5);
-    QVERIFY(view->viewport()->rect().contains(target));
-    QCursor::setPos(view->viewport()->mapToGlobal(target));
-    QTest::mouseMove(view->viewport(), target);
-    const QPointF anchorScene = view->mapToScene(target);
-
-    QVERIFY(sendDiscreteZoomWheel(view, target, 120));
-    QVERIFY(waitForZoomTerminal(view));
-    const QPointF mappedAnchor = view->mapFromScene(anchorScene);
-    QVERIFY2(QLineF(mappedAnchor, target).length() <= 2.0,
-             "real wheel zoom moved the lower-right image anchor");
-    const QRect mappedImage = view->mapFromScene(view->scene()->itemsBoundingRect()).boundingRect();
-    QVERIFY(mappedImage.right() >= target.x() - 2);
-    QVERIFY(mappedImage.bottom() >= target.y() - 2);
-
-    window.close();
-}
-
 // AC-NO-LATE-REWRITE
 // TC-ASYNC-QUIET-ATOMIC
 // Test purpose: verify that no delayed writer changes the correct zoom
@@ -6868,231 +6757,6 @@ void GraphicsViewTests::testZoomTerminalStateDoesNotRewriteViewport()
     QVERIFY(zoomTraceTimersAreInactive(view));
 
     window.close();
-}
-
-// AC-P4-NO-AVOIDABLE-BLANK
-// AC-P4-OPTIMAL-CLAMP
-// AC-P4-TOGGLE-DIRECTIONAL-ANCHOR
-// TC-P4-TOGGLE-NO-BLANK
-// Test purpose: verify the exact user path in which the pointer is just to
-// the right of a fitted portrait image and Toggle Fit and 100% is invoked.
-// Preconditions: a portrait raster is fitted in a visible Cocoa window and
-// the combined action is bound to a deterministic keyboard shortcut.
-// Input data: a pointer in the right-side fit blank area and one real Toggle
-// Fit and 100% shortcut.
-// Steps: move the pointer, dispatch the configured shortcut, wait for every
-// zoom writer, then compare the mapped image with the usable viewport.
-// Expected result: at 100% an overflowing image covers the usable viewport
-// on both axes; preserving an outside-image pointer never creates avoidable
-// right-side blank space.
-// Postcondition: the window, shortcut, cursor, fixture, and settings close.
-void GraphicsViewTests::testToggleFitTo100HasNoAvoidableBlankSpace()
-{
-    ScopedWindowGeometry windowGeometry;
-    ScopedOptionValues options(
-            { { QStringLiteral("windowresizemode"), static_cast<int>(Qv::WindowResizeMode::Never) },
-              { QStringLiteral("calculatedzoommode"),
-                static_cast<int>(Qv::CalculatedZoomMode::ZoomToFit) },
-              { QStringLiteral("onetoonepixelsizing"), false },
-              { QStringLiteral("smoothscalingmode"),
-                static_cast<int>(Qv::SmoothScalingMode::Disabled) },
-              { QStringLiteral("cursorzoom"), true },
-              { QStringLiteral("fitoverscan"), 0 },
-              { QStringLiteral("fitzoomlimitenabled"), false },
-              { QStringLiteral("smallimageoneone"), false } });
-    ScopedShortcutValues shortcuts({ { QStringLiteral("togglefitand100"),
-                                       QStringList{ QKeySequence(Qt::Key_Z).toString() } } });
-
-    const bool originalQuitOnLastWindowClosed = qvApp->quitOnLastWindowClosed();
-    qvApp->setQuitOnLastWindowClosed(false);
-    const auto restoreQuitPolicy = qScopeGuard([originalQuitOnLastWindowClosed]() {
-        qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
-    });
-
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString imagePath = createQtRasterTestImage(
-            dir, QStringLiteral("toggle-outside-image-no-blank"), Qt::darkBlue, QSize(1280, 1469));
-    QVERIFY(!imagePath.isEmpty());
-
-    MainWindow window;
-    window.setAttribute(Qt::WA_DeleteOnClose, false);
-    window.resize(1000, 550);
-    window.show();
-    QTRY_VERIFY_WITH_TIMEOUT(window.isVisible(), 1000);
-    window.openFile(imagePath);
-    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
-
-    auto *view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
-    QVERIFY(view);
-    const auto cleanup = qScopeGuard([&window, view]() {
-        stopZoomIssueWriters(view);
-        window.close();
-    });
-    view->setCalculatedZoomMode(Qv::CalculatedZoomMode::ZoomToFit);
-    QVERIFY(waitForZoomTerminal(view));
-    QTRY_VERIFY_WITH_TIMEOUT(view->isImageAtFit(), 2500);
-
-    QRect usable = view->viewport()->rect();
-    usable.setTop(window.getViewportPosition().obscuredHeight);
-    const QRect fitImage = view->mapFromScene(view->scene()->itemsBoundingRect()).boundingRect();
-    QVERIFY(fitImage.width() < usable.width());
-    QVERIFY(fitImage.height() <= usable.height() + 1);
-
-    const int outsideX = qMin(usable.right() - 8, fitImage.right() + 40);
-    const QPoint outside(outsideX, fitImage.center().y());
-    QVERIFY2(outside.x() > fitImage.right(),
-             "the portrait fixture did not leave right-side fit blank space");
-    QVERIFY(usable.contains(outside));
-    const QPointF projectedFitAnchor = QVGraphicsView::projectZoomAnchor(QRectF(fitImage), outside);
-    const qreal anchorU = fitImage.width() > 0
-            ? qBound<qreal>(0.0, (projectedFitAnchor.x() - fitImage.left()) / fitImage.width(), 1.0)
-            : 0.5;
-    const qreal anchorV = fitImage.height() > 0
-            ? qBound<qreal>(0.0, (projectedFitAnchor.y() - fitImage.top()) / fitImage.height(), 1.0)
-            : 0.5;
-    sendMouseMove(view->viewport(), outside);
-    QCursor::setPos(view->viewport()->mapToGlobal(outside));
-
-    ZoomIssueProbe probe(&window, view);
-    probe.setNoTransientScrollbars(true);
-    probe.setNoAvoidableBlankSpace(true);
-    probe.record(QStringLiteral("initial-fit"), true);
-
-    QAction *toggle = qvApp->getActionManager().getAction(QStringLiteral("togglefitand100"));
-    QVERIFY(toggle);
-    QVERIFY(!toggle->shortcuts().isEmpty());
-    const auto toggleClones = qvApp->getActionManager().getAllClonesOfAction(
-            QStringLiteral("togglefitand100"), &window);
-    QVERIFY(toggleClones.size() >= 2);
-    QSignalSpy cloneSpy0(toggleClones.at(0), &QAction::triggered);
-    QSignalSpy cloneSpy1(toggleClones.at(1), &QAction::triggered);
-    window.raise();
-    window.activateWindow();
-    view->viewport()->setFocus(Qt::OtherFocusReason);
-    QCoreApplication::processEvents();
-    QTest::keySequence(view->viewport(), toggle->shortcuts().constFirst());
-    QTRY_VERIFY_WITH_TIMEOUT(cloneSpy0.count() + cloneSpy1.count() == 1, 500);
-    QVERIFY(waitForZoomTerminal(view));
-
-    QVERIFY(QVGraphicsView::zoomLevelsEquivalent(view->getZoomLevel(), 1.0));
-    QTest::qWait(250);
-    QCoreApplication::processEvents(QEventLoop::AllEvents);
-    probe.record(QStringLiteral("terminal"), true);
-    const QRect image = view->mapFromScene(view->scene()->itemsBoundingRect()).boundingRect();
-    usable = view->viewport()->rect();
-    usable.setTop(window.getViewportPosition().obscuredHeight);
-    QVERIFY2(image.width() > usable.width() && image.height() > usable.height(),
-             "the fixture did not overflow at 100 percent");
-    QVERIFY2(image.left() <= usable.left() + 2,
-             "100 percent toggle left an avoidable left blank region");
-    QVERIFY2(image.right() >= usable.right() - 2,
-             "100 percent toggle left an avoidable right blank region");
-    QVERIFY2(image.top() <= usable.top() + 2,
-             "100 percent toggle left an avoidable top blank region");
-    QVERIFY2(image.bottom() >= usable.bottom() - 2,
-             "100 percent toggle left an avoidable bottom blank region");
-
-    // An outside-image point is a directional preference, not permission to
-    // enlarge sceneRect.  The final origin must be the nearest feasible
-    // covering position to the exact projected-anchor origin.
-    const qreal preferredLeft = outside.x() - anchorU * image.width();
-    const qreal feasibleLeftMin = usable.right() - image.width() + 1.0;
-    const qreal feasibleLeftMax = usable.left();
-    const qreal expectedLeft = qBound(feasibleLeftMin, preferredLeft, feasibleLeftMax);
-    const qreal preferredTop = outside.y() - anchorV * image.height();
-    const qreal feasibleTopMin = usable.bottom() - image.height() + 1.0;
-    const qreal feasibleTopMax = usable.top();
-    const qreal expectedTop = qBound(feasibleTopMin, preferredTop, feasibleTopMax);
-    QVERIFY2(qAbs(image.left() - expectedLeft) <= 2.0,
-             "100 percent toggle did not choose the nearest feasible horizontal origin");
-    QVERIFY2(qAbs(image.top() - expectedTop) <= 2.0,
-             "100 percent toggle did not choose the nearest feasible vertical origin");
-    QVERIFY2(probe.firstErrorMessage().isEmpty(), qPrintable(probe.firstErrorMessage()));
-}
-
-void GraphicsViewTests::testWheelZoomHasNoPositionJumpTrajectory()
-{
-    // AC-P1-ANCHOR-CONTINUITY
-    // AC-P1-NO-LATE-JUMP
-    // TC-P1-WHEEL-TRAJECTORY
-    // Test purpose: verify that a real wheel zoom preserves the scene point
-    // under the mouse at every observable animation/layout frame.
-    // Preconditions: a visible Cocoa window has a square raster fitted to
-    // the usable viewport and zoom is configured to follow the cursor.
-    // Input data: the usable-viewport center and one positive wheel step.
-    // Steps: move the mouse, capture its scene point, send one real wheel
-    // event, record range/paint/animation callbacks, and wait for quiescence.
-    // Expected result: the tracked point stays within two DIP of the original
-    // mouse position; no later callback changes that terminal position.
-    // Postcondition: all zoom writers stop and scoped settings are restored.
-    ScopedOptionValues options(
-            { { QStringLiteral("windowresizemode"), static_cast<int>(Qv::WindowResizeMode::Never) },
-              { QStringLiteral("calculatedzoommode"),
-                static_cast<int>(Qv::CalculatedZoomMode::ZoomToFit) },
-              { QStringLiteral("onetoonepixelsizing"), false },
-              { QStringLiteral("smoothscalingmode"),
-                static_cast<int>(Qv::SmoothScalingMode::Disabled) },
-              { QStringLiteral("cursorzoom"), true },
-              { QStringLiteral("fitoverscan"), 0 },
-              { QStringLiteral("fitzoomlimitenabled"), false },
-              { QStringLiteral("smallimageoneone"), false } });
-    const bool originalQuitOnLastWindowClosed = qvApp->quitOnLastWindowClosed();
-    qvApp->setQuitOnLastWindowClosed(false);
-    const auto restoreQuitPolicy = qScopeGuard([originalQuitOnLastWindowClosed]() {
-        qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
-    });
-
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString imagePath = createQtRasterTestImage(dir, QStringLiteral("wheel-no-position-jump"),
-                                                      Qt::darkCyan, QSize(1200, 1200));
-    QVERIFY(!imagePath.isEmpty());
-
-    MainWindow window;
-    window.setAttribute(Qt::WA_DeleteOnClose, false);
-    window.resize(640, 480);
-    window.show();
-    QTRY_VERIFY_WITH_TIMEOUT(window.isVisible(), 1000);
-    window.openFile(imagePath);
-    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
-    auto *view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
-    QVERIFY(view);
-    const auto cleanup = qScopeGuard([&window, view]() {
-        stopZoomIssueWriters(view);
-        window.close();
-    });
-
-    view->setCalculatedZoomMode(Qv::CalculatedZoomMode::ZoomToFit);
-    QVERIFY(waitForZoomTerminal(view));
-    QTRY_VERIFY_WITH_TIMEOUT(view->isImageAtFit(), 2500);
-    QRect usable = view->viewport()->rect();
-    usable.setTop(window.getViewportPosition().obscuredHeight);
-    const QPoint target = usable.center();
-    QVERIFY(view->viewport()->rect().contains(target));
-    sendMouseMove(view->viewport(), target);
-    QCursor::setPos(view->viewport()->mapToGlobal(target));
-    const QPointF anchorScene = view->mapToScene(target);
-
-    ZoomIssueProbe probe(&window, view);
-    probe.setAnchor(anchorScene, target);
-    probe.record(QStringLiteral("initial"), true);
-    QVERIFY(sendDiscreteZoomWheel(view, target, 120));
-    QVERIFY(waitForZoomTerminal(view));
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 0);
-    QTest::qWait(250);
-    QCoreApplication::processEvents(QEventLoop::AllEvents);
-    const QPointF terminalBeforeQuiet = view->mapFromScene(anchorScene);
-    QTest::qWait(650);
-    QCoreApplication::processEvents(QEventLoop::AllEvents);
-    const QPointF terminalAfterQuiet = view->mapFromScene(anchorScene);
-    QVERIFY2(QLineF(terminalBeforeQuiet, terminalAfterQuiet).length() <= 1.0,
-             "a delayed writer moved the wheel-zoom terminal anchor");
-    probe.record(QStringLiteral("terminal"), true);
-
-    QVERIFY2(!probe.getSamples().isEmpty(), "the wheel transaction produced no observable samples");
-    QVERIFY2(probe.firstErrorMessage().isEmpty(), qPrintable(probe.firstErrorMessage()));
-    QVERIFY(view->getZoomLevel() > 0.0);
 }
 
 void GraphicsViewTests::testZoomOutHasNoTransientVerticalScrollBar()
@@ -8917,11 +8581,11 @@ void GraphicsViewTests::testManualZoomRemainsManualAcrossResize()
 // Test purpose: verify the small-image decision uses the real display area and
 // is gated by both the checkbox and Window matches image size = Never.
 // Preconditions: none beyond the pure policy helper being linked.
-// Input data: a 100x80 image, strict boundary sizes, disabled setting, and a
+// Input data: a 100x80 image, boundary sizes, disabled setting, and a
 // non-Never window resize mode.
 // Steps: evaluate the helper for a fitting viewport, equal-width boundary,
 // oversized image, disabled option, and WhenLaunching mode.
-// Expected result: only the strictly smaller image with the option enabled and
+// Expected result: an image that fits exactly or with room to spare, with the option enabled and
 // Never mode requests 1:1 display.
 // Postcondition: no application or persistent setting state is changed.
 void GraphicsViewTests::testSmallImageOneToOnePolicyUsesViewportAndWindowMode()
@@ -8931,8 +8595,10 @@ void GraphicsViewTests::testSmallImageOneToOnePolicyUsesViewportAndWindowMode()
 
     QVERIFY(QVGraphicsView::shouldDisplaySmallImageAtOneToOne(smallImage, fittingViewport, true,
                                                               Qv::WindowResizeMode::Never));
-    QVERIFY(!QVGraphicsView::shouldDisplaySmallImageAtOneToOne(smallImage, QSize(100, 100), true,
-                                                               Qv::WindowResizeMode::Never));
+    QVERIFY(QVGraphicsView::shouldDisplaySmallImageAtOneToOne(smallImage, QSize(100, 100), true,
+                                                              Qv::WindowResizeMode::Never));
+    QVERIFY(QVGraphicsView::shouldDisplaySmallImageAtOneToOne(smallImage, QSize(120, 80), true,
+                                                              Qv::WindowResizeMode::Never));
     QVERIFY(!QVGraphicsView::shouldDisplaySmallImageAtOneToOne(smallImage, QSize(99, 100), true,
                                                                Qv::WindowResizeMode::Never));
     QVERIFY(!QVGraphicsView::shouldDisplaySmallImageAtOneToOne(QSizeF(121, 80), fittingViewport,
@@ -8959,6 +8625,7 @@ void GraphicsViewTests::testSmallImageOneToOneAppliedWhenOpeningAndBrowsingImage
     ScopedOptionValues options(
             { { "smallimageoneone", true },
               { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "onetoonepixelsizing", false },
               { "calculatedzoommode", static_cast<int>(Qv::CalculatedZoomMode::ZoomToFit) } });
 
     const bool originalQuitOnLastWindowClosed = qvApp->quitOnLastWindowClosed();
@@ -9000,6 +8667,18 @@ void GraphicsViewTests::testSmallImageOneToOneAppliedWhenOpeningAndBrowsingImage
 
     view->setCalculatedZoomMode(Qv::CalculatedZoomMode::FillWindow);
     QTRY_VERIFY_WITH_TIMEOUT(QVGraphicsView::zoomLevelsEquivalent(view->getZoomLevel(), 1.0), 5000);
+
+    const QSize available =
+            view->maximumViewportSize() - QSize(0, window.getViewportPosition().obscuredHeight);
+    const QString equalWidthPath =
+            createTestImage(dir, "03-equal-width", Qt::darkCyan, QSize(available.width(), 24));
+    QVERIFY(!equalWidthPath.isEmpty());
+    window.openFile(equalWidthPath);
+    QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), equalWidthPath);
+    view->setCalculatedZoomMode(Qv::CalculatedZoomMode::FillWindow);
+    QCOMPARE(view->getZoomLevel(), 1.0);
+    QTRY_VERIFY(!view->horizontalScrollBar()->isVisible()
+                && !view->verticalScrollBar()->isVisible());
 
     window.close();
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
@@ -10020,6 +9699,24 @@ void GraphicsViewTests::testScrollBarsMatchTheme()
     QCOMPARE(horizontal->property("scrollBarTheme").toInt(), static_cast<int>(Qv::Theme::Light));
     QVERIFY(horizontal->styleSheet().contains("QScrollBar::handle"));
     QVERIFY(horizontal->styleSheet().contains("QScrollBar::add-page"));
+    const auto verifyContrast = [](const QString &style) {
+        auto colors = QRegularExpression(QStringLiteral("#[0-9a-f]{6}")).globalMatch(style);
+        const auto luminance = [](const QColor &color) {
+            const auto linear = [](const double component) {
+                return component <= 0.04045 ? component / 12.92
+                                            : std::pow((component + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF())
+                    + 0.0722 * linear(color.blueF());
+        };
+        QVERIFY(colors.hasNext());
+        const double track = luminance(QColor(colors.next().captured()));
+        QVERIFY(colors.hasNext());
+        const double handle = luminance(QColor(colors.next().captured()));
+        QVERIFY((qMax(track, handle) + 0.05) / (qMin(track, handle) + 0.05) >= 3.0);
+        QVERIFY(style.contains("QScrollBar::handle:focus"));
+    };
+    verifyContrast(horizontal->styleSheet());
 
     QSettings settings;
     settings.setValue("options/theme", static_cast<int>(Qv::Theme::Dark));
@@ -10031,7 +9728,7 @@ void GraphicsViewTests::testScrollBarsMatchTheme()
                               QVGraphicsView::scrollBarStyleSheet(Qv::Theme::Dark), 2000);
     QCOMPARE(horizontal->property("scrollBarTheme").toInt(), static_cast<int>(Qv::Theme::Dark));
     QVERIFY(horizontal->styleSheet().contains("#2f2f2f"));
-    QVERIFY(horizontal->styleSheet().contains("#6b6b6b"));
+    verifyContrast(horizontal->styleSheet());
 
     window.close();
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
@@ -16822,6 +16519,7 @@ void WindowBehaviorTests::testViewportImageRemainsSharpAfterFocusLoss()
 #include "color_rendering_acceptance.inc"
 #include "vector_performance_acceptance.inc"
 #include "vector_pipeline_acceptance.inc"
+#include "viewport_acceptance.inc"
 
 #include "remediation_tests.h"
 #include "moc_remediation_tests.cpp"

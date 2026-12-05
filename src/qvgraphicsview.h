@@ -374,9 +374,10 @@ private:
     friend class QVComparison;
     friend class NativeImagePresentation;
     QVComparison *comparison = nullptr;
-    qreal comparisonMinimumZoom() const;
+    qreal minimumViewZoom() const;
     qreal boundedViewZoom(qreal level) const;
     void panFromInput(QPointF delta);
+    void routeWheel(QWheelEvent *event, const QPoint &viewportPosition);
     void processWheel(QWheelEvent *event, const QPoint &position);
     bool processNativeGesture(QNativeGestureEvent *event, const QPoint &position);
     ZoomPlan makeZoomPlan(qreal targetZoom, const std::optional<QPoint> &targetPos) const;

@@ -111,19 +111,19 @@ void ShortcutManager::initializeShortcutsList()
             QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Backspace).toString());
     shortcutsList.append({ tr("First File"),
                            "firstfile",
-                           QStringList(QKeySequence(Qt::Key_Home).toString()),
+                           QStringList(QKeySequence(Qt::ALT | Qt::Key_Home).toString()),
                            { } });
     shortcutsList.append({ tr("Previous File"),
                            "previousfile",
-                           QStringList(QKeySequence(Qt::Key_Left).toString()),
+                           QStringList(QKeySequence(Qt::ALT | Qt::Key_Left).toString()),
                            { } });
     shortcutsList.append({ tr("Next File"),
                            "nextfile",
-                           QStringList(QKeySequence(Qt::Key_Right).toString()),
+                           QStringList(QKeySequence(Qt::ALT | Qt::Key_Right).toString()),
                            { } });
     shortcutsList.append({ tr("Last File"),
                            "lastfile",
-                           QStringList(QKeySequence(Qt::Key_End).toString()),
+                           QStringList(QKeySequence(Qt::ALT | Qt::Key_End).toString()),
                            { } });
     shortcutsList.append({ tr("Random File"),
                            "randomfile",
@@ -153,11 +153,11 @@ void ShortcutManager::initializeShortcutsList()
                            { } });
     shortcutsList.append({ tr("Rotate Right"),
                            "rotateright",
-                           QStringList(QKeySequence(Qt::Key_Up).toString()),
+                           QStringList(QKeySequence(Qt::ALT | Qt::Key_Up).toString()),
                            { } });
     shortcutsList.append({ tr("Rotate Left"),
                            "rotateleft",
-                           QStringList(QKeySequence(Qt::Key_Down).toString()),
+                           QStringList(QKeySequence(Qt::ALT | Qt::Key_Down).toString()),
                            { } });
     shortcutsList.append(
             { tr("Mirror"), "mirror", QStringList(QKeySequence(Qt::Key_F).toString()), { } });

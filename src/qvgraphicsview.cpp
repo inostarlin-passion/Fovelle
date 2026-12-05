@@ -66,6 +66,8 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
     // GraphicsView setup
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    horizontalScrollBar()->setFocusPolicy(Qt::StrongFocus);
+    verticalScrollBar()->setFocusPolicy(Qt::StrongFocus);
     setFrameShape(QFrame::NoFrame);
     setAlignment(Qt::AlignLeft | Qt::AlignTop);
     setTransformationAnchor(QGraphicsView::NoAnchor);
@@ -699,6 +701,8 @@ void QVGraphicsView::mouseDoubleClickEvent(QMouseEvent *event)
 
 bool QVGraphicsView::viewportEvent(QEvent *event)
 {
+    if (event->type() == QEvent::Leave)
+        lastMouseViewportPosition.reset();
     if (event->type() == QEvent::NativeGesture)
         return handleNativeGestureEvent(static_cast<QNativeGestureEvent *>(event));
 
@@ -756,9 +760,20 @@ bool QVGraphicsView::eventFilter(QObject *watched, QEvent *event)
 
     const bool watchedVerticalGeometry =
             watched == verticalBarGeometryWidget || watched == verticalScrollBar();
-    const bool watchedScrollGeometry = watchedVerticalGeometry
+    const bool watchedScrollWidget = watchedVerticalGeometry
             || watched == horizontalBarGeometryWidget || watched == horizontalScrollBar();
-    if (watchedScrollGeometry
+    if (watchedScrollWidget && event->type() == QEvent::Wheel) {
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        QPoint position = viewport()->mapFromGlobal(wheel->globalPosition().toPoint());
+        const QRect usable = getUsableViewportRect();
+        if (usable.isValid())
+            position = { qBound(usable.left(), position.x(), usable.right()),
+                         qBound(usable.top(), position.y(), usable.bottom()) };
+        routeWheel(wheel, position);
+        wheel->accept();
+        return true;
+    }
+    if (watchedScrollWidget
         && (event->type() == QEvent::LayoutRequest || event->type() == QEvent::Move
             || event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
         if (!zoomCommitInProgress)
@@ -792,13 +807,18 @@ void QVGraphicsView::focusOutEvent(QFocusEvent *event)
 
 void QVGraphicsView::wheelEvent(QWheelEvent *event)
 {
+    routeWheel(event, event->position().toPoint());
+}
+
+void QVGraphicsView::routeWheel(QWheelEvent *event, const QPoint &viewportPosition)
+{
     QVGraphicsView *target = comparison ? comparison->wheelTarget(this, event->phase()) : this;
     if (!target) {
         event->accept();
         return;
     }
     const QPoint position = target == this
-            ? event->position().toPoint()
+            ? viewportPosition
             : target->viewport()->mapFromGlobal(event->globalPosition().toPoint());
     target->processWheel(event, position);
 }
@@ -824,9 +844,12 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
     const bool isPhasedTouchpadScroll = isTouchpad && event->phase() != Qt::NoScrollPhase
             && event->modifiers() == Qt::NoModifier;
     if (isPhasedTouchpadScroll) {
-        const QPointF trackpadDelta = !event->pixelDelta().isNull()
-                ? QPointF(event->pixelDelta())
-                : QPointF(event->angleDelta()) / 2.0;
+        QPointF trackpadDelta = !event->pixelDelta().isNull() ? QPointF(event->pixelDelta())
+                                                              : QPointF(event->angleDelta()) / 2.0;
+        if (horizontalScrollAction == Qv::ViewportScrollAction::None)
+            trackpadDelta.setX(0);
+        if (verticalScrollAction == Qv::ViewportScrollAction::None)
+            trackpadDelta.setY(0);
         if (!trackpadDelta.isNull()) {
             cancelPostLayoutZoomAnchor();
             panFromInput(
@@ -862,6 +885,7 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
         cancelPostLayoutZoomAnchor();
     executeScrollAction(effectiveAction, effectiveDelta, eventPos, hasShiftModifier,
                         useFractionalZoom);
+    event->accept();
     logViewportState("wheel-after");
 }
 
@@ -904,6 +928,16 @@ void QVGraphicsView::keyPressEvent(QKeyEvent *event)
         }
     }
 
+    if (event->modifiers() == Qt::NoModifier
+        && (event->key() == Qt::Key_Home || event->key() == Qt::Key_End)) {
+        cancelPostLayoutZoomAnchor();
+        verticalScrollBar()->triggerAction(event->key() == Qt::Key_Home
+                                                   ? QAbstractSlider::SliderToMinimum
+                                                   : QAbstractSlider::SliderToMaximum);
+        event->accept();
+        return;
+    }
+
     // The base class has logic to scroll in response to certain key presses, but we'll
     // handle that ourselves here instead to ensure any bounds constraints are enforced.
     const int scrollXSmallSteps = event->key() == Qt::Key_Left ? -1
@@ -923,6 +957,7 @@ void QVGraphicsView::keyPressEvent(QKeyEvent *event)
                                     + (verticalScrollBar()->pageStep() * scrollYLargeSteps) };
         panFromInput(delta);
         constrainBoundsTimer->start();
+        event->accept();
         return;
     }
 
@@ -1076,8 +1111,9 @@ QString QVGraphicsView::scrollBarStyleSheet(const Qv::Theme theme)
 {
     const bool isDark = theme == Qv::Theme::Dark;
     const QString trackColor = isDark ? QStringLiteral("#2f2f2f") : QStringLiteral("#ededed");
-    const QString handleColor = isDark ? QStringLiteral("#6b6b6b") : QStringLiteral("#b0b0b0");
-    const QString handleHoverColor = isDark ? QStringLiteral("#858585") : QStringLiteral("#8f8f8f");
+    const QString handleColor = isDark ? QStringLiteral("#7d7d7d") : QStringLiteral("#808080");
+    const QString handleHoverColor = isDark ? QStringLiteral("#a0a0a0") : QStringLiteral("#646464");
+    const QString focusColor = isDark ? QStringLiteral("#ffffff") : QStringLiteral("#101010");
 
     return QStringLiteral("QScrollBar:vertical, QScrollBar:horizontal { border: none; background: "
                           "%1; margin: 0px; }"
@@ -1091,12 +1127,13 @@ QString QVGraphicsView::scrollBarStyleSheet(const Qv::Theme theme)
                           "QScrollBar::handle:vertical { min-height: 24px; margin: 0px 1px; }"
                           "QScrollBar::handle:horizontal { min-width: 24px; margin: 1px 0px; }"
                           "QScrollBar::handle:hover, QScrollBar::handle:pressed { background: %3; }"
+                          "QScrollBar::handle:focus { border: 2px solid %4; }"
                           "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical, "
                           "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { "
                           "background: %1; }"
                           "QScrollBar::add-line, QScrollBar::sub-line { background: transparent; "
                           "border: none; width: 0px; height: 0px; }")
-            .arg(trackColor, handleColor, handleHoverColor);
+            .arg(trackColor, handleColor, handleHoverColor, focusColor);
 }
 
 bool QVGraphicsView::zoomLevelsEquivalent(const qreal lhs, const qreal rhs)
@@ -1561,16 +1598,18 @@ void QVGraphicsView::setComparison(QVComparison *owner)
     scrollHelper->resetRounding();
 }
 
-qreal QVGraphicsView::comparisonMinimumZoom() const
+qreal QVGraphicsView::minimumViewZoom() const
 {
+    // Fit can need a scale below the ordinary 1% floor for a long image.
+    // Keep that scale available to relative zoom and zoom retained from another file.
     const qreal fit = calculateZoomLevelForMode(Qv::CalculatedZoomMode::ZoomToFit);
     return qMin(qMin(zoomLevel, Qv::MinimumZoomLevel), fit > 0 ? fit : Qv::MinimumZoomLevel);
 }
 
 qreal QVGraphicsView::boundedViewZoom(qreal level) const
 {
-    if (comparison && std::isfinite(level) && level < Qv::MinimumZoomLevel)
-        return qMax(comparisonMinimumZoom(), level);
+    if (std::isfinite(level) && level < Qv::MinimumZoomLevel)
+        return qMax(minimumViewZoom(), level);
     return ZoomPolicy::boundedZoomLevel(level);
 }
 
@@ -1888,7 +1927,9 @@ void QVGraphicsView::zoomRelative(const qreal relativeLevel, const std::optional
         comparison->relativeZoom(this, relativeLevel, mousePos);
         return;
     }
-    const qreal absoluteLevel = ZoomPolicy::boundedZoomLevel(zoomLevel * relativeLevel);
+    const qreal absoluteLevel = boundedViewZoom(zoomLevel * relativeLevel);
+    if (absoluteLevel == zoomLevel)
+        return;
     const std::optional<QPoint> pos = !mousePos.has_value() ? std::nullopt
             : zoomToCursor && isCursorVisible               ? mousePos
                                                             : Qv::CalculateViewportCenterPos;
@@ -2015,7 +2056,6 @@ void QVGraphicsView::applyExpensiveScaling()
                     <= ZoomPolicy::containedFitScale(getEffectiveOriginalSize(), fitViewport)) {
             // Resampling rounds the backing dimensions to whole device
             // pixels, which can put an otherwise fitted image over the edge.
-            // Preserve intentional overflow at the minimum zoom level.
             newTransformScale = qMin(newTransformScale,
                                      ZoomPolicy::containedFitScale(backingSize, fitViewport));
         }
@@ -2114,7 +2154,7 @@ qreal QVGraphicsView::calculateZoomLevelForMode(const Qv::CalculatedZoomMode mod
 
     if (fitZoomLimit.has_value() && targetRatio > fitZoomLimit.value())
         targetRatio = fitZoomLimit.value();
-    if (comparison && mode == Qv::CalculatedZoomMode::ZoomToFit && targetRatio > 0
+    if (mode == Qv::CalculatedZoomMode::ZoomToFit && targetRatio > 0
         && targetRatio < Qv::MinimumZoomLevel)
         return targetRatio;
     return ZoomPolicy::boundedZoomLevel(targetRatio);
@@ -2296,6 +2336,14 @@ void QVGraphicsView::loadSessionState(const QJsonObject &state)
         commitZoomImmediately(makeZoomPlan(targetZoom, std::nullopt));
         if (zoomChanged)
             emit zoomLevelChanged();
+    } else if (savedZoom >= 1.0 / std::numeric_limits<int>::max()
+               && savedZoom < Qv::MinimumZoomLevel) {
+        // The file has not loaded yet, so the viewport cannot recover its fit scale.
+        // Keep a saved scale that could fit an image in Qt's integer size range.
+        if (zoomLevel != savedZoom) {
+            zoomLevel = savedZoom;
+            emit zoomLevelChanged();
+        }
     } else {
         zoomAbsolute(savedZoom);
     }
@@ -2798,14 +2846,16 @@ void QVGraphicsView::refreshVerticalScrollBarGeometry()
     if (!barGeometryWidget || barGeometryWidget == this || barGeometryWidget == viewport())
         barGeometryWidget = verticalScrollBar();
 
+    const auto *mainWindow = getMainWindow();
+    const int obscuredHeight = mainWindow
+            ? mainWindow->getViewportPosition(comparison ? this : nullptr).obscuredHeight
+            : 0;
+    // Qt's page step uses the full viewport, including the covered titlebar.
+    verticalScrollBar()->setPageStep(qMax(0, viewport()->height() - obscuredHeight));
+
     const QRect geometry = barGeometryWidget->geometry();
     if (geometry.width() <= 0 || geometry.height() <= 0)
         return;
-
-    const int obscuredHeight = getMainWindow()
-            ? qMax(0,
-                   getMainWindow()->getViewportPosition(comparison ? this : nullptr).obscuredHeight)
-            : 0;
     const int adjustedTop = qMin(obscuredHeight, geometry.bottom() + 1);
     if (geometry.top() == adjustedTop)
         return;
@@ -2818,16 +2868,11 @@ void QVGraphicsView::refreshVerticalScrollBarGeometry()
 
 QVGraphicsView::ScrollEdge QVGraphicsView::getScrollEdge(const QScrollBar *scrollBar) const
 {
-    // ScrollHelper calculates the image-space range from QRect dimensions while
-    // QGraphicsView exposes an inclusive integer scrollbar range.  Releasing a
-    // drag at the visual edge can therefore leave a short (observed: two-unit)
-    // animated constraint tail before the next fullscreen request captures it.
-    constexpr int ScrollEdgeTolerance = 3;
     if (scrollBar->minimum() >= scrollBar->maximum())
         return ScrollEdge::None;
-    if (scrollBar->value() <= scrollBar->minimum() + ScrollEdgeTolerance)
+    if (scrollBar->value() == scrollBar->minimum())
         return ScrollEdge::Minimum;
-    if (scrollBar->value() >= scrollBar->maximum() - ScrollEdgeTolerance)
+    if (scrollBar->value() == scrollBar->maximum())
         return ScrollEdge::Maximum;
     return ScrollEdge::None;
 }
@@ -2864,7 +2909,9 @@ void QVGraphicsView::updateSceneRect(const std::optional<QPoint> &restoreScrollP
 
     const auto &fileDetails = getCurrentFileDetails();
     if (!fileDetails.isPixmapLoaded || fileDetails.loadedPixmapSize.isEmpty()) {
-        setSceneRect(QRectF());
+        // A null view scene rect falls back to QGraphicsScene's historical bounds.
+        constexpr qreal emptyExtent = 1.0 / Qv::MaximumZoomLevel;
+        setSceneRect(QRectF(0, 0, emptyExtent, emptyExtent));
         refreshVerticalScrollBarGeometry();
         return;
     }
@@ -2957,6 +3004,9 @@ void QVGraphicsView::applyScrollBarTheme(const Qv::Theme theme)
 void QVGraphicsView::settingsUpdated(const bool isInitialLoad)
 {
     auto &settingsManager = qvApp->getSettingsManager();
+
+    horizontalScrollBar()->setAccessibleName(tr("Horizontal scroll bar"));
+    verticalScrollBar()->setAccessibleName(tr("Vertical scroll bar"));
 
     const Qv::Theme theme = settingsManager.getEnum<Qv::Theme>("theme");
     const Qv::Theme resolvedTheme = QVCocoaFunctions::resolvedTheme(theme);

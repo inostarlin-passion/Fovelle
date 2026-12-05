@@ -1,4 +1,4 @@
-"""Static acceptance checks; six-part case descriptions live in reports/."""
+"""Static acceptance checks for native HDR brightness."""
 from pathlib import Path
 import unittest
 import re
