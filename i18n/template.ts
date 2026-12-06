@@ -698,6 +698,14 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Embedded JPEG preview: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sequence preview: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Decoder: %1</source>
         <translation type="unfinished"></translation>
     </message>

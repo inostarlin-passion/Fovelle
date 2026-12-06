@@ -708,6 +708,14 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>Vista previa: %1</translation>
     </message>
     <message>
+        <source>Embedded JPEG preview: %1</source>
+        <translation>Vista previa JPEG incrustada: %1</translation>
+    </message>
+    <message>
+        <source>Sequence preview: %1</source>
+        <translation>Vista previa de la secuencia: %1</translation>
+    </message>
+    <message>
         <source>Decoder: %1</source>
         <translation>Decodificador: %1</translation>
     </message>

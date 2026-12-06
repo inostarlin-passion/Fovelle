@@ -39,7 +39,14 @@ macx:SOURCES += \
     $$PWD/cocoaimageutils.mm \
     $$PWD/cocoametalrenderer.mm \
     $$PWD/cocoawindow.mm \
+    $$PWD/heifsequence.mm \
     $$PWD/rawpreview.mm
+
+macx {
+    FOVELLE_HEIF_CODEC_PRI = $$(FOVELLE_HEIF_CODEC_PRI)
+    isEmpty(FOVELLE_HEIF_CODEC_PRI): FOVELLE_HEIF_CODEC_PRI = $$clean_path($$PWD/../build/FovelleHeifCodecs-Release.pri)
+    !include($$FOVELLE_HEIF_CODEC_PRI): error("Build the CMake heif target first and set FOVELLE_HEIF_CODEC_PRI to the generated codec include file.")
+}
 
 HEADERS += \
     $$PWD/mainwindow.h \

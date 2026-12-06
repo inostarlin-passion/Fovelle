@@ -1381,6 +1381,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 CGAffineTransformMake(qtTransform.m11(), qtTransform.m12(), qtTransform.m21(),
                                       qtTransform.m22(), qtTransform.dx(), qtTransform.dy());
         updateImageLayerMinification(transform, nativeView.window.backingScaleFactor ?: 1.0);
+        if (image && image->sequenceSurface())
+            updatePersistentSDRBackground(viewportSize);
 
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
@@ -1440,6 +1442,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
+        persistentImageLayer.opaque = !image || !image->sequenceHasAlpha();
         persistentImageLayer.contents = reinterpret_cast<id>(surface);
         if (@available(macOS 15.0, *)) {
             state.targetHeadroom = CGImageGetContentHeadroom(surface);
@@ -1609,8 +1612,32 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
     bool setImage(const HDRImagePtr &newImage, bool retainPrevious = true)
     {
-        return setImageGraph(std::dynamic_pointer_cast<const NativeMetalImageGraph>(newImage),
-                             retainPrevious);
+        const auto graph = std::dynamic_pointer_cast<const NativeMetalImageGraph>(newImage);
+        if (!graph || !graph->sequenceSurface())
+            return setImageGraph(graph, retainPrevious);
+        if (!image || !image->sequenceSurface()) {
+            if (!setImageGraph(graph, false))
+                return false;
+        } else {
+            image = graph;
+        }
+        // The decoder prepared this frame off the GUI thread. Swap the
+        // tagged surface in the existing layer without restarting a still
+        // image's brightness ramp or rebuilding its drawable pool.
+        imageIsHDR = graph->isHDR();
+        state.contentHeadroom = graph->rendererMetadata().contentHeadroom;
+        state.transitionProgress = 1.0F;
+        state.presentedBrightnessProgress = 1.0F;
+        state.hasGainMap = graph->rendererMetadata().hasISOGainMap
+                || graph->rendererMetadata().hasAppleGainMap;
+        presentationState->firstFramePresented = YES;
+        persistentSurfacePreparationGeneration = presentationState->generation;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        installPersistentSurface(graph->sequenceSurface(), presentationState->generation, 0.0);
+        applyPresentationTarget(false);
+        [CATransaction commit];
+        return true;
     }
 
     bool setSDRImage(const SDRImagePtr &newImage, bool retainPrevious)
@@ -1767,7 +1794,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
     void invalidateGeometry()
     {
-        if (!image)
+        if (!image || image->sequenceSurface())
             return;
 
         renderPending = false;

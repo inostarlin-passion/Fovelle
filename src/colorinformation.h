@@ -46,7 +46,10 @@ struct Information
     bool gainMap{ false };
     bool hasOutput{ false };
     bool nativeOutput{ false };
+    bool nativeHDR{ false };
     bool preview{ false };
+    bool rawJpegPreview{ false };
+    bool sequencePreview{ false };
 };
 // Container evidence only: never infer embedding from a generated QColorSpace.
 bool isStandardNetpbm(const QByteArray &header);

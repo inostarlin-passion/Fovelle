@@ -2,6 +2,7 @@
 
 #import <CoreImage/CoreImage.h>
 
+#include <QScopeGuard>
 #include <libraw/libraw.h>
 #include <memory>
 #include <strings.h>
@@ -31,6 +32,31 @@ CGImageRef copyEmbeddedRawThumbnail(CGImageSourceRef source, const int longestEd
                                          colorSpace:CGImageGetColorSpace(thumbnail)];
     CGImageRelease(thumbnail);
     return transformed;
+}
+
+CGImageRef copyEmbeddedRawJpeg(CFURLRef url)
+{
+    const auto decoder = std::make_unique<LibRaw>();
+    NSURL *fileURL = (NSURL *)url;
+    if (!fileURL.isFileURL || decoder->open_file(fileURL.fileSystemRepresentation) != LIBRAW_SUCCESS
+        || decoder->unpack_thumb() != LIBRAW_SUCCESS)
+        return nullptr;
+
+    auto *preview = decoder->dcraw_make_mem_thumb();
+    if (!preview)
+        return nullptr;
+    const auto releasePreview = qScopeGuard([preview] { LibRaw::dcraw_clear_mem(preview); });
+    if (preview->type != LIBRAW_IMAGE_JPEG || !preview->data_size)
+        return nullptr;
+    const auto data = CFDataCreate(nullptr, preview->data, preview->data_size);
+    if (!data)
+        return nullptr;
+    const auto releaseData = qScopeGuard([data] { CFRelease(data); });
+    const auto source = CGImageSourceCreateWithData(data, nullptr);
+    if (!source)
+        return nullptr;
+    const auto releaseSource = qScopeGuard([source] { CFRelease(source); });
+    return CGImageSourceCreateImageAtIndex(source, 0, nullptr);
 }
 
 namespace {

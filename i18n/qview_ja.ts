@@ -708,6 +708,14 @@ No write permission or file is read-only.</source>
         <translation>プレビュー：%1</translation>
     </message>
     <message>
+        <source>Embedded JPEG preview: %1</source>
+        <translation>埋め込み JPEG プレビュー：%1</translation>
+    </message>
+    <message>
+        <source>Sequence preview: %1</source>
+        <translation>シーケンスのプレビュー：%1</translation>
+    </message>
+    <message>
         <source>Decoder: %1</source>
         <translation>デコーダー：%1</translation>
     </message>

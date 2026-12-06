@@ -889,6 +889,14 @@ No write permission or file is read-only.</source>
         <translation>預覽：%1</translation>
     </message>
     <message>
+        <source>Embedded JPEG preview: %1</source>
+        <translation>內嵌 JPEG 預覽：%1</translation>
+    </message>
+    <message>
+        <source>Sequence preview: %1</source>
+        <translation>序列預覽：%1</translation>
+    </message>
+    <message>
         <source>Decoder: %1</source>
         <translation>解碼器：%1</translation>
     </message>

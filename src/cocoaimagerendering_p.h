@@ -15,6 +15,8 @@ public:
     virtual CIImage *gainMapCIImage() const = 0;
     virtual const QvImage::HDRMetadata &rendererMetadata() const = 0;
     virtual bool isHDR() const = 0;
+    virtual CGImageRef sequenceSurface() const { return nullptr; }
+    virtual bool sequenceHasAlpha() const { return false; }
 };
 
 class NativeSDRGraph : public QvImage::SDRImage, public NativeMetalImageGraph

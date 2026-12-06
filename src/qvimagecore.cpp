@@ -10,6 +10,7 @@
 #include <QGuiApplication>
 #include <QScreen>
 #include <QElapsedTimer>
+#include <QSignalBlocker>
 #include <QSvgRenderer>
 #include <QPainter>
 
@@ -32,7 +33,22 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
         handleColorSpaceConversion(movieImage, currentFileDetails.targetColorSpace);
         currentFileDetails.actualColorSpace = movieImage.colorSpace();
         loadedPixmap = QPixmap::fromImage(std::move(movieImage));
+        if (const auto surface = loadedMovie.currentNativeFrame()) {
+            loadedHDRImage = surface;
+            currentFileDetails.hdrMetadata = surface->metadata();
+            currentFileDetails.isNativeHDRLoaded = surface->metadata().decodedToHDR;
+            currentFileDetails.isNativeSDRLoaded = !currentFileDetails.isNativeHDRLoaded;
+            currentFileDetails.baseImageSize = surface->metadata().pixelSize;
+            currentFileDetails.loadedPixmapSize = currentFileDetails.baseImageSize;
+            currentFileDetails.sourceColor.properties.depth = surface->metadata().bitsPerComponent;
+            currentFileDetails.sourceColor.decoderSpace = surface->metadata().colorSpaceName;
+            currentFileDetails.sourceColor.transfer = surface->metadata().transferFunction;
+        }
         emit animatedFrameChanged(rect);
+    });
+    connect(&loadedMovie, &QVMovie::error, this, [this](QImageReader::ImageReaderError) {
+        if (loadedMovie.hasNativeFrames())
+            currentFileDetails.hdrMetadata.sequencePreview = true;
     });
 
     connect(&imageLoader, &QVImageLoader::versionedImageVerified, this, [this](quint64 requestId) {
@@ -383,16 +399,28 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
     if (!comparisonImage && readData.playback.animated) {
         loadedMovie.setPreparedFileName(readData.absoluteFilePath, readData.playback,
                                         readData.sourceLifetime);
-        loadedMovie.start();
+        if (loadedMovie.isTimed()) {
+            loadedMovie.start();
+        } else {
+            // The loader already installed this collection's primary frame.
+            const QSignalBlocker blocker(&loadedMovie);
+            loadedMovie.start();
+        }
     } else {
         loadedMovie.setFileName(QString());
     }
 
-    currentFileDetails.isMovieLoaded = loadedMovie.state() == QVMovie::Running;
+    currentFileDetails.isMovieLoaded = loadedMovie.state() != QVMovie::NotRunning;
+    const bool nativeFrames =
+            readData.playback.native && readData.playback.native->hasNativeFrames();
+    if (nativeFrames && loadedHDRImage) {
+        currentFileDetails.isNativeHDRLoaded = readData.hdrMetadata.decodedToHDR;
+        currentFileDetails.isNativeSDRLoaded = !currentFileDetails.isNativeHDRLoaded;
+    }
 
     // A static native SDR graph cannot follow an animated source's frame
     // lifecycle. Keep those formats on QMovie/QGraphicsView.
-    if (currentFileDetails.isMovieLoaded) {
+    if (currentFileDetails.isMovieLoaded && !nativeFrames) {
         loadedSDRImage.reset();
         loadedHDRImage.reset();
         currentFileDetails.isNativeSDRLoaded = false;

@@ -61,6 +61,7 @@ find_package(ZLIB REQUIRED)
 include(cmake/Sparkle.cmake)
 include(cmake/ThumbnailCodecs.cmake)
 include(cmake/RawCodec.cmake)
+include(cmake/HeifSequenceCodecs.cmake)
 
 include(cmake/Components.cmake)
 
@@ -83,8 +84,15 @@ set_source_files_properties(${FOVELLE_LIBWEBP_NOTICES} PROPERTIES
     MACOSX_PACKAGE_LOCATION "Resources/licenses/libwebp")
 set_source_files_properties(${FOVELLE_LIBRAW_NOTICES} PROPERTIES
     MACOSX_PACKAGE_LOCATION "Resources/licenses/libraw")
+set_source_files_properties(${FOVELLE_HEIF_NOTICES} PROPERTIES
+    MACOSX_PACKAGE_LOCATION "Resources/licenses/libheif")
+set_source_files_properties(${FOVELLE_DE265_NOTICES} PROPERTIES
+    MACOSX_PACKAGE_LOCATION "Resources/licenses/libde265")
+set_source_files_properties(${FOVELLE_AOM_NOTICES} PROPERTIES
+    MACOSX_PACKAGE_LOCATION "Resources/licenses/aom")
 target_sources(${PROJECT_NAME} PRIVATE
-    ${app_icon_macos} "${FOVELLE_LIBPNG_LICENSE}" ${FOVELLE_LIBWEBP_NOTICES} ${FOVELLE_LIBRAW_NOTICES})
+    ${app_icon_macos} "${FOVELLE_LIBPNG_LICENSE}" ${FOVELLE_LIBWEBP_NOTICES} ${FOVELLE_LIBRAW_NOTICES}
+    ${FOVELLE_HEIF_NOTICES} ${FOVELLE_DE265_NOTICES} ${FOVELLE_AOM_NOTICES})
 
 set(MACOSX_ICON_FILENAME ${MACOSX_BUNDLE_ICON_FILE})
 configure_file(

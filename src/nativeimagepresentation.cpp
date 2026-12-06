@@ -561,6 +561,18 @@ void NativeImagePresentation::configureImage(bool retainPrevious)
                 && renderer->setSDRImage(view.imageCore.getLoadedSDRImage(), retainPrevious);
 }
 
+void NativeImagePresentation::updateSequenceFrame()
+{
+    if (!renderer)
+        return;
+    hdrRendererActive = renderer->setImage(view.imageCore.getLoadedHDRImage(), true);
+    if (!hdrRendererActive)
+        return;
+    const bool visible = activeRequested || view.getCurrentFileDetails().isNativeSDRLoaded;
+    renderer->setPresentationActive(visible, false);
+    requestHDRRendererUpdate();
+}
+
 void NativeImagePresentation::updateActivationForImage()
 {
     activeRequested = view.window()->isActiveWindow();

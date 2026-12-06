@@ -23,3 +23,20 @@ with `cwebp -lossless` from a binary PPM.
 RGGB mosaic. The test appends the declared mosaic as a sparse zero-filled
 tail. Orientation 6 rotates the preview's red-over-blue stripes into
 blue-on-the-left and red-on-the-right.
+
+## HDR HEIF and AVIF display
+
+`heif-display/` contains synthetic 96 × 72 BT.2020 assets with 10-bit
+channels. The three frames have blue, green, and red backgrounds and a
+shared grayscale ramp. The PQ and HLG HEIF sequences play two passes at
+400 ms and 200 ms per frame, respectively. The PQ AVIF sequence plays
+three passes at 160, 440 and 700 ms. The two collections contain three
+untimed PQ images each. The rotated AVIF uses the same sequence and
+stores a 90-degree counterclockwise transform in the track header.
+
+The source PNGs were generated from 16-bit RGB arrays with blue, green,
+and red values of 26000, 36000 and 49000, respectively. In each image
+rows 9 through 35 and columns 8 through 51 contain a 21000–50000 neutral
+ramp. The assets were encoded with libheif 1.23.7 and x265 or libaom.
+The AVIF sequence was encoded with avifenc 1.4.2 and libaom. The PQ
+files use CICP 9/16/9 and the HLG file uses CICP 9/18/9.

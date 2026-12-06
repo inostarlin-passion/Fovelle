@@ -10,6 +10,16 @@
 #include <vector>
 
 namespace {
+struct FileDescriptor
+{
+    int value;
+    ~FileDescriptor()
+    {
+        if (value >= 0)
+            close(value);
+    }
+};
+
 // AXR keeps its rendered image in the main TIFF directory chain, under the
 // standard JPEGInterchangeFormat tags. The RAW data live in a separate SubIFD.
 struct TiffReader
@@ -35,6 +45,30 @@ struct TiffReader
         const uint32_t second = shortValue(p + 2);
         return littleEndian ? first | second << 16 : second | first << 16;
     }
+
+    uint32_t primaryDirectory()
+    {
+        std::array<uint8_t, 8> header;
+        if (!read(0, header.data(), header.size()) || header[0] != header[1]
+            || (header[0] != 'I' && header[0] != 'M'))
+            return 0;
+        littleEndian = header[0] == 'I';
+        return shortValue(header.data() + 2) == 42 ? longValue(header.data() + 4) : 0;
+    }
+
+    std::vector<uint8_t> directoryEntries(uint32_t offset) const
+    {
+        std::array<uint8_t, 2> entryCount;
+        if (offset < 8 || !read(offset, entryCount.data(), entryCount.size()))
+            return { };
+        const int count = shortValue(entryCount.data());
+        if (count > 512)
+            return { };
+        std::vector<uint8_t> entries(count * 12 + 4);
+        if (!read(uint64_t(offset) + 2, entries.data(), entries.size()))
+            return { };
+        return entries;
+    }
 };
 
 uint64_t jpegArea(CGImageSourceRef source)
@@ -52,17 +86,65 @@ uint64_t jpegArea(CGImageSourceRef source)
 }
 } // namespace
 
+bool hasSonyExtendedRawLayout(CFURLRef url)
+{
+    NSURL *fileURL = (NSURL *)url;
+    if (!fileURL.isFileURL)
+        return false;
+    const FileDescriptor fd{ open(fileURL.fileSystemRepresentation,
+                                  O_RDONLY | O_CLOEXEC | O_NONBLOCK) };
+    if (fd.value < 0)
+        return false;
+    struct stat info;
+    if (fstat(fd.value, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 8)
+        return false;
+
+    TiffReader reader{ fd.value, uint64_t(info.st_size) };
+    const auto primary = reader.directoryEntries(reader.primaryDirectory());
+    uint32_t rawDirectory = 0;
+    bool sony = false;
+    for (size_t i = 0; i + 12 <= primary.size(); i += 12) {
+        const auto *entry = primary.data() + i;
+        const auto tag = reader.shortValue(entry);
+        const auto type = reader.shortValue(entry + 2);
+        const auto count = reader.longValue(entry + 4);
+        if (tag == 271 && type == 2 && count == 5) {
+            std::array<char, 5> make;
+            sony = reader.read(reader.longValue(entry + 8), make.data(), make.size())
+                    && make == std::array<char, 5>{ 'S', 'O', 'N', 'Y', '\0' };
+        } else if (tag == 330 && (type == 4 || type == 13) && count == 1) {
+            rawDirectory = reader.longValue(entry + 8);
+        }
+    }
+    if (!sony || !rawDirectory)
+        return false;
+
+    // Extended RAW stores three samples in a LinearRaw SubIFD. Ordinary
+    // mosaiced ARW files store one CFA sample per pixel.
+    const auto raw = reader.directoryEntries(rawDirectory);
+    uint16_t photometric = 0;
+    uint16_t samples = 0;
+    for (size_t i = 0; i + 12 <= raw.size(); i += 12) {
+        const auto *entry = raw.data() + i;
+        if (reader.shortValue(entry + 2) != 3 || reader.longValue(entry + 4) != 1)
+            continue;
+        const auto tag = reader.shortValue(entry);
+        if (tag == 262)
+            photometric = reader.shortValue(entry + 8);
+        else if (tag == 277)
+            samples = reader.shortValue(entry + 8);
+    }
+    return photometric == 34892 && samples == 3;
+}
+
 CGImageRef copySonyAXRPreview(CFURLRef url, const int longestEdge)
 {
     NSURL *fileURL = (NSURL *)url;
-    if (!fileURL.isFileURL || ![fileURL.pathExtension.lowercaseString isEqualToString:@"axr"])
+    if (!fileURL.isFileURL)
         return nullptr;
-    const int fd = open(fileURL.fileSystemRepresentation, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0)
-        return nullptr;
-    const auto preview = copySonyAXRPreview(fd, longestEdge);
-    close(fd);
-    return preview;
+    const FileDescriptor fd{ open(fileURL.fileSystemRepresentation,
+                                  O_RDONLY | O_CLOEXEC | O_NONBLOCK) };
+    return fd.value < 0 ? nullptr : copySonyAXRPreview(fd.value, longestEdge);
 }
 
 CGImageRef copySonyAXRPreview(const int fd, const int longestEdge)
@@ -75,29 +157,17 @@ CGImageRef copySonyAXRPreview(const int fd, const int longestEdge)
         int primaryOrientation = 1;
         if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_size >= 8) {
             TiffReader reader{ fd, uint64_t(info.st_size) };
-            std::array<uint8_t, 8> header;
-            if (reader.read(0, header.data(), header.size()) && header[0] == header[1]
-                && (header[0] == 'I' || header[0] == 'M')) {
-                reader.littleEndian = header[0] == 'I';
-                uint32_t directory = reader.shortValue(header.data() + 2) == 42
-                        ? reader.longValue(header.data() + 4)
-                        : 0;
+            if (uint32_t directory = reader.primaryDirectory()) {
                 constexpr uint32_t MaxJpegBytes = 32 * 1024 * 1024;
-                for (int i = 0; directory >= header.size() && i < 16; ++i) {
-                    std::array<uint8_t, 2> entryCount;
-                    if (!reader.read(directory, entryCount.data(), entryCount.size()))
-                        break;
-                    const int count = reader.shortValue(entryCount.data());
-                    if (count > 512)
-                        break;
-                    std::vector<uint8_t> entries(count * 12 + 4);
-                    if (!reader.read(uint64_t(directory) + 2, entries.data(), entries.size()))
+                for (int i = 0; directory && i < 16; ++i) {
+                    const auto entries = reader.directoryEntries(directory);
+                    if (entries.empty())
                         break;
                     uint32_t jpegOffset = 0;
                     uint32_t jpegSize = 0;
                     int directoryOrientation = 0;
-                    for (int j = 0; j < count; ++j) {
-                        const auto *entry = entries.data() + j * 12;
+                    for (size_t j = 0; j + 12 <= entries.size(); j += 12) {
+                        const auto *entry = entries.data() + j;
                         if (reader.longValue(entry + 4) != 1)
                             continue;
                         const auto type = reader.shortValue(entry + 2);
@@ -118,10 +188,10 @@ CGImageRef copySonyAXRPreview(const int fd, const int longestEdge)
                             break;
                         }
                     }
-                    directory = reader.longValue(entries.data() + count * 12);
+                    directory = reader.longValue(entries.data() + entries.size() - 4);
                     if (i == 0 && directoryOrientation)
                         primaryOrientation = directoryOrientation;
-                    if (jpegOffset < header.size() || jpegSize < 4 || jpegSize > MaxJpegBytes
+                    if (jpegOffset < 8 || jpegSize < 4 || jpegSize > MaxJpegBytes
                         || uint64_t(jpegOffset) + jpegSize > reader.size)
                         continue;
                     NSMutableData *data = [NSMutableData dataWithLength:jpegSize];

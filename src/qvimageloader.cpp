@@ -403,13 +403,11 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath,
     if (result.image.isNull() && !result.vectorImage.isValid() && !result.sdrImage
         && !result.hdrImage)
         result.errorData = ErrorData{ imageReader.error(), errorString };
-    // The animation viewport takes SDR frames. Preserve the native HDR
-    // rendition of a HEIF or AVIF sequence until it has an HDR playback path.
-    const bool hdrSequence = nativeResult.hdrImage
-            && (nativeResult.typeIdentifier == QStringLiteral("public.heics")
-                || nativeResult.typeIdentifier == QStringLiteral("public.avis"));
-    if (!result.errorData && !result.vectorImage.isValid() && !nativeResult.isRaw && !hdrSequence
-        && !isMultiFrameImage && !QvAsync::isCanceled())
+    if (nativeResult.sequence)
+        result.playback = { true, nativeResult.sequence };
+    else if (!result.errorData && !result.vectorImage.isValid() && !nativeResult.isRaw
+             && !nativeResult.hdrMetadata.sequencePreview && !isMultiFrameImage
+             && !QvAsync::isCanceled())
         result.playback = QVMovie::probePlayback(absoluteFilePath, imageReader);
     result.decodeMilliseconds = decodeTimer.nsecsElapsed() / 1000000.0;
 

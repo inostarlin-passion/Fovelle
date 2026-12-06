@@ -154,6 +154,13 @@ add_test(NAME FovelleRawSamples COMMAND fovelle_tests testSampleRawThumbnails)
 set_tests_properties(FovelleRawSamples PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
+add_test(NAME FovelleHdrHeifDecoding COMMAND fovelle_tests testColorHdrHeifFrames)
+set_tests_properties(FovelleHdrHeifDecoding PROPERTIES TIMEOUT 0 LABELS "hdr"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FOVELLE_TEST_SUITE=ImageLoaderTests")
+add_test(NAME FovelleHdrHeifPlayback COMMAND fovelle_tests testHdrHeifNativePlayback)
+set_tests_properties(FovelleHdrHeifPlayback PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "hdr;native-ui"
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 add_test(NAME FovelleDefaultFitScrollBars
     COMMAND fovelle_tests testDefaultFitScrollBars -v1)
 set_tests_properties(FovelleDefaultFitScrollBars PROPERTIES

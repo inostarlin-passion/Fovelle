@@ -1651,7 +1651,11 @@ void MainWindow::disableActions()
                 } else if (cloneData.last() == "conversiondisable") {
                     clone->setEnabled(canConvertImage());
                 } else if (cloneData.last() == "gifdisable") {
-                    clone->setEnabled(!isComparing() && getIsMovieLoaded());
+                    const auto &key = cloneData.first();
+                    const bool needsTimeline = key == "pause" || key.endsWith("speed");
+                    clone->setEnabled(
+                            !isComparing() && getIsMovieLoaded()
+                            && (!needsTimeline || graphicsView->getLoadedMovie().isTimed()));
                 } else if (cloneData.last() == "undodisable") {
                     clone->setEnabled(!lastDeletedFiles.isEmpty()
                                       && !lastDeletedFiles.top().pathInTrash.isEmpty());

@@ -25,6 +25,7 @@ struct NativeImageReadResult
     Qv::VectorImageData vectorImage;
     SDRImagePtr sdrImage;
     HDRImagePtr hdrImage;
+    std::shared_ptr<AnimatedImage> sequence;
     HDRMetadata hdrMetadata;
     QSize intrinsicSize;
     QString typeIdentifier;

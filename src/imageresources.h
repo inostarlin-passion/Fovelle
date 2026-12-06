@@ -23,7 +23,9 @@ struct HDRMetadata
     bool decodedToHDR{ false };
     bool usesRawExtendedDynamicRange{ false };
     bool usedRawPreview{ false };
+    bool usedRawJpegPreview{ false };
     bool usesProcessedRawPreview{ false };
+    bool sequencePreview{ false };
 };
 
 class HDRImage
@@ -31,6 +33,7 @@ class HDRImage
 public:
     virtual ~HDRImage() = default;
     virtual const HDRMetadata &metadata() const = 0;
+    virtual quint64 retainedBytes() const { return 0; }
 };
 
 using HDRImagePtr = std::shared_ptr<const HDRImage>;
@@ -44,6 +47,15 @@ public:
 };
 
 using SDRImagePtr = std::shared_ptr<const SDRImage>;
+
+struct MovieFrame
+{
+    QImage image;
+    HDRImagePtr surface;
+    int delay = 0;
+    bool end = false;
+};
+
 class AnimatedImage
 {
 public:
@@ -54,6 +66,12 @@ public:
     virtual int loopCount() const = 0;
     virtual QImage frame(int frameNumber) const = 0;
     virtual int frameDelay(int frameNumber) const = 0;
+    virtual bool isTimed() const { return true; }
+    virtual bool hasNativeFrames() const { return false; }
+    virtual MovieFrame presentationFrame(int frameNumber) const
+    {
+        return { frame(frameNumber), { }, frameDelay(frameNumber) };
+    }
 };
 
 class PDFVectorDocument

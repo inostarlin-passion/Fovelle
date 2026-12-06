@@ -13,10 +13,7 @@
 #include <QtCore/qscopedpointer.h>
 #include <QtGui/qimagereader.h>
 #include <memory>
-
-namespace QvImage {
-class AnimatedImage;
-}
+#include "imageresources.h"
 
 QT_REQUIRE_CONFIG(movie);
 
@@ -78,6 +75,9 @@ public:
     QRect frameRect() const;
     QImage currentImage() const;
     QPixmap currentPixmap() const;
+    QvImage::HDRImagePtr currentNativeFrame() const;
+    bool isTimed() const;
+    bool hasNativeFrames() const;
 
     bool isValid() const;
     bool supportsAnimation() const;

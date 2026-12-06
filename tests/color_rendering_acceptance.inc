@@ -247,10 +247,9 @@ void ImageLoaderTests::testColorAstcOrientation()
     QFile file(directory.filePath("rows.astc"));
     QVERIFY(file.open(QIODevice::WriteOnly));
     // A 4×8 texture with two 4×4 constant-color blocks, red above blue.
-    const auto astc = QByteArray::fromHex(
-            "13aba15c040401040000080000010000"
-            "fcfdffffffffffffffff00000000ffff"
-            "fcfdffffffffffff00000000ffffffff");
+    const auto astc = QByteArray::fromHex("13aba15c040401040000080000010000"
+                                          "fcfdffffffffffffffff00000000ffff"
+                                          "fcfdffffffffffff00000000ffffffff");
     QCOMPARE(file.write(astc), qint64(astc.size()));
     file.close();
 
@@ -302,8 +301,10 @@ void ImageLoaderTests::testColorHeifSequencePlayback()
     QVERIFY(animation);
     QCOMPARE(animation->frameCount(), 2);
     QCOMPARE(animation->frameDelay(0), 80);
-    const auto red = animation->frame(0).pixelColor(12, 12);
-    const auto green = animation->frame(1).pixelColor(12, 12);
+    const auto red =
+            animation->frame(0).convertedToColorSpace(QColorSpace::SRgb).pixelColor(12, 12);
+    const auto green =
+            animation->frame(1).convertedToColorSpace(QColorSpace::SRgb).pixelColor(12, 12);
     QVERIFY(red.red() > 235 && red.green() < 20);
     QVERIFY(green.green() > 235 && green.red() < 20);
 
@@ -315,6 +316,72 @@ void ImageLoaderTests::testColorHeifSequencePlayback()
     core.jumpToNextFrame();
     QTRY_COMPARE(core.getLoadedMovie().currentFrameNumber(), 1);
     core.closeImage();
+}
+
+void ImageLoaderTests::testColorHdrHeifFrames_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("transfer");
+    QTest::addColumn<bool>("timed");
+    QTest::addColumn<QList<int>>("delays");
+    QTest::addColumn<int>("repeats");
+    QTest::addColumn<bool>("rotated");
+    QTest::newRow("HEIC collection") << QString("PQ-collection.heic") << QString("PQ") << false
+                                     << QList<int>{ 0, 0, 0 } << 0 << false;
+    QTest::newRow("AVIF collection") << QString("PQ-collection.avif") << QString("PQ") << false
+                                     << QList<int>{ 0, 0, 0 } << 0 << false;
+    QTest::newRow("HEICS PQ") << QString("PQ.heics") << QString("PQ") << true
+                              << QList<int>{ 400, 400, 400 } << 1 << false;
+    QTest::newRow("HEICS HLG") << QString("HLG.heics") << QString("HLG") << true
+                               << QList<int>{ 200, 200, 200 } << 1 << false;
+    QTest::newRow("AVIFS PQ") << QString("PQ.avifs") << QString("PQ") << true
+                              << QList<int>{ 160, 440, 700 } << 2 << false;
+    QTest::newRow("AVIFS with a rotated track") << QString("PQ-rotated.avifs") << QString("PQ")
+                                                << true << QList<int>{ 160, 440, 700 } << 2 << true;
+}
+
+void ImageLoaderTests::testColorHdrHeifFrames()
+{
+    QFETCH(QString, name);
+    QFETCH(QString, transfer);
+    QFETCH(bool, timed);
+    QFETCH(QList<int>, delays);
+    QFETCH(int, repeats);
+    QFETCH(bool, rotated);
+    const QString path = QStringLiteral(FOVELLE_TEST_FIXTURE_DIR) + "/heif-display/" + name;
+    const auto loaded = loadImage(path);
+    QVERIFY(loaded && !loaded->errorData && loaded->hdrImage);
+    const auto &sequence = loaded->playback.native;
+    QVERIFY(sequence && sequence->hasNativeFrames());
+    QCOMPARE(sequence->isTimed(), timed);
+    QCOMPARE(sequence->frameCount(), 3);
+    QCOMPARE(sequence->loopCount(), repeats);
+    // Include a backwards seek after the last frame.
+    for (const int index : { 0, 1, 2, 0 }) {
+        const auto frame = sequence->presentationFrame(index);
+        QVERIFY(frame.surface && !frame.image.isNull());
+        QCOMPARE(frame.delay, delays.at(index));
+        const auto &metadata = frame.surface->metadata();
+        QCOMPARE(metadata.pixelSize, rotated ? QSize(72, 96) : QSize(96, 72));
+        QVERIFY(metadata.decodedToHDR);
+        QCOMPARE(metadata.bitsPerComponent, 10);
+        QCOMPARE(metadata.transferFunction, transfer);
+        QVERIFY(metadata.colorSpaceName.contains("2100"));
+        QVERIFY(metadata.contentHeadroom > 1.0F);
+        const auto pixels =
+                QVCocoaFunctions::probeHDRBrightnessImage(frame.surface, 1.0, 1.0, true);
+        QCOMPARE(pixels.size(), 64 * 64 * 4);
+        const int channel = 2 - index;
+        // The bottom-right corner of the authored frame is blue, green, red.
+        const int position = (10 * 64 + 58) * 4;
+        QVERIFY(pixels[position + channel] > pixels[position + ((channel + 1) % 3)] + .05F);
+        QVERIFY(pixels[position + channel] > pixels[position + ((channel + 2) % 3)] + .05F);
+        if (rotated) {
+            const auto ramp = frame.image.pixelColor(22, 65);
+            QVERIFY(std::abs(ramp.redF() - ramp.greenF()) < .12F);
+            QVERIFY(std::abs(ramp.redF() - ramp.blueF()) < .12F);
+        }
+    }
 }
 
 void ImageLoaderTests::testColorPdfPrecision()

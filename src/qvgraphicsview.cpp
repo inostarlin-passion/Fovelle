@@ -1318,7 +1318,11 @@ QvColor::Information QVGraphicsView::colorInformation() const
     // unpresented drawable must not replace the Qt proxy's color information.
     info.nativeOutput = presentation->hdrRendererActive && state.firstFramePresented
             && !loadedPixmapItem->isVisible();
-    info.preview = presentation->hdrRendererActive && !info.nativeOutput;
+    info.nativeHDR = info.nativeOutput && details.isNativeHDRLoaded;
+    info.preview = (presentation->hdrRendererActive && !info.nativeOutput)
+            || (details.hdrMetadata.usedRawPreview && !details.hdrMetadata.usesProcessedRawPreview);
+    info.rawJpegPreview = details.hdrMetadata.usedRawJpegPreview;
+    info.sequencePreview = details.hdrMetadata.sequencePreview;
     info.outputSpace = info.nativeOutput ? state.outputColorSpaceName
                                          : QvColor::spaceName(details.actualColorSpace);
     return info;
@@ -1351,6 +1355,7 @@ QvColor::Information QVGraphicsView::fileInfoColorInformation() const
     if (state.imageActive && state.firstFramePresented && !state.outputColorSpaceName.isEmpty()) {
         info.outputSpace = state.outputColorSpaceName;
         info.nativeOutput = true;
+        info.nativeHDR = true;
         info.preview = false;
         if (std::isfinite(state.displayCurrentHeadroom) && state.displayCurrentHeadroom >= 1)
             info.displayHeadroom = state.displayCurrentHeadroom;
@@ -2087,6 +2092,18 @@ void QVGraphicsView::animatedFrameChanged(QRect rect)
 {
     Q_UNUSED(rect)
 
+    if (getLoadedMovie().currentNativeFrame()) {
+        const bool sizeChanged =
+                loadedPixmapItem->boundingRect().size() != getCurrentFileDetails().loadedPixmapSize;
+        loadedPixmapItem->setPixmap(imageCore.getLoadedPixmap());
+        if (sizeChanged) {
+            updateSceneRect();
+            if (calculatedZoomMode)
+                recalculateZoom();
+        }
+        presentation->updateSequenceFrame();
+        return;
+    }
     if (isExpensiveScalingRequested()) {
         applyExpensiveScaling();
     } else {

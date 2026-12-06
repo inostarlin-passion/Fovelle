@@ -707,6 +707,14 @@ No write permission or file is read-only.</source>
         <translation>预览：%1</translation>
     </message>
     <message>
+        <source>Embedded JPEG preview: %1</source>
+        <translation>内嵌 JPEG 预览：%1</translation>
+    </message>
+    <message>
+        <source>Sequence preview: %1</source>
+        <translation>序列预览：%1</translation>
+    </message>
+    <message>
         <source>Decoder: %1</source>
         <translation>解码器：%1</translation>
     </message>

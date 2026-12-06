@@ -933,6 +933,41 @@ void WindowBehaviorTests::testCompareFormatCoverage_data()
     }
 }
 
+void WindowBehaviorTests::testHdrHeifNativePlayback()
+{
+    CompareFixture fixture;
+    auto *view = fixture.reference();
+    const auto path = QStringLiteral(FOVELLE_TEST_FIXTURE_DIR) + "/heif-display/PQ.avifs";
+    fixture.window.openFile(path);
+    QTRY_VERIFY(view->getCurrentFileDetails().isMovieLoaded);
+    const auto &movie = view->getLoadedMovie();
+    QTRY_COMPARE(movie.currentFrameNumber(), 1);
+    view->setPaused(true);
+    const auto renderState = [&] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
+    QTRY_VERIFY(renderState().firstFramePresented && renderState().persistentHDRSurfaceReady);
+    QVERIFY(view->getCurrentFileDetails().isNativeHDRLoaded);
+    QCOMPARE(view->getCurrentFileDetails().hdrMetadata.transferFunction, QString("PQ"));
+    const auto before = renderState();
+    view->jumpToNextFrame();
+    QTRY_COMPARE(movie.currentFrameNumber(), 2);
+    QTRY_VERIFY(renderState().persistentHDRSurfaceReady);
+    QCOMPARE(renderState().geometryGeneration, before.geometryGeneration);
+    QCOMPARE(renderState().transitionProgress, 1.0F);
+    QVERIFY(renderState().layerContentsHeadroom > 1.0F);
+    QVERIFY(!renderState().holdingPreviousFrame);
+
+    const auto collection = QStringLiteral(FOVELLE_TEST_FIXTURE_DIR)
+            + "/heif-display/PQ-collection.heic";
+    fixture.window.openFile(collection);
+    QTRY_COMPARE(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), collection);
+    QVERIFY(view->getCurrentFileDetails().isMovieLoaded);
+    QVERIFY(!movie.isTimed());
+    QCOMPARE(movie.currentFrameNumber(), 0);
+    QCOMPARE(movie.state(), QVMovie::Paused);
+    view->jumpToNextFrame();
+    QTRY_COMPARE(movie.currentFrameNumber(), 1);
+}
+
 void WindowBehaviorTests::testCompareFormatCoverage()
 {
     QFETCH(QString, path);

@@ -214,6 +214,8 @@ private slots:
     void testColorAstcOrientation();
     void testColorFloatmapHighlights();
     void testColorHeifSequencePlayback();
+    void testColorHdrHeifFrames_data();
+    void testColorHdrHeifFrames();
     void testColorPdfPrecision();
     void testColorBoundedProvider();
     void testColorAnimationClearsStaticRepresentations();
@@ -538,6 +540,7 @@ private slots:
     void testCompareFormatCoverage_data();
     void testLargeNefxLoadsAsNativeTiles();
     void testCompareFormatCoverage();
+    void testHdrHeifNativePlayback();
     void testCompareNativeLayout();
     void testCompareGestureOwnership();
     void testCompareZoomCommands();

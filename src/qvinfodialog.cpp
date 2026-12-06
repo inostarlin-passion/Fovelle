@@ -341,11 +341,15 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
     group(ui->fileInfoRenderingSection, info.hasOutput);
     QString output =
             info.hasOutput ? (info.outputSpace.isEmpty() ? unknown : info.outputSpace) : QString();
-    if (info.hasOutput && info.preview)
+    if (info.hasOutput && info.rawJpegPreview)
+        output = tr("Embedded JPEG preview: %1").arg(output);
+    else if (info.hasOutput && info.sequencePreview)
+        output = tr("Sequence preview: %1").arg(output);
+    else if (info.hasOutput && info.preview)
         output = tr("Preview: %1").arg(output);
     assign(ui->outputColorSpaceLabel, output, true);
     assign(ui->renderModeLabel,
-           info.hasOutput ? (info.nativeOutput ? QStringLiteral("HDR") : QStringLiteral("SDR"))
+           info.hasOutput ? (info.nativeHDR ? QStringLiteral("HDR") : QStringLiteral("SDR"))
                           : QString(),
            true);
     assign(ui->displayHeadroomLabel,

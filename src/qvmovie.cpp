@@ -31,6 +31,7 @@ class QFrameInfo
 {
 public:
     QImage image;
+    QvImage::HDRImagePtr surface;
     int delay;
     bool endMark;
     inline QFrameInfo(bool endMark) : image(QImage()), delay(QMOVIE_INVALID_DELAY), endMark(endMark)
@@ -44,9 +45,24 @@ public:
     {
     }
 
+    explicit QFrameInfo(QvImage::MovieFrame frame)
+        : image(std::move(frame.image)),
+          surface(std::move(frame.surface)),
+          delay(frame.delay),
+          endMark(frame.end)
+    {
+        if (image.isNull() && !surface)
+            delay = QMOVIE_INVALID_DELAY;
+    }
+
+    quint64 sizeInBytes() const
+    {
+        return quint64(image.sizeInBytes()) + (surface ? surface->retainedBytes() : 0);
+    }
+
     inline bool isValid() const
     {
-        return endMark || !(image.isNull() && (delay == QMOVIE_INVALID_DELAY));
+        return endMark || surface || !(image.isNull() && (delay == QMOVIE_INVALID_DELAY));
     }
 
     inline bool isEndMarker() { return endMark; }
@@ -73,21 +89,22 @@ struct AsyncMovieDecoder
     std::unique_ptr<QImageReader> reader;
     std::unique_ptr<QVCocoaFunctions::AnimatedImage> native;
     int lastFrame = -1;
+    bool nativeFrames = false;
     QFrameInfo read(int target)
     {
         Q_ASSERT(QThread::currentThread() != QCoreApplication::instance()->thread());
         if (!reader) {
             reader = std::make_unique<QImageReader>(path, format);
             reader->setAutoTransform(true);
-            native = nativeAnimationFor(path);
+            native = nativeFrames ? QVCocoaFunctions::createAnimatedImage(path)
+                                  : nativeAnimationFor(path);
+            if (nativeFrames && !native)
+                return { };
         }
         if (native) {
-            if (target >= native->frameCount())
+            if (native->frameCount() > 0 && target >= native->frameCount())
                 return QFrameInfo::endMarker();
-            QImage image = native->frame(target);
-            if (image.isNull())
-                return { };
-            return QFrameInfo(std::move(image), native->frameDelay(target));
+            return QFrameInfo(native->presentationFrame(target));
         }
         const int count = reader->imageCount();
         if (count > 0 && target >= count)
@@ -140,7 +157,7 @@ public:
     void cancelNextLoad();
     void configureNativeAnimation();
     void cacheFrame(int number, const QFrameInfo &info);
-    void loadAsyncFrame();
+    void loadAsyncFrame(bool seek = false);
     void publishFrame(const QFrameInfo &info);
     void finishPlayback();
 
@@ -162,6 +179,7 @@ public:
     QVMovie::MovieState movieState = QVMovie::NotRunning;
     QRect frameRect;
     QPixmap currentPixmap;
+    QvImage::HDRImagePtr currentSurface;
     int currentFrameNumber = -1;
     int nextFrameNumber = 0;
     int greatestFrameNumber = -1;
@@ -204,6 +222,7 @@ void QVMoviePrivate::reset()
     if (reader->device())
         initialDevicePos = reader->device()->pos();
     currentFrameNumber = -1;
+    currentSurface.reset();
     nextFrameNumber = 0;
     greatestFrameNumber = -1;
     nextDelay = 0;
@@ -258,7 +277,7 @@ QFrameInfo QVMoviePrivate::infoForFrame(int frameNumber)
     }
 
     if (nativeAnimation) {
-        if (frameNumber >= nativeAnimation->frameCount()) {
+        if (nativeAnimation->frameCount() > 0 && frameNumber >= nativeAnimation->frameCount()) {
             haveReadAll = true;
             return QFrameInfo::endMarker();
         }
@@ -272,11 +291,10 @@ QFrameInfo QVMoviePrivate::infoForFrame(int frameNumber)
             }
         }
 
-        QImage image = nativeAnimation->frame(frameNumber);
-        if (image.isNull())
+        QFrameInfo info(nativeAnimation->presentationFrame(frameNumber));
+        if (!info.isValid())
             return QFrameInfo();
 
-        QFrameInfo info(std::move(image), nativeAnimation->frameDelay(frameNumber));
         if (frameNumber > greatestFrameNumber)
             greatestFrameNumber = frameNumber;
         if (cacheMode == QVMovie::CacheAll)
@@ -428,6 +446,7 @@ bool QVMoviePrivate::next()
     // Image and delay OK, update internal state
     currentFrameNumber = nextFrameNumber++;
     currentPixmap = QPixmap::fromImage(info.image);
+    currentSurface = info.surface;
 
     if (!speed)
         return true;
@@ -447,17 +466,17 @@ void QVMoviePrivate::cacheFrame(int number, const QFrameInfo &info)
         return;
     auto existing = frameMap.find(number);
     if (existing != frameMap.end()) {
-        cachedBytes -= quint64(existing->second.image.sizeInBytes());
+        cachedBytes -= existing->second.sizeInBytes();
         frameMap.erase(existing);
         cacheOrder.remove(number);
     }
-    const quint64 bytes = quint64(info.image.sizeInBytes());
+    const quint64 bytes = info.sizeInBytes();
     if (bytes > cacheByteLimit)
         return;
     while (cachedBytes > cacheByteLimit - bytes && !cacheOrder.empty()) {
         const int victim = cacheOrder.front();
         cacheOrder.pop_front();
-        cachedBytes -= quint64(frameMap.at(victim).image.sizeInBytes());
+        cachedBytes -= frameMap.at(victim).sizeInBytes();
         frameMap.erase(victim);
     }
     frameMap[number] = info;
@@ -482,6 +501,7 @@ void QVMoviePrivate::publishFrame(const QFrameInfo &info)
     const quint64 generation = playbackGeneration;
     currentFrameNumber = nextFrameNumber++;
     currentPixmap = QPixmap::fromImage(info.image);
+    currentSurface = info.surface;
     nextDelay = speed ? speedAdjustedDelay(qMax(1, info.delay)) : 0;
     if (frameRect.size() != currentPixmap.rect().size()) {
         frameRect = currentPixmap.rect();
@@ -506,7 +526,7 @@ void QVMoviePrivate::publishFrame(const QFrameInfo &info)
     }
 }
 
-void QVMoviePrivate::loadAsyncFrame()
+void QVMoviePrivate::loadAsyncFrame(bool seek)
 {
     Q_Q(QVMovie);
     if (frameTicket)
@@ -521,6 +541,7 @@ void QVMoviePrivate::loadAsyncFrame()
         asyncDecoder->sourceLifetime = sourceLifetime;
         asyncDecoder->path = absoluteFilePath;
         asyncDecoder->format = reader->format();
+        asyncDecoder->nativeFrames = nativeAnimation && nativeAnimation->hasNativeFrames();
     }
     const int target = nextFrameNumber;
     const quint64 generation = playbackGeneration;
@@ -540,20 +561,22 @@ void QVMoviePrivate::loadAsyncFrame()
     }
     frameTicket = QvAsync::run(
             *q, [decoder, target, cached] { return cached ? *cached : decoder->read(target); },
-            [this, generation, target, q](QFrameInfo info) {
+            [this, generation, target, seek, q](QFrameInfo info) {
                 if (generation != playbackGeneration)
                     return;
 #ifdef FOVELLE_MOVIE_TEST_METRICS
                 q->setProperty("readCompletions", q->property("readCompletions").toInt() + 1);
 #endif
                 frameTicket.reset();
-                if (movieState == QVMovie::Paused) {
+                if (!seek && movieState == QVMovie::Paused) {
                     pendingFrame = std::move(info);
                     return;
                 }
-                if (movieState != QVMovie::Running)
+                if (!seek && movieState != QVMovie::Running)
                     return;
                 if (info.endMark) {
+                    if (seek)
+                        return;
                     if (target == 0) {
                         emit q->error(QImageReader::InvalidDataError);
                         if (generation == playbackGeneration)
@@ -664,11 +687,18 @@ bool QVMoviePrivate::jumpToFrame(int frameNumber)
 {
     if (frameNumber < 0)
         return false;
+    if (nativeAnimation && nativeAnimation->frameCount() > 0
+        && frameNumber >= nativeAnimation->frameCount())
+        return false;
     if (currentFrameNumber == frameNumber)
         return true;
     nextFrameNumber = frameNumber;
     // A paused movie can still own an in-flight read or a pending result.
     cancelNextLoad();
+    if (asyncPlayback && nativeAnimation && nativeAnimation->hasNativeFrames()) {
+        loadAsyncFrame(true);
+        return true;
+    }
     // Explicit frame jumps remain synchronous and use an independent reader.
     const bool wasAsync = asyncPlayback;
     asyncPlayback = false;
@@ -689,6 +719,8 @@ int QVMoviePrivate::frameCount() const
 
 bool QVMoviePrivate::jumpToNextFrame()
 {
+    if (nativeAnimation && nativeAnimation->hasNativeFrames() && nativeAnimation->frameCount() > 0)
+        return jumpToFrame((currentFrameNumber + 1) % nativeAnimation->frameCount());
     return jumpToFrame(currentFrameNumber + 1);
 }
 
@@ -770,6 +802,8 @@ void QVMovie::setPreparedFileName(const QString &fileName, const PlaybackSource 
     d->nativeAnimation = source.native;
     d->reset();
     d->sourceLifetime = std::move(sourceLifetime);
+    if (d->nativeAnimation && d->nativeAnimation->hasNativeFrames())
+        d->pendingFrame = QFrameInfo(d->nativeAnimation->presentationFrame(0));
 }
 
 QString QVMovie::fileName() const
@@ -824,6 +858,24 @@ QImage QVMovie::currentImage() const
 {
     Q_D(const QVMovie);
     return d->currentPixmap.toImage();
+}
+
+QvImage::HDRImagePtr QVMovie::currentNativeFrame() const
+{
+    Q_D(const QVMovie);
+    return d->currentSurface;
+}
+
+bool QVMovie::isTimed() const
+{
+    Q_D(const QVMovie);
+    return !d->nativeAnimation || d->nativeAnimation->isTimed();
+}
+
+bool QVMovie::hasNativeFrames() const
+{
+    Q_D(const QVMovie);
+    return d->nativeAnimation && d->nativeAnimation->hasNativeFrames();
 }
 
 bool QVMovie::isValid() const
@@ -904,6 +956,8 @@ void QVMovie::setPaused(bool paused)
         d->nextLoadTime.reset();
         d->enterState(Paused);
     } else {
+        if (!isTimed())
+            return;
         if (d->movieState == Running)
             return;
         d->nextLoadTime.reset();
@@ -936,6 +990,17 @@ int QVMovie::speed() const
 void QVMovie::start()
 {
     Q_D(QVMovie);
+    if (!isTimed()) {
+        d->enterState(Paused);
+        if (d->pendingFrame) {
+            const auto first = std::exchange(d->pendingFrame, std::nullopt);
+            d->cacheFrame(0, *first);
+            d->publishFrame(*first);
+        } else {
+            d->jumpToFrame(0);
+        }
+        return;
+    }
     if (d->movieState == NotRunning) {
         d->_q_loadNextFrame(true);
     } else if (d->movieState == Paused) {
@@ -1004,7 +1069,7 @@ void QVMovie::setCacheByteLimit(quint64 bytes)
     while (d->cachedBytes > bytes && !d->cacheOrder.empty()) {
         const int victim = d->cacheOrder.front();
         d->cacheOrder.pop_front();
-        d->cachedBytes -= quint64(d->frameMap.at(victim).image.sizeInBytes());
+        d->cachedBytes -= d->frameMap.at(victim).sizeInBytes();
         d->frameMap.erase(victim);
     }
 }

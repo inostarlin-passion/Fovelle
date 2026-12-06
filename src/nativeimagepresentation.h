@@ -59,6 +59,7 @@ private:
     void initialize();
     void prepareImageChange();
     void configureImage(bool retainPrevious);
+    void updateSequenceFrame();
     void updateActivationForImage();
 
     QVGraphicsView &view;
