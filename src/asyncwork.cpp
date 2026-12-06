@@ -31,6 +31,16 @@ QThreadPool &foregroundPool()
     Q_UNUSED(configured);
     return instance;
 }
+QThreadPool &vectorPool()
+{
+    struct Pool : QThreadPool
+    {
+        Pool() { setMaxThreadCount(2); }
+    };
+    static Pool instance;
+    return instance;
+}
+
 QThreadPool &comparisonPool()
 {
     static QThreadPool instance;
@@ -74,6 +84,8 @@ QThreadPool &threadPool(QvAsync::Lane lane)
     switch (lane) {
     case QvAsync::Lane::Foreground:
         return foregroundPool();
+    case QvAsync::Lane::Vector:
+        return vectorPool();
     case QvAsync::Lane::Comparison:
         return comparisonPool();
     case QvAsync::Lane::ThumbnailDecode:
@@ -175,6 +187,7 @@ bool drainPools(int timeoutMs, bool reopen)
     using QvAsync::Lane;
     QThreadPool *const lanes[] = { &pool(),
                                    &foregroundPool(),
+                                   &vectorPool(),
                                    &comparisonPool(),
                                    &thumbnailPool(Lane::ThumbnailDecode),
                                    &thumbnailPool(Lane::ThumbnailActivation),

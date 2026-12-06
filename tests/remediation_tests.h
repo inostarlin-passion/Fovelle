@@ -717,9 +717,10 @@ private slots:
                 movie->stop();
             else if (action == "pending-replace")
                 movie->setFileName(createBase64Image(dir, "new", "png", tinyAnimatedPngBase64));
-            else if (action == "pending-jump")
+            else if (action == "pending-jump") {
                 QVERIFY(movie->jumpToFrame(2));
-            else if (action == "pending-destroy")
+                QTRY_COMPARE_WITH_TIMEOUT(movie->currentFrameNumber(), 2, 1000);
+            } else if (action == "pending-destroy")
                 movie.reset();
         }
         if (action.endsWith("destroy")) {

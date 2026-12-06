@@ -3,6 +3,7 @@
 
 #include "qvnamespace.h"
 #include "asyncwork.h"
+#include "imagedecoding.h"
 #include "imageresources.h"
 
 #include <QGraphicsObject>
@@ -92,6 +93,8 @@ private:
         qreal deviceScaleX{ 0.0 };
         qreal deviceScaleY{ 0.0 };
         quint64 lastUse{ 0 };
+        QvImage::ResourceReservation resources;
+        bool grid = false;
         bool isOpaque{ false };
     };
 
@@ -106,6 +109,7 @@ private:
         int svgFrame{ 0 };
         quint64 generation{ 0 };
         QColorSpace targetColorSpace;
+        bool grid = false;
     };
 
     struct AsyncTileResult

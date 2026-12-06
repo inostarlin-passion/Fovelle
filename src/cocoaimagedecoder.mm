@@ -5,6 +5,7 @@
 #include "rawpreview.h"
 #include "cocoahdr.h"
 #include "asyncwork.h"
+#include "imagedecoding.h"
 #include "qvpngthumbnail.h"
 #include "fileversion.h"
 #include "heifsequence_p.h"
@@ -114,8 +115,8 @@ QString sourceCameraModel(CGImageSourceRef source)
 
 QSize sourcePixelSize(CGImageSourceRef source, size_t index = 0)
 {
-    int width = 0;
-    int height = 0;
+    int width = -1;
+    int height = -1;
     CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(source, index, nullptr);
     if (properties) {
         if (const auto widthNumber = static_cast<CFNumberRef>(
@@ -518,6 +519,7 @@ struct EPSRenderCacheEntry
     Qv::VectorImageData vectorImage;
     QSize intrinsicSize;
     quint64 lastUse{ 0 };
+    QvImage::ResourceReservation resources;
 };
 
 std::mutex epsRenderCacheMutex;
@@ -532,6 +534,8 @@ qsizetype epsRenderCacheEntryBytes(const EPSRenderCacheEntry &entry)
 bool lookupEPSRenderCache(const EPSRenderCacheKey &key, EPSReadResult &result)
 {
     const std::lock_guard<std::mutex> lock(epsRenderCacheMutex);
+    if (QvImage::underMemoryPressure())
+        epsRenderCache.clear();
     for (EPSRenderCacheEntry &entry : epsRenderCache) {
         if (!(entry.key == key))
             continue;
@@ -558,7 +562,11 @@ void storeEPSRenderCache(const EPSRenderCacheKey &key, const EPSReadResult &resu
     candidate.vectorImage = result.vectorImage;
     candidate.intrinsicSize = result.intrinsicSize;
     candidate.lastUse = 0;
-    if (epsRenderCacheEntryBytes(candidate) > MaxEPSRenderCacheBytes)
+    const auto bytes = epsRenderCacheEntryBytes(candidate);
+    if (bytes > MaxEPSRenderCacheBytes)
+        return;
+    candidate.resources = QvImage::reserveResources(quint64(bytes), false);
+    if (!candidate.resources)
         return;
 
     const std::lock_guard<std::mutex> lock(epsRenderCacheMutex);
@@ -1042,6 +1050,11 @@ public:
     }
 
     const QVCocoaFunctions::HDRMetadata &metadata() const override { return imageMetadata; }
+    quint64 retainedBytes() const override
+    {
+        return ImageDecoding::estimate(imageMetadata.pixelSize, 16, 256).bytes
+                + ImageDecoding::estimate(imageMetadata.gainMapSize, 8, 64).bytes;
+    }
     CIImage *hdrCIImage() const override { return hdr; }
     CIImage *sdrCIImage() const override { return sdr; }
     CIImage *gainMapCIImage() const override { return gainMap; }
@@ -1159,6 +1172,10 @@ public:
     CGImageRef layerPreview() const override { return previewLayerImage; }
     CIImage *fullSingleCIImage() const override { return fullSingleImage; }
     quint64 materializedBytes() const override { return materializedByteCount; }
+    quint64 retainedBytes() const override
+    {
+        return qMax(materializedByteCount, quint64(sourceSize.width()) * sourceSize.height() * 8);
+    }
 
     static CIImage *extendedLinearSRGBImage(const QImage &image)
     {
@@ -2226,17 +2243,308 @@ QVector<float> QVCocoaFunctions::probeSDRImagePixels(const SDRImagePtr &opaque,
 }
 #endif
 
-QSize QVCocoaFunctions::imagePixelSize(const QString &filePath)
+namespace {
+struct MpoSpan
 {
+    qint64 offset = 0;
+    qint64 length = 0;
+};
+
+QList<MpoSpan> mpIndex(const QByteArray &tiff, qint64 tiffPosition, qint64 fileSize)
+{
+    if (tiff.size() < 8)
+        return { };
+    const auto order = tiff.left(2);
+    if (order != "II" && order != "MM")
+        return { };
+    const auto read16 = [&](qsizetype offset) {
+        return order == "II" ? qFromLittleEndian<quint16>(tiff.constData() + offset)
+                             : qFromBigEndian<quint16>(tiff.constData() + offset);
+    };
+    const auto read32 = [&](qsizetype offset) {
+        return order == "II" ? qFromLittleEndian<quint32>(tiff.constData() + offset)
+                             : qFromBigEndian<quint32>(tiff.constData() + offset);
+    };
+    if (read16(2) != 42)
+        return { };
+    const qsizetype directory = read32(4);
+    if (directory < 8 || directory > tiff.size() - 2)
+        return { };
+    const int tags = read16(directory);
+    if (tags > (tiff.size() - directory - 2) / 12)
+        return { };
+    quint32 count = 0;
+    qsizetype entries = 0;
+    qsizetype entryBytes = 0;
+    for (int tag = 0; tag < tags; ++tag) {
+        const qsizetype field = directory + 2 + tag * 12;
+        if (read16(field) == 0xb001 && read16(field + 2) == 4 && read32(field + 4) == 1)
+            count = read32(field + 8);
+        else if (read16(field) == 0xb002 && read16(field + 2) == 7) {
+            entryBytes = read32(field + 4);
+            entries = read32(field + 8);
+        }
+    }
+    if (entries < 8 || entries > tiff.size() || entryBytes > tiff.size() - entries
+        || quint64(count) * 16 != quint64(entryBytes) || count == 0)
+        return { };
+
+    QList<MpoSpan> images;
+    for (quint32 index = 0; index < count; ++index) {
+        const auto entry = entries + index * 16;
+        const auto flags = read32(entry);
+        const auto type = flags & 0xffffffU;
+        // MPF defines two large-thumbnail types. Multi-angle, disparity
+        // (stereo), panorama and undefined JPEG images are browseable.
+        if ((flags & 0x07000000U) || type == 0x010001 || type == 0x010002)
+            continue;
+        const qint64 length = read32(entry + 4);
+        const qint64 relativeOffset = read32(entry + 8);
+        const qint64 offset = index == 0 && relativeOffset == 0 ? 0 : tiffPosition + relativeOffset;
+        if ((index > 0 && relativeOffset == 0) || offset > fileSize || length < 4
+            || length > fileSize - offset)
+            continue;
+        images.append({ offset, length });
+    }
+    return images;
+}
+
+QList<MpoSpan> readMpoSpans(QFile &file)
+{
+    if (file.read(2) != QByteArray::fromHex("ffd8"))
+        return { };
+    constexpr qint64 maxMarkerScan = 1024 * 1024;
+    while (file.pos() < maxMarkerScan && !QvAsync::isCanceled()) {
+        if (file.read(1) != QByteArray(1, char(0xff)))
+            break;
+        char marker = 0;
+        do {
+            if (!file.getChar(&marker))
+                return { };
+        } while (uchar(marker) == 0xff);
+        if (uchar(marker) == 0xda || uchar(marker) == 0xd9)
+            break;
+        const auto lengthBytes = file.read(2);
+        if (lengthBytes.size() != 2)
+            break;
+        const auto length = qFromBigEndian<quint16>(lengthBytes.constData());
+        if (length < 2 || length - 2 > file.size() - file.pos())
+            break;
+        const auto next = file.pos() + length - 2;
+        if (uchar(marker) == 0xe2 && length >= 14 && file.read(4) == QByteArray("MPF\0", 4)) {
+            const auto tiffPosition = file.pos();
+            return mpIndex(file.read(length - 6), tiffPosition, file.size());
+        }
+        if (!file.seek(next))
+            break;
+    }
+    return { };
+}
+
+struct MpoProvider
+{
+    explicit MpoProvider(const QString &path) : file(path) { }
+
+    QFile file;
+    MpoSpan span;
+    std::mutex mutex;
+};
+
+CGImageSourceRef selectMpoJpeg(const QString &path, int requested, int &count, int &selected)
+{
+    auto provider = std::make_unique<MpoProvider>(path);
+    if (!provider->file.open(QIODevice::ReadOnly))
+        return nullptr;
+    const auto spans = readMpoSpans(provider->file);
+    if (spans.isEmpty())
+        return nullptr;
+    count = int(spans.size());
+    selected = qBound(0, requested, count - 1);
+    provider->span = spans.at(selected);
+
+    const CGDataProviderDirectCallbacks callbacks{
+        0, nullptr, nullptr,
+        [](void *context, void *buffer, off_t position, size_t length) -> size_t {
+            auto &state = *static_cast<MpoProvider *>(context);
+            std::lock_guard lock(state.mutex);
+            if (position < 0 || position >= state.span.length
+                || !state.file.seek(state.span.offset + position))
+                return 0;
+            const auto bounded = qMin(quint64(length), quint64(state.span.length - position));
+            return size_t(
+                    qMax<qint64>(0, state.file.read(static_cast<char *>(buffer), qint64(bounded))));
+        },
+        [](void *context) { delete static_cast<MpoProvider *>(context); }
+    };
+    const auto data = CGDataProviderCreateDirect(provider.get(), provider->span.length, &callbacks);
+    if (!data)
+        return nullptr;
+    provider.release();
+    const auto release = qScopeGuard([data] { CGDataProviderRelease(data); });
+    return CGImageSourceCreateWithDataProvider(data, nullptr);
+}
+
+CGImageSourceRef openImageSource(const QString &path, CFURLRef url, int requested, int &mpoCount,
+                                 int &mpoIndex)
+{
+    const auto source = CGImageSourceCreateWithURL(url, nullptr);
+    const auto type = source ? CGImageSourceGetType(source) : nullptr;
+    if (type && CFEqual(type, CFSTR("public.mpo-image"))) {
+        if (const auto jpeg = selectMpoJpeg(path, requested, mpoCount, mpoIndex)) {
+            CFRelease(source);
+            return jpeg;
+        }
+        mpoCount = 0;
+    }
+    return source;
+}
+
+QVCocoaFunctions::ImageProbe imageIOProbe(CGImageSourceRef source, int requestedIndex)
+{
+    QVCocoaFunctions::ImageProbe plan;
+    const auto type = source ? CGImageSourceGetType(source) : nullptr;
+    if (!type)
+        return plan;
+    plan.recognized = true;
+    const size_t count = CGImageSourceGetCount(source);
+    const bool heif = isHeifContainer(type);
+    const bool raw = isRawImageType(type);
+    const bool icon =
+            CFEqual(type, CFSTR("com.apple.icns")) || CFEqual(type, CFSTR("com.microsoft.ico"));
+    const bool pages =
+            CFEqual(type, CFSTR("public.tiff")) || CFEqual(type, CFSTR("public.mpo-image"));
+    if (pages && count > 0 && count <= INT_MAX)
+        plan.count = int(count);
+
+    size_t index = heif && !isHeifSequence(type) ? CGImageSourceGetPrimaryImageIndex(source) : 0;
+    if (requestedIndex >= 0 && requestedIndex < plan.count)
+        index = size_t(requestedIndex);
+    else if (icon) {
+        quint64 largest = 0;
+        for (size_t i = 0; i < count && !QvAsync::isCanceled(); ++i) {
+            const auto size = sourcePixelSize(source, i);
+            const quint64 area = size.isEmpty() ? 0 : quint64(size.width()) * size.height();
+            if (area > largest) {
+                largest = area;
+                index = i;
+            }
+        }
+    }
+    plan.index = int(index);
+    plan.dimensions.source = sourcePixelSize(source, index);
+    plan.dimensions.oriented =
+            orientedPixelSize(plan.dimensions.source, sourceOrientation(source, index));
+    if (auto properties = CGImageSourceCopyPropertiesAtIndex(source, index, nullptr)) {
+        double depth = 0;
+        if (numberFromDictionary(properties, kCGImagePropertyDepth, depth) && depth > 0
+            && depth <= 128)
+            plan.decoderBits = int(depth);
+        CFRelease(properties);
+    }
+    plan.canDownsample =
+            CFEqual(type, CFSTR("public.jpeg")) || CFEqual(type, CFSTR("public.mpo-image"));
+    plan.mayUseHDR = raw || heif || plan.decoderBits > 8
+            || hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeHDRGainMap)
+            || hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeISOGainMap);
+    // RAW properties can describe a sensor or an embedded rendition rather
+    // than the developed image. Reserve conservatively until development.
+    if (raw)
+        plan.dimensions = { };
+    return plan;
+}
+} // namespace
+
+QVCocoaFunctions::ImageProbe QVCocoaFunctions::probeImage(const QString &path, int imageIndex)
+{
+    if (const auto png = probePngHeader(path)) {
+        ImageProbe plan;
+        plan.recognized = true;
+        plan.dimensions.source =
+                png->width > 0 && png->height > 0 && png->width <= INT_MAX && png->height <= INT_MAX
+                ? QSize(int(png->width), int(png->height))
+                : QSize(0, 1);
+        // IHDR is authoritative for encoded axes. Orientation can be in an
+        // ancillary chunk, so the proxy/full decoder will resolve those axes.
+        plan.decoderBits = png->bitsPerComponent;
+        plan.mayUseHDR = plan.decoderBits > 8;
+        return plan;
+    }
     @autoreleasepool {
-        const QUrl fileUrl = QUrl::fromLocalFile(filePath);
-        CGImageSourceRef source =
-                CGImageSourceCreateWithURL(reinterpret_cast<CFURLRef>(fileUrl.toNSURL()), nullptr);
+        const auto url = (CFURLRef)QUrl::fromLocalFile(path).toNSURL();
+        int mpoCount = 0, mpoIndex = 0;
+        const auto source = openImageSource(path, url, imageIndex, mpoCount, mpoIndex);
         if (!source)
             return { };
-        const QSize size = orientedPixelSize(sourcePixelSize(source), sourceOrientation(source));
-        CFRelease(source);
-        return size;
+        const auto release = qScopeGuard([source] { CFRelease(source); });
+        auto plan = imageIOProbe(source, imageIndex);
+        if (mpoCount) {
+            plan.count = mpoCount;
+            plan.index = mpoIndex;
+        }
+        return plan;
+    }
+}
+
+QImage QVCocoaFunctions::readImageProxy(const QString &path, int largestDimension, int imageIndex,
+                                        bool streamPNG, quint64 availableBytes)
+{
+    if (streamPNG) {
+        bool limited = false;
+        if (auto proxy = readLargePngThumbnail(path, largestDimension, 0, 0, limited); proxy)
+            return std::move(*proxy);
+    }
+    if (probePngHeader(path))
+        return { }; // PNG has no cheap random-access subsampled decode.
+    @autoreleasepool {
+        const auto url = (CFURLRef)QUrl::fromLocalFile(path).toNSURL();
+        int mpoCount = 0, mpoIndex = 0;
+        const auto source = openImageSource(path, url, imageIndex, mpoCount, mpoIndex);
+        if (!source)
+            return { };
+        const auto release = qScopeGuard([source] { CFRelease(source); });
+        const auto plan = imageIOProbe(source, imageIndex);
+        if (plan.dimensions.oriented.isEmpty() || QvAsync::isCanceled())
+            return { };
+        const auto size = plan.dimensions.oriented;
+        // JPEG subsampling can still need a bounded decode buffer before it
+        // scales to the final proxy. Embedded previews need no source raster.
+        const quint64 subsampledPixels =
+                ((quint64(size.width()) + 7) / 8) * ((quint64(size.height()) + 7) / 8);
+        const bool downsample = plan.canDownsample && subsampledPixels <= availableBytes / 16;
+        NSDictionary *options = @{
+            (id)kCGImageSourceCreateThumbnailFromImageIfAbsent : @(downsample),
+            (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
+            (id)kCGImageSourceThumbnailMaxPixelSize : @(largestDimension),
+            (id)kCGImageSourceDecodeRequest : (id)kCGImageSourceDecodeToSDR,
+            (id)kCGImageSourceSubsampleFactor : @(downsample ? 8 : 1)
+        };
+        const auto image =
+                CGImageSourceCreateThumbnailAtIndex(source, plan.index, (CFDictionaryRef)options);
+        if (!image)
+            return { };
+        const auto releaseImage = qScopeGuard([image] { CGImageRelease(image); });
+        const double expected = double(size.width()) / size.height();
+        const double actual = double(CGImageGetWidth(image)) / CGImageGetHeight(image);
+        if (std::abs(actual / expected - 1) > 0.04)
+            return { };
+        return imageFromCGImage(image, largestDimension);
+    }
+}
+
+QSize QVCocoaFunctions::imagePixelSize(const QString &filePath)
+{
+    const auto plan = probeImage(filePath);
+    if (!plan.dimensions.oriented.isEmpty())
+        return plan.dimensions.oriented;
+    if (plan.dimensions.source.isEmpty())
+        return { };
+    @autoreleasepool {
+        const auto url = (CFURLRef)QUrl::fromLocalFile(filePath).toNSURL();
+        const auto source = CGImageSourceCreateWithURL(url, nullptr);
+        if (!source)
+            return plan.dimensions.source;
+        const auto release = qScopeGuard([source] { CFRelease(source); });
+        return orientedPixelSize(plan.dimensions.source, sourceOrientation(source));
     }
 }
 
@@ -2350,7 +2658,8 @@ static QVCocoaFunctions::NativeImageReadResult readFloatmap(QFile &file)
 }
 
 QVCocoaFunctions::NativeImageReadResult
-QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallbackLargestDimension)
+QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallbackLargestDimension,
+                                       int imageIndex)
 {
     NativeImageReadResult result;
 
@@ -2392,7 +2701,8 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
         const QUrl fileUrl = QUrl::fromLocalFile(filePath);
         const auto url = (CFURLRef)fileUrl.toNSURL();
         const auto suffix = QFileInfo(filePath).suffix().toLower();
-        CGImageSourceRef source = CGImageSourceCreateWithURL(url, nullptr);
+        int mpoCount = 0, mpoIndex = 0;
+        CGImageSourceRef source = openImageSource(filePath, url, imageIndex, mpoCount, mpoIndex);
         const auto releaseSource = qScopeGuard([source] {
             if (source)
                 CFRelease(source);
@@ -2466,7 +2776,8 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
             return result;
         }
 
-        result.typeIdentifier = QStringFromCFString(sourceType);
+        result.typeIdentifier =
+                mpoCount ? QStringLiteral("public.mpo-image") : QStringFromCFString(sourceType);
         result.isImageIOType = sourceType != nullptr;
         result.cameraModel = sourceCameraModel(source);
         if (auto sequence = openHeifFrames(filePath, source)) {
@@ -2479,6 +2790,7 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                 result.intrinsicSize = result.hdrMetadata.pixelSize;
                 result.hdrImage = std::move(first.surface);
                 result.image = std::move(first.image);
+                result.firstFrameDelay = first.delay;
                 result.sequence = std::move(sequence);
                 return result;
             }
@@ -2505,36 +2817,25 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                 return result;
             }
         }
-        size_t selectedImageIndex = isHeifContainer(sourceType) && !isHeifSequence(sourceType)
-                ? CGImageSourceGetPrimaryImageIndex(source)
-                : 0;
+        const auto plan = imageIOProbe(source, imageIndex);
+        const size_t selectedImageIndex = size_t(plan.index);
         const size_t imageCount = CGImageSourceGetCount(source);
         const bool icon = sourceType
                 && (CFEqual(sourceType, CFSTR("com.apple.icns"))
                     || CFEqual(sourceType, CFSTR("com.microsoft.ico")));
-        if (icon) {
-            quint64 largestArea = 0;
-            for (size_t i = 0; i < imageCount; ++i) {
-                const QSize size = sourcePixelSize(source, i);
-                const quint64 area =
-                        size.isValid() ? quint64(size.width()) * quint64(size.height()) : 0;
-                if (area > largestArea) {
-                    largestArea = area;
-                    selectedImageIndex = i;
-                }
-            }
-        }
-        result.isMultiFrameImage = imageCount > 1
-                && (icon
-                    || (sourceType
-                        && (CFEqual(sourceType, CFSTR("public.tiff"))
-                            || CFEqual(sourceType, CFSTR("public.mpo-image"))
-                            || CFEqual(sourceType, CFSTR("public.jpeg-2000")))));
-        const CGImagePropertyOrientation orientation =
-                sourceOrientation(source, selectedImageIndex);
-        result.fileProperties =
-                sourceFileProperties(source, selectedImageIndex, imageCount, sourceType);
+        result.imageCount = mpoCount ? mpoCount : plan.count;
+        result.imageIndex = mpoCount ? mpoIndex : plan.count > 1 ? plan.index : 0;
+        result.isMultiFrameImage = mpoCount > 1
+                || (imageCount > 1
+                    && (icon || plan.count > 1
+                        || (sourceType && CFEqual(sourceType, CFSTR("public.jpeg-2000")))));
+        const auto orientation = sourceOrientation(source, selectedImageIndex);
+        result.fileProperties = sourceFileProperties(
+                source, selectedImageIndex, mpoCount ? size_t(mpoCount) : imageCount, sourceType);
+        if (mpoCount)
+            result.fileProperties.format = QStringLiteral("MPO");
         const QSize sourceSize = sourcePixelSize(source, selectedImageIndex);
+        result.dimensions = plan.dimensions;
         result.intrinsicSize = orientedPixelSize(sourceSize, orientation);
         result.hdrMetadata.typeIdentifier = result.typeIdentifier;
         result.hdrMetadata.isRaw = result.isRaw;
@@ -2886,8 +3187,9 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                 // CIImage is an immutable recipe. Inspecting its range and
                 // extent does not require a full RGBA allocation, unlike the
                 // old full-resolution Image I/O thumbnail used as a probe.
-                probeImage = [CIImage imageWithContentsOfURL:fileUrl.toNSURL()
-                                                     options:probeOptions];
+                if (!mpoCount && (selectedImageIndex == 0 || isHeifContainer(sourceType)))
+                    probeImage = [CIImage imageWithContentsOfURL:fileUrl.toNSURL()
+                                                         options:probeOptions];
             }
             const float decodedHeadroom = ciImageContentHeadroom(probeImage);
             CGColorSpaceRef decodedColorSpace = probeImage.colorSpace;
@@ -2896,7 +3198,8 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                         || CGColorSpaceUsesExtendedRange(decodedColorSpace));
             const bool hdrCandidate = hasGainMap || decodedHeadroom > 1.0F || hdrColorSpace;
 
-            if (hdrCandidate) {
+            if (hdrCandidate && !mpoCount
+                && (selectedImageIndex == 0 || isHeifContainer(sourceType))) {
                 if (@available(macOS 14.0, *)) {
                     NSDictionary *hdrOptions = @{
                         (id)kCIImageExpandToHDR : @YES,
@@ -2987,7 +3290,16 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                     // providers whose byte ranges are each safely bounded.
                     QImageReader oversizedReader(filePath);
                     oversizedReader.setAutoTransform(true);
-                    QImage decodedImage = oversizedReader.read();
+                    QImage decodedImage;
+                    if (mpoCount) {
+                        if (auto jpeg = CGImageSourceCreateImageAtIndex(source, 0, nullptr)) {
+                            decodedImage = imageFromCGImage(jpeg);
+                            CGImageRelease(jpeg);
+                        }
+                    } else if (selectedImageIndex == 0
+                               || oversizedReader.jumpToImage(int(selectedImageIndex))) {
+                        decodedImage = oversizedReader.read();
+                    }
                     if (!decodedImage.isNull()) {
                         result.intrinsicSize = decodedImage.size();
                         const int proxyLimit =
@@ -3031,6 +3343,13 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                                 source, selectedImageIndex, options);
                         CFRelease(options);
                     }
+                    if (!decodedImage && sourceType
+                        && CFEqual(sourceType, CFSTR("public.mpo-image"))) {
+                        decodedImage = CGImageSourceCreateImageAtIndex(
+                                source, selectedImageIndex,
+                                (CFDictionaryRef)
+                                        @{(id)kCGImageSourceShouldCacheImmediately : @YES});
+                    }
                     if (decodedImage) {
                         result.intrinsicSize =
                                 QSize(static_cast<int>(CGImageGetWidth(decodedImage)),
@@ -3055,10 +3374,10 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
             // It is never a source for Metal zoom/pan; the native SDR/HDR graph
             // above remains authoritative at every interaction zoom level.
             if ((result.sdrImage || result.hdrImage) && result.image.isNull()) {
-                if (CFDictionaryRef options =
-                            thumbnailOptions(source, fallbackLargestDimension, false)) {
-                    CGImageRef fallbackImage =
-                            CGImageSourceCreateThumbnailAtIndex(source, 0, options);
+                if (CFDictionaryRef options = thumbnailOptions(source, fallbackLargestDimension,
+                                                               false, selectedImageIndex)) {
+                    CGImageRef fallbackImage = CGImageSourceCreateThumbnailAtIndex(
+                            source, selectedImageIndex, options);
                     CFRelease(options);
                     if (fallbackImage) {
                         result.image = imageFromCGImage(fallbackImage);

@@ -31,7 +31,6 @@ constexpr int VectorTilePrefetchMarginPixels = 64;
 // A vector tile must never be rendered below the density at which it is
 // displayed. Downsampling during a gesture throws away vector detail, and no
 // later filtering can reconstruct it when that tile is magnified again.
-constexpr qreal VectorTileRenderScale = 1.0;
 constexpr qsizetype MaxMultipleVectorTileBytes = 96LL * 1024LL * 1024LL;
 constexpr int MaxRetainedVectorTiles = 2;
 constexpr qreal DevicePixelAlignmentTolerance = 1e-4;
@@ -218,6 +217,16 @@ void QVGraphicsImageItem::refreshDisplayColorSpace()
     if (asyncWorkShutDown || !vectorImage.isValid() || !displayWidget) {
         profileRefreshTimer.stop();
         return;
+    }
+    if (QvImage::underMemoryPressure() && vectorTiles.size() > 1) {
+        const auto recent = std::max_element(
+                vectorTiles.cbegin(), vectorTiles.cend(),
+                [](const VectorTile &a, const VectorTile &b) { return a.lastUse < b.lastUse; });
+        if (!recent->grid) {
+            auto visibleTile = *recent;
+            vectorTiles.clear();
+            vectorTiles.append(std::move(visibleTile));
+        }
     }
     QWindow *window = displayWidget->window()->windowHandle();
     if (!window)
@@ -422,6 +431,7 @@ int QVGraphicsImageItem::bestReusableVectorTile(const QRectF &sourceRect, const 
 void QVGraphicsImageItem::retainVectorTile(VectorTile tile) const
 {
     tile.lastUse = ++vectorTileUseSerial;
+    const bool grid = tile.grid;
     vectorTiles.append(std::move(tile));
 
     const auto retainedBytes = [this]() {
@@ -430,8 +440,9 @@ void QVGraphicsImageItem::retainVectorTile(VectorTile tile) const
             total += candidate.image.sizeInBytes() + candidate.outputImage.sizeInBytes();
         return total;
     };
-    while (vectorTiles.size() > MaxRetainedVectorTiles
-           || (vectorTiles.size() > 1 && retainedBytes() > MaxMultipleVectorTileBytes)) {
+    const auto countLimit = grid ? 16 : QvImage::underMemoryPressure() ? 1 : MaxRetainedVectorTiles;
+    while (vectorTiles.size() > countLimit
+           || (!grid && vectorTiles.size() > 1 && retainedBytes() > MaxMultipleVectorTileBytes)) {
         int oldestIndex = 0;
         for (int index = 1; index < vectorTiles.size(); ++index) {
             if (vectorTiles.at(index).lastUse < vectorTiles.at(oldestIndex).lastUse) {
@@ -477,6 +488,9 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
                 AsyncTileResult result;
                 result.generation = request.generation;
                 result.tile.sourceRect = request.sourceRect;
+                result.tile.grid = request.grid;
+                auto resources = QvImage::reserveResources(
+                        ImageDecoding::estimate(request.pixelSize, 24, 64).bytes, true);
                 result.tile.deviceScaleX = request.deviceScaleX;
                 result.tile.deviceScaleY = request.deviceScaleY;
 
@@ -583,16 +597,24 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
                         result.errorString =
                                 QStringLiteral("Vector display color conversion failed");
                 }
+                if (resources && !result.tile.outputImage.isNull()) {
+                    resources->resize(quint64(result.tile.outputImage.sizeInBytes()));
+                    result.tile.resources = std::move(resources);
+                }
                 return result;
             },
-            [this](AsyncTileResult result) { asyncVectorTileFinished(result); });
+            [this](AsyncTileResult result) { asyncVectorTileFinished(result); }, 0,
+            QvAsync::Lane::Vector);
 }
 
 void QVGraphicsImageItem::asyncVectorTileFinished(const AsyncTileResult &result)
 {
     activeAsyncRequest.reset();
-    if (result.generation == vectorSourceGeneration && result.tile.outputSpace == displayColorSpace
-        && !result.tile.outputImage.isNull()) {
+    const bool supersededScale = pendingAsyncRequest
+            && (!scaleEquivalent(pendingAsyncRequest->deviceScaleX, result.tile.deviceScaleX)
+                || !scaleEquivalent(pendingAsyncRequest->deviceScaleY, result.tile.deviceScaleY));
+    if (!supersededScale && result.generation == vectorSourceGeneration
+        && result.tile.outputSpace == displayColorSpace && !result.tile.outputImage.isNull()) {
         // Retain both transient interaction tiles and the exact tile requested
         // after the gesture becomes idle.  Vector parsing/rasterization never
         // needs to fall back to the GUI thread.
@@ -602,7 +624,7 @@ void QVGraphicsImageItem::asyncVectorTileFinished(const AsyncTileResult &result)
         else
             ++workerColorConversions;
         ++completedVectorTileGenerationCount;
-        update();
+        update(result.tile.sourceRect);
     } else if (!result.errorString.isEmpty()
                && qEnvironmentVariableIsSet("FOVELLE_VECTOR_RENDER_LOG")) {
         qWarning().noquote() << "FOVELLE_VECTOR_RENDER async_error=" << result.errorString;
@@ -708,12 +730,77 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
     // in device pixels and never grows with the document or zoom percentage.
     const qreal paddingX = 1.0 / deviceScaleX;
     const qreal paddingY = 1.0 / deviceScaleY;
-    const QRectF sourceRect = exposedRect.adjusted(-paddingX, -paddingY, paddingX, paddingY)
-                                      .intersected(boundingRect());
+    QRectF sourceRect = exposedRect.adjusted(-paddingX, -paddingY, paddingX, paddingY)
+                                .intersected(boundingRect());
+    if (widget && deviceTransform.isInvertible()) {
+        const auto dpr = widget->devicePixelRatioF();
+        const auto visible = deviceTransform.inverted()
+                                     .mapRect(QRectF(QPointF(), QSizeF(widget->size()) * dpr))
+                                     .intersected(boundingRect());
+        if (!visible.isEmpty())
+            sourceRect = visible;
+    }
     const bool useVectorPixelGrid = deviceTransform.type() <= QTransform::TxScale
             && deviceTransform.m11() > 0.0 && deviceTransform.m22() > 0.0;
     const QTransform deviceToSource =
             useVectorPixelGrid ? deviceTransform.inverted() : QTransform();
+    const auto makeRequest = [&](const QRectF &target, const QSize &pixels, bool grid = false) {
+        return AsyncTileRequest{ vectorImage,
+                                 pdfDocument,
+                                 target,
+                                 pixels,
+                                 deviceScaleX,
+                                 deviceScaleY,
+                                 svgRenderer ? svgRenderer->currentFrame() : 0,
+                                 vectorSourceGeneration,
+                                 displayColorSpace,
+                                 grid };
+    };
+    const QSizeF visiblePixels(sourceRect.width() * deviceScaleX,
+                               sourceRect.height() * deviceScaleY);
+    const auto roundedVisible = QSize(qCeil(visiblePixels.width()), qCeil(visiblePixels.height()));
+    if (boundedTileSize(visiblePixels) != roundedVisible) {
+        // An oversized viewport is refined in exact-density pieces. Each
+        // completed piece invalidates only its own coverage.
+        paintPreview();
+        constexpr int edge = 3072;
+        const qreal chunkWidth = edge / deviceScaleX;
+        const qreal chunkHeight = edge / deviceScaleY;
+        std::optional<AsyncTileRequest> missing;
+        for (qreal y = sourceRect.top(); y < sourceRect.bottom(); y += chunkHeight) {
+            for (qreal x = sourceRect.left(); x < sourceRect.right(); x += chunkWidth) {
+                const auto cell = QRectF(x, y, chunkWidth, chunkHeight).intersected(sourceRect);
+                const int index = matchingVectorTile(cell, deviceScaleX, deviceScaleY);
+                if (index < 0) {
+                    if (!missing) {
+                        const QSize pixels(qCeil(cell.width() * deviceScaleX),
+                                           qCeil(cell.height() * deviceScaleY));
+                        missing = makeRequest(cell, pixels, true);
+                    }
+                    continue;
+                }
+                auto &tile = vectorTiles[index];
+                tile.lastUse = ++vectorTileUseSerial;
+                const QSizeF density(tile.outputImage.width() / tile.sourceRect.width(),
+                                     tile.outputImage.height() / tile.sourceRect.height());
+                const auto offset = cell.topLeft() - tile.sourceRect.topLeft();
+                painter->save();
+                painter->setClipRect(cell, Qt::IntersectClip);
+                paintBackground();
+                painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+                painter->drawImage(
+                        cell, tile.outputImage,
+                        QRectF(offset.x() * density.width(), offset.y() * density.height(),
+                               cell.width() * density.width(), cell.height() * density.height()));
+                painter->restore();
+                lastVectorTilePixelSize = tile.outputImage.size();
+                lastVectorTileSourceRect = tile.sourceRect;
+            }
+        }
+        if (missing)
+            requestAsyncVectorTile(*missing);
+        return;
+    }
     const auto tileRequest = [&]() {
         const int overscanPixels = vectorInteractionActive ? VectorTileInteractionOverscanPixels
                                                            : VectorTilePanOverscanPixels;
@@ -722,10 +809,14 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
         QRectF renderedSourceRect =
                 sourceRect.adjusted(-overscanX, -overscanY, overscanX, overscanY)
                         .intersected(boundingRect());
-        const qreal requestedScaleX = deviceScaleX * VectorTileRenderScale;
-        const qreal requestedScaleY = deviceScaleY * VectorTileRenderScale;
-        QSize tileSize = boundedTileSize(QSizeF(renderedSourceRect.width() * requestedScaleX,
-                                                renderedSourceRect.height() * requestedScaleY));
+        const auto atDeviceDensity = [&](const QRectF &rect) {
+            return QSize(qCeil(rect.width() * deviceScaleX), qCeil(rect.height() * deviceScaleY));
+        };
+        QSize tileSize = atDeviceDensity(renderedSourceRect);
+        if (boundedTileSize(tileSize) != tileSize) {
+            renderedSourceRect = sourceRect;
+            tileSize = atDeviceDensity(renderedSourceRect);
+        }
         if (useVectorPixelGrid) {
             // Keep the exact device scale at fractional zoom and page edges.
             // Rounding only the bitmap size changes the sampling rate on every tile.
@@ -737,15 +828,7 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
                 tileSize = alignedSize;
             }
         }
-        return AsyncTileRequest{ vectorImage,
-                                 pdfDocument,
-                                 renderedSourceRect,
-                                 tileSize,
-                                 requestedScaleX,
-                                 requestedScaleY,
-                                 svgRenderer ? svgRenderer->currentFrame() : 0,
-                                 vectorSourceGeneration,
-                                 displayColorSpace };
+        return makeRequest(renderedSourceRect, tileSize);
     };
     const auto retainedTileCoversRequest = [this](const AsyncTileRequest &request) {
         for (const VectorTile &tile : vectorTiles) {

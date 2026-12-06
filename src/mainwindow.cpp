@@ -320,6 +320,12 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
 
     // Connect graphicsview signals
     connect(graphicsView, &QVGraphicsView::fileChanged, this, &MainWindow::fileChanged);
+    connect(graphicsView, &QVGraphicsView::imageRefined, this, [this] {
+        disableActions();
+        buildWindowTitle();
+        if (info && info->isVisible())
+            refreshProperties();
+    });
     connect(graphicsView, &QVGraphicsView::folderInfoChanged, this, [this] {
         buildWindowTitle();
         disableActions();
@@ -1239,6 +1245,19 @@ void MainWindow::ensureInfoDialog()
     if (!info) {
         info = new QVInfoDialog(this);
         info->installEventFilter(this);
+        connect(info, &QVInfoDialog::frameRequested, this, [this](int index) {
+            if (isComparing())
+                return;
+            graphicsView->seekFrame(index);
+            pauseChanged();
+        });
+        const auto &movie = graphicsView->getLoadedMovie();
+        connect(&movie, &QVMovie::frameChanged, info, [this](int index) {
+            if (!info->isVisible())
+                return;
+            const auto &loaded = graphicsView->getLoadedMovie();
+            info->setSequencePosition(index, loaded.frameCount(), loaded.isTimed());
+        });
         const QPointer<QVGraphicsView> view(graphicsView);
         info->setColorInfoProvider([view]() {
             return view ? view->fileInfoColorInformation() : QvColor::Information{ };
@@ -1653,9 +1672,17 @@ void MainWindow::disableActions()
                 } else if (cloneData.last() == "gifdisable") {
                     const auto &key = cloneData.first();
                     const bool needsTimeline = key == "pause" || key.endsWith("speed");
-                    clone->setEnabled(
-                            !isComparing() && getIsMovieLoaded()
-                            && (!needsTimeline || graphicsView->getLoadedMovie().isTimed()));
+                    const bool pages = getCurrentFileDetails().imageCount > 1
+                            && (key == "nextframe" || key == "previousframe");
+                    if (key == "nextframe")
+                        clone->setText(pages ? tr("Next Image in File") : action->text());
+                    else if (key == "previousframe")
+                        clone->setText(pages ? tr("Previous Image in File") : action->text());
+                    clone->setEnabled(!isComparing()
+                                      && (pages
+                                          || (getIsMovieLoaded()
+                                              && (!needsTimeline
+                                                  || graphicsView->getLoadedMovie().isTimed()))));
                 } else if (cloneData.last() == "undodisable") {
                     clone->setEnabled(!lastDeletedFiles.isEmpty()
                                       && !lastDeletedFiles.top().pathInTrash.isEmpty());
@@ -1792,8 +1819,13 @@ void MainWindow::refreshProperties()
 {
     ensureInfoDialog();
     const QVImageCore::FileDetails &fileDetails = getCurrentFileDetails();
-    info->setInfo(fileDetails.fileInfo, fileDetails.baseImageSize,
-                  fileDetails.isMovieLoaded ? graphicsView->getLoadedMovie().frameCount() : 0,
+    const auto &movie = graphicsView->getLoadedMovie();
+    const int frames = fileDetails.isMovieLoaded ? movie.frameCount() : 0;
+    const int count = fileDetails.imageCount > 1 ? fileDetails.imageCount : frames;
+    const int index =
+            fileDetails.imageCount > 1 ? fileDetails.imageIndex : movie.currentFrameNumber();
+    info->setSequencePosition(index, isComparing() ? 0 : count, frames > 1 && movie.isTimed());
+    info->setInfo(fileDetails.fileInfo, fileDetails.dimensions.source, frames,
                   fileDetails.cameraModel);
 }
 
@@ -1813,10 +1845,14 @@ void MainWindow::buildWindowTitle()
             return QString::number(fileDetails.folderFileInfoList.count());
         };
         auto getImageWidth = [&]() {
-            return QString::number(hasError ? 0 : fileDetails.baseImageSize.width());
+            return fileDetails.dimensions.source.isEmpty()
+                    ? QStringLiteral("?")
+                    : QString::number(fileDetails.dimensions.source.width());
         };
         auto getImageHeight = [&]() {
-            return QString::number(hasError ? 0 : fileDetails.baseImageSize.height());
+            return fileDetails.dimensions.source.isEmpty()
+                    ? QStringLiteral("?")
+                    : QString::number(fileDetails.dimensions.source.height());
         };
         auto getFileSize = [&]() {
             return QVInfoDialog::formatBytes(hasError ? 0 : fileDetails.sourceFileSize);
@@ -1870,6 +1906,10 @@ void MainWindow::buildWindowTitle()
         default:
             break;
         }
+        if (fileDetails.imageCount > 1)
+            newString += tr(" — Image %1 of %2")
+                                 .arg(fileDetails.imageIndex + 1)
+                                 .arg(fileDetails.imageCount);
     }
 
     const bool titleChanged = newString != windowTitle();

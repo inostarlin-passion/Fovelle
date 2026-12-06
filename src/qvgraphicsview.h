@@ -110,6 +110,7 @@ public:
     void closeImage(const bool stayInDir = false);
     void jumpToNextFrame();
     void jumpToPreviousFrame();
+    void seekFrame(int index) { imageCore.seekFrame(index); }
     void setPaused(const bool &desiredState);
     void setSpeed(const int &desiredSpeed);
     void rotateImage(const int relativeAngle);
@@ -212,6 +213,7 @@ signals:
     void cancelSlideshow();
 
     void fileChanged(const bool isRestoringState);
+    void imageRefined();
 
     void zoomLevelChanged();
 
@@ -345,12 +347,15 @@ protected:
 
 private slots:
     void animatedFrameChanged(QRect rect);
+    void refineLoadedImage();
+    void updateProxyTransform();
 
     void beforeLoad();
 
     void postLoad();
 
 private:
+    QvImage::ResourceReservation backingStoreResources;
     enum class ScrollEdge { None, Minimum, Maximum };
 
     ScrollEdge getScrollEdge(const QScrollBar *scrollBar) const;

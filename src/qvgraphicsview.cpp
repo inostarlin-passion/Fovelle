@@ -153,6 +153,7 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
             &QVGraphicsView::animatedFrameChanged);
     connect(&imageCore, &QVImageCore::fileChanging, this, &QVGraphicsView::beforeLoad);
     connect(&imageCore, &QVImageCore::fileChanged, this, &QVGraphicsView::postLoad);
+    connect(&imageCore, &QVImageCore::imageRefined, this, &QVGraphicsView::refineLoadedImage);
     connect(&imageCore, &QVImageCore::folderInfoChanged, this, &QVGraphicsView::folderInfoChanged);
     connect(&imageCore, &QVImageCore::sortParametersChanged, this,
             [this] { emit sortParametersChanged(); });
@@ -275,6 +276,12 @@ void QVGraphicsView::scrollContentsBy(const int dx, const int dy)
 
 void QVGraphicsView::resizeEvent(QResizeEvent *event)
 {
+    const auto footprint =
+            ImageDecoding::estimate(event->size() * viewport()->devicePixelRatioF(), 12, 256);
+    if (!backingStoreResources)
+        backingStoreResources = QvImage::reserveResources(footprint.bytes, true);
+    else
+        backingStoreResources->resize(footprint.bytes);
     if (const auto mainWindow = getMainWindow())
         if (mainWindow->getIsClosing())
             return;
@@ -1319,7 +1326,7 @@ QvColor::Information QVGraphicsView::colorInformation() const
     info.nativeOutput = presentation->hdrRendererActive && state.firstFramePresented
             && !loadedPixmapItem->isVisible();
     info.nativeHDR = info.nativeOutput && details.isNativeHDRLoaded;
-    info.preview = (presentation->hdrRendererActive && !info.nativeOutput)
+    info.preview = details.proxyOnly || (presentation->hdrRendererActive && !info.nativeOutput)
             || (details.hdrMetadata.usedRawPreview && !details.hdrMetadata.usesProcessedRawPreview);
     info.rawJpegPreview = details.hdrMetadata.usedRawJpegPreview;
     info.sequencePreview = details.hdrMetadata.sequencePreview;
@@ -1363,6 +1370,37 @@ QvColor::Information QVGraphicsView::fileInfoColorInformation() const
     return info;
 }
 
+void QVGraphicsView::updateProxyTransform()
+{
+    loadedPixmapItem->setTransform(QTransform());
+    const QSize fallbackSize = imageCore.getLoadedPixmap().size();
+    const QSize sourceSize = getCurrentFileDetails().loadedPixmapSize;
+    if ((getCurrentFileDetails().isNativeHDRLoaded || getCurrentFileDetails().isNativeSDRLoaded
+         || getCurrentFileDetails().proxyOnly)
+        && !fallbackSize.isEmpty() && !sourceSize.isEmpty()) {
+        loadedPixmapItem->setTransform(QTransform::fromScale(
+                static_cast<qreal>(sourceSize.width()) / fallbackSize.width(),
+                static_cast<qreal>(sourceSize.height()) / fallbackSize.height()));
+    }
+}
+
+void QVGraphicsView::refineLoadedImage()
+{
+    const QPoint anchor = getUsableViewportRect().center();
+    const QPointF sourcePoint = mapToScene(anchor);
+    removeExpensiveScaling();
+    updateProxyTransform();
+    presentation->configureImage(false);
+    updateViewportOpacityContract();
+    updateSceneRect();
+    const QPoint delta = mapFromScene(sourcePoint) - anchor;
+    horizontalScrollBar()->setValue(horizontalScrollBar()->value() + delta.x() * getRtlFlip());
+    verticalScrollBar()->setValue(verticalScrollBar()->value() + delta.y());
+    presentation->updateActivationForImage();
+    presentation->requestHDRRendererUpdate();
+    emit imageRefined();
+}
+
 void QVGraphicsView::postLoad()
 {
     // Reset the transform before installing the incoming image.
@@ -1370,19 +1408,10 @@ void QVGraphicsView::postLoad()
     const bool retainPrevious = !comparison || comparison->candidateView() != this;
     presentation->configureImage(retainPrevious);
     updateViewportOpacityContract();
-    loadedPixmapItem->setTransform(QTransform());
-    const QSize fallbackSize = imageCore.getLoadedPixmap().size();
-    const QSize sourceSize = getCurrentFileDetails().loadedPixmapSize;
-    if ((getCurrentFileDetails().isNativeHDRLoaded || getCurrentFileDetails().isNativeSDRLoaded)
-        && !fallbackSize.isEmpty() && !sourceSize.isEmpty()) {
-        loadedPixmapItem->setTransform(QTransform::fromScale(
-                static_cast<qreal>(sourceSize.width()) / fallbackSize.width(),
-                static_cast<qreal>(sourceSize.height()) / fallbackSize.height()));
-    }
+    updateProxyTransform();
     presentation->updateActivationForImage();
     updateSceneRect();
     logViewportState("post-load-before-layout");
-
     // If we have a content rect for the prior pixmap, scroll the new pixmap to align their centers
     if (lastImageContentRect.isValid())
         matchContentCenter(lastImageContentRect);
@@ -2092,6 +2121,7 @@ void QVGraphicsView::animatedFrameChanged(QRect rect)
         const bool sizeChanged =
                 loadedPixmapItem->boundingRect().size() != getCurrentFileDetails().loadedPixmapSize;
         loadedPixmapItem->setPixmap(imageCore.getLoadedPixmap());
+        updateProxyTransform();
         if (sizeChanged) {
             updateSceneRect();
             if (calculatedZoomMode)
@@ -2513,7 +2543,8 @@ bool QVGraphicsView::isExpensiveScalingRequested() const
 {
     const auto &details = getCurrentFileDetails();
     if (details.isNativeHDRLoaded || details.isNativeSDRLoaded || details.isVectorLoaded
-        || !details.isPixmapLoaded || !isSmoothScalingRequested())
+        || (details.isMovieLoaded && getLoadedMovie().state() == QVMovie::Running)
+        || details.proxyOnly || !details.isPixmapLoaded || !isSmoothScalingRequested())
         return false;
     // A bilinear paint samples at most two source pixels per axis. Reuse the
     // area resampler after deep reductions of static Qt-backed images.
@@ -2649,8 +2680,8 @@ void QVGraphicsView::setTransformScale(const qreal value)
 
 void QVGraphicsView::setTransformWithNormalization(const QTransform &matrix)
 {
-    const bool nativeMetalImage =
-            getCurrentFileDetails().isNativeHDRLoaded || getCurrentFileDetails().isNativeSDRLoaded;
+    const bool nativeMetalImage = getCurrentFileDetails().isNativeHDRLoaded
+            || getCurrentFileDetails().isNativeSDRLoaded || getCurrentFileDetails().proxyOnly;
     const QSizeF normalizationSize = nativeMetalImage
             ? QSizeF(getCurrentFileDetails().loadedPixmapSize)
             : loadedPixmapItem->boundingRect().size();

@@ -2,7 +2,9 @@
 #include "qvimageloader.h"
 #include "testimage.h"
 
+#include <QBuffer>
 #include <QFileInfo>
+#include <QtEndian>
 #include <QSemaphore>
 #include <QtTest>
 
@@ -28,6 +30,11 @@ class ImageLoaderLifecycleTests : public QObject
 
 private slots:
     void testImageLoaderPriorities();
+    void testDecodeFootprintStates();
+    void testMissingDimensionsAndMpoPages();
+    void testPromotesRunningPreload();
+    void testLargeJpegPublishesProxyBeforeFull();
+    void testSharesAcrossWindows();
     void testImageLoaderCacheAndAttachment();
     void testImageLoaderRetainedDuringDelivery();
     void testImageLoaderForegroundRequestPreservesCache();
@@ -41,6 +48,169 @@ private slots:
     void testLoaderPoolBoundAndDrain();
     void testUninterruptibleReadDoesNotBlockLatestRequest();
 };
+
+void ImageLoaderLifecycleTests::testDecodeFootprintStates()
+{
+    using ImageDecoding::SizeState;
+    QCOMPARE(ImageDecoding::estimate({ }, 8).state, SizeState::Unknown);
+    QCOMPARE(ImageDecoding::estimate({ 0, 0 }, 8).state, SizeState::Unknown);
+    QCOMPARE(ImageDecoding::estimate({ 0, 20 }, 8).state, SizeState::Invalid);
+    QCOMPARE(ImageDecoding::estimate({ INT_MAX, INT_MAX }, 16).state, SizeState::Overflow);
+    const auto aligned = ImageDecoding::estimate({ 9, 2 }, 8, 256);
+    QCOMPARE(aligned.state, SizeState::Known);
+    QCOMPARE(aligned.bytes, quint64(512));
+    const auto headroom = QvImage::speculativeHeadroom();
+    if (headroom > 4096) {
+        auto lease = QvImage::reserveResources(4096, false);
+        QVERIFY(lease);
+        QCOMPARE(QvImage::speculativeHeadroom(), headroom - 4096);
+        lease->resize(1024);
+        QCOMPARE(QvImage::speculativeHeadroom(), headroom - 1024);
+        lease.reset();
+        QCOMPARE(QvImage::speculativeHeadroom(), headroom);
+    }
+}
+
+void ImageLoaderLifecycleTests::testMissingDimensionsAndMpoPages()
+{
+    QTemporaryDir directory;
+    const auto save = [&](const QString &name, const QByteArray &bytes) {
+        QFile file(directory.filePath(name));
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size()
+                ? file.fileName()
+                : QString();
+    };
+    const auto jpeg = [](const QSize &size, const QColor &color) {
+        QByteArray data;
+        QBuffer buffer(&data);
+        buffer.open(QIODevice::WriteOnly);
+        QImage image(size, QImage::Format_RGB32);
+        image.fill(color);
+        image.save(&buffer, "JPEG");
+        return data;
+    };
+    auto primary = jpeg({ 25, 11 }, Qt::red);
+    const auto secondary = jpeg({ 17, 31 }, Qt::blue);
+    QVERIFY(primary.startsWith(QByteArray::fromHex("ffd8")));
+    // APP2 MP Index with two complete JPEG codestreams. Offsets are relative
+    // to the MP TIFF header, which immediately follows "MPF".
+    auto index =
+            QByteArray::fromHex("ffe200584d50460049492a0008000000030000b007000400000030313030"
+                                "01b00400010000000200000002b00700200000003200000000000000"
+                                "0000030000000000000000000000000000000000000000000000000000000000");
+    const auto set32 = [&](int offset, quint32 value) {
+        qToLittleEndian(value, index.data() + offset);
+    };
+    set32(62, quint32(primary.size() + index.size()));
+    set32(78, quint32(secondary.size()));
+    set32(82, quint32(primary.size() + index.size() - 10));
+    primary.insert(2, index);
+    const auto mpo = save("pair.mpo", primary + secondary);
+    const auto xbm = save("mono.xbm", R"(#define mono_width 9
+#define mono_height 3
+static unsigned char mono_bits[] = {0x55,0x01,0x55,0x01,0x55,0x01};
+)");
+    const auto xpm = save("palette.xpm", R"(/* XPM */
+static char *palette[] = {"4 3 2 1","a c #ff0000","b c #0000ff","abba","baab","bbbb"};
+)");
+    QVERIFY(!mpo.isEmpty() && !xbm.isEmpty() && !xpm.isEmpty());
+
+    QVImageLoader loader;
+    QSignalSpy delivered(&loader, &QVImageLoader::imageReady);
+    const QList<std::tuple<QString, int, QSize, int>> cases = { { mpo, -1, { 25, 11 }, 2 },
+                                                                { mpo, 1, { 17, 31 }, 2 },
+                                                                { xbm, -1, { 9, 3 }, 1 },
+                                                                { xpm, -1, { 4, 3 }, 1 } };
+    for (const auto &[path, indexNumber, size, count] : cases) {
+        const auto admission = QVImageLoader::preloadAdmissionForFile(path, indexNumber);
+        QVERIFY2(admission.allowed, qPrintable(admission.reason));
+        const auto id = loader.requestImage(path, false, { }, indexNumber);
+        QTRY_VERIFY_WITH_TIMEOUT(!delivered.isEmpty(), 5000);
+        const auto event = delivered.takeFirst();
+        QCOMPARE(event.first().toULongLong(), id);
+        const auto result = qvariant_cast<QVImageLoader::Result>(event.at(1));
+        QVERIFY2(!result.errorData,
+                 qPrintable(result.errorData ? result.errorData->errorString : QString()));
+        QCOMPARE(result.dimensions.source, size);
+        QCOMPARE(result.dimensions.oriented, size);
+        QCOMPARE(result.imageCount, count);
+        QCOMPARE(result.imageIndex, qMax(0, indexNumber));
+        if (indexNumber == 1)
+            QVERIFY(result.image.pixelColor(2, 2).blue() > 200);
+    }
+}
+
+void ImageLoaderLifecycleTests::testLargeJpegPublishesProxyBeforeFull()
+{
+    QTemporaryDir directory;
+    const auto path = directory.filePath("large.jpg");
+    const QSize sourceSize(4200, 3300);
+    {
+        QImage image(sourceSize, QImage::Format_RGB32);
+        QVERIFY(!image.isNull());
+        image.fill(Qt::red);
+        QVERIFY(image.save(path));
+    }
+
+    QVImageLoader loader;
+    QStringList stages;
+    QSignalSpy previews(&loader, &QVImageLoader::imagePreviewReady);
+    QSignalSpy final(&loader, &QVImageLoader::imageReady);
+    connect(&loader, &QVImageLoader::imagePreviewReady, this, [&] { stages.append("preview"); });
+    connect(&loader, &QVImageLoader::imageReady, this, [&] { stages.append("full"); });
+    const auto request = loader.requestImage(path);
+    QTRY_COMPARE_WITH_TIMEOUT(final.size(), 1, 10000);
+    QCOMPARE(stages, (QStringList{ "preview", "full" }));
+    QCOMPARE(previews.first().first().toULongLong(), request);
+    const auto proxy = qvariant_cast<QVImageLoader::Result>(previews.first().at(1));
+    QVERIFY(proxy.previewOnly);
+    QCOMPARE(proxy.dimensions.source, sourceSize);
+    QVERIFY(!proxy.image.isNull() && proxy.image.width() <= 1024);
+    const auto full = qvariant_cast<QVImageLoader::Result>(final.first().at(1));
+    QVERIFY(!full.previewOnly && !full.errorData);
+    QCOMPARE(full.dimensions.decoded, sourceSize);
+}
+
+void ImageLoaderLifecycleTests::testPromotesRunningPreload()
+{
+    QTemporaryDir directory;
+    const auto path = createTestImage(directory, "promoted", Qt::red);
+    auto gate = std::make_shared<DecodeGate>();
+    const auto release = qScopeGuard([gate] { gate->release = true; });
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    QVImageLoader loader(nullptr, [gate, calls](const QString &path, int, bool) {
+        ++*calls;
+        return gatedRead(gate, path);
+    });
+    QSignalSpy ready(&loader, &QVImageLoader::imageReady);
+    loader.setDesiredImages({ { path, 1 } });
+    QTRY_VERIFY(gate->entered.load());
+    const auto id = loader.requestImage(path);
+    loader.setDesiredImages({ });
+    gate->release = true;
+    QTRY_COMPARE(ready.size(), 1);
+    QCOMPARE(ready.first().first().toULongLong(), id);
+    QCOMPARE(calls->load(), 1);
+    QVERIFY(!gate->canceled.load());
+}
+
+void ImageLoaderLifecycleTests::testSharesAcrossWindows()
+{
+    QTemporaryDir directory;
+    const auto path = createTestImage(directory, "shared", Qt::blue);
+    QVImageLoader first;
+    QVImageLoader second;
+    QSignalSpy firstStarted(&first, &QVImageLoader::loadStarted);
+    QSignalSpy secondStarted(&second, &QVImageLoader::loadStarted);
+    QSignalSpy ready(&second, &QVImageLoader::imageReady);
+    first.setDesiredImages({ { path, 1 } });
+    const auto id = second.requestImage(path);
+    first.clear();
+    QTRY_COMPARE(ready.size(), 1);
+    QCOMPARE(ready.first().first().toULongLong(), id);
+    QCOMPARE(firstStarted.size(), 1);
+    QCOMPARE(secondStarted.size(), 0);
+}
 
 void ImageLoaderLifecycleTests::testImageLoaderPriorities()
 {

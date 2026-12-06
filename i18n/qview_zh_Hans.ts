@@ -538,6 +538,18 @@ No write permission or file is read-only.</source>
         <translation>无法保存 %1：
 %2</translation>
     </message>
+    <message>
+        <source>Next Image in File</source>
+        <translation>文件内下一张图像</translation>
+    </message>
+    <message>
+        <source>Previous Image in File</source>
+        <translation>文件内上一张图像</translation>
+    </message>
+    <message>
+        <source> — Image %1 of %2</source>
+        <translation> — 第 %1 张，共 %2 张</translation>
+    </message>
 </context>
 <context>
     <name>OpenWith</name>
@@ -1041,6 +1053,10 @@ No write permission or file is read-only.</source>
     <message>
         <source>ƒ/%1</source>
         <translation>ƒ/%1</translation>
+    </message>
+    <message>
+        <source>Frame</source>
+        <translation>帧</translation>
     </message>
 </context>
 <context>
@@ -2620,6 +2636,14 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Unable to display this image.</source>
         <translation>无法显示此图像。</translation>
+    </message>
+    <message>
+        <source>The image dimensions exceed the decoder's addressable range.</source>
+        <translation>图像尺寸超出解码器的可寻址范围。</translation>
+    </message>
+    <message>
+        <source>The image has invalid dimensions.</source>
+        <translation>图像尺寸无效。</translation>
     </message>
 </context>
 <context>

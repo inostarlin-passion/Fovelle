@@ -539,6 +539,18 @@ No write permission or file is read-only.</source>
         <translation>%1 を保存できませんでした:
 %2</translation>
     </message>
+    <message>
+        <source>Next Image in File</source>
+        <translation>ファイル内の次の画像</translation>
+    </message>
+    <message>
+        <source>Previous Image in File</source>
+        <translation>ファイル内の前の画像</translation>
+    </message>
+    <message>
+        <source> — Image %1 of %2</source>
+        <translation> — 画像 %1／%2</translation>
+    </message>
 </context>
 <context>
     <name>OpenWith</name>
@@ -1042,6 +1054,10 @@ No write permission or file is read-only.</source>
     <message>
         <source>ƒ/%1</source>
         <translation>ƒ/%1</translation>
+    </message>
+    <message>
+        <source>Frame</source>
+        <translation>フレーム</translation>
     </message>
 </context>
 <context>
@@ -3333,6 +3349,14 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Unable to read this file.</source>
         <translation>このファイルを読み込めません。</translation>
+    </message>
+    <message>
+        <source>The image dimensions exceed the decoder's addressable range.</source>
+        <translation>画像の寸法がデコーダーの処理可能範囲を超えています。</translation>
+    </message>
+    <message>
+        <source>The image has invalid dimensions.</source>
+        <translation>画像の寸法が無効です。</translation>
     </message>
 </context>
 <context>

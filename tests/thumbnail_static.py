@@ -24,8 +24,10 @@ class ThumbnailWiring(unittest.TestCase):
         versioned = loader.split("QVImageLoader::requestVersionedImage", 1)[1].split(
             "void QVImageLoader::", 1)[0]
         self.assertIn("QvAsync::Lane::ThumbnailActivation", versioned)
-        self.assertLess(versioned.index("readVersion(path)"), versioned.index("read(path,"))
-        self.assertLess(versioned.index("read(path,"), versioned.index("fileVersion(path) == verified"))
+        self.assertLess(versioned.index("readVersion(normalized)"),
+                        versioned.index("request(normalized, false"))
+        self.assertIn("const bool changed = fileVersion(path) != initialVersion", loader)
+        self.assertIn("pendingRequest->expectedVersion != result.fileVersionStamp", loader)
 
     def test_native_preview_has_independent_admission(self):
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
@@ -182,8 +184,9 @@ class ThumbnailRepairs(unittest.TestCase):
         loader = (ROOT / "src/qvimageloader.cpp").read_text()
         versioned = loader.split("QVImageLoader::requestVersionedImage", 1)[1].split(
             "void QVImageLoader::", 1)[0]
-        self.assertIn("verified == version", versioned)
-        self.assertIn("fileVersion(path) == verified", versioned)
+        self.assertIn("verified != version", versioned)
+        self.assertIn("requestId, verified", versioned)
+        self.assertIn("pendingRequest->expectedVersion != result.fileVersionStamp", loader)
 
     def test_over_budget_raw_is_embedded_only(self):
         preview = (ROOT / "src/rawpreview.mm").read_text()

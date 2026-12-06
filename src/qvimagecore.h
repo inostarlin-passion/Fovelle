@@ -35,6 +35,10 @@ public:
         bool isNativeSDRLoaded = false;
         bool isVectorLoaded = false;
         QSize baseImageSize;
+        QvImage::Dimensions dimensions;
+        bool proxyOnly = false;
+        int imageIndex = 0;
+        int imageCount = 1;
         QSize loadedPixmapSize;
         QColorSpace targetColorSpace;
         QColorSpace actualColorSpace;
@@ -89,6 +93,7 @@ public:
 
     void jumpToNextFrame();
     void jumpToPreviousFrame();
+    void seekFrame(int index);
     void setPaused(bool desiredState);
     void setSpeed(int desiredSpeed);
 
@@ -112,6 +117,7 @@ signals:
     void fileChanging();
 
     void fileChanged();
+    void imageRefined();
 
     void sortParametersChanged();
     void folderInfoChanged();
@@ -121,7 +127,8 @@ signals:
     void thumbnailOpenVerified();
 
 protected:
-    void loadPixmap(const ReadData &readData, bool comparisonImage = false);
+    void loadPixmap(const ReadData &readData, bool comparisonImage = false,
+                    bool refinement = false);
     void loadEmptyPixmap();
     void updateFolderInfo(QString dirPath = QString());
     QList<QVImageLoader::DesiredImage> getDesiredImages(bool includePreloads = true) const;
@@ -132,10 +139,12 @@ protected:
 private:
     void beginImageLoad(const QString &path, bool forceReload, bool debouncePreloading);
     void cancelFileResolution();
+    void stepPage(int direction);
 
     QvAsync::Ticket fileResolutionTicket;
     std::shared_ptr<void> loadedSourceLifetime;
     std::shared_ptr<void> pendingSourceLifetime;
+    QvImage::ResourceReservation displayedResources;
     QVFileEnumerator fileEnumerator;
     QVImageLoader imageLoader{ this };
     QTimer preloadDebounceTimer{ this };
@@ -154,6 +163,10 @@ private:
     int largestDimension{ 1920 };
 
     quint64 pendingLoadRequestId = 0;
+    quint64 previewRequestId = 0;
+    int pendingNavigationIndex = -1;
+    int browsingDirection = 0;
+    int pendingPage = -1;
     bool loadInProgress{ false };
     bool pendingLoadDebouncesPreloading{ false };
     bool fileOrLoadPending{ false };

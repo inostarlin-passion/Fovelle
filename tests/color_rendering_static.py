@@ -22,7 +22,7 @@ class ColorContracts(unittest.TestCase):
         self.assertIn('componentBitsForQImage', s)
         self.assertIn('convertedToColorSpace', read('src/qvgraphicsimageitem.cpp'))
     def test_animation_and_source_evidence(self):
-        s = read('src/qvimagecore.cpp').split('if (currentFileDetails.isMovieLoaded)')[1].split('if (!currentFileDetails.isMovieLoaded)')[0]
+        s = read('src/qvimagecore.cpp').split('if (currentFileDetails.isMovieLoaded && !nativeFrames)')[1].split('void QVImageCore::closeImage')[0]
         self.assertIn('loadedHDRImage.reset()', s)
         self.assertIn('isNativeHDRLoaded = false', s)
         self.assertIn('ICCState::Absent', read('src/qvinfodialog.cpp'))

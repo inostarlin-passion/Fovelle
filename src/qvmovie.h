@@ -14,6 +14,7 @@
 #include <QtGui/qimagereader.h>
 #include <memory>
 #include "imageresources.h"
+#include "imagedecoding.h"
 
 QT_REQUIRE_CONFIG(movie);
 
@@ -28,6 +29,7 @@ class QRect;
 class QSize;
 
 class QVMoviePrivate;
+struct AsyncMovieDecoder;
 class QVMovie : public QObject
 {
     Q_OBJECT
@@ -39,6 +41,11 @@ public:
     {
         bool animated = false;
         std::shared_ptr<QvImage::AnimatedImage> native;
+        QList<QvImage::MovieFrame> preparedFrames;
+        std::shared_ptr<AsyncMovieDecoder> preparedDecoder;
+        quint64 preparedBytes = 0;
+        int count = 0;
+        int repeats = 0;
     };
 
     enum MovieState { NotRunning, Paused, Running };
@@ -55,6 +62,10 @@ public:
 
     static QList<QByteArray> supportedFormats();
     static PlaybackSource probePlayback(const QString &fileName, QImageReader &reader);
+
+    static void preparePlayback(PlaybackSource &source, const QString &fileName,
+                                const QImage &firstImage, const QvImage::HDRImagePtr &firstSurface,
+                                int firstDelay, bool speculative);
 
     void setDevice(QIODevice *device);
     QIODevice *device() const;

@@ -2,6 +2,7 @@
 #define QVIMAGELOADER_H
 
 #include "imageresources.h"
+#include "imagedecoding.h"
 #include "qvnamespace.h"
 #include "colorinformation.h"
 #include "asyncwork.h"
@@ -13,7 +14,6 @@
 #include <QHash>
 #include <QImage>
 #include <QObject>
-#include <QThreadPool>
 #include "qvmovie.h"
 
 class QVImageLoader : public QObject
@@ -30,6 +30,7 @@ public:
     struct Result
     {
         std::shared_ptr<void> sourceLifetime;
+        QvImage::ResourceReservation resources;
         QImage image;
         QvColor::SourceInfo sourceColor;
         Qv::VectorImageData vectorImage;
@@ -44,13 +45,14 @@ public:
         bool isMultiFrameImage = false;
         QVMovie::PlaybackSource playback;
         QSize intrinsicSize;
+        QvImage::Dimensions dimensions;
+        int imageIndex = 0;
+        int imageCount = 1;
+        bool previewOnly = false;
         double decodeMilliseconds = 0.0;
         QByteArray fileVersionStamp;
         bool versionMismatch = false;
         bool versionUnavailable = false;
-        bool preloadRejected = false;
-        quint64 estimatedDecodedBytes = 0;
-        QString preloadRejectionReason;
         std::optional<ErrorData> errorData;
     };
 
@@ -60,6 +62,8 @@ public:
         qint64 fileSize = 0;
         QSize pixelSize;
         quint64 estimatedDecodedBytes = 0;
+        quint64 peakBytes = 0;
+        ImageDecoding::SizeState sizeState = ImageDecoding::SizeState::Unknown;
         QString reason;
     };
 
@@ -75,10 +79,11 @@ public:
 
     void setLargestDimension(int value);
 
-    static PreloadAdmission preloadAdmissionForFile(const QString &absoluteFilePath);
+    static PreloadAdmission preloadAdmissionForFile(const QString &absoluteFilePath,
+                                                    int imageIndex = -1);
 
     quint64 requestImage(const QString &absoluteFilePath, bool forceReload = false,
-                         std::shared_ptr<void> sourceLifetime = { });
+                         std::shared_ptr<void> sourceLifetime = { }, int imageIndex = -1);
     static QByteArray fileVersion(const QString &path);
     static Result readComparisonImage(const QString &path);
     using VersionReader = std::function<QByteArray(const QString &)>;
@@ -93,15 +98,15 @@ public:
     void shutdownAsyncWork();
 
 signals:
+    void imagePreviewReady(quint64 requestId, const QVImageLoader::Result &result);
     void imageReady(quint64 requestId, const QVImageLoader::Result &result);
     void versionedImageVerified(quint64 requestId);
     void loadStarted(const QString &absoluteFilePath, int priority);
-    void preloadSkipped(const QString &absoluteFilePath, qint64 fileSize,
-                        quint64 estimatedDecodedBytes, const QString &reason);
 
 private:
     enum class State { Queued, Loading, Cached };
 
+    struct DecodeTask;
     struct Entry
     {
         std::shared_ptr<void> sourceLifetime;
@@ -111,24 +116,37 @@ private:
         State state = State::Queued;
         quint64 generation = 0;
         std::optional<Result> result;
-        QvAsync::Ticket ticket;
+        std::shared_ptr<DecodeTask> task;
+        QString path;
+        int imageIndex = -1;
+        int dimension = 0;
+        bool deliveredPreview = false;
     };
 
     struct PendingRequest
     {
         quint64 id;
-        QString absoluteFilePath;
+        QString key;
+        QByteArray expectedVersion;
+        bool validating = false;
     };
 
     static QString normalizePath(const QString &path);
-    static Result readFile(const QString &absoluteFilePath, int largestDimension, bool isPreload);
+    using PublishPreview = std::function<void(Result)>;
+    static Result readFile(const QString &absoluteFilePath, int largestDimension, int imageIndex,
+                           const std::atomic<int> &priority, const PublishPreview &publish = { },
+                           bool hasPreview = false, std::atomic<bool> *uninterruptible = nullptr);
+    quint64 request(const QString &path, bool forceReload, std::shared_ptr<void> sourceLifetime,
+                    int imageIndex, quint64 requestId, QByteArray expectedVersion = { });
+    void detach(Entry &entry);
+    void offerPreview(const QString &key, const Result &result);
 
     bool isWanted(const QString &absoluteFilePath, const Entry &entry) const;
     void queueCachedDelivery(quint64 requestId, const QString &absoluteFilePath);
     void deliverResult(quint64 requestId, const QString &absoluteFilePath);
     void cancelUnwantedJobs();
     void startReadyJobs();
-    void startJob(const QString &absoluteFilePath);
+    void startJob(const QString &key);
     void jobFinished(const QString &absoluteFilePath, quint64 generation, Result result,
                      bool changedDuringRead);
 
@@ -136,6 +154,7 @@ private:
     QHash<QString, Entry> entries;
     std::optional<PendingRequest> pendingRequest;
     ReadFunction readFunction;
+    QString displayedPath;
     bool asyncWorkShutDown{ false };
 
     quint64 nextRequestId = 0;

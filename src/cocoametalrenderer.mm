@@ -1,4 +1,5 @@
 #include "cocoametalrenderer.h"
+#include "imagedecoding.h"
 #include "cocoahdr.h"
 #include "cocoaimagerendering_p.h"
 #include "cocoaimageutils_p.h"
@@ -799,6 +800,14 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         if (presentationActiveRequested == active)
             return;
         presentationActiveRequested = active;
+        if (persistentSurfaceReady && !presentationState->firstFramePresented) {
+            ++presentationTransitionGeneration;
+            presentationState->firstFrameSubmitted = NO;
+            if (active) {
+                presentPersistentSurface();
+                return;
+            }
+        }
         applyPresentationTarget(animated);
     }
 
@@ -1324,6 +1333,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             CGImageRelease(persistentImage);
             persistentImage = nullptr;
         }
+        persistentResources.reset();
     }
 
     void updatePersistentSurfaceGeometry(const QSize &viewportSize, const QPolygonF &corners)
@@ -1390,7 +1400,11 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         if (!persistentSurfaceReady || latestViewportSize.isEmpty() || latestCorners.size() < 4)
             return;
 
-        const bool firstReveal = !presentationState->firstFramePresented;
+        const bool firstReveal = !presentationState->firstFrameSubmitted;
+        if (!firstReveal && !presentationState->firstFramePresented) {
+            updatePersistentSurfaceGeometry(latestViewportSize, latestCorners);
+            return;
+        }
         if (firstReveal && imageIsHDR)
             refreshDisplayHeadroom();
         [CATransaction begin];
@@ -1413,15 +1427,31 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         updatePersistentSurfaceGeometry(latestViewportSize, latestCorners);
 
         holdingPreviousFrame = false;
-        presentationState->firstFrameSubmitted = YES;
-        presentationState->firstFramePresented = YES;
         presentationState->hdrPrepared = YES;
         state.drawableGeometryMatches = true;
         state.transitionProgress = 1.0F;
-        frameFlow->presentedBrightnessProgress.store(1.0F);
-        if (firstReveal) {
-            frameFlow->firstVisibleFrameUsesFinalHeadroom.store(true);
-            applyPresentationTarget(false);
+        if (firstReveal && presentationActiveRequested) {
+            presentationState->firstFrameSubmitted = YES;
+            presentationContainerLayer.hidden = NO;
+            presentationContainerLayer.opacity = 1.0F;
+            setExtendedDynamicRangeEnabled(imageIsHDR);
+            const auto gate = persistentSurfaceGate;
+            const auto generation = presentationState->generation;
+            const auto transition = presentationTransitionGeneration;
+            // The layer has submitted content. Keep the Qt proxy until Core
+            // Animation completes the transaction for this image generation.
+            [CATransaction setCompletionBlock:^{
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    auto *owner = static_cast<Impl *>(gate->owner.load());
+                    if (!owner || owner->presentationState->generation != generation
+                        || owner->presentationTransitionGeneration != transition
+                        || !owner->presentationActiveRequested)
+                        return;
+                    owner->presentationState->firstFramePresented = YES;
+                    owner->frameFlow->firstVisibleFrameUsesFinalHeadroom.store(true);
+                    owner->frameFlow->presentedBrightnessProgress.store(1.0F);
+                });
+            }];
         } else {
             setExtendedDynamicRangeEnabled(
                     imageIsHDR && (presentationActiveRequested || presentationAnimationInFlight));
@@ -1431,7 +1461,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         displayLink.paused = YES;
     }
 
-    void installPersistentSurface(CGImageRef surface, const double preparationMilliseconds)
+    void installPersistentSurface(CGImageRef surface, const double preparationMilliseconds,
+                                  QvImage::ResourceReservation reservation = { })
     {
         persistentSurfacePreparationInFlight = false;
         state.persistentHDRSurfacePreparationMilliseconds = preparationMilliseconds;
@@ -1448,6 +1479,11 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         persistentSurfaceReady = true;
         state.persistentHDRSurfaceBytes =
                 static_cast<quint64>(CGImageGetBytesPerRow(surface)) * CGImageGetHeight(surface);
+        if (reservation)
+            reservation->resize(state.persistentHDRSurfaceBytes * 2);
+        else
+            reservation = QvImage::reserveResources(state.persistentHDRSurfaceBytes * 2, true);
+        persistentResources = std::move(reservation);
         presentPersistentSurface();
     }
 
@@ -1473,6 +1509,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             return;
         }
 
+        const auto footprint =
+                ImageDecoding::estimate(image->rendererMetadata().pixelSize, 24, 256);
+        const auto reservation = QvImage::reserveResources(footprint.bytes, true);
         persistentSurfacePreparationInFlight = true;
         const auto gate = persistentSurfaceGate;
         const quint64 serial = ++gate->surfaceSerial;
@@ -1507,7 +1546,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                         dispatch_async(dispatch_get_main_queue(), ^{
                             auto *owner = static_cast<Impl *>(gate->owner.load());
                             if (owner && gate->surfaceSerial.load() == serial)
-                                owner->installPersistentSurface(tagged, elapsed);
+                                owner->installPersistentSurface(tagged, elapsed, reservation);
                             if (tagged)
                                 CGImageRelease(tagged);
                         });
@@ -1716,6 +1755,10 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         latestViewportSize = { };
         latestCorners.clear();
         state.imageActive = nativeImage != nullptr;
+        if (!nativeImage) {
+            drawableResources.reset();
+            accountedDrawableSize = { };
+        }
         state.sdrImageActive = nativeImage != nullptr && !imageIsHDR;
         state.firstFrameSubmitted = false;
         state.firstFramePresented = false;
@@ -1937,6 +1980,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.presentationActiveRequested = presentationActiveRequested;
         state.presentationAnimationInFlight = presentationAnimationInFlight ||
                 [presentationContainerLayer animationForKey:@"fovelle.hdr.presentation"] != nil;
+        state.nativeSurfacePrepared = persistentSurfaceReady || persistentSDRTileSurfaceReady
+                || presentationState->hdrPrepared;
         state.persistentHDRSurfaceReady =
                 persistentSurfaceReady && presentationState->firstFramePresented;
     }
@@ -2387,6 +2432,15 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                            std::max<CGFloat>(1.0, viewportSize.height() * backingScale));
         state.requestedDrawableWidth = static_cast<int>(std::lround(requestedSize.width));
         state.requestedDrawableHeight = static_cast<int>(std::lround(requestedSize.height));
+        const QSize drawablePixels(state.requestedDrawableWidth, state.requestedDrawableHeight);
+        if (drawablePixels != accountedDrawableSize) {
+            const auto memory = ImageDecoding::estimate(drawablePixels, 40, 256);
+            if (!drawableResources)
+                drawableResources = QvImage::reserveResources(memory.bytes, true);
+            else
+                drawableResources->resize(memory.bytes);
+            accountedDrawableSize = drawablePixels;
+        }
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         if (holdingPreviousFrame && !retainedMetalLayer && metalLayer.opacity >= 0.999F)
@@ -2831,6 +2885,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     std::shared_ptr<HDRPersistentSurfaceGate> persistentSurfaceGate{
         std::make_shared<HDRPersistentSurfaceGate>()
     };
+    QvImage::ResourceReservation persistentResources;
+    QvImage::ResourceReservation drawableResources;
+    QSize accountedDrawableSize;
     CGImageRef persistentImage{ nullptr };
     CGImageRef persistentCheckerboardImage{ nullptr };
     QSize persistentCheckerboardPixelSize;

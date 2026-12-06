@@ -285,6 +285,14 @@ public:
     {
         CFRetain(source);
         timed = openTrack();
+        if (!timed && !isHeifSequence(type)) {
+            // Count only top-level images. If the two parsers disagree on
+            // item indexing, the primary remains safe to expose.
+            const auto topLevel =
+                    context ? heif_context_get_number_of_top_level_images(context) : 0;
+            if (count != topLevel)
+                count = 1;
+        }
     }
 
     ~HeifFrames() override

@@ -7,6 +7,14 @@
 #include <memory>
 
 namespace QvImage {
+struct Dimensions
+{
+    QSize source;
+    QSize oriented;
+    QSize decoded;
+    QSize proxy;
+};
+
 struct HDRMetadata
 {
     QString sourceKind;
@@ -44,6 +52,7 @@ public:
     virtual ~SDRImage() = default;
     virtual QSize pixelSize() const = 0;
     virtual bool hasAlpha() const = 0;
+    virtual quint64 retainedBytes() const { return 0; }
 };
 
 using SDRImagePtr = std::shared_ptr<const SDRImage>;

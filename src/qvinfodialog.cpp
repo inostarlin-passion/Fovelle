@@ -14,6 +14,9 @@
 #include <QTimeZone>
 #include <cmath>
 #include <QFormLayout>
+#include <QHBoxLayout>
+#include <QSignalBlocker>
+#include <QSlider>
 
 static int getGcd(int a, int b)
 {
@@ -57,6 +60,24 @@ QVInfoDialog::QVInfoDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVInfo
         heading->setFont(font);
         heading->setContentsMargins(0, heading == ui->fileInfoFileSection ? 0 : 8, 0, 3);
     }
+    sequenceControls = new QWidget(this);
+    auto *controlsLayout = new QHBoxLayout(sequenceControls);
+    controlsLayout->setContentsMargins(20, 8, 20, 4);
+    sequenceCaption = new QLabel(sequenceControls);
+    sequenceSlider = new QSlider(Qt::Horizontal, sequenceControls);
+    sequencePosition = new QLabel(sequenceControls);
+    sequenceCaption->setBuddy(sequenceSlider);
+    controlsLayout->addWidget(sequenceCaption);
+    controlsLayout->addWidget(sequenceSlider, 1);
+    controlsLayout->addWidget(sequencePosition);
+    ui->dialogLayout->insertWidget(0, sequenceControls);
+    sequenceControls->hide();
+    connect(sequenceSlider, &QSlider::valueChanged, this, [this](int index) {
+        sequencePosition->setText(
+                QStringLiteral("%1 / %2").arg(index + 1).arg(sequenceSlider->maximum() + 1));
+        emit frameRequested(index);
+    });
+
     setWindowFlag(Qt::WindowContextHelpButtonHint, false);
     colorRefreshTimer = new QTimer(this);
     colorRefreshTimer->setInterval(100);
@@ -101,6 +122,23 @@ void QVInfoDialog::setInfo(const QFileInfo fileInfo, const QSize imageSize, cons
         QTimer::singleShot(0, this, &QVInfoDialog::updateInfo);
     else
         updateInfo();
+}
+
+void QVInfoDialog::setSequencePosition(int index, int count, bool animation)
+{
+    sequenceControls->setVisible(count > 1);
+    if (count < 2)
+        return;
+    const auto caption = animation ? tr("Frame") : tr("Image");
+    sequenceCaption->setText(caption);
+    sequenceSlider->setAccessibleName(caption);
+    if (sequenceSlider->isSliderDown() && count == sequenceSlider->maximum() + 1)
+        return;
+    const QSignalBlocker block(sequenceSlider);
+    sequenceSlider->setRange(0, count - 1);
+    sequenceSlider->setValue(qBound(0, index, count - 1));
+    sequencePosition->setText(
+            QStringLiteral("%1 / %2").arg(sequenceSlider->value() + 1).arg(count));
 }
 
 void QVInfoDialog::updateInfo()
@@ -372,11 +410,14 @@ void QVInfoDialog::fitToContent()
     const int unscrolled = contentHeight(contentWidth);
     const int scrollbar =
             style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, ui->fileInfoScrollArea);
-    ui->fileInfoContents->setMinimumHeight(
-            unscrolled > maxHeight ? contentHeight(contentWidth - scrollbar) : unscrolled);
+    const int controlsHeight =
+            sequenceControls->isHidden() ? 0 : sequenceControls->sizeHint().height();
+    ui->fileInfoContents->setMinimumHeight(unscrolled + controlsHeight > maxHeight
+                                                   ? contentHeight(contentWidth - scrollbar)
+                                                   : unscrolled);
     setMaximumHeight(maxHeight);
     setFixedWidth(contentWidth);
-    resize(contentWidth, qMin(maxHeight, unscrolled));
+    resize(contentWidth, qMin(maxHeight, unscrolled + controlsHeight));
 }
 
 void QVInfoDialog::changeEvent(QEvent *event)

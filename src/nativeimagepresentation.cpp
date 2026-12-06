@@ -53,7 +53,7 @@ void NativeImagePresentation::setHDRPresentationActive(const bool active)
     // a fade-out begins. Re-enable viewport updates now, then begin that fade
     // on the next display interval so there is no empty intermediate frame.
     view.setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
-    view.loadedPixmapItem->setVisible(renderer->diagnostics().firstFramePresented);
+    view.loadedPixmapItem->setVisible(!view.imageCore.getLoadedPixmap().isNull());
     view.viewport()->update();
     hdrActivationCompleted = false;
     hdrPresentationTimer->start();
@@ -216,11 +216,6 @@ void NativeImagePresentation::initialize()
             logHDRState("inactive-sdr-visible");
         }
     });
-    hdrGeometryTimer = new QTimer(this);
-    hdrGeometryTimer->setSingleShot(true);
-    hdrGeometryTimer->setInterval(34);
-    QObject::connect(hdrGeometryTimer, &QTimer::timeout, this,
-                     [this] { finishHDRGeometryStabilization(); });
 }
 
 void NativeImagePresentation::ensureHDRRenderer()
@@ -241,62 +236,17 @@ void NativeImagePresentation::stageHDRGeometry(const QSize &viewportSize,
 {
     const auto rendererState =
             renderer ? renderer->diagnostics() : QVCocoaFunctions::HDRRendererDiagnostics{ };
-    const bool nativeSDR = view.getCurrentFileDetails().isNativeSDRLoaded;
-    const bool reuseVisibleHDR = nativeSDR
-            ? rendererState.firstFramePresented
-            : QVGraphicsView::canReuseHDRPresentation(rendererState.firstFramePresented,
-                                                      rendererState.hdrPrepared);
-    const bool invalidateUnpresentedGeometry = !nativeSDR && hdrLayoutReady && !reuseVisibleHDR;
-    // SDR has no gain-map/EDR preparation phase. Publish its latest geometry
-    // immediately and let CAMetalDisplayLink coalesce it; waiting two display
-    // intervals (and resetting an already submitted drawable) only adds cold-
-    // open latency without protecting any SDR invariant.
-    hdrLayoutReady = nativeSDR || reuseVisibleHDR;
+    // Native preparation is independent of the current pan or zoom.
+    // Coalesce geometry on the event loop without restarting preparation.
+    const bool reuseVisibleHDR = rendererState.firstFramePresented;
+    hdrLayoutReady = true;
     hdrPendingGeometryValid = true;
     hdrPendingViewportSize = viewportSize;
     hdrPendingImageCorners = imageCorners;
     updateQtProxyVisibility(rendererState);
-
-    if (invalidateUnpresentedGeometry && renderer)
-        renderer->invalidateGeometry();
-
-    // Keep the previous native frame in place while the new image and
-    // its viewport geometry become ready.
-    if (nativeSDR)
-        hdrGeometryTimer->stop();
-    else
-        hdrGeometryTimer->start();
     if (!hdrActivationCompleted)
         hdrPresentationTimer->start();
-    // The last prepared Metal frame deliberately remains visible while an
-    // interactive replacement is pending.  Repainting the hidden Qt proxy at
-    // this point adds a second window surface update without changing any
-    // visible pixel.
-    if (!reuseVisibleHDR)
-        view.viewport()->update();
     logHDRState(reuseVisibleHDR ? "geometry-reused" : "geometry-staged");
-}
-
-void NativeImagePresentation::finishHDRGeometryStabilization()
-{
-    if (!hdrRendererActive || !renderer)
-        return;
-
-    const QSize viewportSize = view.viewport()->size();
-    const QPolygonF imageCorners = view.getHDRViewportCorners();
-    if (viewportSize.isEmpty() || imageCorners.size() < 4)
-        return;
-
-    if (!hdrPendingGeometryValid
-        || !QVGraphicsView::hdrViewportGeometryEquivalent(
-                hdrPendingViewportSize, hdrPendingImageCorners, viewportSize, imageCorners)) {
-        stageHDRGeometry(viewportSize, imageCorners);
-        return;
-    }
-
-    hdrLayoutReady = true;
-    requestHDRRendererUpdate();
-    logHDRState("geometry-stable");
 }
 
 void NativeImagePresentation::updateHDRRenderer()
@@ -526,8 +476,7 @@ bool NativeImagePresentation::nativeImageFullyVisible(
 void NativeImagePresentation::updateQtProxyVisibility(
         const QVCocoaFunctions::HDRRendererDiagnostics &state)
 {
-    const bool canShowProxy = !hdrRendererActive || view.getCurrentFileDetails().isNativeSDRLoaded
-            || state.firstFramePresented;
+    const bool canShowProxy = !view.imageCore.getLoadedPixmap().isNull();
     view.loadedPixmapItem->setVisible(canShowProxy && !nativeImageFullyVisible(state));
 }
 
@@ -538,7 +487,6 @@ void NativeImagePresentation::prepareImageChange()
     hdrLayoutReady = false;
     hdrActivationCompleted = false;
     hdrPendingGeometryValid = false;
-    hdrGeometryTimer->stop();
     hdrFrameRequestTimer->stop();
     hdrInteractionClock.invalidate();
     hdrScrollInteractionClock.invalidate();
@@ -552,13 +500,13 @@ void NativeImagePresentation::configureImage(bool retainPrevious)
     hdrLayoutReady = false;
     hdrActivationCompleted = false;
     hdrPendingGeometryValid = false;
-    hdrGeometryTimer->stop();
     if (view.imageCore.getLoadedHDRImage() || view.imageCore.getLoadedSDRImage())
         ensureHDRRenderer();
 
     if (view.imageCore.getLoadedHDRImage())
-        hdrRendererActive =
-                renderer && renderer->setImage(view.imageCore.getLoadedHDRImage(), retainPrevious);
+        hdrRendererActive = renderer
+                && renderer->setImage(view.imageCore.getLoadedHDRImage(),
+                                      retainPrevious && view.imageCore.getLoadedPixmap().isNull());
     else
         hdrRendererActive = renderer
                 && renderer->setSDRImage(view.imageCore.getLoadedSDRImage(), retainPrevious);
@@ -592,9 +540,9 @@ void NativeImagePresentation::updateActivationForImage()
         hdrPresentationTimer->start();
     } else {
         hdrPresentationTimer->stop();
-        hdrGeometryTimer->stop();
         if (renderer)
             renderer->clear();
     }
     updateQtProxyVisibility(nativeMetalRendererDiagnostics());
+    requestHDRRendererUpdate();
 }

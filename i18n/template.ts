@@ -530,6 +530,18 @@ No write permission or file is read-only.</source>
         <source>Previous File</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Next Image in File</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Previous Image in File</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source> — Image %1 of %2</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>OpenWith</name>
@@ -1031,6 +1043,10 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>ƒ/%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Frame</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3238,6 +3254,14 @@ You can reenable them in the options dialog.</source>
     </message>
     <message>
         <source>Unable to read this file.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The image dimensions exceed the decoder's addressable range.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The image has invalid dimensions.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

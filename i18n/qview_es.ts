@@ -539,6 +539,18 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>No se pudo guardar %1:
 %2</translation>
     </message>
+    <message>
+        <source>Next Image in File</source>
+        <translation>Siguiente imagen del archivo</translation>
+    </message>
+    <message>
+        <source>Previous Image in File</source>
+        <translation>Imagen anterior del archivo</translation>
+    </message>
+    <message>
+        <source> — Image %1 of %2</source>
+        <translation> — Imagen %1 de %2</translation>
+    </message>
 </context>
 <context>
     <name>OpenWith</name>
@@ -1042,6 +1054,10 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     <message>
         <source>ƒ/%1</source>
         <translation>ƒ/%1</translation>
+    </message>
+    <message>
+        <source>Frame</source>
+        <translation>Fotograma</translation>
     </message>
 </context>
 <context>
@@ -3333,6 +3349,14 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>Unable to read this file.</source>
         <translation>No se pudo leer este archivo.</translation>
+    </message>
+    <message>
+        <source>The image dimensions exceed the decoder's addressable range.</source>
+        <translation>Las dimensiones de la imagen superan el límite del decodificador.</translation>
+    </message>
+    <message>
+        <source>The image has invalid dimensions.</source>
+        <translation>Las dimensiones de la imagen no son válidas.</translation>
     </message>
 </context>
 <context>

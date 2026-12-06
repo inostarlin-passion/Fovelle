@@ -20,6 +20,18 @@ constexpr int MaxPreviewEdge = 1024;
 constexpr int SamplingScale = 4;
 constexpr int MaxMetadataChunkBytes = 2 * 1024 * 1024;
 
+std::optional<PngHeader> pngHeader(QFile &file)
+{
+    const auto header = file.peek(29);
+    if (header.size() < 29
+        || png_sig_cmp(reinterpret_cast<const uchar *>(header.constData()), 0, 8) != 0
+        || qFromBigEndian<quint32>(header.constData() + 8) != 13 || header.mid(12, 4) != "IHDR")
+        return std::nullopt;
+    const auto width = qFromBigEndian<quint32>(header.constData() + 16);
+    const auto height = qFromBigEndian<quint32>(header.constData() + 20);
+    return PngHeader{ width, height, uchar(header.at(24)) };
+}
+
 struct PngInput
 {
     QFile &file;
@@ -196,6 +208,12 @@ bool decodePngRows(png_structp png, png_infop info, PngInput &input, const QSize
 }
 } // namespace
 
+std::optional<PngHeader> probePngHeader(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? pngHeader(file) : std::nullopt;
+}
+
 std::optional<QImage> readLargePngThumbnail(const QString &path, const int longestEdge,
                                             const qint64 nativeFileLimit,
                                             const qint64 nativePixelLimit, bool &limited)
@@ -203,14 +221,11 @@ std::optional<QImage> readLargePngThumbnail(const QString &path, const int longe
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return std::nullopt;
-    const auto header = file.peek(24);
-    if (header.size() < 24
-        || png_sig_cmp(reinterpret_cast<const uchar *>(header.constData()), 0, 8) != 0
-        || qFromBigEndian<quint32>(header.constData() + 8) != 13 || header.mid(12, 4) != "IHDR")
+    const auto header = pngHeader(file);
+    if (!header)
         return std::nullopt;
-
-    const auto width = qFromBigEndian<quint32>(header.constData() + 16);
-    const auto height = qFromBigEndian<quint32>(header.constData() + 20);
+    const auto width = header->width;
+    const auto height = header->height;
     const qint64 fileBytes = file.size();
     const quint64 area = quint64(width) * height;
     if (fileBytes <= nativeFileLimit && area <= quint64(nativePixelLimit))

@@ -11,6 +11,7 @@ namespace QvAsync {
 enum class Lane {
     Shared,
     Foreground,
+    Vector,
     Comparison,
     ThumbnailDecode,
     ThumbnailActivation,

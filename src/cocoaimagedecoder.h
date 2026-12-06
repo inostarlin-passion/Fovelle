@@ -28,6 +28,10 @@ struct NativeImageReadResult
     std::shared_ptr<AnimatedImage> sequence;
     HDRMetadata hdrMetadata;
     QSize intrinsicSize;
+    QvImage::Dimensions dimensions;
+    int imageIndex = 0;
+    int imageCount = 1;
+    int firstFrameDelay = 0;
     QString typeIdentifier;
     QString errorString;
     bool isImageIOType{ false };
@@ -46,6 +50,20 @@ QList<QString> getAdditionalImageMimeTypes();
 
 bool supportsAdditionalImageFormat(const QByteArray &format);
 
+struct ImageProbe
+{
+    QvImage::Dimensions dimensions;
+    int index = 0;
+    int count = 1;
+    int decoderBits = 0;
+    bool mayUseHDR = false;
+    bool canDownsample = false;
+    bool recognized = false;
+};
+ImageProbe probeImage(const QString &path, int imageIndex = -1);
+QImage readImageProxy(const QString &path, int largestDimension, int imageIndex, bool streamPNG,
+                      quint64 availableBytes);
+
 // Reads only Image I/O properties; it never materializes the image pixels.
 QSize imagePixelSize(const QString &filePath);
 
@@ -54,7 +72,7 @@ QSize imagePixelSize(const QString &filePath);
 // and HDR graphs preserve source detail while `image` is only the bounded
 // Qt compatibility proxy used until the native layer presents.
 NativeImageReadResult readImageWithImageIO(const QString &filePath,
-                                           int fallbackLargestDimension = 0);
+                                           int fallbackLargestDimension = 0, int imageIndex = -1);
 
 // Rasterize only the requested PDF page region at the final device-pixel
 // size.  EPS uses this after its PostScript program has been normalized to

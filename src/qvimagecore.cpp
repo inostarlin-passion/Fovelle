@@ -58,13 +58,24 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
         }
     });
 
+    connect(&imageLoader, &QVImageLoader::imagePreviewReady, this,
+            [this](quint64 requestId, const ReadData &readData) {
+                if (requestId != pendingLoadRequestId)
+                    return;
+                previewRequestId = requestId;
+                loadPixmap(readData);
+            });
     connect(&imageLoader, &QVImageLoader::imageReady, this,
             [this](const quint64 requestId, const ReadData &readData) {
                 if (requestId != pendingLoadRequestId)
                     return;
 
                 const bool debouncePreloading = pendingLoadDebouncesPreloading;
+                const bool refinement = previewRequestId == requestId;
                 pendingLoadRequestId = 0;
+                previewRequestId = 0;
+                pendingNavigationIndex = -1;
+                pendingPage = -1;
                 thumbnailValidating = false;
                 loadInProgress = false;
                 pendingLoadDebouncesPreloading = false;
@@ -74,7 +85,8 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
                     refreshDesiredImages();
                     return;
                 }
-                loadPixmap(readData);
+                if (!refinement || !readData.errorData)
+                    loadPixmap(readData, false, refinement);
 
                 // A fileChanged handler may have synchronously requested another image.
                 if (loadInProgress
@@ -122,6 +134,8 @@ void QVImageCore::loadFile(const QString &fileName, const bool isReloading, cons
     imageLoader.cancelPendingRequest();
     thumbnailValidating = false;
     pendingLoadRequestId = 0;
+    pendingNavigationIndex = -1;
+    pendingPage = -1;
     openDirectoryAfterScan = false;
     preloadDebounceTimer.stop();
     loadInProgress = true;
@@ -320,9 +334,11 @@ void QVImageCore::setComparisonPreloadsSuspended(bool suspended)
     refreshDesiredImages();
 }
 
-void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
+void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage, bool refinement)
 {
-    emit fileChanging();
+    if (!refinement)
+        emit fileChanging();
+    displayedResources = readData.resources;
 
     if (readData.errorData.has_value()) {
         FileDetails emptyDetails;
@@ -369,16 +385,23 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
     currentFileDetails.isNativeHDRLoaded = loadedHDRImage != nullptr;
     currentFileDetails.isNativeSDRLoaded = loadedSDRImage != nullptr;
     currentFileDetails.isVectorLoaded = loadedVectorImage.isValid();
+    currentFileDetails.dimensions = readData.dimensions;
+    currentFileDetails.proxyOnly = readData.previewOnly;
+    currentFileDetails.imageIndex = readData.imageIndex;
+    currentFileDetails.imageCount = readData.imageCount;
     if (loadedVectorImage.isValid())
         currentFileDetails.baseImageSize = loadedVectorImage.logicalSize.toSize();
-    else if (readData.intrinsicSize.isValid())
+    else if (!readData.dimensions.oriented.isEmpty())
+        currentFileDetails.baseImageSize = readData.dimensions.oriented;
+    else if (!readData.intrinsicSize.isEmpty())
         currentFileDetails.baseImageSize = readData.intrinsicSize;
-    else if (readData.hdrMetadata.pixelSize.isValid())
+    else if (!readData.hdrMetadata.pixelSize.isEmpty())
         currentFileDetails.baseImageSize = readData.hdrMetadata.pixelSize;
     else
         currentFileDetails.baseImageSize = loadedPixmap.size();
     currentFileDetails.loadedPixmapSize = currentFileDetails.isNativeHDRLoaded
                     || currentFileDetails.isNativeSDRLoaded || currentFileDetails.isVectorLoaded
+                    || currentFileDetails.proxyOnly
             ? currentFileDetails.baseImageSize
             : loadedPixmap.size();
     currentFileDetails.targetColorSpace = targetColorSpace;
@@ -399,13 +422,10 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
     if (!comparisonImage && readData.playback.animated) {
         loadedMovie.setPreparedFileName(readData.absoluteFilePath, readData.playback,
                                         readData.sourceLifetime);
-        if (loadedMovie.isTimed()) {
-            loadedMovie.start();
-        } else {
-            // The loader already installed this collection's primary frame.
-            const QSignalBlocker blocker(&loadedMovie);
-            loadedMovie.start();
-        }
+        // The loader already delivered frame zero. Start the timeline
+        // without repainting it over the previous file's layout.
+        const QSignalBlocker blocker(&loadedMovie);
+        loadedMovie.start();
     } else {
         loadedMovie.setFileName(QString());
     }
@@ -428,7 +448,10 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
         currentFileDetails.hdrMetadata = { };
     }
 
-    emit fileChanged();
+    if (refinement)
+        emit imageRefined();
+    else
+        emit fileChanged();
 }
 
 void QVImageCore::closeImage(const bool stayInDir)
@@ -448,6 +471,9 @@ void QVImageCore::closeImage(const bool stayInDir)
     loadInProgress = false;
     pendingLoadDebouncesPreloading = false;
     fileOrLoadPending = false;
+    pendingNavigationIndex = -1;
+    pendingPage = -1;
+    previewRequestId = 0;
 
     emit fileChanging();
     FileDetails emptyDetails;
@@ -468,6 +494,8 @@ void QVImageCore::loadEmptyPixmap()
     loadedMovie.stop();
     loadedMovie.setFileName("");
     loadedSourceLifetime.reset();
+    displayedResources.reset();
+    loadedPixmap = { };
 
     emit fileChanged();
 }
@@ -475,16 +503,19 @@ void QVImageCore::loadEmptyPixmap()
 QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, const int index)
 {
     GoToFileResult result;
-    if (asyncWorkShutDown || thumbnailNavigationBusy())
+    if (asyncWorkShutDown || thumbnailValidating || openDirectoryAfterScan
+        || (loadInProgress && pendingNavigationIndex < 0))
         return result;
 
     const auto &fileList = currentFileDetails.folderFileInfoList;
     if (fileList.isEmpty())
         return result;
 
-    const auto destination =
-            FileNavigation::destination(mode, currentFileDetails.loadedIndexInFolder, index,
-                                        fileList.size(), fileEnumerator.getIsLoopFoldersEnabled());
+    const auto destination = FileNavigation::destination(
+            mode,
+            pendingNavigationIndex >= 0 ? pendingNavigationIndex
+                                        : currentFileDetails.loadedIndexInFolder,
+            index, fileList.size(), fileEnumerator.getIsLoopFoldersEnabled());
     result.reachedEnd = destination.reachedEnd;
     const int newIndex = destination.index;
     const int searchDirection = destination.direction;
@@ -497,10 +528,25 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
 
     const int loadedIndex = currentFileDetails.loadedIndexInFolder;
     const bool hasCurrentPath = !currentFileDetails.fileInfo.filePath().isEmpty();
-    if (newIndex < 0 || newIndex >= fileList.size() || (hasCurrentPath && newIndex == loadedIndex))
+    if (newIndex < 0 || newIndex >= fileList.size())
         return result;
+    if (hasCurrentPath && newIndex == loadedIndex) {
+        if (pendingNavigationIndex >= 0) {
+            cancelFileResolution();
+            imageLoader.cancelPendingRequest();
+            pendingNavigationIndex = -1;
+            pendingLoadRequestId = 0;
+            loadInProgress = false;
+            refreshDesiredImages();
+        }
+        return result;
+    }
 
+    cancelFileResolution();
     loadInProgress = true;
+    pendingNavigationIndex = newIndex;
+    browsingDirection = searchDirection;
+    pendingLoadRequestId = 0;
     fileResolutionTicket = QvAsync::run(
             *this,
             [fileList, newIndex, searchDirection, loadedIndex, hasCurrentPath,
@@ -521,6 +567,8 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
             [this, mode](const QString &path) {
                 fileResolutionTicket.reset();
                 if (path.isEmpty()) {
+                    imageLoader.cancelPendingRequest();
+                    pendingNavigationIndex = -1;
                     loadInProgress = false;
                     if (folderInfoDirty)
                         updateFolderInfo();
@@ -630,16 +678,21 @@ QList<QVImageLoader::DesiredImage> QVImageCore::getDesiredImages(const bool incl
         return desiredImages;
 
     const int preloadDistance = Qv::AdjacentPreloadDistance;
+    const bool canLookAhead = browsingDirection != 0 && currentFileDetails.decodeMilliseconds < 250
+            && QvImage::speculativeHeadroom() > 512ULL * 1024 * 1024;
     const bool loopFolders = fileEnumerator.getIsLoopFoldersEnabled();
-    for (int distance = 1; distance <= preloadDistance; ++distance) {
+    for (int distance = 1; distance <= preloadDistance + int(canLookAhead); ++distance) {
         for (const int direction : { -1, 1 }) {
+            if (distance > preloadDistance && direction != browsingDirection)
+                continue;
             int index = loadedIndex + (distance * direction);
             if (loopFolders)
                 index = (index % fileList.size() + fileList.size()) % fileList.size();
             else if (index < 0 || index >= fileList.size())
                 continue;
 
-            desiredImages.append({ fileList.at(index).absoluteFilePath, distance });
+            desiredImages.append({ fileList.at(index).absoluteFilePath,
+                                   distance * 2 - int(direction == browsingDirection) });
         }
     }
 
@@ -692,8 +745,37 @@ void QVImageCore::handleColorSpaceConversion(QImage &image, const QColorSpace &t
         image.convertToColorSpace(targetColorSpace);
 }
 
+void QVImageCore::seekFrame(int index)
+{
+    const int count = currentFileDetails.imageCount;
+    if (count > 1) {
+        if (index < 0 || index >= count || (loadInProgress && pendingPage < 0)
+            || index == (pendingPage >= 0 ? pendingPage : currentFileDetails.imageIndex))
+            return;
+        pendingPage = index;
+        loadInProgress = true;
+        pendingLoadRequestId =
+                imageLoader.requestImage(currentFileDetails.fileInfo.absoluteFilePath(), false,
+                                         loadedSourceLifetime, pendingPage == 0 ? -1 : pendingPage);
+    } else if (currentFileDetails.isMovieLoaded && !loadInProgress) {
+        loadedMovie.setPaused(true);
+        loadedMovie.jumpToFrame(index);
+    }
+}
+
+void QVImageCore::stepPage(int direction)
+{
+    const int count = currentFileDetails.imageCount;
+    const int from = pendingPage >= 0 ? pendingPage : currentFileDetails.imageIndex;
+    seekFrame((from + direction + count) % count);
+}
+
 void QVImageCore::jumpToNextFrame()
 {
+    if (currentFileDetails.imageCount > 1) {
+        stepPage(1);
+        return;
+    }
     if (!currentFileDetails.isMovieLoaded)
         return;
 
@@ -703,6 +785,10 @@ void QVImageCore::jumpToNextFrame()
 
 void QVImageCore::jumpToPreviousFrame()
 {
+    if (currentFileDetails.imageCount > 1) {
+        stepPage(-1);
+        return;
+    }
     if (!currentFileDetails.isMovieLoaded)
         return;
 

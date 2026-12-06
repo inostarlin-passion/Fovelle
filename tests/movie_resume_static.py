@@ -37,7 +37,7 @@ class MovieResumeContracts(unittest.TestCase):
         cancel = source.split('void QVMoviePrivate::cancelNextLoad()')[1].split('bool QVMoviePrivate::isDone')[0]
         for statement in ('++playbackGeneration', 'QvAsync::cancel(frameTicket)', 'asyncDecoder.reset()', 'pendingFrame.reset()'):
             self.assertIn(statement, cancel)
-        load = source.split('void QVMoviePrivate::loadAsyncFrame()')[1].split('void QVMoviePrivate::_q_loadNextFrame(bool starting)')[0]
+        load = source.split('void QVMoviePrivate::loadAsyncFrame(')[1].split('void QVMoviePrivate::_q_loadNextFrame(bool starting)')[0]
         self.assertIn('if (frameTicket)', load)
         self.assertIn('movieState == QVMovie::Paused', load)
         self.assertIn('pendingFrame = std::move(info)', load)

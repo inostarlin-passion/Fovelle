@@ -37,7 +37,6 @@ private:
     friend class QVGraphicsView;
 
     QTimer *hdrPresentationTimer;
-    QTimer *hdrGeometryTimer;
     QTimer *hdrFrameRequestTimer;
     QElapsedTimer hdrInteractionClock;
     QElapsedTimer hdrScrollInteractionClock;
@@ -51,7 +50,6 @@ private:
     QPolygonF hdrPendingImageCorners;
     void ensureHDRRenderer();
     void stageHDRGeometry(const QSize &viewportSize, const QPolygonF &imageCorners);
-    void finishHDRGeometryStabilization();
     void updateHDRRenderer();
     void requestHDRRendererUpdate();
     void logHDRState(const char *phase) const;

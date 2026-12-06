@@ -53,6 +53,7 @@ struct Preview
     PreviewStatus status = PreviewStatus::Unavailable;
     qint64 retryAfter = 0;
     bool needsSlowDecode = false;
+    QvImage::ResourceReservation resources;
 };
 
 struct PreviewCache
@@ -136,6 +137,11 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
 
     Preview result;
     result.version = version;
+    if (QvImage::underMemoryPressure()) {
+        QMutexLocker lock(&cache.mutex);
+        cache.entries.clear();
+        return result;
+    }
     const qint64 fileBytes = file.bytes;
     // Check the volume and download status at the point the decoder uses the file.
     if (!slow && fileBytes > 0 && !canProbeQuickThumbnail(path, fileBytes)) {
@@ -150,6 +156,9 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
         bool limited = false;
         bool allowQtFallback = true;
         if (fileBytes > 0 && !QvAsync::isCanceled()) {
+            result.resources = QvImage::reserveResources(quint64(MaxEstimatedBytes), false);
+            if (!result.resources)
+                return result;
             result.image = QVCocoaFunctions::readThumbnail(path, qMax(size.width(), size.height()),
                                                            fileBytes, allowQtFallback, limited);
             if (result.image.isNull() && allowQtFallback && !QvAsync::isCanceled())
@@ -173,6 +182,8 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
     if (QvAsync::isCanceled() || QVImageLoader::fileVersion(path) != version)
         return { };
     result.retryAfter = QDateTime::currentMSecsSinceEpoch() + 3000;
+    if (result.resources)
+        result.resources->resize(quint64(image.sizeInBytes()) * 2);
     QMutexLocker lock(&cache.mutex);
     cache.entries.insert(key, new Preview(result), qMax<qsizetype>(256, image.sizeInBytes()));
     return result;
@@ -687,6 +698,7 @@ void QVThumbnailStrip::filesChanged(bool rescan, const QSet<QString> &paths, boo
         if (pressedSlot == i)
             pressedSlot = -1;
         cell.preview = { };
+        cell.previewResources.reset();
         cell.version.clear();
         cell.currentProxy = false;
         cell.status = PreviewStatus::Loading;
@@ -1085,10 +1097,12 @@ bool QVThumbnailStrip::rebuild()
             if (cell.path == old.path && (!old.currentProxy || cell.index == nextCurrent)) {
                 cell.version = old.version;
                 cell.preview = old.preview;
+                cell.previewResources = old.previewResources;
                 cell.currentProxy = old.currentProxy;
                 cell.status = old.status;
                 cell.requestedPreviewSize = old.requestedPreviewSize;
                 cell.tile = old.tile;
+                cell.tileResources = old.tileResources;
                 cell.tileSource = old.tileSource;
                 cell.tileStyle = old.tileStyle;
                 break;
@@ -1127,6 +1141,8 @@ bool QVThumbnailStrip::rebuild()
             cell.preview = proxy.toImage();
             if (cell.preview.colorSpace().isValid())
                 cell.preview = cell.preview.convertedToColorSpace(QColorSpace::SRgb);
+            cell.previewResources =
+                    QvImage::reserveResources(quint64(cell.preview.sizeInBytes()), true);
             cell.currentProxy = true;
             cell.status = PreviewStatus::Ready;
             break;
@@ -1183,6 +1199,7 @@ void QVThumbnailStrip::requestPreviews()
                           }
                           if (!preview.image.isNull() || !bound->currentProxy) {
                               bound->preview = preview.image;
+                              bound->previewResources = preview.resources;
                               bound->currentProxy = false;
                               bound->status = preview.status;
                           }
@@ -1512,6 +1529,8 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, const QRect &c
                 && cell.tile.size() == tilePixels && cell.tile.devicePixelRatioF() == scale)
                 continue;
 
+            const auto tileBytes = ImageDecoding::estimate(tilePixels, 8, 4).bytes;
+            cell.tileResources = QvImage::reserveResources(tileBytes, true);
             cell.tile = QImage(tilePixels, QImage::Format_ARGB32_Premultiplied);
             cell.tile.setDevicePixelRatio(scale);
             cell.tile.setColorSpace(QColorSpace::SRgb);

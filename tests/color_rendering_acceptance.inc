@@ -200,6 +200,15 @@ void ImageLoaderTests::testColorNativeMultiImage()
         TestableImageCore core;
         core.loadPixmap(*result);
         QVERIFY(!core.getCurrentFileDetails().isMovieLoaded);
+        if (format == "tiff") {
+            QCOMPARE(core.getCurrentFileDetails().imageCount, 2);
+            core.seekFrame(1);
+            QTRY_COMPARE(core.getCurrentFileDetails().imageIndex, 1);
+            QVERIFY(core.clipboardImage().pixelColor(2, 2).greenF() > .95);
+            core.jumpToPreviousFrame();
+            QTRY_COMPARE(core.getCurrentFileDetails().imageIndex, 0);
+            QCOMPARE(core.getCurrentFileDetails().dimensions.source, QSize(16, 16));
+        }
     }
 }
 

@@ -59,6 +59,7 @@ struct HDRRendererDiagnostics
     bool usesDisplayLinkInteractionPacing{ false };
     bool usesPersistentHDRSurface{ false };
     bool persistentHDRSurfaceReady{ false };
+    bool nativeSurfacePrepared{ false };
     bool usesMaterializedSDRTiles{ false };
     bool usesSDRFullSingleImage{ false };
     bool usesPersistentSDRTileSurface{ false };

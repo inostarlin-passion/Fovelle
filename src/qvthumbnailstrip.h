@@ -2,6 +2,7 @@
 #define QVTHUMBNAILSTRIP_H
 
 #include "asyncwork.h"
+#include "imagedecoding.h"
 #include "qvnamespace.h"
 #include "thumbnailpresentation.h"
 
@@ -41,6 +42,8 @@ public:
         qint64 tileSource = 0;
         int tileStyle = -1;
         bool currentProxy = false;
+        QvImage::ResourceReservation previewResources;
+        QvImage::ResourceReservation tileResources;
     };
 
     QVThumbnailStrip(QWidget &window, QAbstractScrollArea &view, QVImageCore &core,

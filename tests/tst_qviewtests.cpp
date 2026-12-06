@@ -10619,15 +10619,15 @@ void SDRSampleInteractionTests::testProvidedSamplesPerformanceProbe()
 // Steps: inspect admission metadata, open the tiny image with adjacent
 // preloading enabled, let the metadata-only worker finish, destroy the
 // window/loader, then wait for the global pool. Expected result: the supplied
-// neighbor is rejected before full-image decoding. Shutdown latency is logged.
-// Postcondition: all pool callbacks are drained and the temporary link is gone.
+// neighbor can prepare a proxy within the budget before full-image decoding. Shutdown latency is
+// logged. Postcondition: all pool callbacks are drained and the temporary link is gone.
 void SDRSampleInteractionTests::testLargeNeighborPreloadShutdownProbe()
 {
     const QString largeSample = QString::fromUtf8(qgetenv("FOVELLE_LARGE_SDR_SAMPLE"));
     QVERIFY2(QFileInfo::exists(largeSample), qPrintable(largeSample));
     const auto admission = QVImageLoader::preloadAdmissionForFile(largeSample);
-    QVERIFY(!admission.allowed);
-    QCOMPARE(admission.reason, QStringLiteral("source-byte-limit"));
+    QVERIFY(admission.allowed);
+    QVERIFY(admission.peakBytes > QvImage::speculativeHeadroom());
 
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -10658,7 +10658,7 @@ void SDRSampleInteractionTests::testLargeNeighborPreloadShutdownProbe()
     shutdownTimer.start();
     window->close();
     window.reset();
-    QThreadPool::globalInstance()->waitForDone();
+    QVERIFY(QvAsync::drain(QvAsync::ShutdownGraceMs));
     QCoreApplication::processEvents(QEventLoop::AllEvents);
     const double shutdownMilliseconds = shutdownTimer.nsecsElapsed() / 1000000.0;
     qInfo().noquote() << QStringLiteral("PRELOAD_EXIT {\"file_bytes\":%1,\"shutdown_ms\":%2,"
