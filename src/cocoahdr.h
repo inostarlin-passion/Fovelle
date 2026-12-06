@@ -36,6 +36,9 @@ void advanceHDRBrightnessClock(double presentedAt, double &lastPresentedAt,
 // Runs the production linear-light kernel on one float pixel for verification.
 std::array<float, 4> probeHDRBrightnessPixel(const std::array<float, 4> &pixel,
                                              float contentHeadroom, float displayHeadroom);
+std::array<float, 4> probeHDRPresentationPixel(const std::array<float, 4> &hdr,
+                                               const std::array<float, 4> *sdr,
+                                               float headroom, float blend);
 
 // 64x64 linear float sample grid; sourceEndpoint bypasses display processing
 // and supplies an independent decoded HDR oracle when headroom is sufficient.

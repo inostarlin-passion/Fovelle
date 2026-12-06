@@ -121,6 +121,7 @@ void WindowBehaviorTests::testHDRBrightnessOnDisplay()
     QVERIFY(!final.firstVisibleFrameUsesFinalHeadroom);
     QCOMPARE(final.firstPresentedHeadroom, 1.0F);
     if (sdrScreen) {
+        QCOMPARE(final.presentedHDRBlend, 0.0F);
         QCOMPARE(final.presentedIntermediateBrightnessFrames, quint64(0));
         QCOMPARE(final.presentedHeadroom, 1.0F);
         return;
@@ -148,4 +149,49 @@ void WindowBehaviorTests::testHDRBrightnessPresentedClock()
     QCOMPARE(last, 5.516);
     QVCocoaFunctions::advanceHDRBrightnessClock(5.516, last, elapsed);
     QVERIFY(qAbs(elapsed - (16.0 + 1000.0 / 30.0)) < 0.001);
+}
+
+void WindowBehaviorTests::testHDRWindowFocusDimsWholeImage()
+{
+    ScopedHDRTestDisplay display;
+    ScopedOptionValues settings({ { "windowresizemode", int(Qv::WindowResizeMode::Never) },
+                                  { "preloadingmode", 0 } });
+    MainWindow window;
+    showHDRNavigationWindow(window);
+    QVERIFY(QTest::qWaitForWindowActive(&window, 3000));
+    const auto *view = window.findChild<QVGraphicsView *>();
+    QVERIFY(view);
+    const auto state = [view] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
+    const auto sample = qEnvironmentVariable("FOVELLE_HDR_FOCUS_SAMPLE");
+    window.openFile(sample.isEmpty() ? hdrNavigationFixture("gain-map.jpg") : sample);
+    QTRY_VERIFY_WITH_TIMEOUT(state().firstFramePresented, 8000);
+    QTRY_COMPARE_WITH_TIMEOUT(state().presentedHDRBlend, 1.0F, 3000);
+    const auto focused = state();
+    QCOMPARE(focused.firstPresentedHDRBlend, 0.0F);
+    QCOMPARE(focused.firstPresentedHeadroom, 1.0F);
+    QVERIFY(focused.presentedHeadroom > 1.0F);
+
+    QWidget other;
+    other.setGeometry(825, 130, 200, 160);
+    other.show();
+    other.raise();
+    other.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&other, 3000));
+    QTRY_VERIFY_WITH_TIMEOUT(!state().presentationActiveRequested, 1000);
+    QTRY_COMPARE_WITH_TIMEOUT(state().presentedHDRBlend, 0.0F, 3000);
+    const auto inactive = state();
+    QCOMPARE(inactive.presentedHeadroom, 1.0F);
+    QVERIFY(inactive.presentedIntermediateBlendFrames > focused.presentedIntermediateBlendFrames);
+    QCOMPARE(inactive.geometryGeneration, focused.geometryGeneration);
+    QCOMPARE(inactive.layerOpacity, 1.0F);
+    QVERIFY(view->colorInformation().nativeOutput);
+
+    window.raise();
+    window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&window, 3000));
+    QTRY_VERIFY_WITH_TIMEOUT(state().presentationActiveRequested, 1000);
+    QTRY_COMPARE_WITH_TIMEOUT(state().presentedHDRBlend, 1.0F, 3000);
+    QVERIFY(state().presentedIntermediateBlendFrames > inactive.presentedIntermediateBlendFrames);
+    QCOMPARE(state().geometryGeneration, focused.geometryGeneration);
+    QCOMPARE(state().layerOpacity, 1.0F);
 }

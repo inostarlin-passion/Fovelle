@@ -1,0 +1,74 @@
+"""Check the native HDR scheduling and brightness state boundaries."""
+from pathlib import Path
+import unittest
+
+RENDERER = (Path(__file__).resolve().parents[1] / "src/cocoametalrenderer.mm").read_text()
+KERNEL = (Path(__file__).resolve().parents[1] / "src/cocoahdr.mm").read_text()
+BUDGET = (Path(__file__).resolve().parents[1] / "src/imagedecoding.cpp").read_text()
+PRESENTATION = (Path(__file__).resolve().parents[1] / "src/nativeimagepresentation.cpp").read_text()
+
+
+class HDRInteractionContracts(unittest.TestCase):
+    def test_current_display_sets_hdr_cadence(self):
+        policy = RENDERER.split("void configureDisplayLinkFrameRate", 1)[1].split(
+            "CAMetalLayer *createMetalLayer", 1
+        )[0]
+        self.assertIn("std::min<float>(120.0F, displayMaximum)", policy)
+        self.assertIn("CAFrameRateRangeMake(rate, rate, rate)", policy)
+
+    def test_idle_interaction_never_encodes_duplicate_geometry(self):
+        callback = RENDERER.split("void renderDisplayLinkUpdate(", 1)[1].split(
+            "void refreshDisplayHeadroom(", 1
+        )[0]
+        idle = callback.split("if (!renderPending)", 1)[1].split(
+            "const int maximumFramesInFlight", 1
+        )[0]
+        self.assertIn("displayLink.paused = YES;", idle)
+        self.assertIn("return;", idle)
+        self.assertLess(callback.index("if (!renderPending)"), callback.index("renderToDrawable("))
+
+    def test_brightness_clock_and_generation_guards(self):
+        brightness = RENDERER.split("struct HDRBrightnessRamp", 1)[1].split("};\n};", 1)[0]
+        self.assertIn("advanceHDRBrightnessClock", brightness)
+        monitor = RENDERER.split("QObject::connect(headroomMonitor", 1)[1].split(
+            "headroomMonitor->start()", 1
+        )[0]
+        self.assertIn("displayTargetHeadroom() - metalHeadroom.to", monitor)
+        self.assertIn("gate->surfaceSerial.load() != serial", RENDERER)
+        self.assertIn("gate->generation != frameGeneration", RENDERER)
+
+    def test_sdr_endpoint_is_used_by_drawable_and_composited_surface(self):
+        image = RENDERER.split("CIImage *imageForTexture(", 1)[1].split(
+            "CIImage *tiledSDRImageForTexture(", 1
+        )[0]
+        self.assertIn("alignedSDRSource", image)
+        self.assertIn("if (blend <= 0.0F)", KERNEL)
+        self.assertIn("mix(sdr, hdr, blend)", KERNEL)
+        self.assertNotIn("DimmedHDRImageGain", RENDERER)
+        self.assertGreaterEqual(RENDERER.count("makeHDRPresentationImage("), 3)
+        self.assertLess(image.index("makeHDRPresentationImage("), image.index("imageByCompositingOverImage"))
+        focus = PRESENTATION.split("void NativeImagePresentation::setHDRPresentationActive", 1)[1]
+        self.assertIn("renderer->setPresentationActive(active);", focus.split("\n}\n", 1)[0])
+
+    def test_composited_surface_obeys_budget_and_only_yields_to_a_matching_frame(self):
+        cache = RENDERER.split("void scheduleSettledHDRSurface(", 1)[1].split(
+            "int maximumFramesPerSecondForCurrentDisplay(", 1
+        )[0]
+        self.assertIn("reservePresentationResources(cacheBytes)", cache)
+        self.assertIn("reserveResources(cacheBytes, false)", cache)
+        visible = BUDGET.split("QvImage::reservePresentationResources", 1)[1].split(
+            "QvImage::ResourceLease::tryResize", 1
+        )[0]
+        self.assertIn("std::lock_guard lock(budget.mutex)", visible)
+        self.assertIn("budget.presentationHeadroom()", visible)
+        self.assertIn("headroom(limit / 8)", BUDGET)
+        self.assertIn("gate->surfaceSerial.load() == serial", cache)
+        reveal = RENDERER.split("void revealAfterPresentation(", 1)[1].split(
+            "void scheduleHDRPreparation(", 1
+        )[0]
+        self.assertLess(reveal.index("owner->latestCorners != submittedCorners"),
+                        reveal.index("owner->discardPersistentSurface(false)"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -38,6 +38,8 @@ public:
 };
 
 CIImage *mapHDRHighlights(CIImage *source, float contentHeadroom, float displayHeadroom);
+CIImage *makeHDRPresentationImage(CIImage *hdr, CIImage *sdr, float contentHeadroom,
+                                  float displayHeadroom, float blend);
 QVector<float> sampleLinearHDRImage(CIImage *source);
 } // namespace CocoaImageInternal
 

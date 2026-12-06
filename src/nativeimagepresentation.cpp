@@ -33,8 +33,8 @@ void NativeImagePresentation::setHDRPresentationActive(const bool active)
     if (activeRequested == active)
         return;
     activeRequested = active;
-    // Keep the presented image and sample the window's current screen again.
-    // Focus changes must not crossfade to a separately decoded SDR image.
+    if (renderer)
+        renderer->setPresentationActive(active);
     requestHDRRendererUpdate();
 }
 
@@ -206,18 +206,16 @@ void NativeImagePresentation::ensureHDRRenderer()
 void NativeImagePresentation::stageHDRGeometry(const QSize &viewportSize,
                                                const QPolygonF &imageCorners)
 {
-    const auto rendererState =
-            renderer ? renderer->diagnostics() : QVCocoaFunctions::HDRRendererDiagnostics{ };
     // Native preparation is independent of the current pan or zoom.
     // Coalesce geometry on the event loop without restarting preparation.
-    const bool reuseVisibleHDR = rendererState.firstFramePresented;
     hdrPendingGeometryValid = true;
     hdrPendingViewportSize = viewportSize;
     hdrPendingImageCorners = imageCorners;
-    updateQtProxyVisibility();
-    if (!hdrActivationCompleted)
+    if (!hdrActivationCompleted) {
+        updateQtProxyVisibility();
         hdrPresentationTimer->start();
-    logHDRState(reuseVisibleHDR ? "geometry-reused" : "geometry-staged");
+    }
+    logHDRState(hdrActivationCompleted ? "geometry-reused" : "geometry-staged");
 }
 
 void NativeImagePresentation::updateHDRRenderer()
@@ -421,8 +419,7 @@ void NativeImagePresentation::applyHDRViewportBackground(const Qv::Theme theme)
 bool NativeImagePresentation::nativeImageFullyVisible(
         const QVCocoaFunctions::HDRRendererDiagnostics &state) const
 {
-    return state.firstFramePresented && state.presentationActiveRequested
-            && !state.presentationAnimationInFlight && state.layerOpacity >= 0.999F;
+    return state.firstFramePresented && state.layerOpacity >= 0.999F;
 }
 
 void NativeImagePresentation::updateQtProxyVisibility()
@@ -519,6 +516,7 @@ void NativeImagePresentation::updateActivationForImage()
 {
     activeRequested = view.window()->isActiveWindow();
     if (hdrRendererActive) {
+        renderer->setPresentationActive(activeRequested);
         hdrPresentationTimer->start();
     } else {
         hdrPresentationTimer->stop();

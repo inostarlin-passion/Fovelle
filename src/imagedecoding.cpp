@@ -98,7 +98,13 @@ struct ImageBudget
 #endif
     }
 
-    quint64 headroom() const { return pressured || used >= limit ? 0 : limit - used; }
+    quint64 headroom(quint64 allowance = 0) const
+    {
+        const quint64 ceiling = limit + allowance;
+        return pressured || used >= ceiling ? 0 : ceiling - used;
+    }
+
+    quint64 presentationHeadroom() const { return headroom(limit / 8); }
 #ifdef Q_OS_MACOS
     dispatch_source_t pressureSource = nullptr;
 #endif
@@ -118,6 +124,18 @@ QvImage::ResourceReservation QvImage::reserveResources(quint64 bytes, bool visib
     std::lock_guard lock(budget.mutex);
     if ((!visible && bytes > budget.headroom())
         || bytes > std::numeric_limits<quint64>::max() - budget.used)
+        return { };
+    auto lease = std::shared_ptr<ResourceLease>(new ResourceLease(0));
+    lease->bytes = bytes;
+    budget.used += bytes;
+    return lease;
+}
+
+QvImage::ResourceReservation QvImage::reservePresentationResources(quint64 bytes)
+{
+    auto &budget = imageBudget();
+    std::lock_guard lock(budget.mutex);
+    if (bytes > budget.presentationHeadroom())
         return { };
     auto lease = std::shared_ptr<ResourceLease>(new ResourceLease(0));
     lease->bytes = bytes;
@@ -156,6 +174,13 @@ quint64 QvImage::speculativeHeadroom()
     auto &budget = imageBudget();
     std::lock_guard lock(budget.mutex);
     return budget.headroom();
+}
+
+quint64 QvImage::presentationHeadroom()
+{
+    auto &budget = imageBudget();
+    std::lock_guard lock(budget.mutex);
+    return budget.presentationHeadroom();
 }
 
 bool QvImage::underMemoryPressure()

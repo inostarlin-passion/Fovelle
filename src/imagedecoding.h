@@ -55,6 +55,7 @@ public:
 
 private:
     friend std::shared_ptr<ResourceLease> reserveResources(quint64, bool);
+    friend std::shared_ptr<ResourceLease> reservePresentationResources(quint64);
     explicit ResourceLease(quint64 bytes) : bytes(bytes) { }
     quint64 bytes = 0;
 };
@@ -64,6 +65,9 @@ using ResourceReservation = std::shared_ptr<ResourceLease>;
 // headroom for speculative work in every window.
 ResourceReservation reserveResources(quint64 bytes, bool visible);
 quint64 speculativeHeadroom();
+// Allow foreground compositor surfaces a bounded margin above the soft limit.
+ResourceReservation reservePresentationResources(quint64 bytes);
+quint64 presentationHeadroom();
 bool underMemoryPressure();
 } // namespace QvImage
 

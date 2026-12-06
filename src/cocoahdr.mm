@@ -24,11 +24,31 @@ CIImage *mapHDRHighlights(CIImage *source, float contentHeadroom, float displayH
             @"kernel vec4 fovelleHighlights(__sample pixel, float gain, float headroom) {"
              "    float peak = max(pixel.r, max(pixel.g, pixel.b));"
              "    if (peak <= pixel.a) return pixel;"
-             "    float mapped = min(headroom * pixel.a,"
-             "                       pixel.a + (peak - pixel.a) * gain);"
+             "    float mapped = min(headroom * pixel.a, pixel.a + (peak - pixel.a) * gain);"
              "    return vec4(pixel.rgb * (mapped / peak), pixel.a);"
              "}"] retain];
     return [kernel applyWithExtent:source.extent arguments:@[source, @(gain), @(target)]];
+}
+
+CIImage *makeHDRPresentationImage(CIImage *hdr, CIImage *sdr, float contentHeadroom,
+                                  float displayHeadroom, float blend)
+{
+    if (blend >= 1.0F)
+        return mapHDRHighlights(hdr, contentHeadroom, displayHeadroom);
+
+    CIImage *base = mapHDRHighlights(sdr ?: hdr, 1.0F, 1.0F);
+    if (blend <= 0.0F)
+        return base;
+
+    CIImage *highlights = mapHDRHighlights(hdr, contentHeadroom, displayHeadroom);
+    if (!base || !highlights)
+        return base ?: highlights;
+    // Both samples are premultiplied linear-light colors in the same extent.
+    static CIColorKernel *kernel = [[CIColorKernel kernelWithString:
+            @"kernel vec4 fovelleHDRBlend(__sample sdr, __sample hdr, float blend) {"
+             "    return mix(sdr, hdr, blend);"
+             "}"] retain];
+    return [kernel applyWithExtent:highlights.extent arguments:@[base, highlights, @(blend)]];
 }
 
 QVector<float> sampleLinearHDRImage(CIImage *source)
@@ -101,25 +121,55 @@ void QVCocoaFunctions::advanceHDRBrightnessClock(double presentedAt, double &las
     lastPresentedAt = presentedAt;
 }
 
+namespace {
+CIImage *imageForLinearPixel(const std::array<float, 4> &pixel, CGColorSpaceRef space)
+{
+    return [CIImage imageWithBitmapData:[NSData dataWithBytes:pixel.data() length:16]
+                            bytesPerRow:16
+                                   size:CGSizeMake(1, 1)
+                                 format:kCIFormatRGBAf
+                             colorSpace:space];
+}
+
+std::array<float, 4> readLinearPixel(CIImage *image, CGColorSpaceRef space)
+{
+    CIContext *probe = metalCIContext(space, space);
+    std::array<float, 4> result{ };
+    [probe render:image
+          toBitmap:result.data()
+          rowBytes:16
+            bounds:CGRectMake(0, 0, 1, 1)
+            format:kCIFormatRGBAf
+        colorSpace:space];
+    return result;
+}
+} // namespace
+
 std::array<float, 4> QVCocoaFunctions::probeHDRBrightnessPixel(const std::array<float, 4> &pixel,
                                                                float contentHeadroom,
                                                                float displayHeadroom)
 {
     @autoreleasepool {
         CGColorSpaceRef space = colorSyncDisplayP3ColorSpace(true);
-        CIContext *probe = metalCIContext(space, space);
-        CIImage *source = [CIImage imageWithBitmapData:[NSData dataWithBytes:pixel.data() length:16]
-                                          bytesPerRow:16
-                                                 size:CGSizeMake(1, 1)
-                                               format:kCIFormatRGBAf
-                                           colorSpace:space];
-        std::array<float, 4> result{ };
-        [probe render:mapHDRHighlights(source, contentHeadroom, displayHeadroom)
-                  toBitmap:result.data()
-                  rowBytes:16
-                    bounds:CGRectMake(0, 0, 1, 1)
-                    format:kCIFormatRGBAf
-                colorSpace:space];
+        CIImage *source = imageForLinearPixel(pixel, space);
+        const auto result = readLinearPixel(mapHDRHighlights(source, contentHeadroom, displayHeadroom),
+                                            space);
+        CGColorSpaceRelease(space);
+        return result;
+    }
+}
+
+std::array<float, 4> QVCocoaFunctions::probeHDRPresentationPixel(const std::array<float, 4> &hdr,
+                                                                 const std::array<float, 4> *sdr,
+                                                                 float headroom, float blend)
+{
+    @autoreleasepool {
+        CGColorSpaceRef space = colorSyncDisplayP3ColorSpace(true);
+        CIImage *source = imageForLinearPixel(hdr, space);
+        CIImage *base = sdr ? imageForLinearPixel(*sdr, space) : nil;
+        const auto result = readLinearPixel(makeHDRPresentationImage(source, base, headroom,
+                                                                      headroom, blend),
+                                            space);
         CGColorSpaceRelease(space);
         return result;
     }

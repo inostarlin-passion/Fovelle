@@ -11,7 +11,8 @@ class HDRSurfaceMetadata(unittest.TestCase):
             self.assertIn(token, preparation)
         self.assertNotIn('state.displayRenderingHeadroom', preparation)
         render = source.split('bool renderToDrawable(')[1].split('void set', 1)[0]
-        self.assertIn('updateDrawableHeadroom(state.targetHeadroom)', render)
+        self.assertIn('const float taggedHeadroom = state.targetHeadroom', render)
+        self.assertIn('updateDrawableHeadroom(taggedHeadroom)', render)
         self.assertIn('presentedHeadroom.store(submittedHeadroom)', render)
         self.assertTrue('FovelleHDRSurfaceMetadataDynamic' in (ROOT/'tests/CMakeLists.txt').read_text())
 if __name__=='__main__': unittest.main()

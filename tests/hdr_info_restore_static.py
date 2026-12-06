@@ -19,7 +19,7 @@ class HDRInfoRestoreContracts(unittest.TestCase):
         setter = view.split('void NativeImagePresentation::setHDRPresentationActive(')[1].split('void NativeImagePresentation::setHDRNavigationOverlay')[0]
         self.assertIn('requestHDRRendererUpdate();', setter)
         self.assertNotIn('loadedPixmapItem', setter)
-        self.assertNotIn('setPresentationActive', setter)
+        self.assertIn('renderer->setPresentationActive(active)', setter)
         cmake = (ROOT/'tests/CMakeLists.txt').read_text()
         self.assertTrue('FovelleHDRInfoRestoreStatic' in cmake)
         self.assertTrue('FovelleHDRInfoRestoreDynamic' in cmake)

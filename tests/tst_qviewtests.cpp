@@ -300,6 +300,17 @@ private slots:
     void testHDRBrightnessPreservesEndpointColors();
     void testHDRBrightnessLinearLightPixels();
     void testHDRBrightnessNativePresentation();
+    void testHDRPanCoalescesAndParks();
+    void testHDRSettledSurfacePanAndRetarget_data();
+    void testHDRSettledSurfacePanAndRetarget();
+    void testHDRSettledSurfaceMatchesMetalPixels();
+    void testHDRSettledSurfaceReusesTextureBudget_data();
+    void testHDRSettledSurfaceReusesTextureBudget();
+    void testHDRPresentationBudgetIsBounded();
+    void testHDRBrightnessWaitsForStableHeadroom();
+    void testHDRBrightnessRepeatsAfterStall_data();
+    void testHDRBrightnessRepeatsAfterStall();
+    void testHDRPresentationUsesSDRAndHDRPixels();
     void testHDRBrightnessNativeColorFidelity();
     void testFinalFrameRevealRejectsPartialHeadroom();
     void testHDRHeadroomIsClampedToContentAndDisplay();
@@ -498,6 +509,7 @@ private slots:
     void testHDRBrightnessOnDisplay_data();
     void testHDRBrightnessOnDisplay();
     void testHDRBrightnessPresentedClock();
+    void testHDRWindowFocusDimsWholeImage();
     void testSingleConversionOpeningFrame();
     void testSingleConversionOpeningFallback();
     void testConversionFormatAndBatchOptions();
@@ -3300,6 +3312,331 @@ void HDRPolicyTests::testHDRBrightnessNativePresentation()
     QVERIFY(!state().holdingPreviousFrame);
     QVERIFY(!renderer.setImage({ }));
     QVERIFY(!state().imageActive);
+}
+
+void HDRPolicyTests::testHDRPanCoalescesAndParks()
+{
+    ScopedHDRTestDisplay display(3.0F);
+    ScopedEnvironmentValue forceMetal("FOVELLE_TEST_HDR_FORCE_METAL");
+    qputenv("FOVELLE_TEST_HDR_FORCE_METAL", "1");
+    const auto decoded = QVCocoaFunctions::readImageWithImageIO(
+            QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg"), 512);
+    QVERIFY(decoded.hdrImage);
+    QWidget viewport;
+    viewport.resize(320, 160);
+    viewport.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&viewport));
+    QVCocoaFunctions::HDRRenderer renderer(&viewport);
+    const QPolygonF image{ QPointF(-100, -60), QPointF(540, -60), QPointF(540, 260),
+                           QPointF(-100, 260) };
+    QVERIFY(renderer.setImage(decoded.hdrImage));
+    renderer.render(viewport.size(), image, 1.0);
+    QTRY_COMPARE_WITH_TIMEOUT(renderer.diagnostics().presentedBrightnessProgress, 1.0F, 4000);
+    QTRY_VERIFY(renderer.diagnostics().displayLinkPaused);
+    const auto before = renderer.diagnostics();
+    const float rate = std::min(120, before.displayMaximumFramesPerSecond);
+    QCOMPARE(before.requestedFrameRateMinimum, rate);
+    QCOMPARE(before.requestedFrameRatePreferred, rate);
+
+    QPolygonF last = image;
+    last.translate(-36, -21);
+    renderer.render(viewport.size(), image.translated(-12, -7), 1.0, true);
+    renderer.render(viewport.size(), image.translated(-24, -14), 1.0, true);
+    renderer.render(viewport.size(), last, 1.0, true);
+    const auto requested = renderer.diagnostics().requestedRenderGeneration;
+    QTRY_COMPARE_WITH_TIMEOUT(renderer.diagnostics().presentedRenderGeneration, requested, 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().displayLinkPaused, 1500);
+    const auto after = renderer.diagnostics();
+    QCOMPARE(after.submittedImageBounds, last.boundingRect());
+    QCOMPARE(after.geometryGeneration, before.geometryGeneration);
+    QCOMPARE(after.displayLinkInteractiveSubmissionCount,
+             before.displayLinkInteractiveSubmissionCount + 1);
+    QCOMPARE(after.presentedFrameCount, before.presentedFrameCount + 1);
+}
+
+void HDRPolicyTests::testHDRSettledSurfacePanAndRetarget_data()
+{
+    QTest::addColumn<bool>("expensive");
+    QTest::newRow("bilinear") << false;
+    QTest::newRow("expensive") << true;
+}
+
+void HDRPolicyTests::testHDRSettledSurfacePanAndRetarget()
+{
+    QFETCH(bool, expensive);
+    ScopedHDRTestDisplay display(3.0F);
+    const auto decoded = QVCocoaFunctions::readImageWithImageIO(
+            QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg"), 512);
+    QVERIFY(decoded.hdrImage);
+    QWidget viewport;
+    viewport.resize(320, 160);
+    viewport.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&viewport));
+    QVCocoaFunctions::HDRRenderer renderer(&viewport);
+    if (expensive)
+        renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Expensive);
+    QVERIFY(renderer.setImage(decoded.hdrImage));
+    const QPolygonF image{ QPointF(-100, -60), QPointF(540, -60), QPointF(540, 260),
+                           QPointF(-100, 260) };
+    renderer.render(viewport.size(), image, 1.0);
+    const auto state = [&] { return renderer.diagnostics(); };
+    QTRY_VERIFY_WITH_TIMEOUT(state().persistentHDRSurfaceReady, 5000);
+    const auto before = state();
+    for (int i = 1; i <= 3; ++i)
+        renderer.render(viewport.size(), image.translated(-12 * i, -7 * i), 1.0, true);
+    QTest::qWait(200);
+    const auto panned = state();
+    QCOMPARE(panned.submittedImageBounds, image.translated(-36, -21).boundingRect());
+    QCOMPARE(panned.compositorGeometryUpdateCount, before.compositorGeometryUpdateCount + 3);
+    QCOMPARE(panned.presentedFrameCount, before.presentedFrameCount);
+    QVERIFY(panned.displayLinkPaused);
+
+    qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "2");
+    const auto final = image.translated(-48, -28);
+    renderer.render(viewport.size(), final, 1.0, true);
+    const auto switching = state();
+    QVERIFY(switching.persistentHDRSurfaceReady);
+    QCOMPARE(switching.layerOpacity, 1.0F);
+    QCOMPARE(switching.submittedImageBounds, final.boundingRect());
+    QTRY_COMPARE_WITH_TIMEOUT(state().presentedHeadroom, 2.0F, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(state().persistentHDRSurfaceReady, 3000);
+    QCOMPARE(state().geometryGeneration, before.geometryGeneration);
+    QCOMPARE(state().submittedImageBounds, final.boundingRect());
+    QVERIFY(state().presentedFrameCount > panned.presentedFrameCount);
+}
+
+void HDRPolicyTests::testHDRSettledSurfaceMatchesMetalPixels()
+{
+    ScopedHDRTestDisplay display;
+    qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1");
+    ScopedEnvironmentValue forceMetal("FOVELLE_TEST_HDR_FORCE_METAL");
+    qunsetenv("FOVELLE_TEST_HDR_FORCE_METAL");
+    const auto decoded = QVCocoaFunctions::readImageWithImageIO(
+            QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg"), 512);
+    QVERIFY(decoded.hdrImage);
+    QWidget viewport;
+    viewport.resize(320, 160);
+    viewport.show();
+    viewport.raise();
+    viewport.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&viewport));
+    QVCocoaFunctions::HDRRenderer renderer(&viewport);
+    renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Disabled);
+    const QPolygonF corners{ QPointF(-48, -28), QPointF(336, -28), QPointF(336, 164),
+                             QPointF(-48, 164) };
+    const auto grab = [&] {
+        const QPoint origin = viewport.mapToGlobal(QPoint());
+        return viewport.screen()
+                ->grabWindow(0, origin.x(), origin.y(), viewport.width(), viewport.height())
+                .toImage();
+    };
+    QVERIFY(renderer.setImage(decoded.hdrImage, false));
+    renderer.render(viewport.size(), corners, 1.0);
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().persistentHDRSurfaceReady, 5000);
+    QTest::qWait(80);
+    const QImage cached = grab();
+    QVERIFY(!cached.isNull());
+
+    qputenv("FOVELLE_TEST_HDR_FORCE_METAL", "1");
+    QVERIFY(renderer.setImage(decoded.hdrImage, false));
+    renderer.render(viewport.size(), corners, 1.0);
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().firstFramePresented, 5000);
+    QCOMPARE(renderer.diagnostics().firstPresentedHDRBlend, 0.0F);
+    QCOMPARE(renderer.diagnostics().presentedHDRBlend, 0.0F);
+    QTest::qWait(80);
+    QVERIFY(!renderer.diagnostics().persistentHDRSurfaceReady);
+    const QImage metal = grab();
+
+    const auto sdr = QVCocoaFunctions::createSDRImage(decoded.image, false);
+    QVERIFY(sdr);
+    QVERIFY(renderer.setSDRImage(sdr, false));
+    renderer.render(viewport.size(), corners, 1.0);
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().firstFramePresented, 5000);
+    QTest::qWait(80);
+    const QImage baseline = grab();
+    QCOMPARE(baseline.size(), metal.size());
+    QCOMPARE(metal.size(), cached.size());
+    QVERIFY(metal.pixelColor(metal.width() / 5, metal.height() / 5)
+            != metal.pixelColor(4 * metal.width() / 5, 4 * metal.height() / 5));
+    for (int y = 1; y <= 4; ++y) {
+        for (int x = 1; x <= 4; ++x) {
+            const QPoint point(x * metal.width() / 5, y * metal.height() / 5);
+            const QColor expected = baseline.pixelColor(point);
+            for (const auto &actual : { cached.pixelColor(point), metal.pixelColor(point) }) {
+                QVERIFY2(std::abs(actual.red() - expected.red()) <= 12
+                                 && std::abs(actual.green() - expected.green()) <= 12
+                                 && std::abs(actual.blue() - expected.blue()) <= 12,
+                         qPrintable(QString("screen point (%1,%2), SDR %3, HDR path %4")
+                                            .arg(point.x()).arg(point.y())
+                                            .arg(expected.name(), actual.name())));
+            }
+        }
+    }
+}
+
+void HDRPolicyTests::testHDRSettledSurfaceReusesTextureBudget_data()
+{
+    QTest::addColumn<bool>("needsVisibleAllowance");
+    QTest::newRow("soft-budget") << false;
+    QTest::newRow("visible-allowance") << true;
+}
+
+void HDRPolicyTests::testHDRSettledSurfaceReusesTextureBudget()
+{
+    QFETCH(bool, needsVisibleAllowance);
+    ScopedHDRTestDisplay display;
+    const auto decoded = QVCocoaFunctions::readImageWithImageIO(
+            QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg"), 512);
+    QVERIFY(decoded.hdrImage);
+    QWidget viewport;
+    viewport.resize(320, 160);
+    viewport.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&viewport));
+    QVCocoaFunctions::HDRRenderer renderer(&viewport);
+    const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 160), QPointF(0, 160) };
+    QVERIFY(renderer.setImage(decoded.hdrImage));
+    renderer.render(viewport.size(), corners, 1.0);
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().firstFramePresented, 5000);
+    const auto prepared = renderer.diagnostics();
+    const auto textureBytes = prepared.persistentHDRSurfaceBytes;
+    const auto remaining = QvImage::speculativeHeadroom();
+    QVERIFY(textureBytes > 0 && remaining > textureBytes * 2);
+    const auto freeAfterInjection = needsVisibleAllowance ? textureBytes / 2 : textureBytes * 3 / 2;
+    const auto pressure = QvImage::reserveResources(remaining - freeAfterInjection, false);
+    QVERIFY(pressure);
+    QVERIFY(QvImage::speculativeHeadroom() < textureBytes * 2);
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().persistentHDRSurfaceReady, 5000);
+    QCOMPARE(renderer.diagnostics().geometryGeneration, prepared.geometryGeneration);
+    QVERIFY(renderer.diagnostics().persistentHDRSurfaceBytes >= textureBytes);
+    if (needsVisibleAllowance) {
+        QCOMPARE(QvImage::speculativeHeadroom(), quint64(0));
+        QVERIFY(!QvImage::reserveResources(1, false));
+        const auto before = renderer.diagnostics();
+        renderer.render(viewport.size(), corners.translated(7, 5), 1.0, true);
+        QCOMPARE(renderer.diagnostics().compositorGeometryUpdateCount,
+                 before.compositorGeometryUpdateCount + 1);
+        QCOMPARE(renderer.diagnostics().presentedFrameCount, before.presentedFrameCount);
+    } else {
+        QVERIFY(QvImage::speculativeHeadroom() >= textureBytes / 4);
+    }
+}
+
+void HDRPolicyTests::testHDRPresentationBudgetIsBounded()
+{
+    const auto soft = QvImage::speculativeHeadroom();
+    const auto visible = QvImage::presentationHeadroom();
+    QVERIFY(visible > soft);
+    QVERIFY(visible - soft <= 256ULL * 1024 * 1024);
+    auto lease = QvImage::reservePresentationResources(visible);
+    QVERIFY(lease);
+    QCOMPARE(QvImage::presentationHeadroom(), quint64(0));
+    QVERIFY(!QvImage::reservePresentationResources(1));
+    QVERIFY(!QvImage::reserveResources(1, false));
+    lease.reset();
+    QCOMPARE(QvImage::presentationHeadroom(), visible);
+    QVERIFY(QvImage::reservePresentationResources(1));
+}
+
+void HDRPolicyTests::testHDRBrightnessWaitsForStableHeadroom()
+{
+    ScopedHDRTestDisplay display(3.0F);
+    qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1");
+    const auto decoded = QVCocoaFunctions::readImageWithImageIO(
+            QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg"), 512);
+    QVERIFY(decoded.hdrImage);
+    QWidget viewport;
+    viewport.resize(320, 160);
+    viewport.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&viewport));
+    QVCocoaFunctions::HDRRenderer renderer(&viewport);
+    const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 160), QPointF(0, 160) };
+    const auto redraw = [&] { renderer.render(viewport.size(), corners, 1.0); };
+    QVERIFY(renderer.setImage(decoded.hdrImage));
+    redraw();
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().firstFramePresented, 5000);
+    for (int pulse = 0; pulse < 2; ++pulse) {
+        qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1.20");
+        redraw();
+        QTest::qWait(32);
+        qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1");
+        redraw();
+        QTest::qWait(32);
+        QCOMPARE(renderer.diagnostics().presentedHeadroom, 1.0F);
+        QCOMPARE(renderer.diagnostics().presentedIntermediateBrightnessFrames, quint64(0));
+    }
+    // The periodic monitor alone must wake a parked renderer.
+    qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "2");
+    QTRY_COMPARE_WITH_TIMEOUT(renderer.diagnostics().presentedHeadroom, 2.0F, 4000);
+    QCOMPARE(renderer.diagnostics().firstPresentedHeadroom, 1.0F);
+}
+
+void HDRPolicyTests::testHDRBrightnessRepeatsAfterStall_data()
+{
+    QTest::addColumn<QString>("path");
+    QTest::newRow("portable") << QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg");
+    if (const QString sample = qEnvironmentVariable("FOVELLE_HDR_JPEG_SAMPLE"); !sample.isEmpty())
+        QTest::newRow("local-sample") << sample;
+}
+
+void HDRPolicyTests::testHDRBrightnessRepeatsAfterStall()
+{
+    QFETCH(QString, path);
+    ScopedHDRTestDisplay display(3.0F);
+    const auto decoded = QVCocoaFunctions::readImageWithImageIO(path, 512);
+    QVERIFY(decoded.hdrImage);
+    const float endpoint = std::min(3.0F, decoded.hdrMetadata.contentHeadroom);
+    QVERIFY(endpoint > 1.01F);
+    QWidget viewport;
+    viewport.resize(320, 160);
+    viewport.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&viewport));
+    QVCocoaFunctions::HDRRenderer renderer(&viewport);
+    const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 160), QPointF(0, 160) };
+    for (bool stall : { false, true }) {
+        QVERIFY(renderer.setImage(decoded.hdrImage));
+        renderer.render(viewport.size(), corners, 1.0);
+        QEventLoop playback;
+        QTimer sample;
+        sample.setInterval(4);
+        bool stalled = false;
+        connect(&sample, &QTimer::timeout, &playback, [&] {
+            const auto progress = renderer.diagnostics().presentedBrightnessProgress;
+            if (stall && !stalled && progress >= 0.25F && progress < 1.0F) {
+                stalled = true;
+                QThread::msleep(150);
+            }
+            if (progress == 1.0F)
+                playback.quit();
+        });
+        QTimer::singleShot(8000, &playback, &QEventLoop::quit);
+        sample.start();
+        playback.exec();
+        const auto final = renderer.diagnostics();
+        qInfo() << "HDR_REOPEN" << stall << final.firstPresentedHeadroom << final.presentedHeadroom
+                << final.presentedIntermediateBrightnessFrames << final.maximumPresentedBrightnessStep;
+        QCOMPARE(stalled, stall);
+        QCOMPARE(final.firstPresentedHeadroom, 1.0F);
+        QCOMPARE(final.presentedHeadroom, endpoint);
+        QCOMPARE(final.presentedBrightnessProgress, 1.0F);
+        QVERIFY(final.presentedIntermediateBrightnessFrames >= 5);
+        QVERIFY(final.maximumPresentedBrightnessStep < 0.16);
+    }
+}
+
+void HDRPolicyTests::testHDRPresentationUsesSDRAndHDRPixels()
+{
+    const std::array<float, 4> sdr{ 0.16F, 0.24F, 0.32F, 0.5F };
+    const std::array<float, 4> hdr{ 1.5F, 0.9F, 0.6F, 0.5F };
+    for (const float blend : { 0.0F, 0.25F, 1.0F }) {
+        const auto pixels = QVCocoaFunctions::probeHDRPresentationPixel(hdr, &sdr, 3.0F, blend);
+        for (size_t channel = 0; channel < hdr.size(); ++channel)
+            QVERIFY(std::abs(pixels[channel] - (sdr[channel]
+                    + (hdr[channel] - sdr[channel]) * blend)) < 0.002F);
+    }
+    const auto fallback = QVCocoaFunctions::probeHDRPresentationPixel(hdr, nullptr, 3.0F, 0.0F);
+    QVERIFY(std::abs(fallback[0] - 0.5F) < 0.002F);
+    QVERIFY(std::abs(fallback[1] - 0.3F) < 0.002F);
+    QVERIFY(std::abs(fallback[3] - hdr[3]) < 0.002F);
 }
 
 // CR-04: read the full-resolution texture prepared for native presentation.

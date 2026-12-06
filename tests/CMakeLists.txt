@@ -162,9 +162,22 @@ set_tests_properties(FovelleHdrHeifPlayback PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
 add_test(NAME FovelleHDRNavigation COMMAND fovelle_tests
-    testHDRNavigationContinuity testHDRBrightnessPresentedClock testHDRBrightnessOnDisplay)
+    testHDRNavigationContinuity testHDRBrightnessPresentedClock testHDRBrightnessOnDisplay
+    testHDRWindowFocusDimsWholeImage)
 set_tests_properties(FovelleHDRNavigation PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
+add_test(NAME FovelleHDRInteractionStatic
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hdr_interaction_static.py)
+add_test(NAME FovelleHDRInteractionDynamic COMMAND fovelle_tests
+    testHDRPanCoalescesAndParks testHDRSettledSurfacePanAndRetarget
+    testHDRSettledSurfaceReusesTextureBudget testHDRBrightnessWaitsForStableHeadroom
+    testHDRPresentationBudgetIsBounded testHDRBrightnessRepeatsAfterStall
+    testHDRPresentationUsesSDRAndHDRPixels -v1)
+set_tests_properties(FovelleHDRInteractionStatic PROPERTIES LABELS "hdr;static")
+set_tests_properties(FovelleHDRInteractionDynamic PROPERTIES RUN_SERIAL TRUE
+    LABELS "hdr;native-ui"
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=HDRPolicyTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
 add_test(NAME FovelleDefaultFitScrollBars
     COMMAND fovelle_tests testDefaultFitScrollBars -v1)

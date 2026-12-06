@@ -86,9 +86,12 @@ struct HDRRendererDiagnostics
     float presentedBrightnessProgress{ 0.0F };
     float presentedHeadroom{ 1.0F };
     float firstPresentedHeadroom{ 1.0F };
+    float presentedHDRBlend{ 0.0F };
+    float firstPresentedHDRBlend{ 0.0F };
     double timeSinceFirstPresentationMilliseconds{ 0.0 };
     double maximumPresentedBrightnessStep{ 0.0 };
     quint64 presentedIntermediateBrightnessFrames{ 0 };
+    quint64 presentedIntermediateBlendFrames{ 0 };
     int requestedDrawableWidth{ 0 };
     int requestedDrawableHeight{ 0 };
     int actualTextureWidth{ 0 };
@@ -170,6 +173,7 @@ public:
     bool setImage(const HDRImagePtr &image, bool retainPrevious = true);
     bool setSequenceFrame(const HDRImagePtr &image);
     bool setSDRImage(const SDRImagePtr &image, bool retainPrevious = true);
+    void setPresentationActive(bool active);
     void setBackgroundColor(const QColor &color);
     void setCheckerboardBackground(bool enabled);
     void setSmoothScalingMode(Qv::SmoothScalingMode mode);

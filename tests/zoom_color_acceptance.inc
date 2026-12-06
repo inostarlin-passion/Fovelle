@@ -648,14 +648,15 @@ void ImageCoreAndMovieTests::testHDRPersistentSurfaceMetadata()
     QVERIFY(dialog);
     const float limited = (content + 1.0F) / 2.0F;
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", QByteArray::number(limited, 'g', 9));
-    QTRY_COMPARE_WITH_TIMEOUT(state().presentedHeadroom, limited, 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(state().presentedHeadroom, 1.0F, 3000);
+    QCOMPARE(state().presentedHDRBlend, 0.0F);
     QCOMPARE(state().contentHeadroom, content);
     QCOMPARE(state().geometryGeneration, baseline.geometryGeneration);
     QCOMPARE(state().firstPresentedHeadroom, baseline.firstPresentedHeadroom);
     QCOMPARE(state().layerOpacity, 1.0F);
     QVERIFY(view->colorInformation().nativeOutput);
     if (state().usesLayerContentsHeadroomTag)
-        QCOMPARE(state().layerContentsHeadroom, limited);
+        QCOMPARE(state().layerContentsHeadroom, 1.0F);
 
     dialog->close();
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "16");
@@ -951,10 +952,12 @@ void ImageCoreAndMovieTests::testHDRInfoUsesNormalOutput()
         // Use the production loss-of-key-window entry point, independent of
         // which window a CI desktop happens to leave focused.
         view->nativePresentation().setHDRPresentationActive(false);
-        QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().preview, 2000);
-        QTest::qWait(700); // beyond fade and at least six information refreshes
+        QTRY_COMPARE_WITH_TIMEOUT(
+                view->nativePresentation().nativeMetalRendererDiagnostics().presentedHDRBlend,
+                0.0F, 3000);
         QCOMPARE(output->text(), normal.outputSpace);
-        QVERIFY(!view->colorInformation().nativeOutput);
+        QVERIFY(view->colorInformation().nativeOutput);
+        QVERIFY(!view->colorInformation().preview);
         QCOMPARE(view->colorInformation().source.iccData, normal.source.iccData);
         dialog->close();
         view->nativePresentation().setHDRPresentationActive(true);
