@@ -102,18 +102,10 @@ bool hasHdr(NSDictionary *props)
     return false;
 }
 
-bool decodeBound(std::optional<QSize> rasterSource, QSize output, bool high, bool transform,
-                 bool animation)
+bool representableRaster(QSize size)
 {
-    const auto budget = quint64(conversionMemoryBudget() / 8 * 7);
-    const int inputBytesPerPixel = high ? 16 : 8;
-    const int outputBytesPerPixel = (transform ? 16 : (high ? 10 : 6)) + (animation ? 8 : 0);
-    const auto inputBytes = rasterSource
-            ? ImageDecoding::decodedBytes(*rasterSource, inputBytesPerPixel)
-            : std::optional<quint64>(0);
-    const auto outputBytes = ImageDecoding::decodedBytes(output, outputBytesPerPixel);
-    return inputBytes && outputBytes && *inputBytes <= budget
-            && *outputBytes <= budget - *inputBytes;
+    const auto bytes = ImageDecoding::decodedBytes(size, sizeof(QRgba64));
+    return bytes && *bytes <= quint64(std::numeric_limits<qsizetype>::max());
 }
 
 QByteArray svgData(const uchar *bytes, qsizetype length)
@@ -182,7 +174,7 @@ bool pngAnimationOrHDR(const uchar *bytes, qsizetype length, bool *animated, boo
     bool frameControl = false;
     for (qsizetype offset = 8; offset <= length - 12;) {
         const auto size = qFromBigEndian<quint32>(bytes + offset);
-        if (size > length - offset - 12)
+        if (size > PNG_UINT_31_MAX || size > length - offset - 12)
             return false;
         const auto *name = bytes + offset + 4;
         if (!memcmp(name, "acTL", 4))
@@ -209,7 +201,7 @@ QByteArray apngIncludingPoster(const uchar *bytes, qsizetype length)
     constexpr int chunkOverhead = 12;
     constexpr int extraBytes = controlSize + chunkOverhead;
     if (length < 33 || memcmp(bytes + 12, "IHDR", 4) || qFromBigEndian<quint32>(bytes + 8) != 13
-        || length > qMin(MaxFileBytes, conversionMemoryBudget() / 8) - extraBytes)
+        || length > std::numeric_limits<qsizetype>::max() - extraBytes)
         return { };
     QByteArray normalized(reinterpret_cast<const char *>(bytes), 8);
     normalized.reserve(length + extraBytes);
@@ -221,7 +213,7 @@ QByteArray apngIncludingPoster(const uchar *bytes, qsizetype length)
     for (qsizetype offset = 8; offset <= length - chunkOverhead;) {
         const auto *chunk = bytes + offset;
         const auto size = qFromBigEndian<quint32>(chunk);
-        if (size > length - offset - chunkOverhead)
+        if (size > PNG_UINT_31_MAX || size > length - offset - chunkOverhead)
             return { };
         const auto *name = chunk + 4;
         if (!added && !memcmp(name, "IDAT", 4)) {
@@ -457,7 +449,7 @@ struct Source
             error = "source-changed";
             return;
         }
-        if (file.size() <= 0 || file.size() > MaxFileBytes) {
+        if (file.size() <= 0 || file.size() > std::numeric_limits<qsizetype>::max()) {
             error = "source-bytes";
             return;
         }
@@ -648,30 +640,13 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
     const QString target = options.value("target").toString();
     QJsonArray sizes;
     QJsonArray impacts;
-    qint64 retainedBytes = 0;
-    const bool preserve = options.value("sequence").toString().isEmpty()
-            || options.value("sequence") == "preserve";
     for (const auto size : source.sizes) {
-        if (!validSize(size))
+        if (!validSize(size) || (source.type != "vector" && !representableRaster(size)))
             return failure("source-dimensions");
         sizes.append(QJsonArray{ size.width(), size.height() });
         const QSize output = plannedSize(size, options, source.type == "vector");
-        if (!validSize(output, target))
-            continue; // The planner reports dimension limits for the selected frames.
-        const bool flatten = source.alpha && (target == "jpg" || target == "bmp");
-        const bool transform = size != output || flatten || source.wide || source.hdr;
-        const auto decodedInput =
-                source.type == "vector" ? std::nullopt : std::optional<QSize>(size);
-        if (!decodeBound(decodedInput, output, source.highDepth, transform,
-                         source.type == "animation"))
-            return failure("memory-budget");
-        if (preserve
-            && ((source.type == "pages" && target == "tiff")
-                || (source.type == "animation" && (target == "gif" || target == "webp")))) {
-            retainedBytes += qint64(output.width()) * output.height() * (source.highDepth ? 8 : 4);
-            if (retainedBytes > conversionMemoryBudget() / 8 * 3)
-                return failure("memory-budget");
-        }
+        if (validSize(output, target) && !representableRaster(output))
+            return failure("dimension-invalid");
     }
     if (source.type == "vector")
         impacts.append("rasterize");
@@ -1491,7 +1466,7 @@ bool verify(const QByteArray &name, const QJsonArray &dimensions, const QJsonObj
         return false;
     }
     const qint64 size = file.size();
-    if (size <= 0 || size > MaxFileBytes - *stagingBytes)
+    if (size <= 0 || size > MaxStagedBytes - *stagingBytes)
         return false;
     *stagingBytes += size;
     const auto *contents = file.map(0, size);
@@ -1566,7 +1541,7 @@ QJsonObject worker(const QJsonObject &request)
             return failure("output-plan");
         const bool together = outputs.size() == 1;
         Frames frames(input);
-        const qint64 limit = measure ? 64LL * 1024 * 1024 : MaxFileBytes;
+        const qint64 limit = measure ? 64LL * 1024 * 1024 : MaxStagedBytes;
         qint64 stagingBytes = 0;
         for (int output = 0; output < outputs.size(); ++output) {
             const QByteArray path = QByteArray::number(output) + ".part";
@@ -1589,9 +1564,9 @@ QJsonObject worker(const QJsonObject &request)
                         const auto pair = sizes.at(j).toArray();
                         const QSize size(pair.at(0).toInt(), pair.at(1).toInt());
                         const int index = first + j;
-                        if (!validSize(size, options.value("target").toString())) {
-                            return QStringLiteral("memory-budget");
-                        }
+                        if (!validSize(size, options.value("target").toString())
+                            || !representableRaster(size))
+                            return QStringLiteral("dimension-invalid");
                         if (!encoder.add(sourceFrames.read(index, size), size, index))
                             return QStringLiteral("encode");
                     }

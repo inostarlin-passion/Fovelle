@@ -1158,13 +1158,24 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         persistentSDRTileLayer.anchorPoint = CGPointZero;
         persistentSDRTileLayer.position = CGPointZero;
         persistentSDRTileLayer.affineTransform = CGAffineTransformIdentity;
+        const CGImageRef preview = nativeImage.layerPreview();
+        if (preview) {
+            CALayer *previewLayer = [CALayer layer];
+            previewLayer.frame = persistentSDRTileLayer.bounds;
+            previewLayer.contents = reinterpret_cast<id>(preview);
+            previewLayer.contentsGravity = kCAGravityResize;
+            previewLayer.opaque = !nativeImage.hasAlpha();
+            previewLayer.magnificationFilter = kCAFilterLinear;
+            [persistentSDRTileLayer addSublayer:previewLayer];
+        }
         for (const NativeSDRGraph::Tile &tile : nativeImage.sourceTiles()) {
             if (!tile.layerImage || CGRectIsEmpty(tile.layerFrame)
                 || CGRectIsEmpty(tile.layerContentsRect))
                 continue;
             CALayer *tileLayer = [CALayer layer];
             tileLayer.frame = tile.layerFrame;
-            tileLayer.contents = reinterpret_cast<id>(tile.layerImage);
+            if (!preview)
+                tileLayer.contents = reinterpret_cast<id>(tile.layerImage);
             tileLayer.contentsRect = tile.layerContentsRect;
             tileLayer.contentsGravity = kCAGravityResize;
             tileLayer.contentsScale = 1.0;
@@ -1177,8 +1188,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
         [CATransaction commit];
 
-        persistentSDRTileSurfaceReady = persistentSDRTileLayer.sublayers.count
-                == static_cast<NSUInteger>(nativeImage.sourceTiles().size());
+        const auto layerCount = static_cast<NSUInteger>(nativeImage.sourceTiles().size())
+                + (preview ? 1 : 0);
+        persistentSDRTileSurfaceReady = persistentSDRTileLayer.sublayers.count == layerCount;
         if (!persistentSDRTileSurfaceReady)
             clearPersistentSDRTileSurface();
         return persistentSDRTileSurfaceReady;
@@ -1199,16 +1211,33 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                                       qtTransform.m22(), qtTransform.dx(), qtTransform.dy());
         const CGRect viewportBounds =
                 CGRectMake(0.0, 0.0, viewportSize.width(), viewportSize.height());
+        const CGImageRef preview = nativeImage.layerPreview();
+        const CGFloat backingScale = nativeView.window.backingScaleFactor ?: 1.0;
+        const bool needsSourceTiles = !preview
+                || std::hypot(transform.a, transform.b) * sourceSize.width() * backingScale
+                        > CGImageGetWidth(preview)
+                || std::hypot(transform.c, transform.d) * sourceSize.height() * backingScale
+                        > CGImageGetHeight(preview);
+        NSArray<CALayer *> *layers = preview ? persistentSDRTileLayer.sublayers : nil;
+        NSUInteger tileIndex = 1; // The preview is below the full-resolution tiles.
         int visibleTileCount = 0;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         for (const NativeSDRGraph::Tile &tile : nativeImage.sourceTiles()) {
             const CGRect output = CGRectIntersection(
                     CGRectApplyAffineTransform(tile.layerFrame, transform), viewportBounds);
-            if (!CGRectIsNull(output) && !CGRectIsEmpty(output))
+            const bool visible = !CGRectIsNull(output) && !CGRectIsEmpty(output);
+            if (visible && needsSourceTiles)
                 ++visibleTileCount;
+            if (preview) {
+                CALayer *tileLayer = layers[tileIndex++];
+                id contents = visible && needsSourceTiles ? reinterpret_cast<id>(tile.layerImage)
+                                                         : nil;
+                if (tileLayer.contents != contents)
+                    tileLayer.contents = contents;
+            }
         }
 
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
         viewportBackgroundLayer.frame = presentationContainerLayer.bounds;
         persistentSDRTileLayer.bounds =
                 CGRectMake(0.0, 0.0, sourceSize.width(), sourceSize.height());
@@ -2179,7 +2208,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 frameFlow->lastGPUExecutionMilliseconds.store(0.0);
                 frameFlow->presentedRenderGeneration.store(geometryGeneration);
                 frameFlow->presentedFrameCount.fetch_add(1);
-                frameFlow->sdrAuthoritativePresentedFrameCount.fetch_add(1);
+                if (!nativeSDR->layerPreview() || state.sdrVisibleTileCount > 0)
+                    frameFlow->sdrAuthoritativePresentedFrameCount.fetch_add(1);
                 if (interactive)
                     updateAtomicMaximum(frameFlow->maximumInteractiveRenderMilliseconds,
                                         elapsedMilliseconds);

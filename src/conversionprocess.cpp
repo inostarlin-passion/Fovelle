@@ -1,6 +1,5 @@
 #include "conversionprocess.h"
 #include "conversioninternals_p.h"
-#include "conversionlimits.h"
 #include "conversionprotocol.h"
 
 #include <QCoreApplication>
@@ -11,7 +10,6 @@
 #include <csignal>
 #include <crt_externs.h>
 #include <fcntl.h>
-#include <libproc.h>
 #include <poll.h>
 #include <spawn.h>
 #include <sys/socket.h>
@@ -112,13 +110,6 @@ QJsonObject callWorker(QJsonObject request, const std::atomic_bool &cancel, int 
             kill(-pid, SIGKILL);
             while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
             return failure(cancel ? "cancelled" : "worker-limit");
-        }
-        rusage_info_v4 usage{ };
-        if (proc_pid_rusage(pid, RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t *>(&usage)) == 0
-            && usage.ri_phys_footprint > quint64(conversionMemoryBudget())) {
-            kill(-pid, SIGKILL);
-            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
-            return failure("memory-budget");
         }
         pollfd state{ channel.fd, short(POLLIN | (written < payload.size() ? POLLOUT : 0)), 0 };
         if (poll(&state, 1, 30) > 0) {

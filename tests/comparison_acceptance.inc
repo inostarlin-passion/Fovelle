@@ -829,6 +829,53 @@ void WindowBehaviorTests::testCompareAnimatedReference()
     }
 }
 
+void WindowBehaviorTests::testLargeNefxLoadsAsNativeTiles()
+{
+    const QString path = qEnvironmentVariable("FOVELLE_NEFX_SAMPLE");
+    if (path.isEmpty())
+        QSKIP("Set FOVELLE_NEFX_SAMPLE to the Nikon Z8 monitor sample.");
+    QVERIFY(QFileInfo::exists(path));
+
+    CompareFixture fixture;
+    auto *view = fixture.reference();
+    QVERIFY(view);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QTimer heartbeat;
+    heartbeat.setTimerType(Qt::PreciseTimer);
+    qint64 previous = 0;
+    qint64 maximumGap = 0;
+    int ticksBeforeLoad = 0;
+    QObject::connect(&heartbeat, &QTimer::timeout, &heartbeat, [&] {
+        const qint64 now = elapsed.elapsed();
+        maximumGap = qMax(maximumGap, now - previous);
+        previous = now;
+        if (!view->getCurrentFileDetails().isPixmapLoaded)
+            ++ticksBeforeLoad;
+    });
+    heartbeat.start(16);
+    fixture.window.openFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(view->getCurrentFileDetails().isPixmapLoaded, 30000);
+    const auto &details = view->getCurrentFileDetails();
+    QVERIFY(details.sourceColor.isRaw);
+    QCOMPARE(details.baseImageSize, QSize(16512, 11008));
+    QVERIFY(details.isNativeSDRLoaded);
+    QVERIFY(ticksBeforeLoad > 0);
+
+    auto diagnostics = [&] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
+    QTRY_VERIFY(diagnostics().firstFramePresented);
+    QVERIFY(diagnostics().sdrTileCount > 1);
+    QVERIFY(diagnostics().usesPersistentSDRTileSurface);
+    view->zoomAbsolute(0.05);
+    QTRY_COMPARE(diagnostics().sdrVisibleTileCount, 0);
+    qInfo() << "NEFX load_ms=" << details.decodeMilliseconds
+            << "max_main_thread_timer_gap_ms=" << maximumGap;
+
+    view->zoomAbsolute(1.0);
+    QTRY_VERIFY(diagnostics().sdrVisibleTileCount > 0);
+    QVERIFY(diagnostics().sdrVisibleTileCount < diagnostics().sdrTileCount);
+}
+
 void WindowBehaviorTests::testCompareFormatCoverage_data()
 {
     QTest::addColumn<QString>("path");

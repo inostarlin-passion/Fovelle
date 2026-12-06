@@ -7,8 +7,10 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <cstdio>
+#include <new>
 
 namespace ImageConversion {
 int runCommand(int argc, char *argv[])
@@ -29,7 +31,14 @@ int runCommand(int argc, char *argv[])
     if (workerMode) {
         if (!monitorSupervisor())
             return 1;
-        output = Protocol::encode(worker(request));
+        // The worker is isolated from the viewer. Let the codec attempt the
+        // allocation, and report allocation failures through the worker protocol.
+        QImageReader::setAllocationLimit(0);
+        try {
+            output = Protocol::encode(worker(request));
+        } catch (const std::bad_alloc &) {
+            output = Protocol::encode(QJsonObject{ { "error", "allocation-failed" } });
+        }
         if (output.isEmpty())
             return 1;
     } else {

@@ -106,8 +106,8 @@ QString errorLabel(const QString &code, const QString &target)
                      QLocale().toString(ImageConversion::encoderSideLimit(target)));
     if (code == "source-dimensions")
         return localized("The source dimensions cannot be read.");
-    if (code == "memory-budget")
-        return localized("This conversion needs more memory than the worker can use.");
+    if (code == "allocation-failed")
+        return localized("The conversion could not allocate enough memory.");
     if (code == "destination-required")
         return localized("Choose an output folder.");
     if (code == "destination-unavailable")

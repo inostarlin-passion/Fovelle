@@ -1050,7 +1050,7 @@ private:
 class NativeSDRImage final : public NativeSDRGraph
 {
 public:
-    NativeSDRImage(CGImageRef image, const bool alpha)
+    NativeSDRImage(CGImageRef image, const bool alpha, const QImage &preview = { })
         : materializedImage(image ? CGImageRetain(image) : nullptr),
           sourceSize(image ? QSize(static_cast<int>(CGImageGetWidth(image)),
                                    static_cast<int>(CGImageGetHeight(image)))
@@ -1067,6 +1067,8 @@ public:
                                       : 0;
         buildFullSingleImage();
         buildTiles();
+        if (!preview.isNull())
+            previewLayerImage = createQImageBand(preview, 0, preview.height());
         // `fullSingleImage` and every tile retain exactly the providers they
         // need. Drop this extra whole-image ownership before interaction; the
         // loader still owns its decode long enough to build the bounded Qt
@@ -1132,6 +1134,8 @@ public:
                 CGImageRelease(tile.layerImage);
         }
         [fullSingleImage release];
+        if (previewLayerImage)
+            CGImageRelease(previewLayerImage);
         if (materializedImage)
             CGImageRelease(materializedImage);
     }
@@ -1144,6 +1148,7 @@ public:
     const QVCocoaFunctions::HDRMetadata &rendererMetadata() const override { return imageMetadata; }
     bool isHDR() const override { return false; }
     const QVector<Tile> &sourceTiles() const override { return tiles; }
+    CGImageRef layerPreview() const override { return previewLayerImage; }
     CIImage *fullSingleCIImage() const override { return fullSingleImage; }
     quint64 materializedBytes() const override { return materializedByteCount; }
 
@@ -1432,6 +1437,7 @@ private:
     CGImageRef materializedImage{ nullptr };
     QImage backingImage;
     quint64 materializedByteCount{ 0 };
+    CGImageRef previewLayerImage{ nullptr };
     CIImage *fullSingleImage{ nil };
     QVector<Tile> tiles;
     QSize sourceSize;
@@ -2133,6 +2139,72 @@ QSize QVCocoaFunctions::imagePixelSize(const QString &filePath)
     }
 }
 
+static bool readNefxSDR(CGImageSourceRef source, CGImagePropertyOrientation orientation,
+                        int proxyLimit, QVCocoaFunctions::NativeImageReadResult &result)
+{
+    if (QvAsync::isCanceled())
+        return false;
+    CGImageRef decoded = CGImageSourceCreateImageAtIndex(source, 0, nullptr);
+    if (!decoded)
+        return false;
+    const auto releaseDecoded = qScopeGuard([&] { CGImageRelease(decoded); });
+    const CGColorSpaceRef space = CGImageGetColorSpace(decoded);
+    if (!space || CGColorSpaceIsHDR(space) || CGColorSpaceUsesExtendedRange(space))
+        return false;
+
+    if (orientation != kCGImagePropertyOrientationUp) {
+        CFDictionaryRef options = thumbnailOptions(source, 0, false);
+        if (!options)
+            return false;
+        const CGImageRef oriented = CGImageSourceCreateThumbnailAtIndex(source, 0, options);
+        CFRelease(options);
+        if (!oriented)
+            return false;
+        CGImageRelease(decoded);
+        decoded = oriented;
+    }
+
+    // ImageIO's NEFX provider defers the full development until the first
+    // pixel access. Materialize once on the loader worker and give the tiled
+    // renderer a provider backed by those pixels.
+    const CGDataProviderRef lazyProvider = CGImageGetDataProvider(decoded);
+    const CFDataRef pixels = lazyProvider ? CGDataProviderCopyData(lazyProvider) : nullptr;
+    if (!pixels)
+        return false;
+    const auto releasePixels = qScopeGuard([pixels] { CFRelease(pixels); });
+    const size_t stride = CGImageGetBytesPerRow(decoded);
+    if (!stride || CGImageGetHeight(decoded) > size_t(CFDataGetLength(pixels)) / stride
+        || CGImageSourceGetStatusAtIndex(source, 0) != kCGImageStatusComplete
+        || QvAsync::isCanceled())
+        return false;
+    const CGDataProviderRef provider = CGDataProviderCreateWithCFData(pixels);
+    if (!provider)
+        return false;
+    const auto releaseProvider = qScopeGuard([provider] { CGDataProviderRelease(provider); });
+    const CGImageRef developed = CGImageCreate(
+            CGImageGetWidth(decoded), CGImageGetHeight(decoded),
+            CGImageGetBitsPerComponent(decoded), CGImageGetBitsPerPixel(decoded),
+            CGImageGetBytesPerRow(decoded), CGImageGetColorSpace(decoded),
+            CGImageGetBitmapInfo(decoded), provider, CGImageGetDecode(decoded),
+            CGImageGetShouldInterpolate(decoded), CGImageGetRenderingIntent(decoded));
+    if (!developed)
+        return false;
+    const auto releaseDeveloped = qScopeGuard([developed] { CGImageRelease(developed); });
+
+    QImage preview = imageFromCGImage(developed, proxyLimit);
+    auto native = std::make_shared<NativeSDRImage>(developed, sourceHasAlpha(source), preview);
+    if (native->sourceTiles().isEmpty())
+        return false;
+    result.image = std::move(preview);
+    result.intrinsicSize = native->pixelSize();
+    result.hdrMetadata.pixelSize = result.intrinsicSize;
+    result.hdrMetadata.sourceKind = QStringLiteral("camera-raw");
+    result.hdrMetadata.bitsPerComponent = int(CGImageGetBitsPerComponent(developed));
+    result.hdrMetadata.colorSpaceName = colorSpaceName(CGImageGetColorSpace(developed));
+    result.sdrImage = std::move(native);
+    return true;
+}
+
 QVCocoaFunctions::NativeImageReadResult
 QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallbackLargestDimension)
 {
@@ -2235,6 +2307,13 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
         if (result.isRaw) {
             const bool hasGainMap =
                     result.hdrMetadata.hasAppleGainMap || result.hdrMetadata.hasISOGainMap;
+            const bool isNefx = CFEqual(sourceType, CFSTR("com.nikon.nefx-raw-image"));
+            const int proxyLimit = fallbackLargestDimension > 0 ? fallbackLargestDimension : 2048;
+            if (isNefx && !hasGainMap && readNefxSDR(source, orientation, proxyLimit, result))
+                return result;
+            if (QvAsync::isCanceled())
+                return result;
+
             CIImage *embeddedRawProxy = nil;
             if (!hasGainMap) {
                 // Image I/O can select a different orientation for a RAW
@@ -2370,7 +2449,8 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                         CGColorSpaceRef fallbackColorSpace = colorSyncDisplayP3ColorSpace(false);
                         CIContext *context = metalCIContext(workingColorSpace, fallbackColorSpace);
                         result.image =
-                                imageFromCIImage(processedSDR, context, fallbackColorSpace, 0);
+                                imageFromCIImage(processedSDR, context, fallbackColorSpace,
+                                                 isNefx ? proxyLimit : 0);
                         if (context)
                             [context clearCaches];
                         if (workingColorSpace)
@@ -2419,7 +2499,8 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                         CIImage *coldOpenImage = sdrImage
                                 ?: embeddedRawProxy ?: sdrRawFilter.previewImage;
                         result.image =
-                                imageFromCIImage(coldOpenImage, context, fallbackColorSpace, 0);
+                                imageFromCIImage(coldOpenImage, context, fallbackColorSpace,
+                                                 isNefx ? proxyLimit : 0);
                     }
 
                     // CIRAWFilter currently reports contentHeadroom == 0 for
@@ -2436,7 +2517,7 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                             headroomRawFilter ? headroomRawFilter.outputImage : nil;
                     const bool probeMeasured = maximumCIImageRGBComponent(
                             headroomProbeImage, context, workingColorSpace, measuredHeadroom);
-                    if (!probeMeasured) {
+                    if (!probeMeasured && !isNefx) {
                         // Keep the old exact path as a rare decoder-failure
                         // fallback. Supported RAW files take the bounded probe
                         // above and never scan the source-sized graph here.
@@ -2486,7 +2567,8 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                     CGColorSpaceRef workingColorSpace = colorSyncDisplayP3ColorSpace(true);
                     CGColorSpaceRef fallbackColorSpace = colorSyncDisplayP3ColorSpace(false);
                     CIContext *context = metalCIContext(workingColorSpace, fallbackColorSpace);
-                    result.image = imageFromCIImage(rawPreview, context, fallbackColorSpace, 0);
+                    result.image = imageFromCIImage(rawPreview, context, fallbackColorSpace,
+                                                    isNefx ? proxyLimit : 0);
                     result.usedRawPreview = !result.image.isNull();
                     if (context)
                         [context clearCaches];

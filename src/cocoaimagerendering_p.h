@@ -31,6 +31,7 @@ public:
     };
 
     virtual const QVector<Tile> &sourceTiles() const = 0;
+    virtual CGImageRef layerPreview() const { return nullptr; }
     virtual CIImage *fullSingleCIImage() const = 0;
     virtual quint64 materializedBytes() const = 0;
 };

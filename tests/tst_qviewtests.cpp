@@ -527,6 +527,7 @@ private slots:
     void testCompareAnimatedCandidate();
     void testCompareAnimatedReference();
     void testCompareFormatCoverage_data();
+    void testLargeNefxLoadsAsNativeTiles();
     void testCompareFormatCoverage();
     void testCompareNativeLayout();
     void testCompareGestureOwnership();

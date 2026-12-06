@@ -97,7 +97,7 @@ class ConversionTests(unittest.TestCase):
                 self.assertNotIn(token, text, name)
         codecs = (ROOT / "src/imageconversioncodecs.mm").read_text()
         self.assertIn("png_set_user_limits(png, rawSize.width(), rawSize.height())", codecs)
-        self.assertIn("conversionMemoryBudget()", codecs)
+        self.assertNotIn("conversionMemoryBudget()", codecs)
 
     def test_cl11_wide_png_and_percentage(self):
         wide = self.image("wide.png", (40000, 16))
@@ -118,10 +118,6 @@ class ConversionTests(unittest.TestCase):
                     self.assertEqual(decoded.size, expected)
 
     def test_cl12_output_above_old_pixel_ceiling(self):
-        physical_memory = int(subprocess.check_output(
-            ["/usr/sbin/sysctl", "-n", "hw.memsize"], text=True).strip())
-        if physical_memory < 12 * 1024 ** 3:
-            self.skipTest("The large-image fixture needs the corresponding worker memory budget")
         source = self.image("large.png", (8200, 8000))
         result = self.conversion([source], "png", approved=True)
         self.assertEqual(len(self.outputs(result)), 1, result)
@@ -130,12 +126,12 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(decoded.size, (8200, 8000))
             self.assertEqual(decoded.getpixel((8199, 7999)), (100, 20, 40))
 
-    def test_cl13_encoder_number_and_memory_limits(self):
+    def test_cl13_encoder_and_numeric_limits(self):
         source = self.image()
         for target, width, height, error in (
             ("webp", 16384, 1, "dimension-limit"),
             ("png", 2147483648, 1, "dimension-invalid"),
-            ("png", 2000000000, 2000000000, "memory-budget"),
+            ("png", 2000000000, 2000000000, "dimension-invalid"),
         ):
             with self.subTest(error=error):
                 plan = self.conversion([source], target, sizeMode="custom", width=width,
