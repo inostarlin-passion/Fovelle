@@ -194,9 +194,22 @@ void QVApplication::processPendingFileOpenEvents()
 
     QStringList files;
     files.swap(pendingFileOpenPaths);
-    const bool reuseWindow = getSettingsManager().getBoolean("reusewindow");
-    for (const auto &file : files)
-        openFile(getMainWindow(!reuseWindow), file);
+    openFiles(files);
+}
+
+void QVApplication::openFiles(const QStringList &files, MainWindow *firstWindow)
+{
+    if (files.isEmpty())
+        return;
+
+    if (firstWindow) {
+        firstWindow->openFile(files.constFirst());
+    } else {
+        const bool reuseWindow = qvApp->getSettingsManager().getBoolean("reusewindow");
+        openFile(qvApp->getMainWindow(!reuseWindow), files.constFirst());
+    }
+    for (qsizetype index = 1; index < files.size(); ++index)
+        openFile(files.at(index));
 }
 
 void QVApplication::openFile(MainWindow *window, const QString &file, bool resize)
@@ -227,15 +240,9 @@ void QVApplication::pickFile(MainWindow *parent)
 
     connect(fileDialog, &QFileDialog::filesSelected, fileDialog,
             [parent](const QStringList &selected) {
-                bool isFirstLoop = true;
-                for (const auto &file : selected) {
-                    if (isFirstLoop && parent)
-                        parent->openFile(file);
-                    else
-                        QVApplication::openFile(file);
-
-                    isFirstLoop = false;
-                }
+                if (selected.isEmpty())
+                    return;
+                openFiles(selected, parent);
 
                 // Set lastFileDialogDir
                 QSettings settings;

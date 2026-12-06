@@ -52,6 +52,8 @@ struct NativeSDRLayerGeometry
     QRectF image;
     QRectF background;
     QImage bottomBand;
+    QString minificationFilter;
+    QString magnificationFilter;
 };
 NativeSDRLayerGeometry nativeSDRLayerGeometry(QWindow *window);
 void nativeSetResizeProbe(QWindow *window, std::function<void()> callback);

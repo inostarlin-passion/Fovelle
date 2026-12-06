@@ -51,7 +51,7 @@ CASES = (
         "preconditions": "已构建带 Cocoa 的 fovelle_tests；QVOptionsDialog 可构造；macOS 事件循环可用。",
         "input_data": "三个 Tab、共享的 settingsTabWidths、QStackedWidget 宽度、对话框宽度和两个滚动区域。",
         "steps": "构造并显示设置页；依次选择 General、Shortcuts、Mouse；等待尺寸动画结束；读取每个 Tab 的宽度和滚动范围。",
-        "expected_result": "三个面板的窗口宽度均为 500 pt，General 和 Mouse & Trackpad 无水平滚动。",
+        "expected_result": "三个面板的窗口宽度均为 500 pt，General 和 Mouse 无水平滚动。",
         "postconditions": "关闭设置页；临时语言、Tab 索引和窗口几何恢复。",
         "test_code": "tests/tst_qviewtests.cpp::WindowBehaviorTests::testSettingsDialogUsesFixedWidthAndTabHeights",
         "evidence_stages": ("static", "integration", "system"),

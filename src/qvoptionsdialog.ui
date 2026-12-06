@@ -994,7 +994,7 @@
            <item>
             <widget class="QLabel" name="scrollWheelGroupHeading">
              <property name="text">
-              <string>Scroll Wheel &amp; Trackpad</string>
+              <string>Scroll Wheel</string>
              </property>
             </widget>
            </item>

@@ -1525,8 +1525,9 @@ void MainWindow::settingsUpdated()
         QVCocoaFunctions::setWindowTheme(theme, windowHandle());
 
     // slideshow timer
-    slideshowTimer->setInterval(
-            static_cast<int>(settingsManager.getDouble("slideshowtimer") * 1000));
+    const int slideshowInterval = qRound(settingsManager.getDouble("slideshowtimer") * 1000);
+    if (slideshowTimer->interval() != slideshowInterval)
+        slideshowTimer->setInterval(slideshowInterval);
 
     // The former "Show titlebar text in full screen" preference was removed;
     // fullscreen titlebar details are now always hidden.

@@ -1639,10 +1639,6 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Mouse &amp; Trackpad</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Language &amp; Appearance</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1775,7 +1771,7 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Scroll Wheel &amp; Trackpad</source>
+        <source>Scroll Wheel</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

@@ -825,10 +825,7 @@ void QVGraphicsView::routeWheel(QWheelEvent *event, const QPoint &viewportPositi
 
 void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
 {
-    const QInputDevice *device = nullptr;
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    device = event->device();
-#endif
+    const QInputDevice *device = event->device();
     logViewportState("wheel-before");
     if (qEnvironmentVariableIsSet("FOVELLE_DIAGNOSTIC_LOG")) {
         qInfo().noquote() << "FOVELLE_WHEEL"
@@ -836,26 +833,21 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
                           << "pixelDelta=" << event->pixelDelta()
                           << "angleDelta=" << event->angleDelta()
                           << "phase=" << static_cast<int>(event->phase())
+                          << "source=" << static_cast<int>(event->source())
                           << "modifiers=" << static_cast<int>(event->modifiers());
     }
 
     const bool isTouchpad =
             device != nullptr && device->type() == QInputDevice::DeviceType::TouchPad;
-    // Cocoa also marks native precise deltas as synthesized by the system.
-    // Some devices report precise events before Qt classifies them as touchpads
-    // or without a scroll phase.
+    // Cocoa uses the same device type and source for scrolling gestures and
+    // high-resolution wheels. Gesture scrolls also carry a phase.
     const bool preciseScroll =
-            event->source() == Qt::MouseEventSynthesizedBySystem && !event->pixelDelta().isNull();
-    const bool plainScroll = (event->modifiers() & ~Qt::ShiftModifier) == Qt::NoModifier;
-    if (plainScroll && (preciseScroll || (isTouchpad && event->phase() != Qt::NoScrollPhase))) {
+            event->source() == Qt::MouseEventSynthesizedBySystem;
+    if (event->phase() != Qt::NoScrollPhase && (isTouchpad || preciseScroll)) {
         QPointF trackpadDelta = !event->pixelDelta().isNull() ? QPointF(event->pixelDelta())
                                                               : QPointF(event->angleDelta()) / 2.0;
         if (event->modifiers().testFlag(Qt::ShiftModifier))
             trackpadDelta = trackpadDelta.transposed();
-        if (horizontalScrollAction == Qv::ViewportScrollAction::None)
-            trackpadDelta.setX(0);
-        if (verticalScrollAction == Qv::ViewportScrollAction::None)
-            trackpadDelta.setY(0);
         if (!trackpadDelta.isNull()) {
             cancelPostLayoutZoomAnchor();
             panFromInput(
@@ -879,18 +871,9 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
         return;
     const bool hasShiftModifier = event->modifiers().testFlag(Qt::ShiftModifier);
 
-    bool useFractionalZoom = false;
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    useFractionalZoom = device != nullptr
-            && (device->type() == QInputDevice::DeviceType::TouchPad
-                || device->type() == QInputDevice::DeviceType::TouchScreen)
-            && event->phase() != Qt::NoScrollPhase;
-#endif
-
     if (effectiveAction == Qv::ViewportScrollAction::Pan)
         cancelPostLayoutZoomAnchor();
-    executeScrollAction(effectiveAction, effectiveDelta, eventPos, hasShiftModifier,
-                        useFractionalZoom);
+    executeScrollAction(effectiveAction, effectiveDelta, eventPos, hasShiftModifier, preciseScroll);
     event->accept();
     logViewportState("wheel-after");
 }
@@ -1206,8 +1189,10 @@ void QVGraphicsView::executeScrollAction(const Qv::ViewportScrollAction action, 
         if (!getCurrentFileDetails().isPixmapLoaded)
             return;
 
-        const qreal zoomFactor = ViewportInput::wheelZoomFactor(getUniAxisDelta(), zoomMultiplier,
-                                                                useFractionalZoom);
+        // Precise wheels can report sub-steps or a large accelerated delta.
+        const int zoomDelta = qBound(-deltaPerWheelStep, getUniAxisDelta(), deltaPerWheelStep);
+        const qreal zoomFactor =
+                ViewportInput::wheelZoomFactor(zoomDelta, zoomMultiplier, useFractionalZoom);
 
         if (isCursorVisible)
             setCursorVisible(true);
@@ -2743,6 +2728,7 @@ void QVGraphicsView::handleSmoothScalingChange()
         expensiveScaleTimer->start();
     else if (appliedExpensiveScaleZoomLevel != 0.0)
         removeExpensiveScaling();
+    presentation->requestHDRRendererUpdate();
 }
 
 int QVGraphicsView::getRtlFlip() const
@@ -2801,8 +2787,7 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
         break;
     }
     case Qt::SwipeNativeGesture:
-        if (horizontalScrollAction != Qv::ViewportScrollAction::Navigate
-            || (event->value() != 0 && event->value() != 180))
+        if (event->value() != 0 && event->value() != 180)
             return false;
         goToFile((event->value() == 180) != isRightToLeft() ? Qv::GoToFileMode::Next
                                                             : Qv::GoToFileMode::Previous);

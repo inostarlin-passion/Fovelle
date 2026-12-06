@@ -359,8 +359,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         persistentImageLayer.opaque = YES;
         persistentImageLayer.contentsFormat = kCAContentsFormatRGBA16Float;
         persistentImageLayer.contentsGravity = kCAGravityResize;
-        persistentImageLayer.minificationFilter = kCAFilterTrilinear;
-        persistentImageLayer.magnificationFilter = kCAFilterLinear;
+        configureImageLayerSampling(persistentImageLayer);
         persistentImageLayer.wantsExtendedDynamicRangeContent = YES;
         persistentImageLayer.hidden = YES;
         persistentImageLayer.opacity = 0.0F;
@@ -638,6 +637,29 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             updatePersistentSDRBackground(latestViewportSize);
             renderPending = true;
         }
+    }
+
+    void configureImageLayerSampling(CALayer *layer) const
+    {
+        const bool smooth = smoothScalingMode != Qv::SmoothScalingMode::Disabled;
+        layer.magnificationFilter = smooth ? kCAFilterLinear : kCAFilterNearest;
+        layer.minificationFilter = smoothScalingMode == Qv::SmoothScalingMode::Expensive
+                ? kCAFilterTrilinear
+                : layer.magnificationFilter;
+    }
+
+    void setSmoothScalingMode(Qv::SmoothScalingMode mode)
+    {
+        if (smoothScalingMode == mode)
+            return;
+        smoothScalingMode = mode;
+
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        configureImageLayerSampling(persistentImageLayer);
+        for (CALayer *tile in persistentSDRTileLayer.sublayers)
+            configureImageLayerSampling(tile);
+        [CATransaction commit];
     }
 
     CGRect viewportFrameInNativeView() const
@@ -1165,7 +1187,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             previewLayer.contents = reinterpret_cast<id>(preview);
             previewLayer.contentsGravity = kCAGravityResize;
             previewLayer.opaque = !nativeImage.hasAlpha();
-            previewLayer.magnificationFilter = kCAFilterLinear;
+            configureImageLayerSampling(previewLayer);
             [persistentSDRTileLayer addSublayer:previewLayer];
         }
         for (const NativeSDRGraph::Tile &tile : nativeImage.sourceTiles()) {
@@ -1180,8 +1202,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             tileLayer.contentsGravity = kCAGravityResize;
             tileLayer.contentsScale = 1.0;
             tileLayer.opaque = !nativeImage.hasAlpha();
-            tileLayer.minificationFilter = kCAFilterTrilinear;
-            tileLayer.magnificationFilter = kCAFilterLinear;
+            configureImageLayerSampling(tileLayer);
             tileLayer.allowsEdgeAntialiasing = NO;
             tileLayer.drawsAsynchronously = YES;
             [persistentSDRTileLayer addSublayer:tileLayer];
@@ -1902,6 +1923,14 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         return clearImage;
     }
 
+    CIImage *scaleImage(CIImage *source, const CGAffineTransform &transform) const
+    {
+        if (smoothScalingMode == Qv::SmoothScalingMode::Disabled)
+            source = [source imageBySamplingNearest];
+        const bool highQuality = smoothScalingMode == Qv::SmoothScalingMode::Expensive;
+        return [source imageByApplyingTransform:transform highQualityDownsample:highQuality];
+    }
+
     CIImage *imageForTexture(CIImage *source, const QSize &viewportSize, const QPolygonF &corners,
                              const CGSize textureSize)
     {
@@ -1911,7 +1940,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 sourceToTextureTransform(source.extent, viewportSize, corners, textureSize);
         if (!transform)
             return nil;
-        source = [source imageByApplyingTransform:*transform];
+        source = scaleImage(source, *transform);
         const CGRect destinationBounds = CGRectMake(0, 0, textureSize.width, textureSize.height);
         const CGFloat scaleX = textureSize.width / viewportSize.width();
         const CGFloat scaleY = textureSize.height / viewportSize.height();
@@ -1956,7 +1985,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             CIImage *placed = [tile.image imageByApplyingTransform:CGAffineTransformMakeTranslation(
                                                                            tile.dataRect.origin.x,
                                                                            tile.dataRect.origin.y)];
-            CIImage *transformed = [placed imageByApplyingTransform:*transform];
+            CIImage *transformed = scaleImage(placed, *transform);
             transformed = [transformed imageByCroppingToRect:outputRect];
             composite = [transformed imageByCompositingOverImage:composite];
             ++visibleTileCount;
@@ -2667,6 +2696,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     CGColorSpaceRef backgroundColorSpace{ nullptr };
     QColor backgroundColor{ Qv::viewportBackgroundColor(Qv::Theme::Light) };
     bool checkerboardBackground{ false };
+    Qv::SmoothScalingMode smoothScalingMode{ Qv::SmoothScalingMode::Bilinear };
     QVHDRPresentationState *presentationState{ nil };
     std::shared_ptr<HDRFrameFlowState> frameFlow{ std::make_shared<HDRFrameFlowState>() };
     std::shared_ptr<HDRPersistentSurfaceGate> persistentSurfaceGate{
@@ -2741,6 +2771,12 @@ void QVCocoaFunctions::HDRRenderer::setCheckerboardBackground(const bool enabled
 {
     if (impl)
         impl->setCheckerboardBackground(enabled);
+}
+
+void QVCocoaFunctions::HDRRenderer::setSmoothScalingMode(const Qv::SmoothScalingMode mode)
+{
+    if (impl)
+        impl->setSmoothScalingMode(mode);
 }
 
 void QVCocoaFunctions::HDRRenderer::setPresentationActive(const bool active, const bool animated)

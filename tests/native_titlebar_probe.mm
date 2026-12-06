@@ -325,9 +325,14 @@ NativeSDRLayerGeometry nativeSDRLayerGeometry(QWindow *window)
                 [container renderInContext:context];
                 CGContextRelease(context);
             }
-            return { true, qtRect([container convertRect:container.bounds toLayer:root]),
+            CALayer *tile = image.sublayers.lastObject;
+            return { true,
+                     qtRect([container convertRect:container.bounds toLayer:root]),
                      qtRect([image convertRect:image.bounds toLayer:root]),
-                     qtRect([background convertRect:background.bounds toLayer:root]), band };
+                     qtRect([background convertRect:background.bounds toLayer:root]),
+                     band,
+                     QString::fromNSString(tile.minificationFilter),
+                     QString::fromNSString(tile.magnificationFilter) };
         }
     }
     return { };

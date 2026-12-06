@@ -30,11 +30,13 @@
 #include <QLabel>
 #include <QScreen>
 #include <QDynamicPropertyChangeEvent>
+#include <QCursor>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
 #include <QShortcut>
 #include <QStyleOptionComboBox>
+#include <QStyleOptionHeader>
 #include <QStyleOptionSpinBox>
 
 namespace {
@@ -69,6 +71,26 @@ QColor settingsTint(const QPalette &palette, const qreal weight)
                             base.greenF() + (text.greenF() - base.greenF()) * weight,
                             base.blueF() + (text.blueF() - base.blueF()) * weight);
 }
+
+class ShortcutsHeader : public QHeaderView
+{
+public:
+    explicit ShortcutsHeader(QWidget *parent) : QHeaderView(Qt::Horizontal, parent) { }
+
+protected:
+    void paintSection(QPainter *painter, const QRect &rect, int logicalIndex) const override
+    {
+        QStyleOptionHeader option;
+        initStyleOption(&option);
+        initStyleOptionForIndex(&option, logicalIndex);
+        option.rect = rect.adjusted(5, 0, -5, 0);
+        painter->fillRect(rect, option.palette.window());
+        style()->drawControl(QStyle::CE_HeaderLabel, &option, painter, this);
+        painter->setPen(settingsTint(option.palette,
+                                     QVCocoaFunctions::increaseSettingsContrast() ? 0.42 : 0.13));
+        painter->drawLine(rect.bottomLeft(), rect.bottomRight());
+    }
+};
 
 void configureForms(QWidget *page)
 {
@@ -153,11 +175,14 @@ void QVSettingsPopup::paintEvent(QPaintEvent *)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const bool contrast = QVCocoaFunctions::increaseSettingsContrast();
-    const bool hovered = isEnabled() && (underMouse() || popupOpen);
-    if (hovered || hasFocus()) {
+    const bool popupOpen = option.state.testFlag(QStyle::State_On);
+    const bool hovered = isEnabled()
+            && (popupOpen || (underMouse() && rect().contains(mapFromGlobal(QCursor::pos()))));
+    const bool showFocus = hasFocus() && keyboardFocus;
+    if (hovered || showFocus) {
         painter.setBrush(hovered ? settingsTint(palette(), popupOpen ? 0.17 : 0.1)
                                  : QColor(Qt::transparent));
-        painter.setPen(hasFocus() ? QPen(option.palette.color(QPalette::Highlight), 2) : Qt::NoPen);
+        painter.setPen(showFocus ? QPen(option.palette.color(QPalette::Highlight), 2) : Qt::NoPen);
         painter.drawRoundedRect(QRectF(rect()).adjusted(1, 2, -1, -2), 6, 6);
     }
     const QColor text = isEnabled() ? settingsTint(palette(), contrast ? 0.92 : 0.72)
@@ -180,20 +205,25 @@ void QVSettingsPopup::paintEvent(QPaintEvent *)
     painter.drawPath(chevron);
 }
 
-void QVSettingsPopup::showPopup()
+void QVSettingsPopup::focusInEvent(QFocusEvent *event)
 {
-    popupOpen = true;
-    update();
-    QComboBox::showPopup();
-    popupOpen = view() && view()->isVisible();
-    update();
+    if (event->reason() != Qt::PopupFocusReason && event->reason() != Qt::ActiveWindowFocusReason)
+        keyboardFocus = event->reason() != Qt::MouseFocusReason;
+    QComboBox::focusInEvent(event);
 }
 
-void QVSettingsPopup::hidePopup()
+void QVSettingsPopup::mousePressEvent(QMouseEvent *event)
 {
-    popupOpen = false;
-    QComboBox::hidePopup();
+    keyboardFocus = false;
     update();
+    QComboBox::mousePressEvent(event);
+}
+
+void QVSettingsPopup::keyPressEvent(QKeyEvent *event)
+{
+    keyboardFocus = true;
+    update();
+    QComboBox::keyPressEvent(event);
 }
 
 QVSettingsSwitch::QVSettingsSwitch(QWidget *parent) : QCheckBox(parent)
@@ -360,6 +390,7 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
     configureSeparator(ui->shortcutFooterSeparator);
 
     auto *table = ui->shortcutsTable;
+    table->setHorizontalHeader(new ShortcutsHeader(table));
     table->setWordWrap(false);
     table->setAlternatingRowColors(true);
     table->horizontalHeader()->setSectionsClickable(false);
@@ -423,8 +454,6 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
     });
     connect(ui->editShortcutButton, &QPushButton::clicked, this,
             [this, table] { editShortcut(table->currentRow()); });
-    connect(ui->langComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            &QVOptionsDialog::languageComboBoxCurrentIndexChanged);
     connect(ui->defaultImageViewerSwitch, &QAbstractButton::clicked, this,
             &QVOptionsDialog::associateSupportedFormats);
 
@@ -466,6 +495,8 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
     ui->altHorizontalScrollLabel->setText(tr("%1 + Horizontal Scroll").arg(ctrlKeyName));
 
     syncSettings(false, true);
+    connect(ui->langComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            &QVOptionsDialog::languageComboBoxCurrentIndexChanged);
     syncShortcuts();
     updatePageGeometry();
 
@@ -473,8 +504,6 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
         if (windowHandle())
             windowHandle()->setFlag(Qt::WindowStaysOnTopHint, qvApp->foundOnTopWindow());
     });
-
-    isInitialLoad = false;
 }
 
 QVOptionsDialog::~QVOptionsDialog()
@@ -957,7 +986,7 @@ void QVOptionsDialog::populateCategories(int selectedRow)
         ui->categoryTabs->removeTab(0);
     addItem(Qv::MaterialIcon::Tune, tr("General"));
     addItem(Qv::MaterialIcon::Keyboard, tr("Shortcuts"));
-    addItem(Qv::MaterialIcon::Mouse, tr("Mouse & Trackpad"));
+    addItem(Qv::MaterialIcon::Mouse, tr("Mouse"));
     const int safeRow = qBound(0, selectedRow, ui->categoryTabs->count() - 1);
     ui->categoryTabs->setCurrentIndex(safeRow);
     ui->stackedWidget->setCurrentIndex(safeRow);
@@ -979,7 +1008,7 @@ void QVOptionsDialog::populateLanguages()
 void QVOptionsDialog::languageComboBoxCurrentIndexChanged(int index)
 {
     Q_UNUSED(index)
-    if (!isInitialLoad && !languageRestartMessageShown) {
+    if (!languageRestartMessageShown) {
         NativeDialogs::showMessage(
                 QMessageBox::Information, tr("Restart Required"),
                 tr("You must restart Fovelle for the language change to take effect."),

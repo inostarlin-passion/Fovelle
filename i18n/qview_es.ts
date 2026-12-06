@@ -1689,10 +1689,6 @@ No se pudo asociar: %1.</translation>
         <translation>Mantener el nivel de zoom al cambiar de imagen</translation>
     </message>
     <message>
-        <source>Mouse &amp; Trackpad</source>
-        <translation>Ratón y trackpad</translation>
-    </message>
-    <message>
         <source>Language &amp; Appearance</source>
         <translation>Idioma y aspecto</translation>
     </message>
@@ -1825,8 +1821,8 @@ No se pudo asociar: %1.</translation>
         <translation>%1 + Desplazamiento horizontal</translation>
     </message>
     <message>
-        <source>Scroll Wheel &amp; Trackpad</source>
-        <translation>Rueda y trackpad</translation>
+        <source>Scroll Wheel</source>
+        <translation>Rueda de desplazamiento</translation>
     </message>
     <message>
         <source>Software Updates</source>

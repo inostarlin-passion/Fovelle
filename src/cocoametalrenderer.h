@@ -10,6 +10,10 @@
 
 class QWidget;
 
+namespace Qv {
+enum class SmoothScalingMode;
+}
+
 namespace QVCocoaFunctions {
 using ::ThumbnailTile;
 using QvImage::HDRImage;
@@ -160,6 +164,7 @@ public:
     bool setSDRImage(const SDRImagePtr &image, bool retainPrevious = true);
     void setBackgroundColor(const QColor &color);
     void setCheckerboardBackground(bool enabled);
+    void setSmoothScalingMode(Qv::SmoothScalingMode mode);
     void setPresentationActive(bool active, bool animated = true);
     void invalidateGeometry();
     void refreshViewportFrame();

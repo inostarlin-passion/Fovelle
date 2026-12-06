@@ -89,8 +89,6 @@ private:
 
     QList<QStringList> transientShortcuts;
 
-    bool isInitialLoad{ true };
-
     bool languageRestartMessageShown{ false };
 
     bool displayPrepared{ false };

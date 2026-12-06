@@ -24,11 +24,12 @@ public:
 
 protected:
     void paintEvent(QPaintEvent *event) override;
-    void showPopup() override;
-    void hidePopup() override;
+    void focusInEvent(QFocusEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
 
 private:
-    bool popupOpen{ false };
+    bool keyboardFocus{ false };
 };
 
 class QVSettingsSwitch : public QCheckBox

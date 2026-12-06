@@ -186,12 +186,17 @@ void GraphicsViewTests::testViewportKeyboardScrollingAndFocus()
 void GraphicsViewTests::testViewportWheelActionsApplyOverScrollBars()
 {
     ViewportFixture fixture;
+    const auto next =
+            createTestImage(fixture.directory, "b-large", Qt::darkGreen, QSize(1600, 1200));
+    QVERIFY(!next.isEmpty());
     fixture.openLargeImage();
     const auto send = [](QWidget *receiver, const QPointingDevice *device, QPoint angle,
-                         QPoint pixels = { }, Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+                         QPoint pixels = { }, Qt::ScrollPhase phase = Qt::NoScrollPhase,
+                         Qt::KeyboardModifiers modifiers = Qt::NoModifier,
+                         Qt::MouseEventSource source = Qt::MouseEventNotSynthesized) {
         const QPoint pos = receiver->rect().center();
         QWheelEvent event(pos, receiver->mapToGlobal(pos), pixels, angle, Qt::NoButton,
-                          Qt::NoModifier, phase, false, Qt::MouseEventNotSynthesized, device);
+                          modifiers, phase, false, source, device);
         QCoreApplication::sendEvent(receiver, &event);
     };
     const auto receivers = { fixture.view->viewport(), static_cast<QWidget *>(fixture.horizontal),
@@ -202,23 +207,142 @@ void GraphicsViewTests::testViewportWheelActionsApplyOverScrollBars()
         QCOMPARE(fixture.view->getZoomLevel(), 1.25);
     }
 
-    ScopedOptionValues noHorizontal({ { "viewporthorizontalscrollaction",
-                                        static_cast<int>(Qv::ViewportScrollAction::None) } });
+    // A recent horizontal wheel event must not swallow an independent vertical tick.
+    auto *viewport = fixture.view->viewport();
+    const auto *mouse = QPointingDevice::primaryPointingDevice();
     fixture.view->zoomAbsolute(1.0, Qv::CalculateViewportCenterPos);
+    send(viewport, mouse, QPoint(120, 0));
+    send(viewport, mouse, QPoint(0, 120));
+    QCOMPARE(fixture.view->getZoomLevel(), 1.25);
+
     QPointingDevice trackpad("viewport test trackpad", 73, QInputDevice::DeviceType::TouchPad,
                              QPointingDevice::PointerType::Finger, QInputDevice::Capability::Scroll,
                              5, 0);
-    QPoint before = fixture.position();
-    send(fixture.view->viewport(), &trackpad, QPoint(20, 40), QPoint(20, 40), Qt::ScrollUpdate);
-    QCOMPARE(fixture.position() - before, QPoint(0, -40));
+    // Cocoa may label a high-resolution mouse wheel as TouchPad.
+    fixture.view->zoomAbsolute(1.0, Qv::CalculateViewportCenterPos);
+    send(viewport, &trackpad, QPoint(0, 60), QPoint(0, 30), Qt::NoScrollPhase, Qt::NoModifier,
+         Qt::MouseEventSynthesizedBySystem);
+    QVERIFY(qFuzzyCompare(fixture.view->getZoomLevel(), std::sqrt(1.25)));
+    fixture.view->zoomAbsolute(1.0, Qv::CalculateViewportCenterPos);
+    send(viewport, &trackpad, QPoint(0, 480), QPoint(0, 240), Qt::NoScrollPhase, Qt::NoModifier,
+         Qt::MouseEventSynthesizedBySystem);
+    QCOMPARE(fixture.view->getZoomLevel(), 1.25);
 
-    ScopedOptionValues noVertical({ { "viewportverticalscrollaction",
-                                      static_cast<int>(Qv::ViewportScrollAction::None) } });
+    const int none = static_cast<int>(Qv::ViewportScrollAction::None);
+    ScopedOptionValues disabledWheel({ { "viewporthorizontalscrollaction", none },
+                                        { "viewportverticalscrollaction", none },
+                                        { "viewportalthorizontalscrollaction", none },
+                                        { "viewportaltverticalscrollaction", none } });
+    fixture.view->zoomAbsolute(1.0, Qv::CalculateViewportCenterPos);
     for (auto *receiver : receivers) {
-        before = fixture.position();
-        send(receiver, &trackpad, QPoint(20, 40), QPoint(20, 40), Qt::ScrollUpdate);
-        QCOMPARE(fixture.position(), before);
+        for (auto modifiers : { Qt::NoModifier, Qt::ControlModifier }) {
+            fixture.horizontal->setValue((fixture.horizontal->minimum()
+                                          + fixture.horizontal->maximum()) / 2);
+            fixture.vertical->setValue((fixture.vertical->minimum()
+                                        + fixture.vertical->maximum()) / 2);
+            const QPoint before = fixture.position();
+            send(receiver, mouse, QPoint(0, 120), { }, Qt::NoScrollPhase, modifiers);
+            QCOMPARE(fixture.position(), before);
+            send(receiver, &trackpad, QPoint(40, 80), QPoint(20, 40), Qt::ScrollUpdate, modifiers);
+            QCOMPARE(fixture.position() - before, QPoint(-20, -40));
+            QCOMPARE(fixture.view->getZoomLevel(), 1.0);
+        }
+    }
+
+    const QPoint center = fixture.usableViewport().center();
+    QVERIFY(sendNativeGesture(fixture.view, Qt::ZoomNativeGesture, center, 0.25));
+    QCOMPARE(fixture.view->getZoomLevel(), 1.25);
+    QTRY_VERIFY(fixture.view->hasNextFile());
+    QVERIFY(sendNativeGesture(fixture.view, Qt::SwipeNativeGesture, center, 180));
+    QTRY_COMPARE(fixture.view->getCurrentFileDetails().fileInfo.absoluteFilePath(), next);
+}
+
+void GraphicsViewTests::testMouseWheelSettings_data()
+{
+    QTest::addColumn<QString>("setting");
+    QTest::addColumn<QPoint>("angle");
+    QTest::addColumn<bool>("modified");
+    QTest::addColumn<int>("action");
+    for (const auto &axis : { "vertical", "horizontal" }) {
+        const bool horizontal = QByteArrayView(axis) == "horizontal";
+        for (const bool modified : { false, true }) {
+            const QByteArray input = QByteArray(modified ? "alt" : "") + axis + "scrollaction";
+            for (const auto &[name, action] :
+                 { std::pair{ "none", Qv::ViewportScrollAction::None },
+                   std::pair{ "zoom", Qv::ViewportScrollAction::Zoom },
+                   std::pair{ "pan", Qv::ViewportScrollAction::Pan },
+                   std::pair{ "navigate", Qv::ViewportScrollAction::Navigate } }) {
+                QTest::newRow(input + '-' + name)
+                        << QString::fromLatin1("viewport" + input)
+                        << (horizontal ? QPoint(-120, 0) : QPoint(0, -120)) << modified
+                        << static_cast<int>(action);
+            }
+        }
+    }
+}
+
+void GraphicsViewTests::testMouseWheelSettings()
+{
+    QFETCH(QString, setting);
+    QFETCH(QPoint, angle);
+    QFETCH(bool, modified);
+    QFETCH(int, action);
+    const auto selected = static_cast<Qv::ViewportScrollAction>(action);
+    const int other = static_cast<int>(selected == Qv::ViewportScrollAction::None
+                                              ? Qv::ViewportScrollAction::Zoom
+                                              : Qv::ViewportScrollAction::None);
+    QHash<QString, QVariant> values{
+        { "viewporthorizontalscrollaction", other }, { "viewportverticalscrollaction", other },
+        { "viewportalthorizontalscrollaction", other }, { "viewportaltverticalscrollaction", other }
+    };
+    values[setting] = action;
+    ScopedOptionValues wheelSettings(values);
+    ViewportFixture fixture;
+    const auto next = createTestImage(fixture.directory, "b", Qt::darkGreen, QSize(32, 32));
+    QVERIFY(!next.isEmpty());
+    fixture.openLargeImage();
+    QTRY_VERIFY(fixture.view->hasNextFile());
+    const auto original = fixture.view->getCurrentFileDetails().fileInfo.absoluteFilePath();
+    const QPoint center = fixture.usableViewport().center();
+    const QPoint before = fixture.position();
+    auto *viewport = fixture.view->viewport();
+    QWheelEvent wheel(center, viewport->mapToGlobal(center), {}, angle, Qt::NoButton,
+                      modified ? Qt::ControlModifier : Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(viewport, &wheel);
+
+    if (selected == Qv::ViewportScrollAction::Navigate) {
+        QTRY_COMPARE(fixture.view->getCurrentFileDetails().fileInfo.absoluteFilePath(), next);
+        return;
+    }
+    QCOMPARE(fixture.view->getCurrentFileDetails().fileInfo.absoluteFilePath(), original);
+    if (selected == Qv::ViewportScrollAction::Zoom) {
+        QCOMPARE(fixture.view->getZoomLevel(), 0.8);
+    } else {
         QCOMPARE(fixture.view->getZoomLevel(), 1.0);
+        const QPoint pan = selected == Qv::ViewportScrollAction::Pan ? -angle / 2 : QPoint();
+        QCOMPARE(fixture.position(), before + pan);
+    }
+}
+
+void GraphicsViewTests::testNativeRasterHonorsSmoothScalingSetting()
+{
+    ViewportFixture fixture;
+    fixture.openLargeImage();
+    const auto layer = [&fixture] { return nativeSDRLayerGeometry(fixture.window.windowHandle()); };
+    QTRY_VERIFY(layer().active);
+
+    QVOptionsDialog dialog;
+    auto *combo = dialog.findChild<QComboBox *>("smoothScalingComboBox");
+    QVERIFY(combo);
+    for (const auto &[mode, minification, magnification] :
+         { std::tuple{ Qv::SmoothScalingMode::Bilinear, "linear", "linear" },
+           std::tuple{ Qv::SmoothScalingMode::Expensive, "trilinear", "linear" },
+           std::tuple{ Qv::SmoothScalingMode::Disabled, "nearest", "nearest" } }) {
+        const int index = combo->findData(static_cast<int>(mode));
+        QVERIFY(index >= 0);
+        combo->setCurrentIndex(index);
+        QTRY_COMPARE(layer().minificationFilter, QString::fromLatin1(minification));
+        QCOMPARE(layer().magnificationFilter, QString::fromLatin1(magnification));
     }
 }
 

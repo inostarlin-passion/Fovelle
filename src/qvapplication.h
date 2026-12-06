@@ -160,6 +160,7 @@ private:
 
     void queueFileOpen(const QString &file);
     void processPendingFileOpenEvents();
+    static void openFiles(const QStringList &files, MainWindow *firstWindow = nullptr);
 
     std::atomic<bool> isApplicationQuitting{ false };
     std::atomic<bool> isQuitSystemInitiated{ false };

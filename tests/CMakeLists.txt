@@ -158,6 +158,7 @@ set_tests_properties(FovelleDefaultFitScrollBars PROPERTIES
 add_test(NAME FovelleViewportInteraction COMMAND fovelle_tests
     testViewportClearsScrollBarsWithImage testViewportFitsExtremeAspectRatios
     testViewportKeyboardScrollingAndFocus testViewportWheelActionsApplyOverScrollBars
+    testMouseWheelSettings testNativeRasterHonorsSmoothScalingSetting
     testViewportZoomKeepsPanAndClearsOldPointer testViewportResizePreservesOnlyExactEdges
     testSmallImageOneToOnePolicyUsesViewportAndWindowMode
     testSmallImageOneToOneAppliedWhenOpeningAndBrowsingImages testScrollBarsMatchTheme
@@ -822,7 +823,7 @@ add_test(NAME FovelleSettingsLayout COMMAND fovelle_tests
     testSettingsDefaultViewerSwitchLayout testSettingsDefaultViewerSwitchActivation
     testSettingsEveryTabFitsEveryLanguage
     testSettingsNativeAppearance testSettingsShortcutsThemeChange testSettingsHoverDoesNotShowTooltips
-    testSettingsControlsKeepBindingsAndKeyboard)
+    testSettingsControlsKeepBindingsAndKeyboard testSettingsPopupEscapeClearsHighlight)
 set_tests_properties(FovelleSettingsLayout PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "settings"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 

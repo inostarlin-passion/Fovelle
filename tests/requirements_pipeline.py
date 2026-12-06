@@ -448,7 +448,7 @@ def static_contracts(repo: Path, specification_valid: bool) -> dict[str, dict[st
         and "Dark Theme" not in options_ui
     )
     category_ok = (
-        all(f'tr("{name}")' in options_cpp for name in ("General", "Shortcuts", "Mouse & Trackpad"))
+        all(f'tr("{name}")' in options_cpp for name in ("General", "Shortcuts", "Mouse"))
         and all(f'tr("{name}")' not in options_cpp for name in ("Window", "Image", "Formats"))
     )
     view_menu_segment = actionmanager[actionmanager.find("QMenu *ActionManager::buildViewMenu") :]

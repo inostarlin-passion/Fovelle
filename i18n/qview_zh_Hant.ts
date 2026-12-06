@@ -1855,10 +1855,6 @@ Unable to associate: %1.</source>
         <translation>切換圖片時保持縮放比例</translation>
     </message>
     <message>
-        <source>Mouse &amp; Trackpad</source>
-        <translation>滑鼠與觸控式軌跡板</translation>
-    </message>
-    <message>
         <source>Language &amp; Appearance</source>
         <translation>語言與外觀</translation>
     </message>
@@ -1991,8 +1987,8 @@ Unable to associate: %1.</source>
         <translation>%1 + 水平捲動</translation>
     </message>
     <message>
-        <source>Scroll Wheel &amp; Trackpad</source>
-        <translation>滾輪與觸控式軌跡板</translation>
+        <source>Scroll Wheel</source>
+        <translation>滾輪</translation>
     </message>
     <message>
         <source>Software Updates</source>

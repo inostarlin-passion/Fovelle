@@ -414,6 +414,9 @@ private slots:
     void testViewportFitsExtremeAspectRatios();
     void testViewportKeyboardScrollingAndFocus();
     void testViewportWheelActionsApplyOverScrollBars();
+    void testMouseWheelSettings_data();
+    void testMouseWheelSettings();
+    void testNativeRasterHonorsSmoothScalingSetting();
     void testViewportZoomKeepsPanAndClearsOldPointer();
     void testViewportResizePreservesOnlyExactEdges();
     void testNativeGestureResponsePerformance();
@@ -433,6 +436,8 @@ class ApplicationEventTests : public QObject
 private slots:
     void testFileOpenEventIsDeferredAndLoadsImage();
     void testFileOpenEventWithoutPathIsIgnored();
+    void testFileOpenEventsRespectWindowReuse_data();
+    void testFileOpenEventsRespectWindowReuse();
 };
 
 class ImageCoreAndMovieTests : public QObject
@@ -699,6 +704,7 @@ private slots:
     void testSettingsShortcutsThemeChange();
     void testSettingsHoverDoesNotShowTooltips();
     void testSettingsControlsKeepBindingsAndKeyboard();
+    void testSettingsPopupEscapeClearsHighlight();
     void testNewWindowStartsMaximized();
     void testSystemThemeResolvesFromControlledAppearance();
     void testHelpMenuContract();
@@ -4233,7 +4239,7 @@ void FeatureTests::testSettingsFormatsPaneIsRemoved()
         categoryTexts.append(tabs->tabText(index));
     QCOMPARE(categoryTexts,
              QStringList({ QStringLiteral("General"), QStringLiteral("Shortcuts"),
-                           QStringLiteral("Mouse & Trackpad") }));
+                           QStringLiteral("Mouse") }));
     QVERIFY(!categoryTexts.contains(QStringLiteral("Formats")));
     QVERIFY(!dialog.findChild<QWidget *>("formats"));
     QVERIFY(!dialog.findChild<QTableWidget *>("formatsTable"));
@@ -8108,11 +8114,10 @@ void GraphicsViewTests::testTouchpadPanUsesPixelsWithoutChangingZoom()
     QVERIFY(view->verticalScrollBar()->value() <= view->verticalScrollBar()->maximum());
     QVERIFY(QVGraphicsView::zoomLevelsEquivalent(view->getZoomLevel(), zoomBefore));
 
-    // Cocoa can deliver precise scroll deltas before the device is classified
-    // as a trackpad, and it can omit the phase.
+    // A phased gesture can arrive before Qt has classified the device as a touchpad.
     const int afterTrackpadPan = view->verticalScrollBar()->value();
     QWheelEvent precise(QPointF(position), QPointF(globalPosition), QPoint(0, 30), QPoint(0, 60),
-                        Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false,
+                        Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false,
                         Qt::MouseEventSynthesizedBySystem);
     QVERIFY(QCoreApplication::sendEvent(view->viewport(), &precise));
     QVERIFY(precise.isAccepted());
@@ -11728,6 +11733,56 @@ void ApplicationEventTests::testFileOpenEventIsDeferredAndLoadsImage()
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
 }
 
+void ApplicationEventTests::testFileOpenEventsRespectWindowReuse_data()
+{
+    QTest::addColumn<bool>("reuse");
+    QTest::newRow("separate-windows") << false;
+    QTest::newRow("reuse-current-window") << true;
+}
+
+void ApplicationEventTests::testFileOpenEventsRespectWindowReuse()
+{
+    QFETCH(bool, reuse);
+    const bool quitOnLastWindowClosed = qvApp->quitOnLastWindowClosed();
+    qvApp->setQuitOnLastWindowClosed(false);
+    const auto restoreQuit = qScopeGuard(
+            [quitOnLastWindowClosed] { qvApp->setQuitOnLastWindowClosed(quitOnLastWindowClosed); });
+    ScopedOptionValues options({ { "reusewindow", reuse } });
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto original = createTestImage(dir, "original", Qt::red);
+    const auto first = createTestImage(dir, "first", Qt::green);
+    const auto second = createTestImage(dir, "second", Qt::blue);
+    QVERIFY(!original.isEmpty() && !first.isEmpty() && !second.isEmpty());
+
+    const auto preexisting = QApplication::topLevelWidgets();
+    const auto closeWindows = qScopeGuard([preexisting] {
+        for (auto *widget : QApplication::topLevelWidgets()) {
+            if (qobject_cast<MainWindow *>(widget) && !preexisting.contains(widget))
+                widget->close();
+        }
+    });
+    auto *window = QVApplication::newWindow();
+    window->openFile(original);
+    QTRY_VERIFY(window->getIsPixmapLoaded());
+    QFileOpenEvent firstOpen(QUrl::fromLocalFile(first));
+    QFileOpenEvent secondOpen(QUrl::fromLocalFile(second));
+    QVERIFY(qvApp->event(&firstOpen));
+    QVERIFY(qvApp->event(&secondOpen));
+
+    const auto loadedPaths = [] {
+        QSet<QString> paths;
+        for (auto *widget : QApplication::topLevelWidgets()) {
+            if (auto *viewer = qobject_cast<MainWindow *>(widget);
+                viewer && viewer->isVisible() && viewer->getIsPixmapLoaded())
+                paths.insert(viewer->getCurrentFileDetails().fileInfo.absoluteFilePath());
+        }
+        return paths;
+    };
+    QTRY_VERIFY(loadedPaths().contains(first) && loadedPaths().contains(second));
+    QCOMPARE(window->getCurrentFileDetails().fileInfo.absoluteFilePath(), reuse ? first : original);
+}
+
 void ApplicationEventTests::testFileOpenEventWithoutPathIsIgnored()
 {
     QVERIFY(!qvApp->hasPendingFileOpenEvents());
@@ -12741,7 +12796,7 @@ void WindowBehaviorTests::testSettingsDialogUsesNativeTabContractAndImmediatePer
     QTRY_VERIFY_WITH_TIMEOUT(QVCocoaFunctions::hasNativeSettingsToolbar(dialog.windowHandle()),
                              2000);
     QCOMPARE(nativeSettingsPaneLabels(dialog.windowHandle()),
-             (QStringList{ "General", "Shortcuts", "Mouse & Trackpad" }));
+             (QStringList{ "General", "Shortcuts", "Mouse" }));
     QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), 2));
     QCOMPARE(tabs->currentIndex(), 2);
     QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), 0));
@@ -13438,7 +13493,7 @@ void WindowBehaviorTests::testSettingsEveryTabFitsEveryLanguage()
                          (QStringList{ QCoreApplication::translate("QVOptionsDialog", "General"),
                                        QCoreApplication::translate("QVOptionsDialog", "Shortcuts"),
                                        QCoreApplication::translate("QVOptionsDialog",
-                                                                   "Mouse & Trackpad") }));
+                                                                   "Mouse") }));
             tabs->setCurrentIndex(0);
             QTRY_VERIFY_WITH_TIMEOUT(!dialog.property("settingsCategoryTransitionActive").toBool(),
                                      2500);
@@ -13624,7 +13679,7 @@ void WindowBehaviorTests::testSettingsNativeAppearance()
         QVERIFY(!off.isNull());
         QVERIFY(!on.isNull());
         QVERIFY(off != on);
-        constexpr const char *panes[] = { "general", "shortcuts", "mouse-trackpad" };
+        constexpr const char *panes[] = { "general", "shortcuts", "mouse" };
         for (int index = 0; index < tabs->count(); ++index) {
             tabs->setCurrentIndex(index);
             QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
@@ -13792,6 +13847,61 @@ void WindowBehaviorTests::testSettingsControlsKeepBindingsAndKeyboard()
 
     QTest::keyClick(&dialog, Qt::Key_W, Qt::ControlModifier);
     QTRY_VERIFY(!dialog.isVisible());
+}
+
+void WindowBehaviorTests::testSettingsPopupEscapeClearsHighlight()
+{
+    class WidgetPopupStyle : public QProxyStyle
+    {
+        int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
+                      QStyleHintReturn *data) const override
+        {
+            if (hint == SH_ComboBox_UseNativePopup)
+                return 0;
+            return QProxyStyle::styleHint(hint, option, widget, data);
+        }
+    };
+
+    ScopedSettingPreserver tab(QStringLiteral("optionstab"));
+    ScopedSettingPreserver version(QStringLiteral("optionstabversion"));
+    QVOptionsDialog dialog;
+    dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    auto *tabs = dialog.findChild<QTabBar *>("categoryTabs");
+    auto *combo = dialog.findChild<QComboBox *>("themeComboBox");
+    QVERIFY(tabs && combo);
+    auto *style = new WidgetPopupStyle;
+    style->setParent(combo);
+    combo->setStyle(style);
+    tabs->setCurrentIndex(0);
+    dialog.show();
+    dialog.activateWindow();
+    QTRY_VERIFY(dialog.isActiveWindow());
+
+    const QPoint originalCursor = QCursor::pos();
+    const auto restoreCursor = qScopeGuard([originalCursor] { QCursor::setPos(originalCursor); });
+    const QPoint outside = dialog.mapToGlobal(QPoint(4, 4));
+    QCursor::setPos(outside);
+    combo->clearFocus();
+    const QImage idle = combo->grab().toImage();
+    QVERIFY(!idle.isNull());
+    const int initialIndex = combo->currentIndex();
+    QSignalSpy changed(combo, &QComboBox::currentIndexChanged);
+
+    QTest::mouseClick(combo, Qt::LeftButton, Qt::NoModifier, combo->rect().center());
+    QTRY_VERIFY(combo->view()->isVisible());
+    QVERIFY(combo->grab().toImage() != idle);
+    QCursor::setPos(outside);
+    QTest::keyClick(combo->view(), Qt::Key_Escape);
+    QTRY_VERIFY(!combo->view()->isVisible());
+    QVERIFY(dialog.isVisible());
+    QCOMPARE(combo->currentIndex(), initialIndex);
+    QCOMPARE(changed.size(), 0);
+    QCOMPARE(combo->grab().toImage(), idle);
+
+    combo->clearFocus();
+    combo->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(combo->hasFocus());
+    QVERIFY(combo->grab().toImage() != idle);
 }
 
 // TC-MAC-MENU-LOCALIZATION

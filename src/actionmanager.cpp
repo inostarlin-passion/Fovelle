@@ -616,11 +616,9 @@ void ActionManager::actionTriggered(QAction *triggeredAction)
         }
     }
 
-    // If some actions are triggered without an explicit window, we want
-    // to give them a window without an image open
-    bool shouldBeEmpty = false;
-    if (key.startsWith("recent") || key == "openurl")
-        shouldBeEmpty = true;
+    // For implicit opens, keep the current image unless window reuse is enabled.
+    const bool shouldBeEmpty = (key.startsWith("recent") || key == "openurl")
+            && !qvApp->getSettingsManager().getBoolean("reusewindow");
 
     if (auto *window = qvApp->getMainWindow(shouldBeEmpty))
         actionTriggered(triggeredAction, window);

@@ -346,6 +346,9 @@ void NativeImagePresentation::updateHDRRenderer()
             || (hdrScrollInteractionClock.isValid() && hdrScrollInteractionClock.elapsed() < 160)
             || (hdrInteractionClock.isValid() && hdrInteractionStep >= 0
                 && hdrInteractionStep < 48);
+    const auto scalingMode = view.isSmoothScalingRequested() ? view.smoothScalingMode
+                                                             : Qv::SmoothScalingMode::Disabled;
+    renderer->setSmoothScalingMode(scalingMode);
     renderer->render(viewportSize, viewportCorners, 1.0, interactive);
     logHDRState("render");
 }

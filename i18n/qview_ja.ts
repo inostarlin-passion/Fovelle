@@ -1689,10 +1689,6 @@ Unable to associate: %1.</source>
         <translation>画像の切り替え時にズーム倍率を維持</translation>
     </message>
     <message>
-        <source>Mouse &amp; Trackpad</source>
-        <translation>マウスとトラックパッド</translation>
-    </message>
-    <message>
         <source>Language &amp; Appearance</source>
         <translation>言語と外観</translation>
     </message>
@@ -1825,8 +1821,8 @@ Unable to associate: %1.</source>
         <translation>%1 + 横スクロール</translation>
     </message>
     <message>
-        <source>Scroll Wheel &amp; Trackpad</source>
-        <translation>スクロールホイールとトラックパッド</translation>
+        <source>Scroll Wheel</source>
+        <translation>スクロールホイール</translation>
     </message>
     <message>
         <source>Software Updates</source>

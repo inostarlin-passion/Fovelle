@@ -11,8 +11,12 @@ QPoint AxisLocker::filterMovement(const QPoint delta, const Qt::ScrollPhase phas
                                   const bool isUniAxis)
 {
     const bool isRealMovement = phase == Qt::NoScrollPhase || phase == Qt::ScrollUpdate;
+    const bool wheelChangedAxis = lastEvent.isValid() && phase == Qt::NoScrollPhase
+            && ((horizontalLock && delta.x() == 0 && delta.y() != 0)
+                || (verticalLock && delta.y() == 0 && delta.x() != 0));
 
-    if (!lastEvent.isValid() || (isRealMovement && lastEvent.elapsed() >= autoResetDuration)) {
+    if (!lastEvent.isValid() || wheelChangedAxis
+        || (isRealMovement && lastEvent.elapsed() >= autoResetDuration)) {
         swallowedDelta = { };
         horizontalLock = false;
         verticalLock = false;
