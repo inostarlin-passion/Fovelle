@@ -1,6 +1,6 @@
 # Fovelle
 
-Fovelle is a lightweight image viewer designed specifically for macOS. It is based on qView and keeps its focus on fast, minimal, and unobtrusive image viewing.
+Fovelle is a professional-grade image viewer designed specifically for macOS. Built on qView, it combines performance, precision, and simplicity to deliver a fast, refined, and distraction-free image viewing experience.
 
 ## Attribution
 
@@ -18,21 +18,45 @@ macOS 15.0 or later.
 
 To upgrade manually, quit Fovelle, drag the new copy to Applications, and choose **Replace** when Finder prompts. You can also use **Fovelle → Check for Updates**.
 
-## Key Features
+## Features
 
-- Single-image and batch format conversion to BMP, GIF, JPEG, PNG, TIFF, and WebP, with resizing and quality controls. Still-image exports use the first frame, and GIF and WebP can retain animation when the output supports the source timing.
-- Side-by-side comparison with linked or independent zoom and pan.
-- RAW and HDR viewing with smooth brightness transitions on supported displays.
-- Vector rendering for EPS and SVG, with zoom up to 6400%.
-- Smooth zoom and pan, with optional actual-size display and zoom retention between images.
-- Adjacent-image preloading and an auto-hiding thumbnail strip for folder navigation.
+### Image Viewing
 
-## Additional Features
+- RAW image viewing.
+- HDR image viewing on supported displays.
+- Vector rendering for EPS and SVG, with magnification up to 6400%.
+- Smooth zooming and panning.
+- Actual-size viewing and optional zoom retention between images.
+
+### Image Comparison
+
+- Side-by-side image comparison.
+- Synchronized or independent zoom and pan controls.
+
+### Image Conversion
+
+- Single-image and batch conversion to BMP, GIF, JPEG, PNG, TIFF, and WebP.
+- Configurable output dimensions and quality.
+
+### Animation
+
+- Animation playback controls.
+- Adjustable playback speed.
+- Individual frame stepping.
+- Current-frame export.
+
+### Navigation
+
+- Adjacent-image preloading.
+- Auto-hiding thumbnail strip for folder navigation.
+- Slideshow playback.
+- Direct image opening from URLs.
+
+### Interface & Customization
 
 - Customizable keyboard and mouse shortcuts.
-- Light, dark, and system appearance modes, plus on-demand navigation buttons and scrollbars.
-- Animation playback controls, frame stepping, and saving the current frame.
-- Slideshow playback and opening images directly from URLs.
+- Light, dark, and system appearance modes.
+- On-demand navigation buttons and scrollbars.
 
 ## Screenshots
 
