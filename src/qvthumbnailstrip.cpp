@@ -13,7 +13,7 @@
 #include <QCache>
 #include <QColorSpace>
 #include <QCursor>
-#include <QDateTime>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
@@ -37,9 +37,10 @@
 
 namespace {
 constexpr int PreviewCacheBytes = 24 * 1024 * 1024;
-constexpr qint64 MaxQtSourceBytes = 64 * 1024 * 1024;
-constexpr qint64 MaxSvgSourceBytes = 1024 * 1024;
-constexpr qint64 MaxEstimatedBytes = 64 * 1024 * 1024;
+constexpr quint64 MiB = 1024 * 1024;
+constexpr quint64 QuickPreviewBytes = 64 * MiB;
+constexpr quint64 MinimumPreviewBytes = 8 * MiB;
+constexpr quint64 PreferredPreviewBytes = 896 * MiB;
 constexpr int Gap = 8;
 constexpr int Padding = 8;
 constexpr int BottomMargin = 14;
@@ -50,8 +51,7 @@ struct Preview
 {
     QByteArray version;
     QImage image;
-    PreviewStatus status = PreviewStatus::Unavailable;
-    qint64 retryAfter = 0;
+    PreviewStatus status = PreviewStatus::Failed;
     bool needsSlowDecode = false;
     QvImage::ResourceReservation resources;
 };
@@ -62,39 +62,27 @@ struct PreviewCache
     QCache<QString, Preview> entries{ PreviewCacheBytes };
 };
 
-QImage readQtPreview(const QString &path, const QSize &size, const qint64 fileBytes, bool &limited)
+QImage readQtPreview(const QString &path, const QSize &size, quint64 workingBudget)
 {
-    if (fileBytes > MaxQtSourceBytes) {
-        limited = true;
-        return { };
-    }
-
     ImageDecoding::Reader decoder(path);
     auto &reader = decoder.qtReader();
     if (!reader.canRead())
         return { };
 
+    const QSize source = reader.size();
     const auto format = reader.format();
     const bool vector = format == "svg" || format == "svgz";
-    if (vector
-        && (fileBytes > MaxSvgSourceBytes || !reader.supportsOption(QImageIOHandler::ScaledSize))) {
-        limited = true;
+    const auto footprint = ImageDecoding::estimate(source, 16, 64);
+    if (footprint.state != ImageDecoding::SizeState::Known || QvAsync::isCanceled()
+        || (vector && !reader.supportsOption(QImageIOHandler::ScaledSize))
+        || (vector ? quint64(QFileInfo(path).size()) > workingBudget / 8
+                   : footprint.bytes > workingBudget))
         return { };
-    }
-
-    const QSize source = reader.size();
-    if (source.isEmpty())
-        return { };
-    if (!vector
-        && ImageDecoding::decodedBytes(source, 16).value_or(MaxEstimatedBytes + 1)
-                > MaxEstimatedBytes) {
-        limited = true;
-        return { };
-    }
 
     const bool rotated = reader.transformation().testFlag(QImageIOHandler::TransformationRotate90);
     const QSize bounds = rotated ? size.transposed() : size;
-    reader.setScaledSize(source.scaled(bounds, Qt::KeepAspectRatio));
+    if (reader.supportsOption(QImageIOHandler::ScaledSize))
+        reader.setScaledSize(source.scaled(bounds, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
     return decoder.decode().image;
 }
 
@@ -112,8 +100,8 @@ bool isQuickThumbnail(const QString &path)
     if (format != "png" && format != "jpeg")
         return false;
     const QSize size = reader.size();
-    return ImageDecoding::decodedBytes(size, 16).value_or(MaxEstimatedBytes + 1)
-            <= MaxEstimatedBytes;
+    return ImageDecoding::decodedBytes(size, 16).value_or(QuickPreviewBytes + 1)
+            <= QuickPreviewBytes;
 }
 
 Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache, bool slow)
@@ -121,53 +109,79 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
     if (QvAsync::isCanceled())
         return { };
     const auto file = QvFile::stamp(path);
-    const auto &version = file.version;
-    if (version.isEmpty())
+    if (file.version.isEmpty())
         return { };
-    const QString key = path + QLatin1Char('\n') + QString::fromLatin1(version) + QLatin1Char('\n')
-            + QString::number(size.width()) + QLatin1Char('x') + QString::number(size.height());
+    const QString key = path + QLatin1Char('\n') + QString::fromLatin1(file.version)
+            + QLatin1Char('\n') + QString::number(size.width()) + QLatin1Char('x')
+            + QString::number(size.height());
     {
         QMutexLocker lock(&cache.mutex);
-        if (const auto *entry = cache.entries.object(key)) {
-            if (entry->retryAfter > QDateTime::currentMSecsSinceEpoch()
-                || entry->status == PreviewStatus::Ready || entry->status == PreviewStatus::Limited)
-                return *entry;
-        }
+        if (QvImage::underMemoryPressure())
+            cache.entries.clear();
+        else if (const auto *entry = cache.entries.object(key))
+            return *entry;
     }
 
     Preview result;
-    result.version = version;
-    if (QvImage::underMemoryPressure()) {
-        QMutexLocker lock(&cache.mutex);
-        cache.entries.clear();
+    result.version = file.version;
+    if (!QVCocoaFunctions::thumbnailMayReadContent(path))
         return result;
-    }
-    const qint64 fileBytes = file.bytes;
-    // Check the volume and download status at the point the decoder uses the file.
-    if (!slow && fileBytes > 0 && !canProbeQuickThumbnail(path, fileBytes)) {
+    if (!slow && file.bytes > 0
+        && (!canProbeQuickThumbnail(path, file.bytes) || !isQuickThumbnail(path))) {
         result.needsSlowDecode = true;
         return result;
     }
-    if (QVCocoaFunctions::thumbnailMayReadContent(path)) {
-        if (!slow && fileBytes > 0 && !isQuickThumbnail(path)) {
-            result.needsSlowDecode = true;
-            return result;
-        }
-        bool limited = false;
-        bool allowQtFallback = true;
-        if (fileBytes > 0 && !QvAsync::isCanceled()) {
-            result.resources = QvImage::reserveResources(quint64(MaxEstimatedBytes), false);
-            if (!result.resources)
-                return result;
-            result.image = QVCocoaFunctions::readThumbnail(path, qMax(size.width(), size.height()),
-                                                           fileBytes, allowQtFallback, limited);
-            if (result.image.isNull() && allowQtFallback && !QvAsync::isCanceled())
-                result.image = readQtPreview(path, size, fileBytes, limited);
-        }
-        result.status = limited ? PreviewStatus::Limited : PreviewStatus::Failed;
+    QFile readable(path);
+    if (!readable.open(QIODevice::ReadOnly))
+        return result;
+    readable.close();
+
+    const auto headroom = QvImage::speculativeHeadroom();
+    const auto budget = slow ? qMin(headroom / 2, PreferredPreviewBytes)
+                             : qMin(headroom / 3, QuickPreviewBytes);
+    result.resources = budget >= MinimumPreviewBytes ? QvImage::reserveResources(budget, false)
+                                                     : QvImage::ResourceReservation();
+    if (!result.resources) {
+        result.status = PreviewStatus::Limited;
+        return result;
     }
 
+    const int edge = qMax(size.width(), size.height());
+    bool limited = false, allowQtFallback = true;
+    if (file.bytes > 0 && !QvAsync::isCanceled()) {
+        // ImageIO's embedded and subsampled rendition keeps the source color
+        // profile and applies its orientation before scaling.
+        result.image = QVCocoaFunctions::readImageProxy(path, edge, -1, false, budget);
+        if (result.image.isNull() && !QvAsync::isCanceled())
+            result.image = QVCocoaFunctions::readThumbnail(path, edge, file.bytes, allowQtFallback,
+                                                           limited, budget);
+        if (result.image.isNull() && allowQtFallback && !QvAsync::isCanceled())
+            result.image = readQtPreview(path, size, budget);
+    }
+
+    if (result.image.isNull() && file.bytes > 0 && !QvAsync::isCanceled()) {
+        // The full decoder manages its own peak reservation. This also covers
+        // readers whose metadata has no usable size, or whose scaled read fails.
+        result.resources.reset();
+        auto fallback = QVImageLoader::readThumbnailFallback(path, edge);
+        if (fallback.previewOnly) {
+            result.status = PreviewStatus::Limited;
+            return result;
+        }
+        result.resources = std::move(fallback.resources);
+        result.image = std::move(fallback.image);
+        if (result.image.isNull() && limited) {
+            result.status = PreviewStatus::Limited;
+            return result;
+        }
+        if (result.image.isNull() && !fallback.errorData)
+            return result;
+    }
+
+    if (QvAsync::isCanceled() || QVImageLoader::fileVersion(path) != file.version)
+        return { };
     auto &image = result.image;
+    result.status = PreviewStatus::Unavailable;
     if (!image.isNull()) {
         if (image.width() > size.width() || image.height() > size.height())
             image = image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
@@ -176,40 +190,52 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
         else
             image.setColorSpace(QColorSpace::SRgb);
         image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        result.status = PreviewStatus::Ready;
+        result.status = image.isNull() ? PreviewStatus::Failed : PreviewStatus::Ready;
     }
-
-    if (QvAsync::isCanceled() || QVImageLoader::fileVersion(path) != version)
-        return { };
-    result.retryAfter = QDateTime::currentMSecsSinceEpoch() + 3000;
     if (result.resources)
         result.resources->resize(quint64(image.sizeInBytes()) * 2);
-    QMutexLocker lock(&cache.mutex);
-    cache.entries.insert(key, new Preview(result), qMax<qsizetype>(256, image.sizeInBytes()));
+    if (result.status == PreviewStatus::Ready || result.status == PreviewStatus::Unavailable) {
+        QMutexLocker lock(&cache.mutex);
+        cache.entries.insert(key, new Preview(result), qMax<qsizetype>(256, image.sizeInBytes()));
+    }
     return result;
 }
 
 class PreviewQueue : public QObject
 {
 public:
-    PreviewQueue() : QObject(qApp) { }
+    PreviewQueue() : QObject(qApp)
+    {
+        elapsed.start();
+        retryTimer.setSingleShot(true);
+        connect(&retryTimer, &QTimer::timeout, this, [this] { start(); });
+
+        // Queued jobs can be discarded before entering a pool thread. Every
+        // accepted reservation must release its slot even in that case.
+        qRegisterMetaType<QvAsync::Delivery>();
+        relay->moveToThread(nullptr);
+        connect(
+                relay.get(), &QvAsync::CompletionRelay::ready, this,
+                [](const QvAsync::Delivery &delivery) { delivery(); }, Qt::QueuedConnection);
+    }
 
     using Callback = std::function<void(const Preview &)>;
 
-    void request(QVThumbnailStrip *owner, const QString &path, const QSize &size,
-                 quint64 generation, Callback callback)
+    PreviewStatus request(QVThumbnailStrip *owner, const QString &path, const QSize &size,
+                          quint64 generation, int priority, Callback callback)
     {
         for (auto &job : jobs) {
             if (job.path == path && job.size == size && !job.ticket->canceled.load()) {
-                job.subscribers.insert(owner, { generation, std::move(callback) });
-                return;
+                job.subscribers.insert(owner, { generation, priority, std::move(callback) });
+                return job.status;
             }
         }
         jobs.append({ ++nextId,
                       path,
                       size,
-                      { { owner, { generation, std::move(callback) } } },
+                      { { owner, { generation, priority, std::move(callback) } } },
                       std::make_shared<QvAsync::State>() });
+        return PreviewStatus::Queued;
     }
 
     void retain(QVThumbnailStrip *owner, quint64 generation)
@@ -228,6 +254,7 @@ public:
         for (auto &job : jobs)
             job.subscribers.remove(owner);
         prune();
+        start();
     }
 
     void invalidate(const QSet<QString> &paths)
@@ -248,6 +275,7 @@ private:
     struct Subscription
     {
         quint64 generation;
+        int priority;
         Callback callback;
     };
 
@@ -260,6 +288,9 @@ private:
         QvAsync::Ticket ticket;
         bool slow = false;
         bool running = false;
+        PreviewStatus status = PreviewStatus::Queued;
+        qint64 retryAt = 0;
+        int attempts = 0;
     };
 
     void prune()
@@ -277,73 +308,138 @@ private:
 
     void start()
     {
+        if (QvAsync::isCanceled())
+            return;
         if (fastRunning == 0)
             start(false);
         while (slowRunning < 2 && start(true)) { }
+
+        const auto now = elapsed.elapsed();
+        qint64 nextRetry = 0;
+        for (const auto &job : std::as_const(jobs)) {
+            if (!job.running && !job.subscribers.isEmpty() && job.retryAt > now
+                && (!nextRetry || job.retryAt < nextRetry))
+                nextRetry = job.retryAt;
+        }
+        if (nextRetry)
+            retryTimer.start(int(nextRetry - now));
+        else
+            retryTimer.stop();
     }
 
     bool start(bool slow)
     {
-        const auto job = std::find_if(jobs.begin(), jobs.end(), [slow](const Job &job) {
-            return !job.running && job.slow == slow && !job.subscribers.isEmpty();
-        });
+        auto job = jobs.end();
+        int priority = std::numeric_limits<int>::max();
+        const auto now = elapsed.elapsed();
+        for (auto it = jobs.begin(); it != jobs.end(); ++it) {
+            if (it->running || it->slow != slow || it->retryAt > now)
+                continue;
+            for (const auto &subscriber : std::as_const(it->subscribers)) {
+                if (subscriber.priority < priority) {
+                    priority = subscriber.priority;
+                    job = it;
+                }
+            }
+        }
         if (job == jobs.end())
             return false;
 
         ++(slow ? slowRunning : fastRunning);
         job->running = true;
-        const auto relay = QvAsync::relayFor(*this);
-        const bool admitted = QvAsync::schedule(
-                [this, relay, id = job->id, path = job->path, size = job->size,
-                 ticket = job->ticket, cache = cache, slow] {
-                    const auto previous = QvAsync::setCurrentTicket(ticket);
-                    const auto restore = qScopeGuard([&] { QvAsync::setCurrentTicket(previous); });
-                    auto preview = readPreview(path, size, *cache, slow);
-                    // Canceled jobs still relinquish their slot on completion.
-                    emit relay->ready([this, id, preview = std::move(preview), slow] {
+        const auto id = job->id;
+        auto completion =
+                std::shared_ptr<Preview>(new Preview, [this, id, slow, relay = relay](Preview *p) {
+                    std::unique_ptr<Preview> result(p);
+                    emit relay->ready([this, id, preview = std::move(*result), slow] {
                         complete(id, preview, slow);
                     });
+                });
+        return QvAsync::schedule(
+                [this, relay = relay, id, path = job->path, size = job->size, ticket = job->ticket,
+                 cache = cache, slow, completion] {
+                    const auto previous = QvAsync::setCurrentTicket(ticket);
+                    const auto restore = qScopeGuard([&] { QvAsync::setCurrentTicket(previous); });
+                    if (QvAsync::isCanceled())
+                        return;
+                    emit relay->ready([this, id] { started(id); });
+                    try {
+                        *completion = readPreview(path, size, *cache, slow);
+                    } catch (const std::bad_alloc &) {
+                        completion->status = PreviewStatus::Limited;
+                    }
                 },
-                0, QvAsync::Lane::ThumbnailDecode);
-        if (!admitted) {
-            job->running = false;
-            --(slow ? slowRunning : fastRunning);
+                -priority, QvAsync::Lane::ThumbnailDecode);
+    }
+
+    auto find(quint64 id)
+    {
+        return std::find_if(jobs.begin(), jobs.end(),
+                            [id](const Job &job) { return job.id == id; });
+    }
+
+    static void deliver(const QHash<QVThumbnailStrip *, Subscription> &subscribers,
+                        const Preview &preview)
+    {
+        QList<QPair<QPointer<QVThumbnailStrip>, Callback>> deliveries;
+        for (auto it = subscribers.cbegin(); it != subscribers.cend(); ++it)
+            deliveries.append({ it.key(), it->callback });
+        for (const auto &[owner, callback] : deliveries) {
+            if (owner)
+                callback(preview);
         }
-        return admitted;
+    }
+
+    void started(quint64 id)
+    {
+        const auto job = find(id);
+        if (job == jobs.end() || job->ticket->canceled.load())
+            return;
+        job->status = PreviewStatus::Loading;
+        Preview progress;
+        progress.status = PreviewStatus::Loading;
+        deliver(job->subscribers, progress);
     }
 
     void complete(quint64 id, const Preview &preview, bool slow)
     {
         --(slow ? slowRunning : fastRunning);
-        const auto job = std::find_if(jobs.begin(), jobs.end(),
-                                      [id](const Job &candidate) { return candidate.id == id; });
-        if (job != jobs.end()) {
-            const bool canceled = job->ticket->canceled.load();
-            if (!canceled && preview.needsSlowDecode) {
-                job->slow = true;
-                job->running = false;
-            } else {
-                auto subscribers = std::move(job->subscribers);
-                jobs.erase(job);
-                start();
-                if (!canceled) {
-                    // One callback can change another window's state, so take weak references
-                    // before delivering any results.
-                    QList<QPair<QPointer<QVThumbnailStrip>, Callback>> deliveries;
-                    for (auto it = subscribers.begin(); it != subscribers.end(); ++it)
-                        deliveries.append({ it.key(), std::move(it->callback) });
-                    for (const auto &[owner, callback] : deliveries) {
-                        if (owner)
-                            callback(preview);
-                    }
-                }
+        const auto job = find(id);
+        if (job == jobs.end()) {
+            start();
+            return;
+        }
+
+        const bool canceled = job->ticket->canceled.load();
+        const bool terminal = preview.status == PreviewStatus::Ready
+                || preview.status == PreviewStatus::Unavailable;
+        QHash<QVThumbnailStrip *, Subscription> subscribers;
+        if (canceled || terminal) {
+            if (!canceled)
+                subscribers = std::move(job->subscribers);
+            jobs.erase(job);
+        } else {
+            job->running = false;
+            // All retries use the bounded lane. Transient results keep their
+            // demand and back off without keeping a decode slot occupied.
+            job->slow = true;
+            if (!preview.needsSlowDecode) {
+                job->status = preview.status;
+                job->retryAt = elapsed.elapsed() + (250 << qMin(job->attempts, 4));
+                job->attempts = qMin(job->attempts + 1, 4);
+                subscribers = job->subscribers;
             }
         }
         start();
+        if (!QvAsync::isCanceled())
+            deliver(subscribers, preview);
     }
 
     QList<Job> jobs;
+    QElapsedTimer elapsed;
+    QTimer retryTimer;
     std::shared_ptr<PreviewCache> cache = std::make_shared<PreviewCache>();
+    std::shared_ptr<QvAsync::CompletionRelay> relay = std::make_shared<QvAsync::CompletionRelay>();
     quint64 nextId = 0;
     int fastRunning = 0;
     int slowRunning = 0;
@@ -701,7 +797,7 @@ void QVThumbnailStrip::filesChanged(bool rescan, const QSet<QString> &paths, boo
         cell.previewResources.reset();
         cell.version.clear();
         cell.currentProxy = false;
-        cell.status = PreviewStatus::Loading;
+        cell.status = PreviewStatus::NotRequested;
     }
     if (invalidate.isEmpty())
         return;
@@ -1134,7 +1230,8 @@ bool QVThumbnailStrip::rebuild()
     }
     currentIndex = nextCurrent;
     const auto &proxy = core.getLoadedPixmap();
-    if (!currentSourceChanged && !proxy.isNull() && proxy.width() <= 512 && proxy.height() <= 512) {
+    if (!currentSourceChanged && details.imageIndex == 0 && !proxy.isNull() && proxy.width() <= 512
+        && proxy.height() <= 512) {
         for (auto &cell : visibleCells) {
             if (cell.index != nextCurrent || !cell.preview.isNull())
                 continue;
@@ -1176,37 +1273,47 @@ void QVThumbnailStrip::requestPreviews()
         return qAbs(visibleCells.at(a).rect.center().x() - panel.center().x())
                 < qAbs(visibleCells.at(b).rect.center().x() - panel.center().x());
     });
-    for (const int i : order) {
-        const auto &cell = visibleCells.at(i);
+    for (qsizetype rank = 0; rank < order.size(); ++rank) {
+        auto &cell = visibleCells[order.at(rank)];
         const QSize size(qCeil(cell.rect.width() * scale), qCeil(cell.rect.height() * scale));
         if (!cell.currentProxy && !cell.version.isEmpty() && cell.requestedPreviewSize == size
-            && (cell.status == PreviewStatus::Ready || cell.status == PreviewStatus::Limited))
+            && (cell.status == PreviewStatus::Ready || cell.status == PreviewStatus::Unavailable))
             continue;
-        queue.request(this, cell.path, size, generation,
-                      [this, generation, path = cell.path, size](const Preview &preview) {
-                          if (generation != previewGeneration || targetOpacity <= 0)
-                              return;
-                          const auto bound =
-                                  std::find_if(visibleCells.begin(), visibleCells.end(),
-                                               [&path](const Cell &c) { return c.path == path; });
-                          if (bound == visibleCells.end())
-                              return;
-                          if (bound->preview.cacheKey() == preview.image.cacheKey()
-                              && bound->status == preview.status
-                              && bound->version == preview.version) {
-                              bound->requestedPreviewSize = size;
-                              return;
-                          }
-                          if (!preview.image.isNull() || !bound->currentProxy) {
-                              bound->preview = preview.image;
-                              bound->previewResources = preview.resources;
-                              bound->currentProxy = false;
-                              bound->status = preview.status;
-                          }
-                          bound->version = preview.version;
-                          bound->requestedPreviewSize = size;
-                          updateRendering(true, bound->rect.toAlignedRect());
-                      });
+        cell.requestedPreviewSize = size;
+        const auto status = queue.request(
+                this, cell.path, size, generation, int(rank),
+                [this, generation, path = cell.path, size](const Preview &preview) {
+                    if (generation != previewGeneration || targetOpacity <= 0)
+                        return;
+                    const auto bound = std::find_if(visibleCells.begin(), visibleCells.end(),
+                                                    [&path, &size](const Cell &c) {
+                                                        return c.path == path
+                                                                && c.requestedPreviewSize == size;
+                                                    });
+                    if (bound == visibleCells.end())
+                        return;
+
+                    const bool mayReuseImage = !bound->preview.isNull()
+                            && (preview.version.isEmpty() || bound->version.isEmpty()
+                                || bound->version == preview.version)
+                            && preview.image.isNull();
+                    const auto status = mayReuseImage ? PreviewStatus::Ready : preview.status;
+                    const auto version =
+                            preview.version.isEmpty() ? bound->version : preview.version;
+                    if (bound->status == status && bound->version == version
+                        && (mayReuseImage || bound->preview.cacheKey() == preview.image.cacheKey()))
+                        return;
+                    if (!mayReuseImage) {
+                        bound->preview = preview.image;
+                        bound->previewResources = preview.resources;
+                        bound->currentProxy = false;
+                    }
+                    bound->status = status;
+                    bound->version = version;
+                    updateRendering(true, bound->rect.toAlignedRect());
+                });
+        if (cell.preview.isNull())
+            cell.status = status;
     }
     queue.retain(this, generation);
 }
@@ -1447,14 +1554,14 @@ bool QVThumbnailStrip::shiftVisibleCells(qreal previous, qreal next)
 QString QVThumbnailStrip::previewStatusText(PreviewStatus status) const
 {
     switch (status) {
+    case PreviewStatus::NotRequested:
+    case PreviewStatus::Queued:
     case PreviewStatus::Loading:
-        return tr("Loading preview");
     case PreviewStatus::Limited:
-        return tr("Preview exceeds limits");
+    case PreviewStatus::Failed:
+        return tr("Loading preview");
     case PreviewStatus::Unavailable:
         return tr("Preview unavailable");
-    case PreviewStatus::Failed:
-        return tr("Preview failed");
     case PreviewStatus::Ready:
         return { };
     }

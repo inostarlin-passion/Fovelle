@@ -45,6 +45,8 @@ private:
     bool hdrActivationCompleted{ false };
     bool hdrRendererActive{ false };
     bool hdrLayoutReady{ false };
+    bool imageChangePending{ false };
+    bool imageCommitRequested{ false };
     bool hdrPendingGeometryValid{ false };
     QSize hdrPendingViewportSize;
     QPolygonF hdrPendingImageCorners;
@@ -56,6 +58,8 @@ private:
     void applyHDRViewportBackground(Qv::Theme theme);
     void initialize();
     void prepareImageChange();
+    void commitImageChange(bool geometryUnchanged = false);
+    void finishImageChange(bool geometryUnchanged = false);
     void configureImage(bool retainPrevious);
     void updateSequenceFrame();
     void updateActivationForImage();

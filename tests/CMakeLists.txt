@@ -173,7 +173,8 @@ add_test(NAME FovelleViewportInteraction COMMAND fovelle_tests
     testMouseWheelSettings testNativeRasterHonorsSmoothScalingSetting
     testViewportZoomKeepsPanAndClearsOldPointer testViewportResizePreservesOnlyExactEdges
     testSmallImageOneToOnePolicyUsesViewportAndWindowMode
-    testSmallImageOneToOneAppliedWhenOpeningAndBrowsingImages testScrollBarsMatchTheme
+    testSmallImageOneToOneAppliedWhenOpeningAndBrowsingImages testInitialPresentationWaitsForLayout
+    testScrollBarsMatchTheme
     testTouchpadPanUsesPixelsWithoutChangingZoom testTouchpadWheelRespectsConfiguredZoomWithScrollBars
     testNativePinchZoomChangesScaleAtGesturePosition testNativePanChangesViewport)
 set_tests_properties(FovelleViewportInteraction PROPERTIES RUN_SERIAL TRUE
@@ -254,7 +255,7 @@ if(FOVELLE_REGRESSION_TESTS OR FOVELLE_EXTENDED_TESTS)
     if(NOT FOVELLE_EXTENDED_TESTS)
         add_test(NAME FovelleThumbnailDynamic COMMAND fovelle_tests
             testThumbnailLiveReplacement testThumbnailSupersededValidation
-            testThumbnailLargeTiffRejected testThumbnailLargeWebp:lossy-vp8x)
+            testThumbnailPreviewStates testThumbnailResourceRetry testThumbnailLargeTiffRejected testThumbnailLargeWebp:lossy-vp8x)
         set_tests_properties(FovelleThumbnailDynamic PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
             ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
     endif()

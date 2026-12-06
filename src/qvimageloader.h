@@ -86,6 +86,7 @@ public:
                          std::shared_ptr<void> sourceLifetime = { }, int imageIndex = -1);
     static QByteArray fileVersion(const QString &path);
     static Result readComparisonImage(const QString &path);
+    static Result readThumbnailFallback(const QString &path, int largestDimension);
     using VersionReader = std::function<QByteArray(const QString &)>;
     quint64 requestVersionedImage(const QString &path, const QByteArray &version,
                                   VersionReader readVersion = fileVersion);
@@ -135,7 +136,8 @@ private:
     using PublishPreview = std::function<void(Result)>;
     static Result readFile(const QString &absoluteFilePath, int largestDimension, int imageIndex,
                            const std::atomic<int> &priority, const PublishPreview &publish = { },
-                           bool hasPreview = false, std::atomic<bool> *uninterruptible = nullptr);
+                           bool hasPreview = false, std::atomic<bool> *uninterruptible = nullptr,
+                           bool thumbnailOnly = false);
     quint64 request(const QString &path, bool forceReload, std::shared_ptr<void> sourceLifetime,
                     int imageIndex, quint64 requestId, QByteArray expectedVersion = { });
     void detach(Entry &entry);

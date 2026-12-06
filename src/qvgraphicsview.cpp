@@ -286,6 +286,8 @@ void QVGraphicsView::resizeEvent(QResizeEvent *event)
         if (mainWindow->getIsClosing())
             return;
 
+    const auto schedulePresentation =
+            qScopeGuard([this] { presentation->requestHDRRendererUpdate(); });
     if (getCurrentFileDetails().isPixmapLoaded) {
         const bool shouldRestoreCalculatedZoom = !calculatedZoomMode.has_value()
                 && lastCalculatedZoomMode.has_value() && lastCalculatedZoomLevel.has_value()
@@ -1308,8 +1310,7 @@ void QVGraphicsView::beforeLoad()
     lastCalculatedZoomLevel.reset();
 
     // If a prior pixmap is still loaded, capture its content rect
-    if (getCurrentFileDetails().isPixmapLoaded)
-        lastImageContentRect = getContentRect();
+    lastImageContentRect = getContentRect();
 }
 
 QvColor::Information QVGraphicsView::colorInformation() const
@@ -1386,18 +1387,38 @@ void QVGraphicsView::updateProxyTransform()
 
 void QVGraphicsView::refineLoadedImage()
 {
-    const QPoint anchor = getUsableViewportRect().center();
-    const QPointF sourcePoint = mapToScene(anchor);
+    const auto viewportAnchor = getUsableViewportRect().center();
+    QPointF imageAnchor = mapToScene(viewportAnchor);
+    const QRectF previousImage = loadedPixmapItem->sceneBoundingRect();
+    const auto previousViewportSize = viewport()->size();
+    const auto previousViewportTransform = viewportTransform();
+    const bool previousImageCommitted = !presentation->imageChangePending;
+    const bool updatesEnabled = viewport()->updatesEnabled();
+    viewport()->setUpdatesEnabled(false);
+
+    presentation->prepareImageChange();
     removeExpensiveScaling();
-    updateProxyTransform();
+    const QRectF currentImage = imageSceneRect();
+    if (!previousImage.isEmpty() && previousImage != currentImage) {
+        imageAnchor = QPointF(currentImage.left()
+                                      + (imageAnchor.x() - previousImage.left())
+                                              * currentImage.width() / previousImage.width(),
+                              currentImage.top()
+                                      + (imageAnchor.y() - previousImage.top())
+                                              * currentImage.height() / previousImage.height());
+    }
     presentation->configureImage(false);
     updateViewportOpacityContract();
     updateSceneRect();
-    const QPoint delta = mapFromScene(sourcePoint) - anchor;
-    horizontalScrollBar()->setValue(horizontalScrollBar()->value() + delta.x() * getRtlFlip());
-    verticalScrollBar()->setValue(verticalScrollBar()->value() + delta.y());
-    presentation->updateActivationForImage();
-    presentation->requestHDRRendererUpdate();
+    applyZoomAnchor(imageAnchor, viewportAnchor);
+
+    // The upgrade can replace pixels in the current paint transaction when
+    // it uses the already committed coordinate system and viewport.
+    const bool geometryUnchanged = previousImageCommitted && previousImage == currentImage
+            && previousViewportSize == viewport()->size()
+            && previousViewportTransform == viewportTransform();
+    presentation->commitImageChange(geometryUnchanged);
+    viewport()->setUpdatesEnabled(updatesEnabled);
     emit imageRefined();
 }
 
@@ -1408,8 +1429,6 @@ void QVGraphicsView::postLoad()
     const bool retainPrevious = !comparison || comparison->candidateView() != this;
     presentation->configureImage(retainPrevious);
     updateViewportOpacityContract();
-    updateProxyTransform();
-    presentation->updateActivationForImage();
     updateSceneRect();
     logViewportState("post-load-before-layout");
     // If we have a content rect for the prior pixmap, scroll the new pixmap to align their centers
@@ -1451,10 +1470,9 @@ void QVGraphicsView::postLoad()
             fitOrConstrainImage();
     }
     logViewportState("post-load-after-fit");
-    // updateSceneRect, scrollbar policy and full-size titlebar layout can all
-    // settle on later event-loop turns. Record the complete geometry now and
-    // arm Metal only after it remains unchanged for two display intervals.
-    presentation->requestHDRRendererUpdate();
+    // The fileChanged handlers may resize the window or restore a session.
+    // Allow their layout and scrollbar updates to settle before revealing.
+    presentation->commitImageChange();
     QTimer::singleShot(0, this, [this]() { logViewportState("post-load-next-turn"); });
     loadIsFromSessionRestore = false;
     preservedLoadZoom.reset();
@@ -2101,6 +2119,7 @@ void QVGraphicsView::removeExpensiveScaling()
         qWarning() << "The validated vector document could not be attached to the scene";
     }
 
+    updateProxyTransform();
     // Set appropriate scale factor
     const qreal dpiAdjustment = getDpiAdjustment();
     const qreal newTransformScale = zoomLevel * dpiAdjustment;
@@ -2118,8 +2137,10 @@ void QVGraphicsView::animatedFrameChanged(QRect rect)
     Q_UNUSED(rect)
 
     if (getLoadedMovie().currentNativeFrame()) {
-        const bool sizeChanged =
-                loadedPixmapItem->boundingRect().size() != getCurrentFileDetails().loadedPixmapSize;
+        const bool sizeChanged = loadedPixmapItem->sceneBoundingRect().size()
+                != QSizeF(getCurrentFileDetails().loadedPixmapSize);
+        if (sizeChanged)
+            presentation->prepareImageChange();
         loadedPixmapItem->setPixmap(imageCore.getLoadedPixmap());
         updateProxyTransform();
         if (sizeChanged) {
@@ -2127,7 +2148,12 @@ void QVGraphicsView::animatedFrameChanged(QRect rect)
             if (calculatedZoomMode)
                 recalculateZoom();
         }
-        presentation->updateSequenceFrame();
+        if (sizeChanged) {
+            presentation->configureImage(false);
+            presentation->commitImageChange();
+        } else {
+            presentation->updateSequenceFrame();
+        }
         return;
     }
     if (isExpensiveScalingRequested()) {
@@ -2680,12 +2706,7 @@ void QVGraphicsView::setTransformScale(const qreal value)
 
 void QVGraphicsView::setTransformWithNormalization(const QTransform &matrix)
 {
-    const bool nativeMetalImage = getCurrentFileDetails().isNativeHDRLoaded
-            || getCurrentFileDetails().isNativeSDRLoaded || getCurrentFileDetails().proxyOnly;
-    const QSizeF normalizationSize = nativeMetalImage
-            ? QSizeF(getCurrentFileDetails().loadedPixmapSize)
-            : loadedPixmapItem->boundingRect().size();
-    setTransform(normalizeTransformOrigin(matrix, normalizationSize));
+    setTransform(normalizeTransformOrigin(matrix, imageSceneRect().size()));
 }
 
 void QVGraphicsView::logViewportState(const char *phase) const
@@ -3019,12 +3040,17 @@ void QVGraphicsView::updateSceneRect(const std::optional<QPoint> &restoreScrollP
     refreshVerticalScrollBarGeometry();
 }
 
+QRectF QVGraphicsView::imageSceneRect() const
+{
+    const auto &details = getCurrentFileDetails();
+    if (details.isNativeHDRLoaded || details.isNativeSDRLoaded || details.proxyOnly)
+        return QRectF(QPointF(), details.loadedPixmapSize);
+    return loadedPixmapItem->boundingRect();
+}
+
 QRectF QVGraphicsView::getSceneRectForViewport() const
 {
-    const QRectF sceneRect =
-            (getCurrentFileDetails().isNativeHDRLoaded || getCurrentFileDetails().isNativeSDRLoaded)
-            ? QRectF(QPointF(), getCurrentFileDetails().loadedPixmapSize)
-            : loadedPixmapItem->boundingRect();
+    const QRectF sceneRect = imageSceneRect();
 
     const MainWindow *mainWindow = getMainWindow();
     const int obscuredHeight = mainWindow

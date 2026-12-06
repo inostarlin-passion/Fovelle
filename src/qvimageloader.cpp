@@ -324,10 +324,17 @@ QVImageLoader::Result QVImageLoader::readComparisonImage(const QString &path)
     }
 }
 
+QVImageLoader::Result QVImageLoader::readThumbnailFallback(const QString &path,
+                                                           int largestDimension)
+{
+    return readFile(path, largestDimension, -1, 1, { }, false, nullptr, true);
+}
+
 QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath, int largestDimension,
                                               int imageIndex, const std::atomic<int> &priority,
                                               const PublishPreview &publish, bool hasPreview,
-                                              std::atomic<bool> *uninterruptible)
+                                              std::atomic<bool> *uninterruptible,
+                                              bool thumbnailOnly)
 {
     if (QvAsync::isCanceled())
         return { };
@@ -545,23 +552,25 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath, i
     if (result.image.isNull() && !result.vectorImage.isValid() && !result.sdrImage
         && !result.hdrImage)
         result.errorData = ErrorData{ imageReader.error(), errorString };
-    if (nativeResult.sequence) {
-        result.playback.animated = true;
-        result.playback.native = nativeResult.sequence;
-    } else if (!result.errorData && !result.vectorImage.isValid() && !nativeResult.isRaw
-               && !nativeResult.hdrMetadata.sequencePreview && !isMultiFrameImage
-               && !QvAsync::isCanceled())
-        result.playback = QVMovie::probePlayback(absoluteFilePath, imageReader);
-    QVMovie::preparePlayback(result.playback, absoluteFilePath, result.image, result.hdrImage,
-                             nativeResult.firstFrameDelay, priority.load() > 0);
-    if (result.playback.animated && !result.playback.preparedFrames.isEmpty())
-        result.image = result.playback.preparedFrames.first().image;
-    if (useQtFallback && !result.playback.animated && !result.vectorImage.isValid()
-        && !result.image.isNull()) {
-        // The same compositor path can pan a Qt-decoded monochrome or
-        // palette image without repainting the QWidget backing store.
-        result.sdrImage =
-                QVCocoaFunctions::createSDRImage(result.image, result.image.hasAlphaChannel());
+    if (!thumbnailOnly) {
+        if (nativeResult.sequence) {
+            result.playback.animated = true;
+            result.playback.native = nativeResult.sequence;
+        } else if (!result.errorData && !result.vectorImage.isValid() && !nativeResult.isRaw
+                   && !nativeResult.hdrMetadata.sequencePreview && !isMultiFrameImage
+                   && !QvAsync::isCanceled())
+            result.playback = QVMovie::probePlayback(absoluteFilePath, imageReader);
+        QVMovie::preparePlayback(result.playback, absoluteFilePath, result.image, result.hdrImage,
+                                 nativeResult.firstFrameDelay, priority.load() > 0);
+        if (result.playback.animated && !result.playback.preparedFrames.isEmpty())
+            result.image = result.playback.preparedFrames.first().image;
+        if (useQtFallback && !result.playback.animated && !result.vectorImage.isValid()
+            && !result.image.isNull()) {
+            // The same compositor path can pan a Qt-decoded monochrome or
+            // palette image without repainting the QWidget backing store.
+            result.sdrImage =
+                    QVCocoaFunctions::createSDRImage(result.image, result.image.hasAlphaChannel());
+        }
     }
     quint64 retained = result.playback.preparedBytes + quint64(result.image.sizeInBytes()) * 3
             + quint64(result.vectorImage.encodedData.size());

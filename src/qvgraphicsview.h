@@ -341,6 +341,7 @@ protected:
     void updateSceneRect(const std::optional<QPoint> &restoreScrollPosition = { },
                          bool preserveScrollEdges = false);
 
+    QRectF imageSceneRect() const;
     QRectF getSceneRectForViewport() const;
 
     void applyScrollBarTheme(Qv::Theme theme);

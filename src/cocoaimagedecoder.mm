@@ -28,7 +28,6 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
-#include <sys/mount.h>
 #include <sys/resource.h>
 #include <unistd.h>
 #include <webp/decode.h>
@@ -1600,10 +1599,6 @@ private:
 bool QVCocoaFunctions::thumbnailMayReadContent(const QString &path)
 {
     @autoreleasepool {
-        struct statfs volume;
-        if (::statfs(QFile::encodeName(path).constData(), &volume) != 0
-            || !(volume.f_flags & MNT_LOCAL))
-            return false;
         NSURL *url = [NSURL fileURLWithPath:path.toNSString()];
         NSString *status = nil;
         [url getResourceValue:&status forKey:NSURLUbiquitousItemDownloadingStatusKey error:nil];
@@ -1763,7 +1758,8 @@ static QImage readLegacyRgbDds(const QString &path, const quint64 maxPixels)
 }
 
 QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdge,
-                                       const qint64 fileBytes, bool &allowQtFallback, bool &limited)
+                                       const qint64 fileBytes, bool &allowQtFallback, bool &limited,
+                                       quint64 workingBudget)
 {
     constexpr qint64 MaxThumbnailFileBytes = 256 * 1024 * 1024;
     constexpr qint64 MaxTiffThumbnailFileBytes = 512 * 1024 * 1024;
@@ -1834,7 +1830,9 @@ QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdg
         if (isRawImageType(type)) {
             allowQtFallback = false;
             const QSize pixels = sourcePixelSize(source);
-            if (largeFile || qint64(pixels.width()) * pixels.height() > MaxRawThumbnailPixels) {
+            const auto rawCost = ImageDecoding::estimate(pixels, 16, 64);
+            if (largeFile || rawCost.bytes > workingBudget
+                || qint64(pixels.width()) * pixels.height() > MaxRawThumbnailPixels) {
                 const auto embedded = readEmbeddedRawStripThumbnail(source, longestEdge);
                 limited = embedded.isNull();
                 return embedded;
@@ -1899,6 +1897,18 @@ QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdg
                 : subsampled          ? MaxNativeThumbnailPixels
                                       : MaxOtherThumbnailPixels;
         const qint64 sourcePixels = qint64(pixels.width()) * pixels.height();
+        // ImageIO can materialize intermediate images before the final scale.
+        // JPEG subsampling is native to the decoder. TIFF and PNG may inflate
+        // the full source even when a thumbnail was requested.
+        const bool jpeg = CFEqual(type, CFSTR("public.jpeg"));
+        const auto decodedSize = jpeg ? QSize((pixels.width() - 1) / subsampleFactor + 1,
+                                              (pixels.height() - 1) / subsampleFactor + 1)
+                                      : pixels;
+        const auto footprint = ImageDecoding::estimate(decodedSize, 8, 64);
+        if (footprint.state != ImageDecoding::SizeState::Known || footprint.bytes > workingBudget) {
+            limited = true;
+            return { };
+        }
         if (tiff && (largeFile || sourcePixels > maxPixels)) {
             // ImageIO can decode a full-sized intermediate despite the subsample
             // request. Admit only bounded 8-bit sources on this exceptional path.
@@ -2506,28 +2516,47 @@ QImage QVCocoaFunctions::readImageProxy(const QString &path, int largestDimensio
         if (plan.dimensions.oriented.isEmpty() || QvAsync::isCanceled())
             return { };
         const auto size = plan.dimensions.oriented;
-        // JPEG subsampling can still need a bounded decode buffer before it
-        // scales to the final proxy. Embedded previews need no source raster.
-        const quint64 subsampledPixels =
-                ((quint64(size.width()) + 7) / 8) * ((quint64(size.height()) + 7) / 8);
-        const bool downsample = plan.canDownsample && subsampledPixels <= availableBytes / 16;
-        NSDictionary *options = @{
-            (id)kCGImageSourceCreateThumbnailFromImageIfAbsent : @(downsample),
-            (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
-            (id)kCGImageSourceThumbnailMaxPixelSize : @(largestDimension),
-            (id)kCGImageSourceDecodeRequest : (id)kCGImageSourceDecodeToSDR,
-            (id)kCGImageSourceSubsampleFactor : @(downsample ? 8 : 1)
+        const double aspect = double(size.width()) / size.height();
+        const auto read = [&](bool downsample, int factor) {
+            NSDictionary *options = @{
+                (id)kCGImageSourceCreateThumbnailFromImageAlways : @(downsample),
+                (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
+                (id)kCGImageSourceThumbnailMaxPixelSize : @(largestDimension),
+                (id)kCGImageSourceDecodeRequest : (id)kCGImageSourceDecodeToSDR,
+                (id)kCGImageSourceSubsampleFactor : @(factor)
+            };
+            const auto image = CGImageSourceCreateThumbnailAtIndex(source, plan.index,
+                                                                   (CFDictionaryRef)options);
+            if (!image)
+                return QImage();
+            const auto releaseImage = qScopeGuard([image] { CGImageRelease(image); });
+            const double actual = double(CGImageGetWidth(image)) / CGImageGetHeight(image);
+            if (std::abs(actual / aspect - 1) > 0.04)
+                return QImage();
+            const auto sourceEdge = qMax(size.width(), size.height());
+            if (!downsample
+                && qMax(CGImageGetWidth(image), CGImageGetHeight(image))
+                        < size_t(qMin(largestDimension, sourceEdge) * 3 / 4))
+                return QImage();
+            return imageFromCGImage(image, largestDimension);
         };
-        const auto image =
-                CGImageSourceCreateThumbnailAtIndex(source, plan.index, (CFDictionaryRef)options);
-        if (!image)
-            return { };
-        const auto releaseImage = qScopeGuard([image] { CGImageRelease(image); });
-        const double expected = double(size.width()) / size.height();
-        const double actual = double(CGImageGetWidth(image)) / CGImageGetHeight(image);
-        if (std::abs(actual / expected - 1) > 0.04)
-            return { };
-        return imageFromCGImage(image, largestDimension);
+        if (const auto embedded = read(false, 1); !embedded.isNull())
+            return embedded;
+
+        // Subsampling itself must leave a buffer at least as detailed as
+        // the requested rendition when the source has that resolution.
+        if (plan.canDownsample) {
+            for (const int factor : { 8, 4, 2, 1 }) {
+                const QSize pixels((size.width() - 1) / factor + 1,
+                                   (size.height() - 1) / factor + 1);
+                const auto footprint = ImageDecoding::estimate(pixels, 16, 64);
+                if (footprint.state == ImageDecoding::SizeState::Known
+                    && footprint.bytes <= availableBytes
+                    && (factor == 1 || qMax(pixels.width(), pixels.height()) >= largestDimension))
+                    return read(true, factor);
+            }
+        }
+        return { };
     }
 }
 
@@ -2536,15 +2565,15 @@ QSize QVCocoaFunctions::imagePixelSize(const QString &filePath)
     const auto plan = probeImage(filePath);
     if (!plan.dimensions.oriented.isEmpty())
         return plan.dimensions.oriented;
-    if (plan.dimensions.source.isEmpty())
-        return { };
     @autoreleasepool {
         const auto url = (CFURLRef)QUrl::fromLocalFile(filePath).toNSURL();
         const auto source = CGImageSourceCreateWithURL(url, nullptr);
         if (!source)
             return plan.dimensions.source;
         const auto release = qScopeGuard([source] { CFRelease(source); });
-        return orientedPixelSize(plan.dimensions.source, sourceOrientation(source));
+        const auto encoded =
+                plan.dimensions.source.isEmpty() ? sourcePixelSize(source) : plan.dimensions.source;
+        return orientedPixelSize(encoded, sourceOrientation(source));
     }
 }
 

@@ -35,8 +35,10 @@ class ThumbnailWiring(unittest.TestCase):
         self.assertLess(preview.index("thumbnailMayReadContent"), preview.index("readThumbnail("))
         self.assertLess(preview.index("readThumbnail("), preview.index("readQtPreview("))
         fallback = strip.split("QImage readQtPreview(", 1)[1].split("Preview readPreview", 1)[0]
-        self.assertIn("MaxEstimatedBytes", fallback)
-        self.assertLess(fallback.index("fileBytes > MaxSvgSourceBytes"), fallback.index("reader.size()"))
+        self.assertIn("footprint.bytes > workingBudget", fallback)
+        self.assertLess(fallback.index("footprint.bytes > workingBudget"), fallback.index("decoder.decode()"))
+        self.assertLess(preview.index("readQtPreview("), preview.index("readThumbnailFallback("))
+        self.assertIn("result.status == PreviewStatus::Ready || result.status == PreviewStatus::Unavailable", preview)
         cocoa = (ROOT / "src/cocoaimagedecoder.mm").read_text()
         native = cocoa.split("QVCocoaFunctions::readThumbnail(", 1)[1].split(
             "void QVCocoaFunctions::", 1)[0]
@@ -109,7 +111,7 @@ class ThumbnailWiring(unittest.TestCase):
 
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
         self.assertIn("isQuickThumbnail(path)", strip)
-        self.assertIn("QVImageLoader::fileVersion(path) != version", strip)
+        self.assertIn("QVImageLoader::fileVersion(path) != file.version", strip)
 
     def test_large_tiff_admission_is_format_scoped(self):
         cocoa = (ROOT / "src/cocoaimagedecoder.mm").read_text()
@@ -138,7 +140,7 @@ class ThumbnailWiring(unittest.TestCase):
             self.assertIn(guard, large)
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
         guards = ("thumbnailMayReadContent", "isQuickThumbnail(path)", "readThumbnail(",
-                  "QVImageLoader::fileVersion(path) != version")
+                  "QVImageLoader::fileVersion(path) != file.version")
         positions = [strip.index(guard) for guard in guards]
         self.assertEqual(positions, sorted(positions))
 
@@ -166,7 +168,7 @@ class ThumbnailRepairs(unittest.TestCase):
         self.assertIn("invalidate", changed)
         self.assertIn("directoryChangeTimer.start()", changed)
         self.assertIn("checkThumbnailListing(fullListingCheck ? QSet<QString>() : listingChanges)", self.strip)
-        self.assertIn("QVImageLoader::fileVersion(path) != version", self.strip)
+        self.assertIn("QVImageLoader::fileVersion(path) != file.version", self.strip)
 
     def test_decode_reserves_a_fast_slot_and_cancels_orphans(self):
         self.assertIn("if (fastRunning == 0)", self.strip)

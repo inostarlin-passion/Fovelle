@@ -31,13 +31,13 @@ bool NativeImagePresentation::usesNativeHDRNavigationOverlay() const
 void NativeImagePresentation::setHDRPresentationActive(const bool active)
 {
     if (activeRequested == active) {
-        if (active && hdrRendererActive && renderer)
+        if (active && !imageChangePending && hdrRendererActive && renderer)
             hdrPresentationTimer->start();
         return;
     }
     activeRequested = active;
     const quint64 generation = ++requestGeneration;
-    if (!hdrRendererActive || !renderer)
+    if (imageChangePending || !hdrRendererActive || !renderer)
         return;
 
     if (view.getCurrentFileDetails().isNativeSDRLoaded) {
@@ -110,7 +110,7 @@ void NativeImagePresentation::clearHDRBoundaryHintOverlay()
 
 void NativeImagePresentation::synchronizeNativeImageGeometryForFullScreenTransition()
 {
-    if (!hdrRendererActive || !renderer)
+    if (imageChangePending || !hdrRendererActive || !renderer)
         return;
 
     const auto &details = view.getCurrentFileDetails();
@@ -160,7 +160,12 @@ void NativeImagePresentation::initialize()
     hdrFrameRequestTimer = new QTimer(this);
     hdrFrameRequestTimer->setSingleShot(true);
     hdrFrameRequestTimer->setInterval(0);
-    QObject::connect(hdrFrameRequestTimer, &QTimer::timeout, this, [this] { updateHDRRenderer(); });
+    QObject::connect(hdrFrameRequestTimer, &QTimer::timeout, this, [this] {
+        if (imageChangePending)
+            finishImageChange();
+        else
+            updateHDRRenderer();
+    });
     hdrPresentationTimer = new QTimer(this);
     hdrPresentationTimer->setInterval(16);
     QObject::connect(hdrPresentationTimer, &QTimer::timeout, this, [this]() {
@@ -239,7 +244,6 @@ void NativeImagePresentation::stageHDRGeometry(const QSize &viewportSize,
     // Native preparation is independent of the current pan or zoom.
     // Coalesce geometry on the event loop without restarting preparation.
     const bool reuseVisibleHDR = rendererState.firstFramePresented;
-    hdrLayoutReady = true;
     hdrPendingGeometryValid = true;
     hdrPendingViewportSize = viewportSize;
     hdrPendingImageCorners = imageCorners;
@@ -251,7 +255,7 @@ void NativeImagePresentation::stageHDRGeometry(const QSize &viewportSize,
 
 void NativeImagePresentation::updateHDRRenderer()
 {
-    if (!hdrRendererActive || !renderer)
+    if (!hdrLayoutReady || imageChangePending || !hdrRendererActive || !renderer)
         return;
 
     const QSize viewportSize = view.viewport()->size();
@@ -263,12 +267,7 @@ void NativeImagePresentation::updateHDRRenderer()
         || !QVGraphicsView::hdrViewportGeometryEquivalent(
                 hdrPendingViewportSize, hdrPendingImageCorners, viewportSize, viewportCorners)) {
         stageHDRGeometry(viewportSize, viewportCorners);
-        if (!hdrLayoutReady)
-            return;
     }
-
-    if (!hdrLayoutReady)
-        return;
 
     const bool interactive = view.pressedMouseButton != Qt::NoButton
             || (hdrScrollInteractionClock.isValid() && hdrScrollInteractionClock.elapsed() < 160)
@@ -283,23 +282,10 @@ void NativeImagePresentation::updateHDRRenderer()
 
 void NativeImagePresentation::requestHDRRendererUpdate()
 {
-    if (!hdrRendererActive || !renderer)
+    if (imageChangePending ? !imageCommitRequested : !hdrRendererActive || !renderer)
         return;
-    if (hdrPendingGeometryValid && !hdrActivationCompleted
-        && !renderer->diagnostics().firstFramePresented) {
-        const QSize viewportSize = view.viewport()->size();
-        const QPolygonF corners = view.getHDRViewportCorners();
-        if (!QVGraphicsView::hdrViewportGeometryEquivalent(
-                    hdrPendingViewportSize, hdrPendingImageCorners, viewportSize, corners))
-            stageHDRGeometry(viewportSize, corners);
-    }
-    if (hdrFrameRequestTimer->isActive())
-        return;
-    // All geometry and paint events publish only a dirty request. Qt collapses
-    // them on the next event-loop turn. CAMetalDisplayLink consumes only the
-    // newest state at a sustainable display cadence; Core Image encoding stays
-    // off-main and no GPU-completion callback gates the next request.
-    hdrFrameRequestTimer->start();
+    if (!hdrFrameRequestTimer->isActive())
+        hdrFrameRequestTimer->start();
 }
 
 void NativeImagePresentation::logHDRState(const char *phase) const
@@ -476,12 +462,17 @@ bool NativeImagePresentation::nativeImageFullyVisible(
 void NativeImagePresentation::updateQtProxyVisibility(
         const QVCocoaFunctions::HDRRendererDiagnostics &state)
 {
-    const bool canShowProxy = !view.imageCore.getLoadedPixmap().isNull();
+    const bool canShowProxy = !imageChangePending && !view.imageCore.getLoadedPixmap().isNull();
     view.loadedPixmapItem->setVisible(canShowProxy && !nativeImageFullyVisible(state));
 }
 
 void NativeImagePresentation::prepareImageChange()
 {
+    imageChangePending = true;
+    imageCommitRequested = false;
+    ++requestGeneration;
+    view.loadedPixmapItem->setVisible(false);
+    hdrPresentationTimer->stop();
     // Resume Qt painting for layout changes and for non-native images.
     view.setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
     hdrLayoutReady = false;
@@ -492,6 +483,46 @@ void NativeImagePresentation::prepareImageChange()
     hdrScrollInteractionClock.invalidate();
     hdrInteractionZoomMilliseconds = 0.0;
     hdrInteractionStep = -1;
+}
+
+void NativeImagePresentation::commitImageChange(bool geometryUnchanged)
+{
+    imageCommitRequested = true;
+    if (geometryUnchanged)
+        finishImageChange(true);
+    else
+        requestHDRRendererUpdate();
+}
+
+void NativeImagePresentation::finishImageChange(bool geometryUnchanged)
+{
+    if (!imageCommitRequested)
+        return;
+
+    if (!geometryUnchanged && view.getCurrentFileDetails().isPixmapLoaded) {
+        const QSize viewportSize = view.viewport()->size();
+        const auto corners = view.getHDRViewportCorners();
+        if (viewportSize.isEmpty() || corners.size() != 4)
+            return;
+        if (!hdrPendingGeometryValid
+            || !QVGraphicsView::hdrViewportGeometryEquivalent(
+                    hdrPendingViewportSize, hdrPendingImageCorners, viewportSize, corners)) {
+            hdrPendingViewportSize = viewportSize;
+            hdrPendingImageCorners = corners;
+            hdrPendingGeometryValid = true;
+            // A synchronous resize can post scrollbar and titlebar layout.
+            // Sample again after those events before publishing any pixels.
+            hdrFrameRequestTimer->start();
+            return;
+        }
+    }
+
+    imageChangePending = false;
+    imageCommitRequested = false;
+    hdrLayoutReady = true;
+    updateActivationForImage();
+    updateHDRRenderer();
+    view.viewport()->update();
 }
 
 void NativeImagePresentation::configureImage(bool retainPrevious)

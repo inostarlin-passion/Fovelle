@@ -27,7 +27,15 @@ class QVThumbnailStrip : public QWidget
     Q_OBJECT
 
 public:
-    enum class PreviewStatus { Loading, Ready, Limited, Unavailable, Failed };
+    enum class PreviewStatus {
+        NotRequested,
+        Queued,
+        Loading,
+        Ready,
+        Limited, // A resource-limited attempt remains eligible for retry.
+        Unavailable, // The applicable decoders failed for this content version.
+        Failed // A temporary I/O, cancellation or conversion failure.
+    };
 
     struct Cell
     {
@@ -36,7 +44,7 @@ public:
         QString path;
         QByteArray version;
         QImage preview;
-        PreviewStatus status = PreviewStatus::Loading;
+        PreviewStatus status = PreviewStatus::NotRequested;
         QSize requestedPreviewSize;
         QImage tile;
         qint64 tileSource = 0;

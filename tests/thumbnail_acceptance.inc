@@ -802,7 +802,8 @@ void revealNewThumbnail(ThumbnailWindow &fixture)
     qvApp->invalidateFolderListings();
     fixture.view->thumbnailImageCore().refreshThumbnailListing();
     QTRY_VERIFY(fixture.strip->available());
-    fixture.hover();
+    fixture.strip->focusStrip();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
 }
 
 QImage orientationLuma(const QImage &input)
@@ -1425,7 +1426,7 @@ void WindowBehaviorTests::testThumbnailLargeTiff()
     const auto path = fixture.dir.filePath("02.tiff");
     QVERIFY(writeStripedTiff(path, source, bits, channels, orientation, little, bytes));
     revealNewThumbnail(fixture);
-    QTRY_VERIFY_WITH_TIMEOUT(!thumbnailCell(fixture, path).version.isEmpty(), 30000);
+    QTRY_VERIFY_WITH_TIMEOUT(!thumbnailCell(fixture, path).preview.isNull(), 30000);
     const auto cell = thumbnailCell(fixture, path);
     QVERIFY(!cell.preview.isNull());
     const QSize oriented = orientation == 6 ? source.transposed() : source;
@@ -1469,10 +1470,20 @@ void WindowBehaviorTests::testThumbnailLargeTiffRejected()
             QCOMPARE(file.write(QByteArray::fromHex("49492a00ffffffff")), 8);
         QVERIFY(file.resize(bytes));
     }
+    bool allowQtFallback = true, limited = false;
+    QVERIFY(QVCocoaFunctions::readThumbnail(path, 96, QFileInfo(path).size(), allowQtFallback,
+                                            limited)
+                    .isNull());
+
     revealNewThumbnail(fixture);
-    QTRY_VERIFY_WITH_TIMEOUT(!thumbnailCell(fixture, path).version.isEmpty(), 30000);
-    QVERIFY(thumbnailCell(fixture, path).preview.isNull());
     QTRY_VERIFY(!thumbnailCell(fixture, fixture.next).preview.isNull());
+    // A bound of the native thumbnail path is not a permanent failure.
+    // The ordinary JPEG has a cheap subsampled path despite its padded file.
+    if (bytes == 256 * MiB + 1 && !source.isValid()) {
+        QTRY_VERIFY_WITH_TIMEOUT(!thumbnailCell(fixture, path).preview.isNull(), 10000);
+        const auto preview = thumbnailCell(fixture, path).preview;
+        QCOMPARE(preview.pixelColor(preview.rect().center()), QColor(Qt::yellow));
+    }
 }
 
 void WindowBehaviorTests::testThumbnailGalleryLargePng_data()
@@ -1785,13 +1796,35 @@ void WindowBehaviorTests::testThumbnailPreviewStates()
         ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, 3);
         QTRY_COMPARE(busy.entered->available(), 3);
         fixture.strip->focusStrip();
-        QCOMPARE(thumbnailCell(fixture, broken).status, Status::Loading);
+        QCOMPARE(thumbnailCell(fixture, broken).status, Status::Queued);
     }
-    QTRY_COMPARE(thumbnailCell(fixture, broken).status, Status::Failed);
-    QTRY_COMPARE(thumbnailCell(fixture, oversized).status, Status::Limited);
+    QTRY_COMPARE(thumbnailCell(fixture, broken).status, Status::Unavailable);
+    QTRY_COMPARE(thumbnailCell(fixture, oversized).status, Status::Ready);
+    QVERIFY(!thumbnailCell(fixture, oversized).preview.isNull());
     QTRY_COMPARE(fixture.strip->opacity(), 1.0);
     QTest::mouseClick(fixture.view->viewport(), Qt::LeftButton, { }, fixture.cellCenter(2));
     QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), oversized);
+}
+
+void WindowBehaviorTests::testThumbnailResourceRetry()
+{
+    using Status = QVThumbnailStrip::PreviewStatus;
+    ThumbnailWindow fixture(1);
+    const auto path = createTestImage(fixture.dir, "02-retry", Qt::blue);
+    QVERIFY(!path.isEmpty());
+    const auto headroom = QvImage::speculativeHeadroom();
+    QVERIFY(headroom > 0);
+    auto occupied = QvImage::reserveResources(headroom, true);
+    QVERIFY(occupied);
+    revealNewThumbnail(fixture);
+    QTRY_COMPARE(thumbnailCell(fixture, path).status, Status::Limited);
+    QVERIFY(thumbnailCell(fixture, path).preview.isNull());
+
+    occupied.reset();
+    QTRY_COMPARE(thumbnailCell(fixture, path).status, Status::Ready);
+    const auto cell = thumbnailCell(fixture, path);
+    QVERIFY(!cell.preview.isNull());
+    QCOMPARE(cell.preview.pixelColor(cell.preview.rect().center()), QColor(Qt::blue));
 }
 
 void WindowBehaviorTests::testThumbnailLoopContinuity()

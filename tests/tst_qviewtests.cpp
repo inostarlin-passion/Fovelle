@@ -398,6 +398,7 @@ private slots:
     void testManualZoomRemainsManualAcrossResize();
     void testSmallImageOneToOnePolicyUsesViewportAndWindowMode();
     void testSmallImageOneToOneAppliedWhenOpeningAndBrowsingImages();
+    void testInitialPresentationWaitsForLayout();
     void testNativePinchZoomChangesScaleAtGesturePosition();
     void testNativePanChangesViewport();
     void testDefaultFitScrollBars_data();
@@ -629,6 +630,7 @@ private slots:
     void testThumbnailExpandedWebp();
     void testThumbnailEmbeddedRaw();
     void testThumbnailPreviewStates();
+    void testThumbnailResourceRetry();
     void testThumbnailLoopContinuity();
     void testThumbnailLoopDeduplication();
     void testThumbnailIncrementalDrawing();
@@ -8743,6 +8745,78 @@ void GraphicsViewTests::testSmallImageOneToOneAppliedWhenOpeningAndBrowsingImage
 
     window.close();
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
+}
+
+void GraphicsViewTests::testInitialPresentationWaitsForLayout()
+{
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "onetoonepixelsizing", false },
+              { "smallimageoneone", false },
+              { "calculatedzoommode", static_cast<int>(Qv::CalculatedZoomMode::ZoomToFit) } });
+    const bool quitOnClose = qvApp->quitOnLastWindowClosed();
+    qvApp->setQuitOnLastWindowClosed(false);
+    const auto restoreQuitPolicy =
+            qScopeGuard([quitOnClose] { qvApp->setQuitOnLastWindowClosed(quitOnClose); });
+
+    QTemporaryDir directory;
+    const QString path = directory.filePath("progressive.jpg");
+    const QSize pixels(4200, 3300);
+    {
+        QImage image(pixels, QImage::Format_RGB32);
+        QVERIFY(!image.isNull());
+        image.fill(Qt::red);
+        QVERIFY(image.save(path, "JPEG"));
+    }
+
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(640, 480);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *view = window.findChild<QVGraphicsView *>();
+    QVERIFY(view);
+    view->setNavigationResetsZoom(true);
+    const auto items = view->scene()->items();
+    QCOMPARE(items.size(), 1);
+    auto *imageItem = items.first()->toGraphicsObject();
+    QVERIFY(imageItem);
+
+    bool observedLoad = false;
+    QRectF firstVisibleImage;
+    QRect firstVisibleViewport;
+    connect(view, &QVGraphicsView::fileChanged, &window, [&](bool) {
+        if (window.getCurrentFileDetails().fileInfo.absoluteFilePath() != path)
+            return;
+        observedLoad = true;
+        // Force a synchronous backing-store paint in the middle of the open,
+        // including a resize like MainWindow's match-window-to-image policy.
+        window.resize(790, 550);
+        view->viewport()->repaint();
+        QVERIFY(!imageItem->isVisible());
+        QVERIFY(!view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented);
+    });
+    connect(imageItem, &QGraphicsObject::visibleChanged, &window, [&] {
+        if (!observedLoad || !imageItem->isVisible() || !firstVisibleImage.isEmpty())
+            return;
+        firstVisibleImage = view->viewportTransform().mapRect(QRectF(QPointF(), pixels));
+        firstVisibleViewport = view->viewport()->rect();
+        firstVisibleViewport.setTop(window.getViewportPosition().obscuredHeight);
+    });
+
+    window.openFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(!firstVisibleImage.isEmpty(), 10000);
+    QVERIFY(firstVisibleImage.width() >= firstVisibleViewport.width() - 3
+            || firstVisibleImage.height() >= firstVisibleViewport.height() - 3);
+    QVERIFY(QRectF(firstVisibleViewport).adjusted(-2, -2, 2, 2).contains(firstVisibleImage));
+    QVERIFY(QLineF(firstVisibleImage.center(), QRectF(firstVisibleViewport).center()).length()
+            <= 3);
+
+    QTRY_VERIFY_WITH_TIMEOUT(!window.getCurrentFileDetails().proxyOnly, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+            view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 5000);
+    const auto refinedImage = view->viewportTransform().mapRect(QRectF(QPointF(), pixels));
+    QCOMPARE(refinedImage, firstVisibleImage);
 }
 
 // TC-GESTURE-NATIVE-ZOOM

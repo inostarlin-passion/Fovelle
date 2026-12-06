@@ -5,6 +5,7 @@
 #include "colorinformation.h"
 #include "qvnamespace.h"
 #include <QList>
+#include <limits>
 
 namespace QVCocoaFunctions {
 using QvImage::AnimatedImage;
@@ -43,7 +44,7 @@ struct NativeImageReadResult
 
 bool thumbnailMayReadContent(const QString &path);
 QImage readThumbnail(const QString &path, int longestEdge, qint64 fileBytes, bool &allowQtFallback,
-                     bool &limited);
+                     bool &limited, quint64 workingBudget = std::numeric_limits<quint64>::max());
 QList<QByteArray> getAdditionalImageFormats();
 
 QList<QString> getAdditionalImageMimeTypes();

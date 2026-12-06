@@ -2134,7 +2134,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     }
 
     void revealAfterPresentation(id<CAMetalDrawable> drawable, id<MTLCommandBuffer> commandBuffer,
-                                 const bool finalHeadroom)
+                                 const bool finalHeadroom, const QSize &viewportSize,
+                                 const QPolygonF &corners)
     {
         if (presentationState->firstFrameSubmitted || !state.drawableGeometryMatches
             || (imageIsHDR && (!presentationState->hdrPrepared || !finalHeadroom)))
@@ -2145,9 +2146,18 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         QVHDRPresentationState *gate = presentationState;
         const auto ownerGate = persistentSurfaceGate;
         const auto visibleFlow = frameFlow;
+        const QSize submittedViewport = viewportSize;
+        const QPolygonF submittedCorners = corners;
         void (^revealLayer)(void) = ^{
-            if (gate->generation != frameGeneration || !gate->metalLayer)
+            auto *owner = static_cast<Impl *>(ownerGate->owner.load());
+            if (!owner || gate->generation != frameGeneration || !gate->metalLayer)
                 return;
+            if (owner->latestViewportSize != submittedViewport
+                || owner->latestCorners != submittedCorners) {
+                gate->firstFrameSubmitted = NO;
+                owner->render(owner->latestViewportSize, owner->latestCorners, 1.0, false);
+                return;
+            }
             [CATransaction begin];
             [CATransaction setDisableActions:YES];
             gate->metalLayer.hidden = NO;
@@ -2155,17 +2165,14 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             gate->firstFramePresented = YES;
             if (visibleFlow)
                 visibleFlow->firstVisibleFrameUsesFinalHeadroom.store(finalHeadroom);
-            auto *owner = static_cast<Impl *>(ownerGate->owner.load());
-            if (owner) {
-                // The new opaque drawable now covers any retained surface.
-                owner->holdingPreviousFrame = false;
-                owner->clearRetainedMetalLayer();
-                if (!owner->persistentSurfaceReady && owner->persistentImage)
-                    owner->discardPersistentSurface(false);
-                if (!owner->persistentSDRTileSurfaceReady && !owner->persistentSDRTileLayer.hidden)
-                    owner->clearPersistentSDRTileSurface();
-                owner->applyPresentationTarget(false);
-            }
+            // The new opaque drawable now covers any retained surface.
+            owner->holdingPreviousFrame = false;
+            owner->clearRetainedMetalLayer();
+            if (!owner->persistentSurfaceReady && owner->persistentImage)
+                owner->discardPersistentSurface(false);
+            if (!owner->persistentSDRTileSurfaceReady && !owner->persistentSDRTileLayer.hidden)
+                owner->clearPersistentSDRTileSurface();
+            owner->applyPresentationTarget(false);
             [CATransaction commit];
         };
 
@@ -2357,8 +2364,11 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             geometryTimer.start();
             ++state.renderRequestCount;
             const quint64 geometryGeneration = ++state.requestedRenderGeneration;
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
             updatePersistentSDRTileGeometry(*nativeSDR, viewportSize, corners);
             revealPersistentSDRTileSurface();
+            [CATransaction commit];
             const double elapsedMilliseconds = geometryTimer.nsecsElapsed() / 1000000.0;
             const double now = CACurrentMediaTime();
             state.submittedRenderGeneration = geometryGeneration;
@@ -2715,7 +2725,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             const float submittedBrightness = state.transitionProgress;
             const float submittedHeadroom = state.targetHeadroom;
             const bool finalHeadroom = submittedBrightness >= 0.999F;
-            revealAfterPresentation(drawable, commandBuffer, finalHeadroom);
+            revealAfterPresentation(drawable, commandBuffer, finalHeadroom, viewportSize, corners);
             state.submittedRenderGeneration = renderGeneration;
             const auto submittedFlow = frameFlow;
             const auto presentationCallTimestamp = std::make_shared<std::atomic<double>>(0.0);
