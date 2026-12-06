@@ -105,7 +105,6 @@ static void notifyFullScreenLifecycle(NSWindow *window, const bool transitioning
 - (instancetype)initWithCategoryTabs:(QTabBar *)categoryTabs;
 - (void)selectPane:(NSSegmentedControl *)sender;
 - (void)syncSelection:(NSInteger)index;
-- (void)windowWillMove:(NSNotification *)notification;
 @end
 
 @implementation FovelleSettingsToolbarController
@@ -141,7 +140,6 @@ static void notifyFullScreenLifecycle(NSWindow *window, const bool transitioning
 
 - (void)dealloc
 {
-    [NSNotificationCenter.defaultCenter removeObserver:self];
     delete _categoryTabs;
     [_tabs release];
     [super dealloc];
@@ -186,27 +184,6 @@ static void notifyFullScreenLifecycle(NSWindow *window, const bool transitioning
     QWidget *settingsWindow = (*_categoryTabs)->window();
     if (settingsWindow)
         settingsWindow->setWindowTitle((*_categoryTabs)->tabText(static_cast<int>(index)));
-}
-
-- (void)windowWillMove:(NSNotification *)notification
-{
-    auto *window = static_cast<NSWindow *>(notification.object);
-    NSWindow *parent = window.parentWindow;
-    if (!parent || !(NSEvent.pressedMouseButtons & 1))
-        return;
-
-    // AppKit throttles the live movement of child windows. Let the window
-    // server drag Settings independently, then restore its stacking order.
-    [parent removeChildWindow:window];
-    NSTimer *timer = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer *poll) {
-        if (NSEvent.pressedMouseButtons & 1)
-            return;
-        [poll invalidate];
-        if (window.visible && parent.visible && !window.parentWindow)
-            [parent addChildWindow:window ordered:NSWindowAbove];
-    }];
-    // AppKit can consume mouse-up during a window drag.
-    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
 }
 
 @end
@@ -556,45 +533,6 @@ void QVCocoaFunctions::setWindowCollectionBehaviorManaged(QWidget *window)
             & ~(NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorStationary);
 }
 
-bool QVCocoaFunctions::attachWindowAbove(QWindow *child, QWindow *parent)
-{
-    if (!child || !parent || child == parent)
-        return false;
-
-    auto *childView = reinterpret_cast<NSView *>(child->winId());
-    auto *parentView = reinterpret_cast<NSView *>(parent->winId());
-    NSWindow *childWindow = childView.window;
-    NSWindow *parentWindow = parentView.window;
-    if (!childWindow || !parentWindow || childWindow == parentWindow)
-        return false;
-
-    // Removing a previous relationship is important when the user opens
-    // Preferences from a different Fovelle window while it is already open.
-    // AppKit then maintains the new child-above-parent ordering on subsequent
-    // ordering operations involving either window.
-    NSWindow *existingParent = childWindow.parentWindow;
-    if (existingParent != parentWindow) {
-        if (existingParent)
-            [existingParent removeChildWindow:childWindow];
-        [parentWindow addChildWindow:childWindow ordered:NSWindowAbove];
-    }
-
-    return childWindow.parentWindow == parentWindow;
-}
-
-bool QVCocoaFunctions::isWindowChildOf(const QWindow *child, const QWindow *parent)
-{
-    if (!child || !parent || child == parent)
-        return false;
-
-    auto *childView = reinterpret_cast<NSView *>(child->winId());
-    auto *parentView = reinterpret_cast<NSView *>(parent->winId());
-    NSWindow *childWindow = childView.window;
-    NSWindow *parentWindow = parentView.window;
-    return childWindow && parentWindow && childWindow != parentWindow
-            && childWindow.parentWindow == parentWindow;
-}
-
 static NSAppearanceName closestStandardAppearanceName(NSAppearance *appearance)
 {
     if (!appearance)
@@ -741,10 +679,6 @@ void QVCocoaFunctions::configureSettingsToolbar(QWindow *window, QTabBar *catego
     nativeWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleLine;
     nativeWindow.tabbingMode = NSWindowTabbingModeDisallowed;
     nativeWindow.toolbar = toolbar;
-    [NSNotificationCenter.defaultCenter addObserver:controller
-                                           selector:@selector(windowWillMove:)
-                                               name:NSWindowWillMoveNotification
-                                             object:nativeWindow];
 
     // Settings windows don't need Dock minimization or zooming; this also
     // produces the standard dimmed yellow/green controls used by Preview.

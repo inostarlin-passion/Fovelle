@@ -325,19 +325,16 @@ bool QVApplication::foundLoadedImage() const
     return false;
 }
 
-bool QVApplication::foundOnTopWindow() const
-{
-    for (const MainWindow *window : activeWindows) {
-        if (window->getWindowOnTop())
-            return true;
-    }
-    return false;
-}
-
 void QVApplication::openOptionsDialog(QWidget *parent)
 {
     if (aboutDialog && aboutDialog->isVisible())
         return;
+
+    if (optionsDialog && optionsDialog->isVisible()) {
+        optionsDialog->raise();
+        optionsDialog->activateWindow();
+        return;
+    }
 
     auto *anchorWindow = qobject_cast<MainWindow *>(parent);
     if (!anchorWindow)
@@ -371,42 +368,11 @@ void QVApplication::openOptionsDialog(QWidget *parent)
                             qBound(workArea.top(), centeredGeometry.top(), maxY));
     };
 
-    const auto attachDialog = [this, guardedAnchor]() {
-        if (!optionsDialog || !guardedAnchor)
-            return false;
-        const bool attached = QVCocoaFunctions::attachWindowAbove(optionsDialog->windowHandle(),
-                                                                  guardedAnchor->windowHandle());
-        optionsDialog->setProperty("settingsAttachedToMainWindow", attached);
-        return attached;
-    };
-
-    if (optionsDialog) {
-        if (!optionsDialog->isVisible()) {
-            prepareDialog();
-            attachDialog();
-            centerDialog();
-            optionsDialog->show();
-        } else {
-            // Re-resolve the native relationship if Preferences is reopened
-            // from another main window while the modeless dialog is visible.
-            attachDialog();
-        }
-        optionsDialog->raise();
-        optionsDialog->activateWindow();
-        return;
-    }
-
-    // Keep Preferences modeless so the main window remains usable, while
-    // making its native peer an AppKit child of the invoking main window. This
-    // preserves the native toolbar and prevents another app's panel from
-    // being inserted between the two Fovelle windows.
-    optionsDialog = new QVOptionsDialog(nullptr);
+    if (!optionsDialog)
+        optionsDialog = new QVOptionsDialog;
     prepareDialog();
-    attachDialog();
     centerDialog();
     optionsDialog->show();
-    optionsDialog->raise();
-    optionsDialog->activateWindow();
 }
 
 void QVApplication::openAboutDialog(QWidget *parent)

@@ -408,6 +408,7 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
 
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowFlag(Qt::WindowContextHelpButtonHint, false);
+    setWindowModality(Qt::ApplicationModal);
     setSizeGripEnabled(false);
     setProperty("settingsVisibleShortcutRows", ShortcutsVisibleRows);
     setProperty("settingsCategoryTransitionDuration", SettingsCategoryTransitionDuration);
@@ -499,11 +500,6 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
             &QVOptionsDialog::languageComboBoxCurrentIndexChanged);
     syncShortcuts();
     updatePageGeometry();
-
-    connect(qvApp, &QVApplication::windowOnTopChanged, this, [this]() {
-        if (windowHandle())
-            windowHandle()->setFlag(Qt::WindowStaysOnTopHint, qvApp->foundOnTopWindow());
-    });
 }
 
 QVOptionsDialog::~QVOptionsDialog()
@@ -673,8 +669,6 @@ void QVOptionsDialog::prepareForDisplay()
     // QWidget::winId() creates the native NSWindow without ordering it front.
     // The toolbar therefore contributes to frameGeometry before centering.
     (void)winId();
-    if (windowHandle())
-        windowHandle()->setFlag(Qt::WindowStaysOnTopHint, qvApp->foundOnTopWindow());
     NativeDialogs::applyTheme(this);
     QVCocoaFunctions::configureSettingsToolbar(windowHandle(), ui->categoryTabs);
     refreshFileAssociations();

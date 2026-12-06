@@ -2815,8 +2815,6 @@ void MainWindow::toggleWindowOnTop()
 
     // Make sure window still participates in Mission Control
     QVCocoaFunctions::setWindowCollectionBehaviorManaged(this);
-
-    emit qvApp->windowOnTopChanged();
 }
 
 void MainWindow::toggleTitlebarHidden()

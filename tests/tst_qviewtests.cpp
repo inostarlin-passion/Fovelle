@@ -681,7 +681,8 @@ private slots:
     void testFullscreenMenuIconsRespectMainMenuPolicy();
     void testExitFullscreenActionUsesEscapePath();
     void testOptionsDialogCentersOnMainWindow();
-    void testSettingsDialogIsNativeChildAboveMainWindow();
+    void testSettingsBlocksMainWindowInput_data();
+    void testSettingsBlocksMainWindowInput();
     void testTitlebarHiddenPersistsToNewWindow();
     void testTitlebarPresentationDuringFullScreen_data();
     void testTitlebarPresentationDuringFullScreen();
@@ -12793,6 +12794,7 @@ void WindowBehaviorTests::testSettingsDialogUsesNativeTabContractAndImmediatePer
     QVERIFY(themeComboBox);
     dialog.setAttribute(Qt::WA_DeleteOnClose, false);
     dialog.show();
+    QVERIFY(QTest::qWaitForWindowActive(&dialog));
     QTRY_VERIFY_WITH_TIMEOUT(QVCocoaFunctions::hasNativeSettingsToolbar(dialog.windowHandle()),
                              2000);
     QCOMPARE(nativeSettingsPaneLabels(dialog.windowHandle()),
@@ -12994,6 +12996,7 @@ void WindowBehaviorTests::testSettingsGeneralScrollbarWithOverflow()
     content->layout()->addWidget(last);
     dialog.prepareForDisplay();
     dialog.show();
+    QVERIFY(QTest::qWaitForWindowActive(&dialog));
 
     auto *bar = area->verticalScrollBar();
     QTRY_VERIFY(bar->isVisible());
@@ -14143,16 +14146,18 @@ void WindowBehaviorTests::testExitFullscreenActionUsesEscapePath()
 // Preconditions: a visible main window and no stale Preferences dialog.
 // Input data: an off-center saved Preferences geometry, explicit main-window
 // geometry, and QVApplication::openOptionsDialog.
-// Steps: record the first Show frame and every later Move event while opening.
-// Expected result: the very first visible frame is centered; the tall native
-// preference frame may receive one AppKit normalization, then stays stable and
-// remains horizontally centered.
+// Steps: record the first Show frame and wait for the native modal session.
+// Expected result: the requested frame is centered and stays horizontally
+// centered and stable after the settings window becomes active.
 // Postcondition: Preferences and the test main window are closed.
 void WindowBehaviorTests::testOptionsDialogCentersOnMainWindow()
 {
     ScopedSettingPreserver geometrySetting(QStringLiteral("optionsgeometry"));
     const bool originalQuitOnLastWindowClosed = qvApp->quitOnLastWindowClosed();
     qvApp->setQuitOnLastWindowClosed(false);
+    const auto restoreQuit = qScopeGuard([originalQuitOnLastWindowClosed] {
+        qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
+    });
 
     // Reproduce the reported precondition: the previous Settings window was
     // closed at a visibly different location.
@@ -14172,97 +14177,76 @@ void WindowBehaviorTests::testOptionsDialogCentersOnMainWindow()
     OptionsDialogPresentationRecorder presentationRecorder;
     qvApp->installEventFilter(&presentationRecorder);
     qvApp->openOptionsDialog(&mainWindow);
-    QVOptionsDialog *dialog = nullptr;
-    const auto findVisibleOptionsDialog = []() -> QVOptionsDialog * {
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<QVOptionsDialog *>(widget);
-                candidate && candidate->isVisible())
-                return candidate;
-        }
-        return nullptr;
-    };
-    QTRY_VERIFY_WITH_TIMEOUT((dialog = findVisibleOptionsDialog()) != nullptr, 3000);
+    const QPointer<QVOptionsDialog> dialog(
+            qobject_cast<QVOptionsDialog *>(QApplication::activeModalWidget()));
+    QVERIFY(dialog);
+    const auto closeDialog = qScopeGuard([dialog] {
+        if (dialog)
+            dialog->close();
+    });
     QTRY_VERIFY_WITH_TIMEOUT(presentationRecorder.wasShown(), 1000);
     QCOMPARE(presentationRecorder.firstShownFrame().center(), mainWindow.frameGeometry().center());
-    QTest::qWait(250);
-    // A tall fixed Settings frame receives one AppKit placement normalization
-    // after ordering when the native preference toolbar is attached. It must
-    // not keep moving, and its horizontal center remains anchored to the main
-    // window.
-    QVERIFY(presentationRecorder.moveEventsAfterShow() <= 1);
+    // Cocoa can report temporary placement during modal-session startup.
+    QVERIFY(QTest::qWaitForWindowActive(dialog));
     QCOMPARE(dialog->frameGeometry().center().x(), mainWindow.frameGeometry().center().x());
-
-    qvApp->removeEventFilter(&presentationRecorder);
-    dialog->close();
-    mainWindow.close();
-    qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
+    const int moveCount = presentationRecorder.moveEventsAfterShow();
+    QTest::qWait(250);
+    QCOMPARE(presentationRecorder.moveEventsAfterShow(), moveCount);
 }
 
-// TC-SETTINGS-NATIVE-CHILD-ORDER
-// Test purpose: verify that the modeless Preferences window is an AppKit
-// child ordered above the invoking Fovelle main window.
-// Preconditions: a visible main window and a QVApplication with no required
-// user interaction for opening Preferences.
-// Input data: an invoking MainWindow, the production Preferences action, and
-// an independent tool panel representing an external preview panel entering
-// the window-ordering sequence.
-// Steps: open Preferences from the main window, inspect its native relation
-// and modality, order the independent panel, then reopen Preferences.
-// Expected result: Preferences remains modeless and its native NSWindow stays
-// a child of, and ordered above, the invoking main NSWindow; no global
-// always-on-top flag is required.
-// Postcondition: all test windows are closed and application settings restore.
-void WindowBehaviorTests::testSettingsDialogIsNativeChildAboveMainWindow()
+void WindowBehaviorTests::testSettingsBlocksMainWindowInput_data()
 {
+    QTest::addColumn<bool>("alwaysOnTop");
+    QTest::newRow("normal-main-window") << false;
+    QTest::newRow("pinned-main-window") << true;
+}
+
+void WindowBehaviorTests::testSettingsBlocksMainWindowInput()
+{
+    QFETCH(bool, alwaysOnTop);
     const bool originalQuitOnLastWindowClosed = qvApp->quitOnLastWindowClosed();
     qvApp->setQuitOnLastWindowClosed(false);
+    const auto restoreQuit = qScopeGuard([originalQuitOnLastWindowClosed] {
+        qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
+    });
+    ScopedSettingPreserver tab(QStringLiteral("optionstab"));
+    ScopedSettingPreserver version(QStringLiteral("optionstabversion"));
 
     MainWindow mainWindow;
     mainWindow.setAttribute(Qt::WA_DeleteOnClose, false);
     mainWindow.setWindowState(Qt::WindowNoState);
     mainWindow.setGeometry(QRect(220, 180, 760, 520));
     mainWindow.show();
-    QTRY_VERIFY_WITH_TIMEOUT(mainWindow.isVisible(), 1000);
+    mainWindow.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&mainWindow));
+    if (alwaysOnTop)
+        mainWindow.toggleWindowOnTop();
+    QCOMPARE(mainWindow.getWindowOnTop(), alwaysOnTop);
 
     qvApp->openOptionsDialog(&mainWindow);
-    QVOptionsDialog *dialog = nullptr;
-    const auto findVisibleOptionsDialog = []() -> QVOptionsDialog * {
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<QVOptionsDialog *>(widget);
-                candidate && candidate->isVisible())
-                return candidate;
-        }
-        return nullptr;
-    };
-    QTRY_VERIFY_WITH_TIMEOUT((dialog = findVisibleOptionsDialog()) != nullptr, 3000);
-    QVERIFY(dialog->windowHandle());
-    QVERIFY(mainWindow.windowHandle());
-    QVERIFY(!dialog->isModal());
-    QCOMPARE(dialog->windowModality(), Qt::NonModal);
-    QVERIFY(!dialog->windowHandle()->flags().testFlag(Qt::WindowStaysOnTopHint));
-    QTRY_VERIFY_WITH_TIMEOUT(
-            QVCocoaFunctions::isWindowChildOf(dialog->windowHandle(), mainWindow.windowHandle()),
-            2000);
-    QVERIFY(dialog->property("settingsAttachedToMainWindow").toBool());
+    const QPointer<QVOptionsDialog> dialog(
+            qobject_cast<QVOptionsDialog *>(QApplication::activeModalWidget()));
+    QVERIFY(dialog);
+    const auto closeDialog = qScopeGuard([dialog] {
+        if (dialog)
+            dialog->close();
+    });
+    QCOMPARE(dialog->windowModality(), Qt::ApplicationModal);
+    QVERIFY(QTest::qWaitForWindowActive(dialog));
 
-    QDialog externalPreviewPanel;
-    externalPreviewPanel.setWindowFlag(Qt::Tool, true);
-    externalPreviewPanel.setAttribute(Qt::WA_DeleteOnClose, false);
-    externalPreviewPanel.show();
-    QTRY_VERIFY_WITH_TIMEOUT(externalPreviewPanel.isVisible(), 1000);
-    externalPreviewPanel.raise();
-    QCoreApplication::processEvents();
+    const QPoint exposedPoint(30, 110);
+    QVERIFY(!dialog->frameGeometry().contains(mainWindow.mapToGlobal(exposedPoint)));
+    QTest::mouseClick(mainWindow.windowHandle(), Qt::LeftButton, Qt::NoModifier, exposedPoint);
+    QTest::keyClick(mainWindow.windowHandle(), Qt::Key_Escape);
+    QVERIFY(mainWindow.isVisible());
+    QVERIFY(dialog->isActiveWindow());
 
     qvApp->openOptionsDialog(&mainWindow);
-    QTRY_VERIFY_WITH_TIMEOUT(
-            QVCocoaFunctions::isWindowChildOf(dialog->windowHandle(), mainWindow.windowHandle()),
-            2000);
-    QVERIFY(dialog->property("settingsAttachedToMainWindow").toBool());
-
-    externalPreviewPanel.close();
-    dialog->close();
-    mainWindow.close();
-    qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
+    QCOMPARE(QApplication::activeModalWidget(), dialog.data());
+    QTest::keyClick(dialog->windowHandle(), Qt::Key_Escape);
+    QTRY_VERIFY(!dialog || !dialog->isVisible());
+    QVERIFY(mainWindow.isVisible());
+    QVERIFY(QTest::qWaitForWindowActive(&mainWindow));
 }
 
 // TC-TITLEBAR-PERSISTENCE

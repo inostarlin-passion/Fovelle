@@ -60,8 +60,6 @@ public:
 
     bool foundLoadedImage() const;
 
-    bool foundOnTopWindow() const;
-
     bool hasPendingFileOpenEvents() const
     {
         return fileOpenDispatchScheduled || !pendingFileOpenPaths.isEmpty();
@@ -141,7 +139,6 @@ public:
     void addClosedWindowSessionState(const QJsonObject &state, const qint64 lastActivatedTimestamp);
 
 signals:
-    void windowOnTopChanged();
     void folderListingsInvalidated();
     void applicationBecameInactive();
 
