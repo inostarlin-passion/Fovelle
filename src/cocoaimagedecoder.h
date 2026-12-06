@@ -62,8 +62,7 @@ struct ImageProbe
     bool recognized = false;
 };
 ImageProbe probeImage(const QString &path, int imageIndex = -1);
-QImage readImageProxy(const QString &path, int largestDimension, int imageIndex, bool streamPNG,
-                      quint64 availableBytes);
+QImage readImageProxy(const QString &path, int largestDimension, quint64 availableBytes);
 
 // Reads only Image I/O properties; it never materializes the image pixels.
 QSize imagePixelSize(const QString &filePath);

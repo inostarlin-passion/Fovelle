@@ -213,7 +213,6 @@ signals:
     void cancelSlideshow();
 
     void fileChanged(const bool isRestoringState);
-    void imageRefined();
 
     void zoomLevelChanged();
 
@@ -348,7 +347,6 @@ protected:
 
 private slots:
     void animatedFrameChanged(QRect rect);
-    void refineLoadedImage();
     void updateProxyTransform();
 
     void beforeLoad();

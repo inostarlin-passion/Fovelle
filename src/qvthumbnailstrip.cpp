@@ -39,7 +39,6 @@ namespace {
 constexpr int PreviewCacheBytes = 24 * 1024 * 1024;
 constexpr quint64 MiB = 1024 * 1024;
 constexpr quint64 QuickPreviewBytes = 64 * MiB;
-constexpr quint64 MinimumPreviewBytes = 8 * MiB;
 constexpr quint64 PreferredPreviewBytes = 896 * MiB;
 constexpr int Gap = 8;
 constexpr int Padding = 8;
@@ -86,21 +85,15 @@ QImage readQtPreview(const QString &path, const QSize &size, quint64 workingBudg
     return decoder.decode().image;
 }
 
-bool canProbeQuickThumbnail(const QString &path, qint64 fileBytes)
+bool isQuickThumbnail(const QString &path, qint64 fileBytes)
 {
     const auto suffix = QFileInfo(path).suffix().toLower();
-    return fileBytes <= 8 * 1024 * 1024 && (suffix == "png" || suffix == "jpg" || suffix == "jpeg");
-}
-
-bool isQuickThumbnail(const QString &path)
-{
-    ImageDecoding::Reader decoder(path, ImageDecoding::Orientation::Encoded);
-    auto &reader = decoder.qtReader();
-    const auto format = reader.format();
-    if (format != "png" && format != "jpeg")
+    if ((suffix == "jpg" || suffix == "jpeg") && fileBytes <= 8 * MiB)
+        return true; // Image I/O has a bounded, subsampled JPEG decode.
+    if (suffix != "png" || fileBytes > 8 * MiB)
         return false;
-    const QSize size = reader.size();
-    return ImageDecoding::decodedBytes(size, 16).value_or(QuickPreviewBytes + 1)
+    ImageDecoding::Reader decoder(path, ImageDecoding::Orientation::Encoded);
+    return ImageDecoding::decodedBytes(decoder.size(), 16).value_or(QuickPreviewBytes + 1)
             <= QuickPreviewBytes;
 }
 
@@ -126,8 +119,7 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
     result.version = file.version;
     if (!QVCocoaFunctions::thumbnailMayReadContent(path))
         return result;
-    if (!slow && file.bytes > 0
-        && (!canProbeQuickThumbnail(path, file.bytes) || !isQuickThumbnail(path))) {
+    if (!slow && file.bytes > 0 && !isQuickThumbnail(path, file.bytes)) {
         result.needsSlowDecode = true;
         return result;
     }
@@ -137,13 +129,22 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
     readable.close();
 
     const auto headroom = QvImage::speculativeHeadroom();
-    const auto budget = slow ? qMin(headroom / 2, PreferredPreviewBytes)
-                             : qMin(headroom / 3, QuickPreviewBytes);
-    result.resources = budget >= MinimumPreviewBytes ? QvImage::reserveResources(budget, false)
-                                                     : QvImage::ResourceReservation();
+    const auto available = slow ? qMin(headroom / 2, PreferredPreviewBytes)
+                                : qMin(headroom / 3, QuickPreviewBytes);
+    // Visible cells have a bounded working allowance even when the displayed
+    // image consumes the entire speculative budget. The queue limits how many
+    // workers can use this allowance at once.
+    const auto allowance = slow ? 128 * MiB : QuickPreviewBytes;
+    auto budget = available;
+    if (budget >= allowance)
+        result.resources = QvImage::reserveResources(budget, false);
     if (!result.resources) {
-        result.status = PreviewStatus::Limited;
-        return result;
+        budget = allowance;
+        result.resources = QvImage::reserveResources(budget, true);
+        if (!result.resources) {
+            result.status = PreviewStatus::Limited;
+            return result;
+        }
     }
 
     const int edge = qMax(size.width(), size.height());
@@ -151,7 +152,7 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
     if (file.bytes > 0 && !QvAsync::isCanceled()) {
         // ImageIO's embedded and subsampled rendition keeps the source color
         // profile and applies its orientation before scaling.
-        result.image = QVCocoaFunctions::readImageProxy(path, edge, -1, false, budget);
+        result.image = QVCocoaFunctions::readImageProxy(path, edge, budget);
         if (result.image.isNull() && !QvAsync::isCanceled())
             result.image = QVCocoaFunctions::readThumbnail(path, edge, file.bytes, allowQtFallback,
                                                            limited, budget);
@@ -160,11 +161,15 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
     }
 
     if (result.image.isNull() && file.bytes > 0 && !QvAsync::isCanceled()) {
+        if (!slow) {
+            result.needsSlowDecode = true;
+            return result;
+        }
         // The full decoder manages its own peak reservation. This also covers
         // readers whose metadata has no usable size, or whose scaled read fails.
         result.resources.reset();
         auto fallback = QVImageLoader::readThumbnailFallback(path, edge);
-        if (fallback.previewOnly) {
+        if (fallback.deferredByBudget) {
             result.status = PreviewStatus::Limited;
             return result;
         }
@@ -1229,23 +1234,6 @@ bool QVThumbnailStrip::rebuild()
         }
     }
     currentIndex = nextCurrent;
-    const auto &proxy = core.getLoadedPixmap();
-    if (!currentSourceChanged && details.imageIndex == 0 && !proxy.isNull() && proxy.width() <= 512
-        && proxy.height() <= 512) {
-        for (auto &cell : visibleCells) {
-            if (cell.index != nextCurrent || !cell.preview.isNull())
-                continue;
-            cell.preview = proxy.toImage();
-            if (cell.preview.colorSpace().isValid())
-                cell.preview = cell.preview.convertedToColorSpace(QColorSpace::SRgb);
-            cell.previewResources =
-                    QvImage::reserveResources(quint64(cell.preview.sizeInBytes()), true);
-            cell.currentProxy = true;
-            cell.status = PreviewStatus::Ready;
-            break;
-        }
-    }
-
     if (newListing || oldCells.size() != visibleCells.size())
         return true;
     const auto newClip = cellClip();
@@ -1276,7 +1264,30 @@ void QVThumbnailStrip::requestPreviews()
     for (qsizetype rank = 0; rank < order.size(); ++rank) {
         auto &cell = visibleCells[order.at(rank)];
         const QSize size(qCeil(cell.rect.width() * scale), qCeil(cell.rect.height() * scale));
-        if (!cell.currentProxy && !cell.version.isEmpty() && cell.requestedPreviewSize == size
+        const auto &details = imageCore.getCurrentFileDetails();
+        const auto &pixmap = imageCore.getLoadedPixmap();
+        if (cell.index == currentIndex && !currentSourceChanged && details.imageIndex == 0
+            && !details.isMovieLoaded && !details.fileVersion.isEmpty() && !pixmap.isNull()
+            && qMax(pixmap.width(), pixmap.height()) <= 2048
+            && (cell.preview.isNull() || (cell.currentProxy && cell.requestedPreviewSize != size))) {
+            auto image = pixmap.toImage();
+            if (image.width() > size.width() || image.height() > size.height())
+                image = image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            if (image.colorSpace().isValid())
+                image.convertToColorSpace(QColorSpace::SRgb);
+            else
+                image.setColorSpace(QColorSpace::SRgb);
+            if (!image.isNull()) {
+                cell.preview = std::move(image);
+                cell.previewResources =
+                        QvImage::reserveResources(quint64(cell.preview.sizeInBytes()), true);
+                cell.currentProxy = true;
+                cell.version = details.fileVersion;
+                cell.status = PreviewStatus::Ready;
+                cell.requestedPreviewSize = size;
+            }
+        }
+        if (!cell.version.isEmpty() && cell.requestedPreviewSize == size
             && (cell.status == PreviewStatus::Ready || cell.status == PreviewStatus::Unavailable))
             continue;
         cell.requestedPreviewSize = size;

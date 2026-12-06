@@ -7,10 +7,9 @@ class HeadroomRestore(unittest.TestCase):
         monitor = source.split('QObject::connect(headroomMonitor')[1].split('headroomMonitor->start()')[0]
         self.assertIn('refreshDisplayHeadroom()', monitor)
         self.assertNotIn('discardPersistentSurface', monitor)
-        schedule = source.split('void schedulePersistentSurfacePreparation()')[1].split('int maximumFramesPerSecondForCurrentDisplay')[0]
+        schedule = source.split('void scheduleHDRPreparation(')[1].split('void render(const QSize')[0]
         self.assertNotIn('state.displayRenderingHeadroom', schedule)
-        for term in ('maximumPersistentBytes', 'gate->surfaceSerial.load() == serial',
-                     '#ifdef FOVELLE_HDR_SURFACE_TESTING'):
+        for term in ('imageWithMTLTexture', 'gate->surfaceSerial.load() == serial', 'preparedHDRImage'):
             self.assertIn(term, schedule)
         cmake=(ROOT/'tests/CMakeLists.txt').read_text()
         self.assertTrue('FovelleHDRHeadroomRestoreDynamic' in cmake)

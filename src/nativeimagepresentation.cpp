@@ -30,47 +30,12 @@ bool NativeImagePresentation::usesNativeHDRNavigationOverlay() const
 
 void NativeImagePresentation::setHDRPresentationActive(const bool active)
 {
-    if (activeRequested == active) {
-        if (active && !imageChangePending && hdrRendererActive && renderer)
-            hdrPresentationTimer->start();
+    if (activeRequested == active)
         return;
-    }
     activeRequested = active;
-    const quint64 generation = ++requestGeneration;
-    if (imageChangePending || !hdrRendererActive || !renderer)
-        return;
-
-    if (view.getCurrentFileDetails().isNativeSDRLoaded) {
-        // Native SDR does not need the HDR focus fallback. Its persistent
-        // layer also supplies the opaque viewport backdrop behind alpha PNGs;
-        // hiding it on deactivation would expose the window beneath.
-        renderer->setPresentationActive(true, false);
-        hdrPresentationTimer->start();
-        return;
-    }
-
-    // The SDR proxy must be committed behind the native HDR container before
-    // a fade-out begins. Re-enable viewport updates now, then begin that fade
-    // on the next display interval so there is no empty intermediate frame.
-    view.setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
-    view.loadedPixmapItem->setVisible(!view.imageCore.getLoadedPixmap().isNull());
-    view.viewport()->update();
-    hdrActivationCompleted = false;
-    hdrPresentationTimer->start();
-    QTimer::singleShot(active ? 0 : 16, this, [this, active, generation]() {
-        if (generation != requestGeneration || !hdrRendererActive || !renderer)
-            return;
-        // Keep the aligned SDR proxy underneath the HDR surface throughout the
-        // reversible fade. On deactivation it becomes the crisp final image;
-        // on activation it remains the crisp base while the HDR brightness
-        // rises. Both directions use the renderer's same 450 ms opacity curve.
-        renderer->setPresentationActive(active, true);
-        // A timer tick before this queued handoff can observe the previous
-        // inactive renderer and stop polling. Wake it after applying the
-        // target so the HDR reveal can always finish.
-        hdrPresentationTimer->start();
-        logHDRState(active ? "window-activated" : "window-deactivated");
-    });
+    // Keep the presented image and sample the window's current screen again.
+    // Focus changes must not crossfade to a separately decoded SDR image.
+    requestHDRRendererUpdate();
 }
 
 void NativeImagePresentation::setHDRNavigationOverlay(const int index, const QRectF &viewportRect,
@@ -114,16 +79,13 @@ void NativeImagePresentation::synchronizeNativeImageGeometryForFullScreenTransit
         return;
 
     const auto &details = view.getCurrentFileDetails();
-    const bool persistentHDRReady =
-            details.isNativeHDRLoaded && renderer->diagnostics().persistentHDRSurfaceReady;
-    if (!details.isNativeSDRLoaded && !persistentHDRReady)
+    const bool hdrReady =
+            details.isNativeHDRLoaded && renderer->diagnostics().firstFramePresented;
+    if (!details.isNativeSDRLoaded && !hdrReady)
         return;
 
-    // Native full-screen resize delivery cannot wait for a zero-delay frame
-    // timer: the container may already have the new viewport while its image
-    // still has the old transform. Update the persistent image geometry in this
-    // layout transaction; the native backend reuses existing SDR tiles or the
-    // prepared half-float HDR image. Unprepared HDR keeps its reveal policy.
+    // Refresh the native geometry in the same layout turn when a frame is
+    // already visible. An opening image still waits for layout to settle.
     hdrFrameRequestTimer->stop();
     updateHDRRenderer();
 }
@@ -174,6 +136,16 @@ void NativeImagePresentation::initialize()
             return;
         }
         const auto rendererState = renderer->diagnostics();
+        if (rendererState.hdrPreparationFailed) {
+            // The decode is still valid when the native surface cannot be
+            // prepared. Make the compatibility rendition the final surface.
+            hdrRendererActive = false;
+            renderer->clear();
+            hdrPresentationTimer->stop();
+            updateQtProxyVisibility();
+            view.viewport()->update();
+            return;
+        }
         if (rendererState.firstFramePresented
             && qEnvironmentVariableIsSet("FOVELLE_HDR_TRANSITION_LOG")) {
             qInfo().noquote()
@@ -213,13 +185,8 @@ void NativeImagePresentation::initialize()
             return;
         }
         view.setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
-        updateQtProxyVisibility(rendererState);
+        updateQtProxyVisibility();
         hdrActivationCompleted = false;
-        if (rendererState.firstFramePresented && !rendererState.presentationActiveRequested
-            && !rendererState.presentationAnimationInFlight) {
-            hdrPresentationTimer->stop();
-            logHDRState("inactive-sdr-visible");
-        }
     });
 }
 
@@ -247,7 +214,7 @@ void NativeImagePresentation::stageHDRGeometry(const QSize &viewportSize,
     hdrPendingGeometryValid = true;
     hdrPendingViewportSize = viewportSize;
     hdrPendingImageCorners = imageCorners;
-    updateQtProxyVisibility(rendererState);
+    updateQtProxyVisibility();
     if (!hdrActivationCompleted)
         hdrPresentationTimer->start();
     logHDRState(reuseVisibleHDR ? "geometry-reused" : "geometry-staged");
@@ -454,23 +421,20 @@ void NativeImagePresentation::applyHDRViewportBackground(const Qv::Theme theme)
 bool NativeImagePresentation::nativeImageFullyVisible(
         const QVCocoaFunctions::HDRRendererDiagnostics &state) const
 {
-    return (activeRequested || view.getCurrentFileDetails().isNativeSDRLoaded)
-            && state.firstFramePresented && state.presentationActiveRequested
+    return state.firstFramePresented && state.presentationActiveRequested
             && !state.presentationAnimationInFlight && state.layerOpacity >= 0.999F;
 }
 
-void NativeImagePresentation::updateQtProxyVisibility(
-        const QVCocoaFunctions::HDRRendererDiagnostics &state)
+void NativeImagePresentation::updateQtProxyVisibility()
 {
-    const bool canShowProxy = !imageChangePending && !view.imageCore.getLoadedPixmap().isNull();
-    view.loadedPixmapItem->setVisible(canShowProxy && !nativeImageFullyVisible(state));
+    const bool useQt = !imageChangePending && !hdrRendererActive;
+    view.loadedPixmapItem->setVisible(useQt && !view.imageCore.getLoadedPixmap().isNull());
 }
 
 void NativeImagePresentation::prepareImageChange()
 {
     imageChangePending = true;
     imageCommitRequested = false;
-    ++requestGeneration;
     view.loadedPixmapItem->setVisible(false);
     hdrPresentationTimer->stop();
     // Resume Qt painting for layout changes and for non-native images.
@@ -527,7 +491,6 @@ void NativeImagePresentation::finishImageChange(bool geometryUnchanged)
 
 void NativeImagePresentation::configureImage(bool retainPrevious)
 {
-    ++requestGeneration;
     hdrLayoutReady = false;
     hdrActivationCompleted = false;
     hdrPendingGeometryValid = false;
@@ -537,7 +500,7 @@ void NativeImagePresentation::configureImage(bool retainPrevious)
     if (view.imageCore.getLoadedHDRImage())
         hdrRendererActive = renderer
                 && renderer->setImage(view.imageCore.getLoadedHDRImage(),
-                                      retainPrevious && view.imageCore.getLoadedPixmap().isNull());
+                                      retainPrevious);
     else
         hdrRendererActive = renderer
                 && renderer->setSDRImage(view.imageCore.getLoadedSDRImage(), retainPrevious);
@@ -549,13 +512,6 @@ void NativeImagePresentation::updateSequenceFrame()
         return;
     if (!renderer->setSequenceFrame(view.imageCore.getLoadedHDRImage()))
         return;
-    const bool visible = activeRequested || view.getCurrentFileDetails().isNativeSDRLoaded;
-    const auto state = renderer->diagnostics();
-    if (visible != state.presentationActiveRequested) {
-        renderer->setPresentationActive(visible, false);
-        updateQtProxyVisibility(renderer->diagnostics());
-        hdrPresentationTimer->start();
-    }
     requestHDRRendererUpdate();
 }
 
@@ -563,17 +519,12 @@ void NativeImagePresentation::updateActivationForImage()
 {
     activeRequested = view.window()->isActiveWindow();
     if (hdrRendererActive) {
-        // Native SDR content and its opaque backdrop remain valid while the
-        // app is inactive; only HDR needs to follow the activation state.
-        const bool presentationActive =
-                activeRequested || view.getCurrentFileDetails().isNativeSDRLoaded;
-        renderer->setPresentationActive(presentationActive, true);
         hdrPresentationTimer->start();
     } else {
         hdrPresentationTimer->stop();
         if (renderer)
             renderer->clear();
     }
-    updateQtProxyVisibility(nativeMetalRendererDiagnostics());
+    updateQtProxyVisibility();
     requestHDRRendererUpdate();
 }

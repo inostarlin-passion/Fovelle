@@ -36,7 +36,7 @@ public:
         bool isVectorLoaded = false;
         QSize baseImageSize;
         QvImage::Dimensions dimensions;
-        bool proxyOnly = false;
+        QByteArray fileVersion;
         int imageIndex = 0;
         int imageCount = 1;
         QSize loadedPixmapSize;
@@ -117,7 +117,6 @@ signals:
     void fileChanging();
 
     void fileChanged();
-    void imageRefined();
 
     void sortParametersChanged();
     void folderInfoChanged();
@@ -127,8 +126,7 @@ signals:
     void thumbnailOpenVerified();
 
 protected:
-    void loadPixmap(const ReadData &readData, bool comparisonImage = false,
-                    bool refinement = false);
+    void loadPixmap(const ReadData &readData, bool comparisonImage = false);
     void loadEmptyPixmap();
     void updateFolderInfo(QString dirPath = QString());
     QList<QVImageLoader::DesiredImage> getDesiredImages(bool includePreloads = true) const;
@@ -163,7 +161,6 @@ private:
     int largestDimension{ 1920 };
 
     quint64 pendingLoadRequestId = 0;
-    quint64 previewRequestId = 0;
     int pendingNavigationIndex = -1;
     int browsingDirection = 0;
     int pendingPage = -1;

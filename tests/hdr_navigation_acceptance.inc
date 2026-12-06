@@ -45,13 +45,17 @@ void WindowBehaviorTests::testHDRNavigationContinuity()
             pending.append(state);
     });
     qsizetype expectedPendingFrames = 0;
-    for (const auto &source : { jpeg, dng, jpeg }) {
+    QTemporaryDir directory;
+    const auto sdr = createTestImage(directory, "sdr", Qt::green);
+    QVERIFY(!sdr.isEmpty());
+    for (const auto &source : { sdr, jpeg, dng, jpeg, sdr }) {
         window.openFile(source);
         // This waits for decoding and committing the file. The native rendering
         // waits below keep their existing limits.
         QTRY_COMPARE_WITH_TIMEOUT(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), source,
                                   8000);
-        QVERIFY(view->getCurrentFileDetails().isNativeHDRLoaded);
+        const bool hdr = source != sdr;
+        QCOMPARE(view->getCurrentFileDetails().isNativeHDRLoaded, hdr);
         ++expectedPendingFrames;
         QTRY_COMPARE_WITH_TIMEOUT(pending.size(), expectedPendingFrames, 1500);
         if (pending.size() > 1)
@@ -59,26 +63,34 @@ void WindowBehaviorTests::testHDRNavigationContinuity()
                      "The old native photo disappeared before the next native frame");
         QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 3500);
         QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().layerOpacity >= 0.999F, 1300);
-        QVERIFY(!view->nativePresentation().nativeMetalRendererDiagnostics().holdingPreviousFrame);
+        const auto shown = view->nativePresentation().nativeMetalRendererDiagnostics();
+        if (hdr)
+            QCOMPARE(shown.firstPresentedHeadroom, 1.0F);
+        QVERIFY(!shown.holdingPreviousFrame);
     }
-    QCOMPARE(pending.size(), 3);
+    QCOMPARE(pending.size(), 5);
     window.close();
 }
 
 void WindowBehaviorTests::testHDRBrightnessOnDisplay_data()
 {
     QTest::addColumn<QString>("path");
-    QTest::newRow("portable-jpeg") << hdrNavigationFixture("gain-map.jpg");
+    QTest::addColumn<bool>("sdrScreen");
+    QTest::newRow("portable-jpeg") << hdrNavigationFixture("gain-map.jpg") << false;
+    QTest::newRow("sdr-screen") << hdrNavigationFixture("gain-map.jpg") << true;
     const auto extra = qEnvironmentVariable("FOVELLE_HDR_BRIGHTNESS_FILES").split(u'\n', Qt::SkipEmptyParts);
     for (const auto &path : extra)
-        QTest::newRow(qPrintable(QFileInfo(path).fileName())) << path;
+        QTest::newRow(qPrintable(QFileInfo(path).fileName())) << path << false;
 }
 
 void WindowBehaviorTests::testHDRBrightnessOnDisplay()
 {
     QFETCH(QString, path);
+    QFETCH(bool, sdrScreen);
     QVERIFY2(QFileInfo(path).isFile(), qPrintable(path));
     ScopedHDRTestDisplay display;
+    if (sdrScreen)
+        qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1");
     ScopedOptionValues settings({ { "windowresizemode", int(Qv::WindowResizeMode::Never) },
                                   { "preloadingmode", 0 } });
     MainWindow window;
@@ -90,13 +102,34 @@ void WindowBehaviorTests::testHDRBrightnessOnDisplay()
     QTRY_VERIFY_WITH_TIMEOUT(view->getCurrentFileDetails().isNativeHDRLoaded, 2800);
     QVERIFY(view->getCurrentFileDetails().hdrMetadata.contentHeadroom > 1.001F);
     const auto state = [view] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
-    QTRY_VERIFY_WITH_TIMEOUT(state().presentedBrightnessProgress >= 0.999F, 4700);
+    // Run the native event loop during the frame measurement, including the
+    // intervals in which a QTRY poll would sleep.
+    QEventLoop playback;
+    QTimer poll;
+    poll.setInterval(4);
+    connect(&poll, &QTimer::timeout, &playback, [&] {
+        if (state().presentedBrightnessProgress == 1.0F)
+            playback.quit();
+    });
+    QTimer::singleShot(4700, &playback, &QEventLoop::quit);
+    poll.start();
+    playback.exec();
     const auto final = state();
+    QCOMPARE(final.presentedBrightnessProgress, 1.0F);
     qInfo() << "HDR_BRIGHTNESS" << QFileInfo(path).fileName() << final.contentHeadroom
             << final.presentedIntermediateBrightnessFrames << final.maximumPresentedBrightnessStep;
-    QVERIFY(final.firstVisibleFrameUsesFinalHeadroom);
-    QCOMPARE(final.presentedIntermediateBrightnessFrames, 0);
-    QVERIFY(final.targetHeadroom > 1.001F);
+    QVERIFY(!final.firstVisibleFrameUsesFinalHeadroom);
+    QCOMPARE(final.firstPresentedHeadroom, 1.0F);
+    if (sdrScreen) {
+        QCOMPARE(final.presentedIntermediateBrightnessFrames, quint64(0));
+        QCOMPARE(final.presentedHeadroom, 1.0F);
+        return;
+    }
+    QVERIFY(final.presentedIntermediateBrightnessFrames >= 5);
+    QVERIFY(final.maximumPresentedBrightnessStep < 0.30);
+    QVERIFY(final.timeSinceFirstPresentationMilliseconds >= 300.0);
+    QVERIFY(final.timeSinceFirstPresentationMilliseconds <= 550.0);
+    QVERIFY(final.presentedHeadroom > 1.001F);
     window.close();
 }
 

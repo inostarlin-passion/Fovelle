@@ -13,7 +13,8 @@ class HDRNavigationContract(unittest.TestCase):
         replacement = renderer.split("bool setImageGraph(", 1)[1].split("void invalidateGeometry()", 1)[0]
         self.assertIn("holdingPreviousFrame", replacement)
         geometry = renderer.split("void invalidateGeometry()", 1)[1].split("void clearPreparedImages()", 1)[0]
-        self.assertIn("holdingPreviousFrame", geometry)
+        self.assertNotIn("resetForImage", geometry)
+        self.assertNotIn("clearPreparedImages", geometry)
         present = renderer.split("void revealAfterPresentation(", 1)[1].split("void scheduleHDRPreparation(", 1)[0]
         self.assertLess(present.index("gate->generation != frameGeneration"),
                         present.index("owner->holdingPreviousFrame = false"))
@@ -21,7 +22,8 @@ class HDRNavigationContract(unittest.TestCase):
 
     def test_brightness_clock_consumes_presented_time(self):
         renderer = (ROOT / "cocoametalrenderer.mm").read_text()
-        self.assertIn("advanceHDRBrightnessClock", renderer)
+        self.assertIn("update.targetPresentationTimestamp", renderer)
+        self.assertIn("frameFlow->presentedHeadroom.load()", renderer)
         self.assertIn("frameFlow->lastPresentedTime.load()", renderer)
         self.assertIn("maximumPresentedBrightnessStep", renderer)
 

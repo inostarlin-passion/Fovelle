@@ -153,7 +153,6 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
             &QVGraphicsView::animatedFrameChanged);
     connect(&imageCore, &QVImageCore::fileChanging, this, &QVGraphicsView::beforeLoad);
     connect(&imageCore, &QVImageCore::fileChanged, this, &QVGraphicsView::postLoad);
-    connect(&imageCore, &QVImageCore::imageRefined, this, &QVGraphicsView::refineLoadedImage);
     connect(&imageCore, &QVImageCore::folderInfoChanged, this, &QVGraphicsView::folderInfoChanged);
     connect(&imageCore, &QVImageCore::sortParametersChanged, this,
             [this] { emit sortParametersChanged(); });
@@ -1327,7 +1326,7 @@ QvColor::Information QVGraphicsView::colorInformation() const
     info.nativeOutput = presentation->hdrRendererActive && state.firstFramePresented
             && !loadedPixmapItem->isVisible();
     info.nativeHDR = info.nativeOutput && details.isNativeHDRLoaded;
-    info.preview = details.proxyOnly || (presentation->hdrRendererActive && !info.nativeOutput)
+    info.preview = (presentation->hdrRendererActive && !info.nativeOutput)
             || (details.hdrMetadata.usedRawPreview && !details.hdrMetadata.usesProcessedRawPreview);
     info.rawJpegPreview = details.hdrMetadata.usedRawJpegPreview;
     info.sequencePreview = details.hdrMetadata.sequencePreview;
@@ -1357,9 +1356,7 @@ QvColor::Information QVGraphicsView::fileInfoColorInformation() const
         return info;
 
     const auto state = presentation->nativeMetalRendererDiagnostics();
-    // Opening File Info deactivates the image window and reveals its SDR
-    // proxy. Report the current image's proven normal HDR output instead of
-    // that temporary focus fallback. Never promote an unpresented image.
+    // Only report the native output once this image has been presented.
     if (state.imageActive && state.firstFramePresented && !state.outputColorSpaceName.isEmpty()) {
         info.outputSpace = state.outputColorSpaceName;
         info.nativeOutput = true;
@@ -1376,50 +1373,12 @@ void QVGraphicsView::updateProxyTransform()
     loadedPixmapItem->setTransform(QTransform());
     const QSize fallbackSize = imageCore.getLoadedPixmap().size();
     const QSize sourceSize = getCurrentFileDetails().loadedPixmapSize;
-    if ((getCurrentFileDetails().isNativeHDRLoaded || getCurrentFileDetails().isNativeSDRLoaded
-         || getCurrentFileDetails().proxyOnly)
+    if ((getCurrentFileDetails().isNativeHDRLoaded || getCurrentFileDetails().isNativeSDRLoaded)
         && !fallbackSize.isEmpty() && !sourceSize.isEmpty()) {
         loadedPixmapItem->setTransform(QTransform::fromScale(
                 static_cast<qreal>(sourceSize.width()) / fallbackSize.width(),
                 static_cast<qreal>(sourceSize.height()) / fallbackSize.height()));
     }
-}
-
-void QVGraphicsView::refineLoadedImage()
-{
-    const auto viewportAnchor = getUsableViewportRect().center();
-    QPointF imageAnchor = mapToScene(viewportAnchor);
-    const QRectF previousImage = loadedPixmapItem->sceneBoundingRect();
-    const auto previousViewportSize = viewport()->size();
-    const auto previousViewportTransform = viewportTransform();
-    const bool previousImageCommitted = !presentation->imageChangePending;
-    const bool updatesEnabled = viewport()->updatesEnabled();
-    viewport()->setUpdatesEnabled(false);
-
-    presentation->prepareImageChange();
-    removeExpensiveScaling();
-    const QRectF currentImage = imageSceneRect();
-    if (!previousImage.isEmpty() && previousImage != currentImage) {
-        imageAnchor = QPointF(currentImage.left()
-                                      + (imageAnchor.x() - previousImage.left())
-                                              * currentImage.width() / previousImage.width(),
-                              currentImage.top()
-                                      + (imageAnchor.y() - previousImage.top())
-                                              * currentImage.height() / previousImage.height());
-    }
-    presentation->configureImage(false);
-    updateViewportOpacityContract();
-    updateSceneRect();
-    applyZoomAnchor(imageAnchor, viewportAnchor);
-
-    // The upgrade can replace pixels in the current paint transaction when
-    // it uses the already committed coordinate system and viewport.
-    const bool geometryUnchanged = previousImageCommitted && previousImage == currentImage
-            && previousViewportSize == viewport()->size()
-            && previousViewportTransform == viewportTransform();
-    presentation->commitImageChange(geometryUnchanged);
-    viewport()->setUpdatesEnabled(updatesEnabled);
-    emit imageRefined();
 }
 
 void QVGraphicsView::postLoad()
@@ -2570,7 +2529,7 @@ bool QVGraphicsView::isExpensiveScalingRequested() const
     const auto &details = getCurrentFileDetails();
     if (details.isNativeHDRLoaded || details.isNativeSDRLoaded || details.isVectorLoaded
         || (details.isMovieLoaded && getLoadedMovie().state() == QVMovie::Running)
-        || details.proxyOnly || !details.isPixmapLoaded || !isSmoothScalingRequested())
+        || !details.isPixmapLoaded || !isSmoothScalingRequested())
         return false;
     // A bilinear paint samples at most two source pixels per axis. Reuse the
     // area resampler after deep reductions of static Qt-backed images.
@@ -3043,7 +3002,7 @@ void QVGraphicsView::updateSceneRect(const std::optional<QPoint> &restoreScrollP
 QRectF QVGraphicsView::imageSceneRect() const
 {
     const auto &details = getCurrentFileDetails();
-    if (details.isNativeHDRLoaded || details.isNativeSDRLoaded || details.proxyOnly)
+    if (details.isNativeHDRLoaded || details.isNativeSDRLoaded)
         return QRectF(QPointF(), details.loadedPixmapSize);
     return loadedPixmapItem->boundingRect();
 }

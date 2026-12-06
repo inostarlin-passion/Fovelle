@@ -48,7 +48,7 @@ public:
         QvImage::Dimensions dimensions;
         int imageIndex = 0;
         int imageCount = 1;
-        bool previewOnly = false;
+        bool deferredByBudget = false;
         double decodeMilliseconds = 0.0;
         QByteArray fileVersionStamp;
         bool versionMismatch = false;
@@ -99,7 +99,6 @@ public:
     void shutdownAsyncWork();
 
 signals:
-    void imagePreviewReady(quint64 requestId, const QVImageLoader::Result &result);
     void imageReady(quint64 requestId, const QVImageLoader::Result &result);
     void versionedImageVerified(quint64 requestId);
     void loadStarted(const QString &absoluteFilePath, int priority);
@@ -121,7 +120,6 @@ private:
         QString path;
         int imageIndex = -1;
         int dimension = 0;
-        bool deliveredPreview = false;
     };
 
     struct PendingRequest
@@ -133,15 +131,12 @@ private:
     };
 
     static QString normalizePath(const QString &path);
-    using PublishPreview = std::function<void(Result)>;
     static Result readFile(const QString &absoluteFilePath, int largestDimension, int imageIndex,
-                           const std::atomic<int> &priority, const PublishPreview &publish = { },
-                           bool hasPreview = false, std::atomic<bool> *uninterruptible = nullptr,
+                           const std::atomic<int> &priority,
                            bool thumbnailOnly = false);
     quint64 request(const QString &path, bool forceReload, std::shared_ptr<void> sourceLifetime,
                     int imageIndex, quint64 requestId, QByteArray expectedVersion = { });
     void detach(Entry &entry);
-    void offerPreview(const QString &key, const Result &result);
 
     bool isWanted(const QString &absoluteFilePath, const Entry &entry) const;
     void queueCachedDelivery(quint64 requestId, const QString &absoluteFilePath);

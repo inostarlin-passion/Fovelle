@@ -33,7 +33,7 @@ private slots:
     void testDecodeFootprintStates();
     void testMissingDimensionsAndMpoPages();
     void testPromotesRunningPreload();
-    void testLargeJpegPublishesProxyBeforeFull();
+    void testLargeJpegPublishesOnlyFullImage();
     void testSharesAcrossWindows();
     void testImageLoaderCacheAndAttachment();
     void testImageLoaderRetainedDuringDelivery();
@@ -140,7 +140,7 @@ static char *palette[] = {"4 3 2 1","a c #ff0000","b c #0000ff","abba","baab","b
     }
 }
 
-void ImageLoaderLifecycleTests::testLargeJpegPublishesProxyBeforeFull()
+void ImageLoaderLifecycleTests::testLargeJpegPublishesOnlyFullImage()
 {
     QTemporaryDir directory;
     const auto path = directory.filePath("large.jpg");
@@ -153,21 +153,13 @@ void ImageLoaderLifecycleTests::testLargeJpegPublishesProxyBeforeFull()
     }
 
     QVImageLoader loader;
-    QStringList stages;
-    QSignalSpy previews(&loader, &QVImageLoader::imagePreviewReady);
     QSignalSpy final(&loader, &QVImageLoader::imageReady);
-    connect(&loader, &QVImageLoader::imagePreviewReady, this, [&] { stages.append("preview"); });
-    connect(&loader, &QVImageLoader::imageReady, this, [&] { stages.append("full"); });
     const auto request = loader.requestImage(path);
     QTRY_COMPARE_WITH_TIMEOUT(final.size(), 1, 10000);
-    QCOMPARE(stages, (QStringList{ "preview", "full" }));
-    QCOMPARE(previews.first().first().toULongLong(), request);
-    const auto proxy = qvariant_cast<QVImageLoader::Result>(previews.first().at(1));
-    QVERIFY(proxy.previewOnly);
-    QCOMPARE(proxy.dimensions.source, sourceSize);
-    QVERIFY(!proxy.image.isNull() && proxy.image.width() <= 1024);
+    QCOMPARE(final.first().first().toULongLong(), request);
     const auto full = qvariant_cast<QVImageLoader::Result>(final.first().at(1));
-    QVERIFY(!full.previewOnly && !full.errorData);
+    QVERIFY(!full.deferredByBudget && !full.errorData);
+    QVERIFY(full.sdrImage);
     QCOMPARE(full.dimensions.decoded, sourceSize);
 }
 

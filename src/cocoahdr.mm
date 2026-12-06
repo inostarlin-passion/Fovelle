@@ -9,52 +9,26 @@ using namespace CocoaImageInternal;
 
 namespace CocoaImageInternal {
 
-// Both endpoints have already been color managed in extended-linear Display P3.
-// A temporal transition must not invent a spatial RGB mask or change the final
-// image's colors. Headroom adaptation happens before this interpolation.
-static CIImage *hdrBrightnessImage(CIImage *sdr, CIImage *hdr, const float headroom,
-                                   const float progress)
+CIImage *mapHDRHighlights(CIImage *source, float contentHeadroom, float displayHeadroom)
 {
-    if (!sdr)
-        return hdr;
-    if (!hdr || headroom <= 1.0F || progress <= 0.0F)
-        return sdr;
-    if (progress >= 1.0F)
-        return hdr;
-    CIFilter *transition = [CIFilter filterWithName:@"CIDissolveTransition"];
-    [transition setValue:sdr forKey:kCIInputImageKey];
-    [transition setValue:hdr forKey:kCIInputTargetImageKey];
-    [transition setValue:@(progress) forKey:kCIInputTimeKey];
-    return transition.outputImage ?: sdr;
-}
+    if (!source)
+        return nil;
+    const float target = std::max(1.0F, displayHeadroom);
+    const float range = std::max(contentHeadroom, target);
+    const float gain = range > 1.0F ? (target - 1.0F) / (range - 1.0F) : 0.0F;
 
-static CIImage *hdrDisplayEndpoint(const NativeMetalImageGraph &image, CIImage *sdr, CIImage *hdr,
-                                   const float headroom)
-{
-    if (!hdr || headroom <= 1.0F)
-        return sdr;
-    const float contentHeadroom = image.rendererMetadata().contentHeadroom;
-    // With sufficient headroom, preserve the decoded image exactly, including
-    // chromatic differences below SDR white. They are part of the HDR rendition.
-    if (contentHeadroom > 1.0F && headroom >= contentHeadroom)
-        return hdr;
-    if (@available(macOS 15.0, *)) {
-        if (sdr && image.gainMapCIImage())
-            return [sdr imageByApplyingGainMap:image.gainMapCIImage() headroom:headroom];
-        if (CIImage *mapped = toneMapHeadroom(hdr, contentHeadroom, headroom))
-            return mapped;
-    }
-    // Earlier systems use their EDR compositor for an unsupported tone mapper.
-    return hdr;
-}
-
-CIImage *hdrBrightnessDisplayImage(const NativeMetalImageGraph &image, CIImage *sdr, CIImage *hdr,
-                                   const float headroom, const float progress)
-{
-    if (headroom <= 1.0F || progress <= 0.0F)
-        return sdr;
-    return hdrBrightnessImage(sdr, hdrDisplayEndpoint(image, sdr, hdr, headroom), headroom,
-                              progress);
+    // Core Image supplies premultiplied extended-linear pixels. At reference
+    // white the largest straight RGB component is 1 (alpha in premultiplied
+    // form). Scale the whole highlight by one factor to preserve its hue.
+    static CIColorKernel *kernel = [[CIColorKernel kernelWithString:
+            @"kernel vec4 fovelleHighlights(__sample pixel, float gain, float headroom) {"
+             "    float peak = max(pixel.r, max(pixel.g, pixel.b));"
+             "    if (peak <= pixel.a) return pixel;"
+             "    float mapped = min(headroom * pixel.a,"
+             "                       pixel.a + (peak - pixel.a) * gain);"
+             "    return vec4(pixel.rgb * (mapped / peak), pixel.a);"
+             "}"] retain];
+    return [kernel applyWithExtent:source.extent arguments:@[source, @(gain), @(target)]];
 }
 
 QVector<float> sampleLinearHDRImage(CIImage *source)
@@ -108,18 +82,10 @@ qreal QVCocoaFunctions::easedHDRTransition(const qreal progress)
     return 3.0 * (1.0 - u) * u * u + u * u * u;
 }
 
-qreal QVCocoaFunctions::hdrBrightnessProgress(const qreal elapsedMilliseconds,
-                                              const bool rapidSwitch, const bool reduceMotion,
-                                              const qreal totalMilliseconds)
+qreal QVCocoaFunctions::hdrBrightnessProgress(qreal elapsedMilliseconds)
 {
-    if (reduceMotion)
-        return 1.0;
-    const qreal total = rapidSwitch
-            ? 250.0
-            : (std::isfinite(totalMilliseconds) ? std::clamp(totalMilliseconds, 400.0, 800.0)
-                                                : 600.0);
-    const qreal delay = rapidSwitch ? 0.0 : 80.0;
-    return easedHDRTransition((elapsedMilliseconds - delay) / (total - delay));
+    constexpr double durationMilliseconds = 400.0;
+    return easedHDRTransition(elapsedMilliseconds / durationMilliseconds);
 }
 
 void QVCocoaFunctions::advanceHDRBrightnessClock(double presentedAt, double &lastPresentedAt,
@@ -135,32 +101,28 @@ void QVCocoaFunctions::advanceHDRBrightnessClock(double presentedAt, double &las
     lastPresentedAt = presentedAt;
 }
 
-std::array<float, 4> QVCocoaFunctions::probeHDRBrightnessPixel(const std::array<float, 4> &sdr,
-                                                               const std::array<float, 4> &hdr,
-                                                               const float headroom,
-                                                               const float easedProgress)
+std::array<float, 4> QVCocoaFunctions::probeHDRBrightnessPixel(const std::array<float, 4> &pixel,
+                                                               float contentHeadroom,
+                                                               float displayHeadroom)
 {
-    CGColorSpaceRef space = colorSyncDisplayP3ColorSpace(true);
-    CIContext *probe = metalCIContext(space, space);
-    CIImage *base = [CIImage imageWithBitmapData:[NSData dataWithBytes:sdr.data() length:16]
-                                     bytesPerRow:16
-                                            size:CGSizeMake(1, 1)
-                                          format:kCIFormatRGBAf
-                                      colorSpace:space];
-    CIImage *high = [CIImage imageWithBitmapData:[NSData dataWithBytes:hdr.data() length:16]
-                                     bytesPerRow:16
-                                            size:CGSizeMake(1, 1)
-                                          format:kCIFormatRGBAf
-                                      colorSpace:space];
-    std::array<float, 4> result{ };
-    [probe render:hdrBrightnessImage(base, high, headroom, easedProgress)
-              toBitmap:result.data()
-              rowBytes:16
-                bounds:CGRectMake(0, 0, 1, 1)
-                format:kCIFormatRGBAf
-            colorSpace:space];
-    CGColorSpaceRelease(space);
-    return result;
+    @autoreleasepool {
+        CGColorSpaceRef space = colorSyncDisplayP3ColorSpace(true);
+        CIContext *probe = metalCIContext(space, space);
+        CIImage *source = [CIImage imageWithBitmapData:[NSData dataWithBytes:pixel.data() length:16]
+                                          bytesPerRow:16
+                                                 size:CGSizeMake(1, 1)
+                                               format:kCIFormatRGBAf
+                                           colorSpace:space];
+        std::array<float, 4> result{ };
+        [probe render:mapHDRHighlights(source, contentHeadroom, displayHeadroom)
+                  toBitmap:result.data()
+                  rowBytes:16
+                    bounds:CGRectMake(0, 0, 1, 1)
+                    format:kCIFormatRGBAf
+                colorSpace:space];
+        CGColorSpaceRelease(space);
+        return result;
+    }
 }
 
 QVector<float> QVCocoaFunctions::probeHDRBrightnessImage(const HDRImagePtr &opaqueImage,
@@ -173,10 +135,12 @@ QVector<float> QVCocoaFunctions::probeHDRBrightnessImage(const HDRImagePtr &opaq
     if (!image)
         return { };
     @autoreleasepool {
-        CIImage *source = sourceEndpoint
-                ? image->hdrCIImage()
-                : hdrBrightnessDisplayImage(*image, image->sdrCIImage(), image->hdrCIImage(),
-                                            headroom, easedProgress);
+        const float content = image->rendererMetadata().contentHeadroom;
+        const float target = 1.0F + (std::max(1.0F, headroom) - 1.0F)
+                * std::clamp(easedProgress, 0.0F, 1.0F);
+        CIImage *source = image->hdrCIImage();
+        if (!sourceEndpoint)
+            source = mapHDRHighlights(source, content, target);
         if (materializeBeforeSampling && source) {
             CGColorSpaceRef space = colorSyncDisplayP3ColorSpace(true);
             CIContext *probe = metalCIContext(space, space);

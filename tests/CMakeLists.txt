@@ -161,6 +161,11 @@ add_test(NAME FovelleHdrHeifPlayback COMMAND fovelle_tests testHdrHeifNativePlay
 set_tests_properties(FovelleHdrHeifPlayback PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "hdr;native-ui"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
+add_test(NAME FovelleHDRNavigation COMMAND fovelle_tests
+    testHDRNavigationContinuity testHDRBrightnessPresentedClock testHDRBrightnessOnDisplay)
+set_tests_properties(FovelleHDRNavigation PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 add_test(NAME FovelleDefaultFitScrollBars
     COMMAND fovelle_tests testDefaultFitScrollBars -v1)
 set_tests_properties(FovelleDefaultFitScrollBars PROPERTIES
@@ -255,7 +260,7 @@ if(FOVELLE_REGRESSION_TESTS OR FOVELLE_EXTENDED_TESTS)
     if(NOT FOVELLE_EXTENDED_TESTS)
         add_test(NAME FovelleThumbnailDynamic COMMAND fovelle_tests
             testThumbnailLiveReplacement testThumbnailSupersededValidation
-            testThumbnailPreviewStates testThumbnailResourceRetry testThumbnailLargeTiffRejected testThumbnailLargeWebp:lossy-vp8x)
+            testThumbnailPreviewStates testThumbnailUnderSpeculativeBudgetExhaustion testThumbnailLargeTiffRejected testThumbnailLargeWebp:lossy-vp8x)
         set_tests_properties(FovelleThumbnailDynamic PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
             ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
     endif()
@@ -300,11 +305,6 @@ set_tests_properties(FovelleScrollBarCoverage PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "FOVELLE_TEST_SUITE=GraphicsViewTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovelleScrollConversionStatic COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/scroll_conversion_window_static.py)
-
-add_test(NAME FovelleHDRNavigation COMMAND fovelle_tests
-    testHDRNavigationContinuity testHDRBrightnessPresentedClock testHDRBrightnessOnDisplay)
-set_tests_properties(FovelleHDRNavigation PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
-    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
 add_test(NAME FovelleTests
     COMMAND ${Python3_EXECUTABLE}

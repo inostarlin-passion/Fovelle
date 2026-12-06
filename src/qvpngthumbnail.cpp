@@ -8,6 +8,7 @@
 #include <QTransform>
 #include <QtEndian>
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 #include <png.h>
@@ -36,15 +37,31 @@ struct PngInput
 {
     QFile &file;
     qint64 remaining;
+    QByteArray buffer;
+    qsizetype offset = 0;
+    qsizetype available = 0;
 };
 
 void readPngBytes(png_structp png, png_bytep output, png_size_t count)
 {
     auto &input = *static_cast<PngInput *>(png_get_io_ptr(png));
-    if (QvAsync::isCanceled() || count > png_size_t(input.remaining)
-        || input.file.read(reinterpret_cast<char *>(output), qint64(count)) != qint64(count))
+    if (QvAsync::isCanceled() || count > png_size_t(input.remaining))
         png_error(png, "Could not read PNG data");
+
     input.remaining -= qint64(count);
+    while (count > 0) {
+        if (input.offset == input.available) {
+            input.available = input.file.read(input.buffer.data(), input.buffer.size());
+            if (input.available <= 0)
+                png_error(png, "Could not read PNG data");
+            input.offset = 0;
+        }
+        const auto buffered = std::min(count, png_size_t(input.available - input.offset));
+        std::memcpy(output, input.buffer.constData() + input.offset, buffered);
+        input.offset += qsizetype(buffered);
+        output += buffered;
+        count -= buffered;
+    }
 }
 
 int pngOrientation(png_structp png, png_infop info)
@@ -263,7 +280,7 @@ std::optional<QImage> readLargePngThumbnail(const QString &path, const int longe
         return QImage();
 
     QByteArray row(source.width() * 4, Qt::Uninitialized);
-    PngInput input{ file, fileBytes };
+    PngInput input{ file, fileBytes, QByteArray(1024 * 1024, Qt::Uninitialized) };
     QColorSpace colorSpace;
     int orientation = 1;
     std::vector<int> sampleX(sampled.width()), sampleY(sampled.height());

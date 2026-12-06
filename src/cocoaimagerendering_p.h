@@ -33,13 +33,11 @@ public:
     };
 
     virtual const QVector<Tile> &sourceTiles() const = 0;
-    virtual CGImageRef layerPreview() const { return nullptr; }
     virtual CIImage *fullSingleCIImage() const = 0;
     virtual quint64 materializedBytes() const = 0;
 };
 
-CIImage *hdrBrightnessDisplayImage(const NativeMetalImageGraph &image, CIImage *sdr, CIImage *hdr,
-                                   float headroom, float progress);
+CIImage *mapHDRHighlights(CIImage *source, float contentHeadroom, float displayHeadroom);
 QVector<float> sampleLinearHDRImage(CIImage *source);
 } // namespace CocoaImageInternal
 

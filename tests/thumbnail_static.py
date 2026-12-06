@@ -110,7 +110,7 @@ class ThumbnailWiring(unittest.TestCase):
             self.assertIn("qvpngthumbnail.cpp", (ROOT / name).read_text())
 
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
-        self.assertIn("isQuickThumbnail(path)", strip)
+        self.assertIn("isQuickThumbnail(path, file.bytes)", strip)
         self.assertIn("QVImageLoader::fileVersion(path) != file.version", strip)
 
     def test_large_tiff_admission_is_format_scoped(self):
@@ -139,7 +139,7 @@ class ThumbnailWiring(unittest.TestCase):
                       "kCGImagePropertyColorModelCMYK"):
             self.assertIn(guard, large)
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
-        guards = ("thumbnailMayReadContent", "isQuickThumbnail(path)", "readThumbnail(",
+        guards = ("thumbnailMayReadContent", "isQuickThumbnail(path, file.bytes)", "readThumbnail(",
                   "QVImageLoader::fileVersion(path) != file.version")
         positions = [strip.index(guard) for guard in guards]
         self.assertEqual(positions, sorted(positions))

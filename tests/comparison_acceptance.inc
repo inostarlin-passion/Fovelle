@@ -935,6 +935,7 @@ void WindowBehaviorTests::testCompareFormatCoverage_data()
 
 void WindowBehaviorTests::testHdrHeifNativePlayback()
 {
+    ScopedHDRTestDisplay display;
     CompareFixture fixture;
     auto *view = fixture.reference();
     const auto path = QStringLiteral(FOVELLE_TEST_FIXTURE_DIR) + "/heif-display/PQ.avifs";
@@ -944,16 +945,17 @@ void WindowBehaviorTests::testHdrHeifNativePlayback()
     QTRY_COMPARE(movie.currentFrameNumber(), 1);
     view->setPaused(true);
     const auto renderState = [&] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
-    QTRY_VERIFY(renderState().firstFramePresented && renderState().persistentHDRSurfaceReady);
+    QTRY_VERIFY(renderState().firstFramePresented && renderState().nativeSurfacePrepared);
+    QCOMPARE(renderState().firstPresentedHeadroom, 1.0F);
     QVERIFY(view->getCurrentFileDetails().isNativeHDRLoaded);
     QCOMPARE(view->getCurrentFileDetails().hdrMetadata.transferFunction, QString("PQ"));
     const auto before = renderState();
     view->jumpToNextFrame();
     QTRY_COMPARE(movie.currentFrameNumber(), 2);
-    QTRY_VERIFY(renderState().persistentHDRSurfaceReady);
+    QTRY_VERIFY(renderState().presentedRenderGeneration > before.presentedRenderGeneration);
     QCOMPARE(renderState().geometryGeneration, before.geometryGeneration);
-    QCOMPARE(renderState().transitionProgress, 1.0F);
-    QVERIFY(renderState().layerContentsHeadroom > 1.0F);
+    QTRY_COMPARE(renderState().presentedBrightnessProgress, 1.0F);
+    QVERIFY(renderState().presentedHeadroom > 1.0F);
     QVERIFY(!renderState().holdingPreviousFrame);
 
     const auto collection = QStringLiteral(FOVELLE_TEST_FIXTURE_DIR)

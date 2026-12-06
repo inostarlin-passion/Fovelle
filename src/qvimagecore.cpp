@@ -58,22 +58,13 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
         }
     });
 
-    connect(&imageLoader, &QVImageLoader::imagePreviewReady, this,
-            [this](quint64 requestId, const ReadData &readData) {
-                if (requestId != pendingLoadRequestId)
-                    return;
-                previewRequestId = requestId;
-                loadPixmap(readData);
-            });
     connect(&imageLoader, &QVImageLoader::imageReady, this,
             [this](const quint64 requestId, const ReadData &readData) {
                 if (requestId != pendingLoadRequestId)
                     return;
 
                 const bool debouncePreloading = pendingLoadDebouncesPreloading;
-                const bool refinement = previewRequestId == requestId;
                 pendingLoadRequestId = 0;
-                previewRequestId = 0;
                 pendingNavigationIndex = -1;
                 pendingPage = -1;
                 thumbnailValidating = false;
@@ -85,8 +76,7 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
                     refreshDesiredImages();
                     return;
                 }
-                if (!refinement || !readData.errorData)
-                    loadPixmap(readData, false, refinement);
+                loadPixmap(readData);
 
                 // A fileChanged handler may have synchronously requested another image.
                 if (loadInProgress
@@ -334,10 +324,9 @@ void QVImageCore::setComparisonPreloadsSuspended(bool suspended)
     refreshDesiredImages();
 }
 
-void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage, bool refinement)
+void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
 {
-    if (!refinement)
-        emit fileChanging();
+    emit fileChanging();
     displayedResources = readData.resources;
 
     if (readData.errorData.has_value()) {
@@ -386,7 +375,7 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage, boo
     currentFileDetails.isNativeSDRLoaded = loadedSDRImage != nullptr;
     currentFileDetails.isVectorLoaded = loadedVectorImage.isValid();
     currentFileDetails.dimensions = readData.dimensions;
-    currentFileDetails.proxyOnly = readData.previewOnly;
+    currentFileDetails.fileVersion = readData.fileVersionStamp;
     currentFileDetails.imageIndex = readData.imageIndex;
     currentFileDetails.imageCount = readData.imageCount;
     if (loadedVectorImage.isValid())
@@ -401,7 +390,6 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage, boo
         currentFileDetails.baseImageSize = loadedPixmap.size();
     currentFileDetails.loadedPixmapSize = currentFileDetails.isNativeHDRLoaded
                     || currentFileDetails.isNativeSDRLoaded || currentFileDetails.isVectorLoaded
-                    || currentFileDetails.proxyOnly
             ? currentFileDetails.baseImageSize
             : loadedPixmap.size();
     currentFileDetails.targetColorSpace = targetColorSpace;
@@ -448,10 +436,7 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage, boo
         currentFileDetails.hdrMetadata = { };
     }
 
-    if (refinement)
-        emit imageRefined();
-    else
-        emit fileChanged();
+    emit fileChanged();
 }
 
 void QVImageCore::closeImage(const bool stayInDir)
@@ -473,7 +458,6 @@ void QVImageCore::closeImage(const bool stayInDir)
     fileOrLoadPending = false;
     pendingNavigationIndex = -1;
     pendingPage = -1;
-    previewRequestId = 0;
 
     emit fileChanging();
     FileDetails emptyDetails;

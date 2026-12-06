@@ -1319,6 +1319,73 @@ void WindowBehaviorTests::testThumbnailCorpus()
     QCOMPARE(QVImageLoader::fileVersion(original), originalVersion);
 }
 
+void WindowBehaviorTests::testThumbnailOpenReportedFiles_data()
+{
+    QTest::addColumn<QString>("initial");
+    QTest::addColumn<QString>("clickTarget");
+    QTest::newRow("psd-to-large-png") << QStringLiteral("sdr_test/8.psd")
+                                     << QStringLiteral("sdr_test/9.png");
+    QTest::newRow("large-png") << QStringLiteral("sdr_test/9.png") << QString();
+    QTest::newRow("hdr-jpeg") << QStringLiteral("hdr_test/1.JPG") << QString();
+}
+
+void WindowBehaviorTests::testThumbnailOpenReportedFiles()
+{
+    QFETCH(QString, initial);
+    QFETCH(QString, clickTarget);
+    const auto corpus = qEnvironmentVariable("FOVELLE_THUMBNAIL_CORPUS");
+    if (corpus.isEmpty())
+        QSKIP("Set FOVELLE_THUMBNAIL_CORPUS to the mounted sample directory.");
+    const QDir root(corpus);
+    const auto path = root.filePath(initial);
+    QVERIFY(QFileInfo(path).isFile());
+    ThumbnailWindow fixture(1);
+    fixture.window.openFile(path);
+    QTRY_COMPARE_WITH_TIMEOUT(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(),
+                              path, 120000);
+    QTRY_VERIFY(fixture.strip->available());
+    fixture.strip->focusStrip();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    const auto ready = [&] {
+        const auto cells = fixture.strip->cells();
+        int visible = 0;
+        for (const auto &cell : cells) {
+            if (cell.path.isEmpty() || !fixture.strip->panelRect().intersects(cell.rect.toRect()))
+                continue;
+            if (cell.preview.isNull())
+                return false;
+            ++visible;
+        }
+        return visible > 1;
+    };
+    QElapsedTimer thumbnails;
+    thumbnails.start();
+    QTRY_VERIFY_WITH_TIMEOUT(ready(), 60000);
+    qInfo() << "VISIBLE_THUMBNAILS" << initial << thumbnails.elapsed() << "ms";
+
+    if (!clickTarget.isEmpty()) {
+        const auto target = root.filePath(clickTarget);
+        const auto cell = thumbnailCell(fixture, target);
+        QVERIFY(!cell.preview.isNull());
+        QTest::mouseClick(fixture.view->viewport(), Qt::LeftButton, { }, cell.rect.center().toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(
+                fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), target, 120000);
+        const auto &details = fixture.window.getCurrentFileDetails();
+        QVERIFY(details.isNativeSDRLoaded);
+        QCOMPARE(details.dimensions.decoded, QImageReader(target).size());
+        const auto renderState = [&] {
+            return fixture.view->nativePresentation().nativeMetalRendererDiagnostics();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(renderState().firstFramePresented, 10000);
+        const auto first = renderState();
+        QCOMPARE(first.sdrAuthoritativePresentedFrameCount, first.presentedFrameCount);
+        fixture.view->zoomAbsolute(2, Qv::CalculateViewportCenterPos);
+        QTRY_VERIFY_WITH_TIMEOUT(renderState().presentedRenderGeneration
+                                         > first.presentedRenderGeneration,
+                                 3000);
+    }
+}
+
 namespace {
 constexpr qint64 MiB = 1024 * 1024;
 
@@ -1806,22 +1873,18 @@ void WindowBehaviorTests::testThumbnailPreviewStates()
     QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), oversized);
 }
 
-void WindowBehaviorTests::testThumbnailResourceRetry()
+void WindowBehaviorTests::testThumbnailUnderSpeculativeBudgetExhaustion()
 {
     using Status = QVThumbnailStrip::PreviewStatus;
     ThumbnailWindow fixture(1);
     const auto path = createTestImage(fixture.dir, "02-retry", Qt::blue);
     QVERIFY(!path.isEmpty());
-    const auto headroom = QvImage::speculativeHeadroom();
-    QVERIFY(headroom > 0);
-    auto occupied = QvImage::reserveResources(headroom, true);
+    // A lease reserves accounting space without allocating image pixels.
+    auto occupied = QvImage::reserveResources(2048 * MiB, true);
     QVERIFY(occupied);
     revealNewThumbnail(fixture);
-    QTRY_COMPARE(thumbnailCell(fixture, path).status, Status::Limited);
-    QVERIFY(thumbnailCell(fixture, path).preview.isNull());
-
-    occupied.reset();
     QTRY_COMPARE(thumbnailCell(fixture, path).status, Status::Ready);
+    QCOMPARE(QvImage::speculativeHeadroom(), quint64(0));
     const auto cell = thumbnailCell(fixture, path);
     QVERIFY(!cell.preview.isNull());
     QCOMPARE(cell.preview.pixelColor(cell.preview.rect().center()), QColor(Qt::blue));

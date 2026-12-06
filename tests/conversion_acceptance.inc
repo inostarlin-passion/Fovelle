@@ -1582,7 +1582,8 @@ void WindowBehaviorTests::testUiCatalogsAtRuntime()
         QDialogButtonBox buttons(QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults);
         QCOMPARE(buttons.button(QDialogButtonBox::Cancel)->text(), language[4]);
         QVERIFY(buttons.button(QDialogButtonBox::RestoreDefaults)->text() != "Restore Defaults");
-        QVERIFY(about.findChild<QLabel *>("infoLabel2")->text().startsWith(language[3]));
+        QVERIFY(QTextDocumentFragment::fromHtml(about.findChild<QLabel *>("infoLabel2")->text())
+                        .toPlainText().startsWith(language[3]));
         QCOMPARE(info.findChild<QLabel *>("fileInfoImageSection")->text(), language[2]);
         ConversionDialog::showBatch();
         auto *panel = visibleConversionPanel();

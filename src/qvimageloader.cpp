@@ -46,14 +46,12 @@ std::shared_ptr<T> retainSource(const std::shared_ptr<T> &image,
 // invocation can claim a task, even when it is also queued on the visible lane.
 struct QVImageLoader::DecodeTask
 {
-    using Callback = std::function<void(const Result &, bool, bool)>;
+    using Callback = std::function<void(const Result &, bool)>;
     QHash<QVImageLoader *, Callback> subscribers;
-    std::optional<Result> preview;
     std::atomic<int> priority{ 0 };
     std::atomic<bool> claimed{ false };
     QvAsync::Ticket ticket = std::make_shared<QvAsync::State>();
     std::function<void()> work;
-    std::atomic<bool> keepRunning{ false };
     QString identity;
 
     static QHash<QString, std::weak_ptr<DecodeTask>> &registry()
@@ -79,15 +77,11 @@ struct QVImageLoader::DecodeTask
                 -priority, priority > 0 ? QvAsync::Lane::Shared : QvAsync::Lane::Foreground);
     }
 
-    void notify(const Result &result, bool changed, bool final)
+    void notify(const Result &result, bool changed)
     {
-        if (!final)
-            preview = result;
-        const auto callbacks = subscribers;
-        if (final)
-            subscribers.clear();
+        const auto callbacks = std::exchange(subscribers, { });
         for (const auto &callback : callbacks)
-            callback(result, changed, final);
+            callback(result, changed);
     }
 };
 
@@ -150,7 +144,6 @@ quint64 QVImageLoader::request(const QString &path, bool forceReload,
     entry.dimension = largestDimension;
     entry.imageIndex = imageIndex;
     entry.priority = 0;
-    entry.deliveredPreview = false;
     if (sourceLifetime)
         entry.sourceLifetime = std::move(sourceLifetime);
 
@@ -160,12 +153,6 @@ quint64 QVImageLoader::request(const QString &path, bool forceReload,
         entry.reloadAfterFinish |= forceReload;
         if (task->priority.exchange(0) > 0 && !task->claimed)
             DecodeTask::schedule(task, 0);
-        if (task->preview && !forceReload) {
-            QTimer::singleShot(0, this, [this, key, requestId, task] {
-                if (pendingRequest && pendingRequest->id == requestId && task->preview)
-                    offerPreview(key, *task->preview);
-            });
-        }
     } else if (entry.state == State::Cached) {
         const auto &result = *entry.result;
         if (forceReload || result.errorData || result.fileVersionStamp.isEmpty()) {
@@ -327,13 +314,11 @@ QVImageLoader::Result QVImageLoader::readComparisonImage(const QString &path)
 QVImageLoader::Result QVImageLoader::readThumbnailFallback(const QString &path,
                                                            int largestDimension)
 {
-    return readFile(path, largestDimension, -1, 1, { }, false, nullptr, true);
+    return readFile(path, largestDimension, -1, 1, true);
 }
 
 QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath, int largestDimension,
                                               int imageIndex, const std::atomic<int> &priority,
-                                              const PublishPreview &publish, bool hasPreview,
-                                              std::atomic<bool> *uninterruptible,
                                               bool thumbnailOnly)
 {
     if (QvAsync::isCanceled())
@@ -363,40 +348,6 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath, i
     }
 
     const auto headroom = QvImage::speculativeHeadroom();
-    const bool expensive = admission.peakBytes > qMin(headroom / 3, 192 * MiB);
-    if (!hasPreview && publish && expensive && !admission.pixelSize.isEmpty()
-        && !QvImage::underMemoryPressure()) {
-        const bool background = priority.load() > 0;
-        const auto previewPeak = qBound(72 * MiB, headroom / 8, 128 * MiB);
-        auto previewResources = QvImage::reserveResources(previewPeak, !background);
-        if (previewResources) {
-            auto preview = metadata();
-            preview.image = QVCocoaFunctions::readImageProxy(absoluteFilePath, 1024, imageIndex,
-                                                             background, previewPeak);
-            if (!preview.image.isNull()) {
-                const auto native = QVCocoaFunctions::probeImage(absoluteFilePath, imageIndex);
-                preview.previewOnly = true;
-                preview.dimensions = native.dimensions;
-                preview.dimensions.proxy = preview.image.size();
-                if (preview.dimensions.oriented.isEmpty()) {
-                    const bool transposed =
-                            (admission.pixelSize.width() > admission.pixelSize.height())
-                            != (preview.image.width() > preview.image.height());
-                    preview.dimensions.oriented =
-                            transposed ? admission.pixelSize.transposed() : admission.pixelSize;
-                }
-                preview.intrinsicSize = preview.dimensions.oriented;
-                preview.imageIndex = native.count > 1 ? native.index : 0;
-                preview.imageCount = native.count;
-                previewResources->resize(quint64(preview.image.sizeInBytes()) * 2);
-                preview.resources = std::move(previewResources);
-                publish(std::move(preview));
-            }
-        }
-    }
-    if (QvAsync::isCanceled())
-        return { };
-
     const bool speculative = priority.load() > 0;
     auto resources = speculative && admission.peakBytes > headroom / 2
             ? QvImage::ResourceReservation()
@@ -406,7 +357,7 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath, i
     if (!resources) {
         auto deferred = metadata();
         if (priority.load() > 0) {
-            deferred.previewOnly = true;
+            deferred.deferredByBudget = true;
             deferred.intrinsicSize = admission.pixelSize;
         } else {
             deferred.errorData = ErrorData{ 0, tr("Not enough memory to load this image.") };
@@ -414,8 +365,6 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath, i
         return deferred;
     }
 
-    if (uninterruptible)
-        uninterruptible->store(true);
     if (QvAsync::isCanceled())
         return { };
 
@@ -578,7 +527,7 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath, i
     retained += result.hdrImage ? result.hdrImage->retainedBytes() : 0;
     if (priority.load() > 0 && !resources->tryResize(retained) && priority.load() > 0) {
         auto deferred = metadata();
-        deferred.previewOnly = true;
+        deferred.deferredByBudget = true;
         deferred.dimensions = result.dimensions;
         return deferred;
     }
@@ -600,7 +549,7 @@ void QVImageLoader::detach(Entry &entry)
         return;
     auto task = std::exchange(entry.task, { });
     task->subscribers.remove(this);
-    if (task->subscribers.isEmpty() && (!task->keepRunning || !task->claimed)) {
+    if (task->subscribers.isEmpty()) {
         QvAsync::cancel(task->ticket);
         auto &registry = DecodeTask::registry();
         if (registry.value(task->identity).lock() == task)
@@ -629,19 +578,6 @@ void QVImageLoader::setDesiredImages(const QList<DesiredImage> &desiredImages)
     startReadyJobs();
 }
 
-void QVImageLoader::offerPreview(const QString &key, const Result &result)
-{
-    auto entry = entries.find(key);
-    if (entry == entries.end() || !pendingRequest || pendingRequest->validating
-        || pendingRequest->key != key || entry->reloadAfterFinish || entry->deliveredPreview
-        || result.image.isNull()
-        || (!pendingRequest->expectedVersion.isEmpty()
-            && pendingRequest->expectedVersion != result.fileVersionStamp))
-        return;
-    entry->deliveredPreview = true;
-    emit imagePreviewReady(pendingRequest->id, result);
-}
-
 void QVImageLoader::queueCachedDelivery(quint64 requestId, const QString &key)
 {
     const auto entry = entries.constFind(key);
@@ -656,18 +592,9 @@ void QVImageLoader::queueCachedDelivery(quint64 requestId, const QString &key)
                 auto entry = entries.find(key);
                 if (entry == entries.end())
                     return;
-                if (matches && !entry->result->previewOnly) {
+                if (matches && !entry->result->deferredByBudget) {
                     deliverResult(requestId, key);
                     return;
-                }
-                if (matches) {
-                    const auto preview = *entry->result;
-                    offerPreview(key, preview);
-                    if (!pendingRequest || pendingRequest->id != requestId)
-                        return;
-                    entry = entries.find(key);
-                    if (entry == entries.end())
-                        return;
                 }
                 entry->state = State::Queued;
                 entry->result.reset();
@@ -759,7 +686,6 @@ void QVImageLoader::startJob(const QString &key)
     const int dimension = entry->dimension;
     const int imageIndex = entry->imageIndex;
     const int priority = entry->priority;
-    const bool hasPreview = entry->deliveredPreview;
     const auto read = readFunction;
     const auto sourceLifetime = entry->sourceLifetime;
     const auto initialVersion = fileVersion(path);
@@ -778,28 +704,18 @@ void QVImageLoader::startJob(const QString &key)
         registry.insert(identity, task);
         const auto weak = std::weak_ptr<DecodeTask>(task);
         const auto relay = QvAsync::relayFor(DecodeTask::receiver());
-        task->work = [weak, read, path, dimension, imageIndex, hasPreview, initialVersion,
+        task->work = [weak, read, path, dimension, imageIndex, initialVersion,
                       sourceLifetime, identity, relay] {
             const auto active = weak.lock();
             if (!active)
                 return;
             const auto previous = QvAsync::setCurrentTicket(active->ticket);
             const auto restore = qScopeGuard([&] { QvAsync::setCurrentTicket(previous); });
-            const auto publish = [&](Result preview) {
-                if (QvAsync::isCanceled() || fileVersion(path) != initialVersion)
-                    return;
-                preview.fileVersionStamp = initialVersion;
-                preview.sourceLifetime = sourceLifetime;
-                emit relay->ready([active, preview = std::move(preview)] {
-                    active->notify(preview, false, false);
-                });
-            };
             Result result;
             if (!QvAsync::isCanceled()) {
                 try {
                     result = read ? read(path, dimension, active->priority.load() > 0)
-                                  : readFile(path, dimension, imageIndex, active->priority, publish,
-                                             hasPreview, &active->keepRunning);
+                                  : readFile(path, dimension, imageIndex, active->priority);
                 } catch (const std::bad_alloc &) {
                     result.absoluteFilePath = path;
                     result.errorData = ErrorData{ 0, tr("Not enough memory to load this image.") };
@@ -815,9 +731,7 @@ void QVImageLoader::startJob(const QString &key)
                 auto &registry = DecodeTask::registry();
                 if (registry.value(identity).lock() == active)
                     registry.remove(identity);
-                if (result.previewOnly && !changed && active->preview)
-                    result = *active->preview;
-                active->notify(result, changed, true);
+                active->notify(result, changed);
             });
         };
     }
@@ -827,24 +741,17 @@ void QVImageLoader::startJob(const QString &key)
     const auto generation = ++nextJobGeneration;
     entry->generation = generation;
     entry->task = task;
-    task->subscribers.insert(this,
-                             [guard = QPointer(this), key, generation](const Result &result,
-                                                                       bool changed, bool final) {
-                                 if (!guard)
-                                     return;
-                                 if (final)
-                                     guard->jobFinished(key, generation, result, changed);
-                                 else
-                                     guard->offerPreview(key, result);
-                             });
+    task->subscribers.insert(this, [guard = QPointer(this), key, generation](
+                                           const Result &result, bool changed) {
+        if (guard)
+            guard->jobFinished(key, generation, result, changed);
+    });
     if (create) {
         DecodeTask::schedule(task, priority);
         emit loadStarted(path, priority);
     } else {
         if (priority == 0 && task->priority.exchange(0) > 0 && !task->claimed)
             DecodeTask::schedule(task, 0);
-        if (task->preview)
-            offerPreview(key, *task->preview);
     }
 }
 
@@ -868,7 +775,7 @@ void QVImageLoader::jobFinished(const QString &key, quint64 generation, Result r
         result = { };
         result.absoluteFilePath = entry->path;
         result.versionMismatch = true;
-    } else if (entry->reloadAfterFinish || changedDuringRead || (visible && result.previewOnly)) {
+    } else if (entry->reloadAfterFinish || changedDuringRead || (visible && result.deferredByBudget)) {
         entry->state = State::Queued;
         entry->reloadAfterFinish = false;
         entry->result.reset();

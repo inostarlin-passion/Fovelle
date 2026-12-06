@@ -64,12 +64,11 @@ private:
     void updateSequenceFrame();
     void updateActivationForImage();
     bool nativeImageFullyVisible(const QVCocoaFunctions::HDRRendererDiagnostics &state) const;
-    void updateQtProxyVisibility(const QVCocoaFunctions::HDRRendererDiagnostics &state);
+    void updateQtProxyVisibility();
 
     QVGraphicsView &view;
     std::unique_ptr<QVCocoaFunctions::HDRRenderer> renderer;
     bool activeRequested = true;
-    quint64 requestGeneration = 0;
 };
 
 #endif

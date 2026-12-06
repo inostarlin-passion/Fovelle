@@ -1070,7 +1070,7 @@ private:
 class NativeSDRImage final : public NativeSDRGraph
 {
 public:
-    NativeSDRImage(CGImageRef image, const bool alpha, const QImage &preview = { })
+    NativeSDRImage(CGImageRef image, const bool alpha)
         : materializedImage(image ? CGImageRetain(image) : nullptr),
           sourceSize(image ? QSize(static_cast<int>(CGImageGetWidth(image)),
                                    static_cast<int>(CGImageGetHeight(image)))
@@ -1087,8 +1087,6 @@ public:
                                       : 0;
         buildFullSingleImage();
         buildTiles();
-        if (!preview.isNull())
-            previewLayerImage = createQImageBand(preview, 0, preview.height());
         // `fullSingleImage` and every tile retain exactly the providers they
         // need. Drop this extra whole-image ownership before interaction; the
         // loader still owns its decode long enough to build the bounded Qt
@@ -1154,8 +1152,6 @@ public:
                 CGImageRelease(tile.layerImage);
         }
         [fullSingleImage release];
-        if (previewLayerImage)
-            CGImageRelease(previewLayerImage);
         if (materializedImage)
             CGImageRelease(materializedImage);
     }
@@ -1168,7 +1164,6 @@ public:
     const QVCocoaFunctions::HDRMetadata &rendererMetadata() const override { return imageMetadata; }
     bool isHDR() const override { return false; }
     const QVector<Tile> &sourceTiles() const override { return tiles; }
-    CGImageRef layerPreview() const override { return previewLayerImage; }
     CIImage *fullSingleCIImage() const override { return fullSingleImage; }
     quint64 materializedBytes() const override { return materializedByteCount; }
     quint64 retainedBytes() const override
@@ -1193,6 +1188,28 @@ public:
     {
         if (!backingImage.isNull())
             return backingImage;
+        if (!compactTiles.isEmpty()) {
+            QImage output(sourceSize, compactTiles.first().format());
+            if (output.isNull())
+                return { };
+            output.setColorSpace(compactTiles.first().colorSpace());
+            const int bytesPerPixel = output.depth() / 8;
+            for (qsizetype i = 0; i < tiles.size(); ++i) {
+                const auto &tile = tiles[i];
+                const auto &pixels = compactTiles[i];
+                const int x = int(tile.coreRect.origin.x);
+                const int y = sourceSize.height() - int(CGRectGetMaxY(tile.coreRect));
+                const int offsetX = x - int(tile.dataRect.origin.x);
+                const int offsetY = int(CGRectGetMaxY(tile.dataRect) - CGRectGetMaxY(tile.coreRect));
+                const size_t rowBytes = size_t(tile.coreRect.size.width) * bytesPerPixel;
+                for (int row = 0; row < int(tile.coreRect.size.height); ++row) {
+                    std::memcpy(output.scanLine(y + row) + qsizetype(x) * bytesPerPixel,
+                                pixels.constScanLine(offsetY + row) + offsetX * bytesPerPixel,
+                                rowBytes);
+                }
+            }
+            return output;
+        }
         if (tiles.isEmpty())
             return { };
         QImage output(sourceSize, QImage::Format_RGBA8888_Premultiplied);
@@ -1442,6 +1459,10 @@ private:
         constexpr int SamplingBorder = 2;
         const int width = sourceSize.width();
         const int height = sourceSize.height();
+        if (backingImage.sizeInBytes() > std::numeric_limits<qint32>::max()) {
+            buildCompactQImageTiles(TileSize, SamplingBorder);
+            return;
+        }
         const qsizetype stride = backingImage.bytesPerLine();
         const int safeRows = int(qMin<qsizetype>(
                 TileSize, std::numeric_limits<qint32>::max() / stride - 2 * SamplingBorder));
@@ -1451,9 +1472,7 @@ private:
             const QRect rowCore(0, coreY, width, std::min(safeRows, height - coreY));
             const QRect rowData = rowCore.adjusted(0, -SamplingBorder, 0, SamplingBorder)
                                           .intersected(QRect(0, 0, width, height));
-            // Every provider is a full-width horizontal band below 2 GiB.
-            // Tile crops retain that bounded provider, while the implicitly
-            // shared QImage keeps one authoritative full-resolution decode.
+            // Normal crops share the pixel storage of the decoded image.
             CGImageRef bandImage = createQImageBand(backingImage, rowData.y(), rowData.height());
             if (!bandImage)
                 continue;
@@ -1473,10 +1492,51 @@ private:
         }
     }
 
+    void buildCompactQImageTiles(int tileSize, int border)
+    {
+        // A crop of a wide CGImage may still import the whole backing band.
+        // Give every large-image layer an independent, tightly packed provider.
+        // Once all providers are built they own the only full-resolution pixels.
+        const QRect source(QPoint(), sourceSize);
+        quint64 retainedBytes = 0;
+        for (int y = 0; y < sourceSize.height(); y += tileSize) {
+            for (int x = 0; x < sourceSize.width(); x += tileSize) {
+                if (QvAsync::isCanceled())
+                    break;
+                const QRect core = QRect(x, y, tileSize, tileSize).intersected(source);
+                const QRect data = core.adjusted(-border, -border, border, border)
+                                           .intersected(source);
+                const QImage pixels = backingImage.copy(data);
+                const auto provider = createQImageBand(pixels, 0, pixels.height());
+                if (!provider)
+                    break;
+                const auto count = tiles.size();
+                appendTile(provider, data, core);
+                CGImageRelease(provider);
+                if (tiles.size() == count)
+                    break;
+                compactTiles.append(pixels);
+                retainedBytes += quint64(pixels.sizeInBytes());
+            }
+            const auto columns = (sourceSize.width() - 1) / tileSize + 1;
+            if (tiles.size() != qsizetype(y / tileSize + 1) * columns) {
+                for (const auto &tile : std::as_const(tiles)) {
+                    [tile.image release];
+                    CGImageRelease(tile.layerImage);
+                }
+                tiles.clear();
+                compactTiles.clear();
+                return;
+            }
+        }
+        materializedByteCount = retainedBytes;
+        backingImage = { };
+    }
+
     CGImageRef materializedImage{ nullptr };
     QImage backingImage;
+    QVector<QImage> compactTiles;
     quint64 materializedByteCount{ 0 };
-    CGImageRef previewLayerImage{ nullptr };
     CIImage *fullSingleImage{ nil };
     QVector<Tile> tiles;
     QSize sourceSize;
@@ -2495,14 +2555,10 @@ QVCocoaFunctions::ImageProbe QVCocoaFunctions::probeImage(const QString &path, i
     }
 }
 
-QImage QVCocoaFunctions::readImageProxy(const QString &path, int largestDimension, int imageIndex,
-                                        bool streamPNG, quint64 availableBytes)
+QImage QVCocoaFunctions::readImageProxy(const QString &path, int largestDimension,
+                                        quint64 availableBytes)
 {
-    if (streamPNG) {
-        bool limited = false;
-        if (auto proxy = readLargePngThumbnail(path, largestDimension, 0, 0, limited); proxy)
-            return std::move(*proxy);
-    }
+    constexpr int imageIndex = -1;
     if (probePngHeader(path))
         return { }; // PNG has no cheap random-access subsampled decode.
     @autoreleasepool {
@@ -2630,7 +2686,7 @@ static bool readNefxSDR(CGImageSourceRef source, CGImagePropertyOrientation orie
     const auto releaseDeveloped = qScopeGuard([developed] { CGImageRelease(developed); });
 
     QImage preview = imageFromCGImage(developed, proxyLimit);
-    auto native = std::make_shared<NativeSDRImage>(developed, sourceHasAlpha(source), preview);
+    auto native = std::make_shared<NativeSDRImage>(developed, sourceHasAlpha(source));
     if (native->sourceTiles().isEmpty())
         return false;
     result.image = std::move(preview);
@@ -3019,7 +3075,7 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                         CGColorSpaceRef fallbackColorSpace = colorSyncDisplayP3ColorSpace(false);
                         CIContext *context = metalCIContext(workingColorSpace, fallbackColorSpace);
                         result.image = imageFromCIImage(processedSDR, context, fallbackColorSpace,
-                                                        isNefx ? proxyLimit : 0);
+                                                        proxyLimit);
                         if (context)
                             [context clearCaches];
                         if (workingColorSpace)
@@ -3068,7 +3124,7 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                         CIImage *coldOpenImage = sdrImage
                                 ?: embeddedRawProxy ?: sdrRawFilter.previewImage;
                         result.image = imageFromCIImage(coldOpenImage, context, fallbackColorSpace,
-                                                        isNefx ? proxyLimit : 0);
+                                                        proxyLimit);
                     }
 
                     // CIRAWFilter currently reports contentHeadroom == 0 for
@@ -3281,11 +3337,8 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                         }
                         result.hdrImage = std::make_shared<NativeHDRImage>(hdrImage, sdrImage,
                                                                            result.hdrMetadata);
-                        // This is the inactive-focus endpoint too, not only a
-                        // short-lived loading placeholder. Keep every source
-                        // pixel so the stable SDR image remains as detailed as
-                        // the native HDR presentation at arbitrary zoom.
-                        result.image = imageFromCIImage(sdrImage, context, fallbackColorSpace, 0);
+                        result.image = imageFromCIImage(sdrImage, context, fallbackColorSpace,
+                                                        fallbackLargestDimension);
                         if (context)
                             [context clearCaches];
                         if (workingColorSpace)

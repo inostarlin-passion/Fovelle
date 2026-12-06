@@ -41,6 +41,7 @@ struct HDRRendererDiagnostics
     bool firstFrameSubmitted{ false };
     bool firstFramePresented{ false };
     bool hdrPreparationInFlight{ false };
+    bool hdrPreparationFailed{ false };
     bool hdrPrepared{ false };
     bool usesCoreImageManagedIntermediates{ false };
     bool preparedGeometryActive{ false };
@@ -83,6 +84,9 @@ struct HDRRendererDiagnostics
     quint64 backgroundUpdateCount{ 0 };
     float transitionProgress{ 0.0F };
     float presentedBrightnessProgress{ 0.0F };
+    float presentedHeadroom{ 1.0F };
+    float firstPresentedHeadroom{ 1.0F };
+    double timeSinceFirstPresentationMilliseconds{ 0.0 };
     double maximumPresentedBrightnessStep{ 0.0 };
     quint64 presentedIntermediateBrightnessFrames{ 0 };
     int requestedDrawableWidth{ 0 };
@@ -90,6 +94,8 @@ struct HDRRendererDiagnostics
     int actualTextureWidth{ 0 };
     int actualTextureHeight{ 0 };
     bool drawableGeometryMatches{ false };
+    QRectF firstPresentedImageBounds;
+    QRectF submittedImageBounds;
     float layerOpacity{ 0.0F };
     quint64 geometryGeneration{ 0 };
     quint64 geometryResetCount{ 0 };
@@ -167,7 +173,6 @@ public:
     void setBackgroundColor(const QColor &color);
     void setCheckerboardBackground(bool enabled);
     void setSmoothScalingMode(Qv::SmoothScalingMode mode);
-    void setPresentationActive(bool active, bool animated = true);
     void invalidateGeometry();
     void refreshViewportFrame();
     void clear();
@@ -185,7 +190,7 @@ public:
     void setThumbnailOpacity(qreal opacity);
     void clearThumbnailSurface();
     HDRRendererDiagnostics diagnostics() const;
-    QVector<float> probePersistentHDRPixels() const;
+    QVector<float> probePreparedHDRPixels() const;
 
 private:
     struct Impl;

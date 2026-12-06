@@ -30,14 +30,12 @@ QRect coreImageTileRect(const QRect &topLeftPixelRect, int sourceHeight);
 // verified without depending on a particular physical display. Production
 // brightness timing and pixel interpolation use this same curve.
 qreal easedHDRTransition(qreal progress);
-qreal hdrBrightnessProgress(qreal elapsedMilliseconds, bool rapidSwitch, bool reduceMotion,
-                            qreal totalMilliseconds = 600.0);
+qreal hdrBrightnessProgress(qreal elapsedMilliseconds);
 void advanceHDRBrightnessClock(double presentedAt, double &lastPresentedAt,
                                double &elapsedMilliseconds);
 // Runs the production linear-light kernel on one float pixel for verification.
-std::array<float, 4> probeHDRBrightnessPixel(const std::array<float, 4> &sdr,
-                                             const std::array<float, 4> &hdr, float headroom,
-                                             float easedProgress);
+std::array<float, 4> probeHDRBrightnessPixel(const std::array<float, 4> &pixel,
+                                             float contentHeadroom, float displayHeadroom);
 
 // 64x64 linear float sample grid; sourceEndpoint bypasses display processing
 // and supplies an independent decoded HDR oracle when headroom is sufficient.

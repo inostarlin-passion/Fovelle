@@ -320,12 +320,6 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
 
     // Connect graphicsview signals
     connect(graphicsView, &QVGraphicsView::fileChanged, this, &MainWindow::fileChanged);
-    connect(graphicsView, &QVGraphicsView::imageRefined, this, [this] {
-        disableActions();
-        buildWindowTitle();
-        if (info && info->isVisible())
-            refreshProperties();
-    });
     connect(graphicsView, &QVGraphicsView::folderInfoChanged, this, [this] {
         buildWindowTitle();
         disableActions();
