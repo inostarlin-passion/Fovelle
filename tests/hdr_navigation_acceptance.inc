@@ -94,10 +94,8 @@ void WindowBehaviorTests::testHDRBrightnessOnDisplay()
     const auto final = state();
     qInfo() << "HDR_BRIGHTNESS" << QFileInfo(path).fileName() << final.contentHeadroom
             << final.presentedIntermediateBrightnessFrames << final.maximumPresentedBrightnessStep;
-    if (!QVCocoaFunctions::reduceThumbnailMotion()) {
-        QVERIFY(final.presentedIntermediateBrightnessFrames >= 5);
-        QVERIFY(final.maximumPresentedBrightnessStep < 0.24);
-    }
+    QVERIFY(final.firstVisibleFrameUsesFinalHeadroom);
+    QCOMPARE(final.presentedIntermediateBrightnessFrames, 0);
     QVERIFY(final.targetHeadroom > 1.001F);
     window.close();
 }

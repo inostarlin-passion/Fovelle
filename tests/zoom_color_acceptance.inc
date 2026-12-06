@@ -599,22 +599,24 @@ void ImageCoreAndMovieTests::testHDRPersistentSurfaceMetadata()
     QVERIFY(QTest::qWaitForWindowActive(&window, 3000));
     auto *view = window.findChild<QVGraphicsView *>();
     QVERIFY(view);
+    // Explicit opens are decoded on the two-worker foreground lane.
+    constexpr int foregroundWorkers = 2;
     auto entered = std::make_shared<QSemaphore>();
     auto release = std::make_shared<QSemaphore>();
-    const auto unblock = qScopeGuard([release] { release->release(4); });
+    const auto unblock = qScopeGuard([release] { release->release(foregroundWorkers); });
     if (loadDelayMs > 0) {
-        for (int worker = 0; worker < 4; ++worker)
+        for (int worker = 0; worker < foregroundWorkers; ++worker)
             QvAsync::schedule([entered, release] {
                 entered->release();
                 release->acquire();
-            });
-        QVERIFY(entered->tryAcquire(4, 10000));
+            }, 0, QvAsync::Lane::Foreground);
+        QVERIFY(entered->tryAcquire(foregroundWorkers, 10000));
     }
     QElapsedTimer loadTimer;
     loadTimer.start();
     if (loadDelayMs > 0)
         QTimer::singleShot(loadDelayMs, Qt::PreciseTimer, &window,
-                           [release] { release->release(4); });
+                           [release] { release->release(foregroundWorkers); });
     QString path = fixture;
     if (!QDir::isAbsolutePath(fixture)) {
         // Metadata restoration is a single-image test. Keep adjacent RAW files
@@ -643,8 +645,8 @@ void ImageCoreAndMovieTests::testHDRPersistentSurfaceMetadata()
     view->nativePresentation().setHDRPresentationActive(false);
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1");
     QTest::qWait(700);
-    // A partially recovered display requires a tone-mapped endpoint whose
-    // metadata must describe those actual pixels, including the SDR boundary.
+    // A partially recovered display must keep the tagged source pixels
+    // intact while the compositor adapts them.
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", QByteArray::number((content + 1.0F) / 2.0F));
     dialog->close();
     window.activateWindow();

@@ -1370,10 +1370,6 @@ void QVGraphicsView::postLoad()
     const bool retainPrevious = !comparison || comparison->candidateView() != this;
     presentation->configureImage(retainPrevious);
     updateViewportOpacityContract();
-    // Keep the bounded SDR proxy visible until a correctly sized Metal frame
-    // has actually reached the display. It is a seamless placeholder, not the
-    // authoritative native SDR/HDR representation.
-    loadedPixmapItem->setVisible(true);
     loadedPixmapItem->setTransform(QTransform());
     const QSize fallbackSize = imageCore.getLoadedPixmap().size();
     const QSize sourceSize = getCurrentFileDetails().loadedPixmapSize;

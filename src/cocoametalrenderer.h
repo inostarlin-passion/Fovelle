@@ -161,6 +161,7 @@ public:
 
     bool isAvailable() const;
     bool setImage(const HDRImagePtr &image, bool retainPrevious = true);
+    bool setSequenceFrame(const HDRImagePtr &image);
     bool setSDRImage(const SDRImagePtr &image, bool retainPrevious = true);
     void setBackgroundColor(const QColor &color);
     void setCheckerboardBackground(bool enabled);

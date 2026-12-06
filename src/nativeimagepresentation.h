@@ -61,6 +61,8 @@ private:
     void configureImage(bool retainPrevious);
     void updateSequenceFrame();
     void updateActivationForImage();
+    bool nativeImageFullyVisible(const QVCocoaFunctions::HDRRendererDiagnostics &state) const;
+    void updateQtProxyVisibility(const QVCocoaFunctions::HDRRendererDiagnostics &state);
 
     QVGraphicsView &view;
     std::unique_ptr<QVCocoaFunctions::HDRRenderer> renderer;

@@ -91,6 +91,7 @@ static CGImageRef createNativeImageCGImage(const QImage &source)
 
 - (instancetype)initWithMetalLayer:(CAMetalLayer *)layer;
 - (void)resetForImage;
+- (void)setMetalLayer:(CAMetalLayer *)layer;
 - (void)setMetalDisplayLink:(CAMetalDisplayLink *)link;
 - (void)invalidate;
 @end
@@ -112,6 +113,12 @@ static CGImageRef createNativeImageCGImage(const QImage &source)
     firstFramePresented = NO;
     hdrPreparationInFlight = NO;
     hdrPrepared = NO;
+}
+
+- (void)setMetalLayer:(CAMetalLayer *)layer
+{
+    [metalLayer release];
+    metalLayer = [layer retain];
 }
 
 - (void)setMetalDisplayLink:(CAMetalDisplayLink *)link
@@ -187,6 +194,7 @@ struct HDRFrameFlowState
     std::atomic<quint64> missedTargetDeadlineCount{ 0 };
     std::atomic<double> lastPresentedTime{ 0.0 };
     std::atomic<float> presentedBrightnessProgress{ 0.0F };
+    std::atomic<float> presentedHeadroom{ 1.0F };
     std::atomic<double> maximumPresentedBrightnessStep{ 0.0 };
     std::atomic<quint64> presentedIntermediateBrightnessFrames{ 0 };
     std::atomic<double> lastGPUExecutionMilliseconds{ 0.0 };
@@ -207,6 +215,7 @@ void updateAtomicMaximum(std::atomic<double> &destination, const double value)
 struct HDRPersistentSurfaceGate
 {
     std::atomic<void *> owner{ nullptr };
+    std::atomic<quint64> surfaceSerial{ 0 };
 };
 } // namespace
 namespace {
@@ -370,23 +379,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             persistentImageLayer.preferredDynamicRange = CADynamicRangeHigh;
 #endif
 
-        metalLayer = [[CAMetalLayer layer] retain];
-        metalLayer.device = device;
-        metalLayer.pixelFormat = MTLPixelFormatRGBA16Float;
-        metalLayer.framebufferOnly = NO;
-        metalLayer.opaque = YES;
-        metalLayer.colorspace = outputColorSpace;
-        metalLayer.wantsExtendedDynamicRangeContent = YES;
-        metalLayer.presentsWithTransaction = NO;
-        metalLayer.allowsNextDrawableTimeout = YES;
-        metalLayer.maximumDrawableCount = 3;
-        metalLayer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
-        if (@available(macOS 15.0, *))
-            metalLayer.toneMapMode = CAToneMapModeAutomatic;
-#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
-        if (@available(macOS 26.0, *))
-            metalLayer.preferredDynamicRange = CADynamicRangeHigh;
-#endif
+        metalLayer = createMetalLayer(true);
 
         // UI which overlaps HDR pixels must belong to the same native layer
         // tree as the drawable. A transparent QWidget is composited from Qt's
@@ -505,43 +498,12 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 #endif
             if (!imageIsHDR || !presentationActiveRequested)
                 return;
-            NSScreen *screen = nativeView.window.screen ?: NSScreen.mainScreen;
-            float current = screen ? screen.maximumExtendedDynamicRangeColorComponentValue : 1.0F;
-            bool valid = false;
-            const float override = qgetenv("FOVELLE_TEST_DISPLAY_HEADROOM").toFloat(&valid);
-            if (valid)
-                current = std::max(1.0F, override);
-            const float currentOverride =
-                    qgetenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM").toFloat(&valid);
-            if (valid)
-                current = std::max(1.0F, currentOverride);
-            if (@available(macOS 15.0, *)) {
-                if (persistentSurfaceReady || persistentSurfacePreparationInFlight) {
-                    // The compositor adapts the tagged full-HDR CGImage.
-                    // Baking transient display headroom into these pixels
-                    // would limit the very EDR content that restores headroom.
-                    state.displayCurrentHeadroom = std::max(1.0F, current);
-                    state.displayRenderingHeadroom = state.displayCurrentHeadroom;
-                    return;
-                }
-            }
-            // Drawables can update diagnostics while an older persistent
-            // surface is still being prepared. Compare the cached/job pixels'
-            // headroom, not a value that another render can overwrite.
-            const float surfaceHeadroom =
-                    persistentSurfaceReady || persistentSurfacePreparationInFlight
-                    ? persistentSurfaceHeadroom
-                    : state.displayRenderingHeadroom;
-            if (std::abs(current - surfaceHeadroom) < 0.001F)
-                return;
-            if (persistentSurfaceReady || persistentSurfacePreparationInFlight) {
-                discardPersistentSurface(true);
-                state.displayRenderingHeadroom = std::max(1.0F, current);
-                state.displayCurrentHeadroom = state.displayRenderingHeadroom;
-                schedulePersistentSurfacePreparation();
-            } else if (brightnessPresentedAt >= 0.0 && state.transitionProgress >= 0.999F) {
+            const float previous = state.displayRenderingHeadroom;
+            refreshDisplayHeadroom();
+            if (!persistentSurfaceReady && !persistentSurfacePreparationInFlight
+                && !compositorMapsMetalHDR()
+                && std::abs(state.displayRenderingHeadroom - previous) >= 0.001F)
                 render(latestViewportSize, latestCorners, 1.0, false);
-            }
         });
         headroomMonitor->start();
         setBackgroundColor(backgroundColor);
@@ -551,6 +513,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     {
         delete headroomMonitor;
         persistentSurfaceGate->owner.store(nullptr);
+        ++persistentSurfaceGate->surfaceSerial;
         if (displayLink) {
             displayLink.paused = YES;
             displayLink.delegate = nil;
@@ -573,6 +536,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         [navigationOverlayLayer removeFromSuperlayer];
+        clearRetainedMetalLayer();
         [presentationContainerLayer removeFromSuperlayer];
         [CATransaction commit];
         [presentationState release];
@@ -795,15 +759,15 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         [presentationContainerLayer removeAnimationForKey:@"fovelle.hdr.presentation"];
         presentationContainerLayer.hidden = NO;
         presentationContainerLayer.opacity = targetOpacity;
-        [CATransaction commit];
 
-        if (!animated || !imageIsHDR || distance <= 0.001F) {
+        if (!animated || !imageIsHDR || distance <= 0.001F
+            || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+            [CATransaction commit];
             finishPresentationTransition(transitionGeneration, imageGeneration);
             return;
         }
 
-        const CFTimeInterval fullTransitionDuration =
-                NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0.0 : 0.45;
+        constexpr CFTimeInterval fullTransitionDuration = 0.45;
         const CFTimeInterval duration =
                 std::max<CFTimeInterval>(0.08, fullTransitionDuration * distance);
         CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"opacity"];
@@ -813,6 +777,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         animation.timingFunction =
                 [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
         [presentationContainerLayer addAnimation:animation forKey:@"fovelle.hdr.presentation"];
+        [CATransaction commit];
         presentationAnimationInFlight = true;
         state.presentationAnimationInFlight = true;
         state.layerOpacity = startOpacity;
@@ -831,7 +796,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
     void setPresentationActive(const bool active, const bool animated)
     {
-        if (presentationActiveRequested == active && presentationAnimationInFlight)
+        if (presentationActiveRequested == active)
             return;
         presentationActiveRequested = active;
         applyPresentationTarget(animated);
@@ -1314,6 +1279,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             holdingPreviousFrame = false;
             discardPersistentSurface(false);
         }
+        clearRetainedMetalLayer();
         persistentSDRTileLayer.hidden = NO;
         persistentSDRTileLayer.opacity = 1.0F;
         persistentImageLayer.hidden = YES;
@@ -1339,8 +1305,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     void discardPersistentSurface(const bool keepVisible)
     {
         persistentSurfacePreparationInFlight = false;
-        persistentSurfacePreparationGeneration = 0;
-        ++persistentSurfaceSerial;
+        ++persistentSurfaceGate->surfaceSerial;
         persistentSurfaceReady = false;
         state.persistentHDRSurfaceReady = false;
         state.persistentHDRSurfaceBytes = 0;
@@ -1420,126 +1385,134 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         ++state.compositorGeometryUpdateCount;
     }
 
-    void installPersistentSurface(CGImageRef surface, const NSUInteger generation,
-                                  const double preparationMilliseconds)
+    void presentPersistentSurface()
     {
-        if (generation != presentationState->generation
-            || generation != persistentSurfacePreparationGeneration)
+        if (!persistentSurfaceReady || latestViewportSize.isEmpty() || latestCorners.size() < 4)
             return;
 
-        persistentSurfacePreparationInFlight = false;
-        state.persistentHDRSurfacePreparationMilliseconds = preparationMilliseconds;
-        if (!surface)
-            return;
-
-        if (persistentImage)
-            CGImageRelease(persistentImage);
-        persistentImage = CGImageRetain(surface);
-        persistentSurfaceReady = true;
-        state.persistentHDRSurfaceReady = true;
-        state.persistentHDRSurfaceBytes =
-                static_cast<quint64>(CGImageGetBytesPerRow(surface)) * CGImageGetHeight(surface);
-
+        const bool firstReveal = !presentationState->firstFramePresented;
+        if (firstReveal && imageIsHDR)
+            refreshDisplayHeadroom();
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        persistentImageLayer.opaque = !image || !image->sequenceHasAlpha();
-        persistentImageLayer.contents = reinterpret_cast<id>(surface);
-        if (@available(macOS 15.0, *)) {
-            state.targetHeadroom = CGImageGetContentHeadroom(surface);
-            state.layerContentsHeadroom = state.targetHeadroom;
-        }
-#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
-        if (@available(macOS 26.0, *))
-            persistentImageLayer.contentsHeadroom = CGImageGetContentHeadroom(surface);
-#endif
+        persistentImageLayer.opaque = !image->sequenceHasAlpha();
+        persistentImageLayer.contents = reinterpret_cast<id>(persistentImage);
+        state.targetHeadroom = std::max(1.0F, CGImageGetContentHeadroom(persistentImage));
+        state.layerContentsHeadroom = state.targetHeadroom;
+        // The CGImage already carries its source headroom. The compositor uses
+        // the same tagged surface as the current display's headroom changes.
         persistentImageLayer.contentsScale = 1.0;
         persistentImageLayer.hidden = NO;
         persistentImageLayer.opacity = 1.0F;
+        clearRetainedMetalLayer();
+        if (holdingPreviousFrame && !persistentSDRTileLayer.hidden)
+            clearPersistentSDRTileSurface();
         viewportBackgroundLayer.hidden = NO;
-        // The viewport drawable and persistent image contain the same final
-        // HDR endpoint.  Switch both visibility and geometry in one Core
-        // Animation transaction, then keep the drawable pool idle.
         metalLayer.opacity = 0.0F;
         metalLayer.hidden = YES;
-        [CATransaction commit];
         updatePersistentSurfaceGeometry(latestViewportSize, latestCorners);
-        state.layerOpacity = currentPresentationOpacity();
+
+        holdingPreviousFrame = false;
+        presentationState->firstFrameSubmitted = YES;
+        presentationState->firstFramePresented = YES;
+        presentationState->hdrPrepared = YES;
+        state.drawableGeometryMatches = true;
+        state.transitionProgress = 1.0F;
+        frameFlow->presentedBrightnessProgress.store(1.0F);
+        if (firstReveal) {
+            frameFlow->firstVisibleFrameUsesFinalHeadroom.store(true);
+            applyPresentationTarget(false);
+        } else {
+            setExtendedDynamicRangeEnabled(
+                    imageIsHDR && (presentationActiveRequested || presentationAnimationInFlight));
+        }
+        [CATransaction commit];
         renderPending = false;
-        if (displayLink)
-            displayLink.paused = YES;
+        displayLink.paused = YES;
+    }
+
+    void installPersistentSurface(CGImageRef surface, const double preparationMilliseconds)
+    {
+        persistentSurfacePreparationInFlight = false;
+        state.persistentHDRSurfacePreparationMilliseconds = preparationMilliseconds;
+        if (!surface) {
+            persistentSurfaceUnavailable = true;
+            render(latestViewportSize, latestCorners, 1.0, false);
+            return;
+        }
+
+        const auto previous = persistentImage;
+        persistentImage = CGImageRetain(surface);
+        if (previous)
+            CGImageRelease(previous);
+        persistentSurfaceReady = true;
+        state.persistentHDRSurfaceBytes =
+                static_cast<quint64>(CGImageGetBytesPerRow(surface)) * CGImageGetHeight(surface);
+        presentPersistentSurface();
     }
 
     void schedulePersistentSurfacePreparation()
     {
-        if (!imageIsHDR || persistentSurfaceReady || persistentSurfacePreparationInFlight
-            || !preparedHDRImage || !persistentContext || !persistentSurfaceQueue)
+        if (persistentSurfacePreparationInFlight || persistentSurfaceUnavailable)
             return;
+#ifdef FOVELLE_HDR_SURFACE_TESTING
+        if (qEnvironmentVariableIsSet("FOVELLE_TEST_HDR_FORCE_METAL")) {
+            persistentSurfaceUnavailable = true;
+            return;
+        }
+#endif
 
-        const CGRect extent = CGRectIntegral(preparedHDRImage.extent);
-        if (CGRectIsEmpty(extent) || !std::isfinite(extent.size.width)
-            || !std::isfinite(extent.size.height))
-            return;
-        const quint64 width = static_cast<quint64>(extent.size.width);
-        const quint64 height = static_cast<quint64>(extent.size.height);
+        CIImage *source = image->hdrCIImage();
+        const CGRect extent = CGRectIntegral(source.extent);
         constexpr quint64 maximumPersistentBytes = 512ULL * 1024ULL * 1024ULL;
-        if (width == 0 || height == 0 || width > 16384 || height > 16384
-            || width > std::numeric_limits<quint64>::max() / height
-            || width * height > maximumPersistentBytes / 8ULL)
+        if (!source || !persistentContext || !persistentSurfaceQueue || CGRectIsEmpty(extent)
+            || !std::isfinite(extent.size.width) || !std::isfinite(extent.size.height)
+            || extent.size.width > 16384 || extent.size.height > 16384
+            || extent.size.width * extent.size.height > maximumPersistentBytes / 8ULL) {
+            persistentSurfaceUnavailable = true;
             return;
+        }
 
         persistentSurfacePreparationInFlight = true;
-        persistentSurfaceHeadroom = state.displayRenderingHeadroom;
-        persistentSurfacePreparationGeneration = presentationState->generation;
-        const NSUInteger generation = persistentSurfacePreparationGeneration;
-        const quint64 surfaceSerial = ++persistentSurfaceSerial;
-        float surfaceContentHeadroom = static_cast<float>(QVCocoaFunctions::effectiveHDRHeadroom(
-                state.contentHeadroom, state.displayRenderingHeadroom, 1.0));
-        CIImage *source = [hdrBrightnessDisplayImage(*image, preparedSDRImage, preparedHDRImage,
-                                                     state.displayRenderingHeadroom, 1.0F) retain];
-        if (@available(macOS 15.0, *)) {
-            [source release];
-            source = [preparedHDRImage retain];
-            surfaceContentHeadroom = std::max(1.0F, state.contentHeadroom);
-        }
+        const auto gate = persistentSurfaceGate;
+        const quint64 serial = ++gate->surfaceSerial;
+        const float contentHeadroom = std::max(1.0F, state.contentHeadroom);
+        [source retain];
         CIContext *surfaceContext = [persistentContext retain];
         CGColorSpaceRef surfaceColorSpace = CGColorSpaceRetain(outputColorSpace);
-        const auto gate = persistentSurfaceGate;
 #ifdef FOVELLE_HDR_SURFACE_TESTING
         const int testDelay = qBound(
                 0, qEnvironmentVariableIntValue("FOVELLE_TEST_PERSISTENT_SURFACE_DELAY_MS"), 2000);
 #endif
         dispatch_async(persistentSurfaceQueue, ^{
             @autoreleasepool {
+                if (gate->surfaceSerial.load() == serial) {
 #ifdef FOVELLE_HDR_SURFACE_TESTING
-                QThread::msleep(static_cast<unsigned long>(testDelay));
+                    QThread::msleep(static_cast<unsigned long>(testDelay));
 #endif
-                const CFTimeInterval started = CACurrentMediaTime();
-                CGImageRef surface = [surfaceContext createCGImage:source
-                                                          fromRect:extent
-                                                            format:kCIFormatRGBAh
-                                                        colorSpace:surfaceColorSpace
-                                                          deferred:NO];
-                if (@available(macOS 15.0, *)) {
-                    CGImageRef tagged = surface
-                            ? CGImageCreateCopyWithContentHeadroom(surfaceContentHeadroom, surface)
-                            : nullptr;
-                    if (surface)
-                        CGImageRelease(surface);
-                    surface = tagged;
+                    if (gate->surfaceSerial.load() == serial) {
+                        const CFTimeInterval started = CACurrentMediaTime();
+                        CGImageRef surface = [surfaceContext createCGImage:source
+                                                                  fromRect:extent
+                                                                    format:kCIFormatRGBAh
+                                                                colorSpace:surfaceColorSpace
+                                                                  deferred:NO];
+                        CGImageRef tagged = surface
+                                ? CGImageCreateCopyWithContentHeadroom(contentHeadroom, surface)
+                                : nullptr;
+                        if (surface)
+                            CGImageRelease(surface);
+                        [surfaceContext clearCaches];
+                        const double elapsed = (CACurrentMediaTime() - started) * 1000.0;
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            auto *owner = static_cast<Impl *>(gate->owner.load());
+                            if (owner && gate->surfaceSerial.load() == serial)
+                                owner->installPersistentSurface(tagged, elapsed);
+                            if (tagged)
+                                CGImageRelease(tagged);
+                        });
+                    }
                 }
-                // The CGImage is fully materialized (`deferred:NO`), so the
-                // one-shot CI evaluation cache can be released immediately.
-                // Retaining it would duplicate a substantial fraction of an
-                // 8-byte-per-pixel source while the persistent surface lives.
-                [surfaceContext clearCaches];
-                const double elapsedMilliseconds = (CACurrentMediaTime() - started) * 1000.0;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    auto *owner = static_cast<Impl *>(gate->owner.load());
-                    if (owner && owner->persistentSurfaceSerial == surfaceSerial)
-                        owner->installPersistentSurface(surface, generation, elapsedMilliseconds);
-                    if (surface)
-                        CGImageRelease(surface);
-                });
                 [source release];
                 [surfaceContext release];
                 CGColorSpaceRelease(surfaceColorSpace);
@@ -1583,15 +1556,39 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.displayCanPresent180FPS = policy.displayCanPresent180FPS;
     }
 
-    void rebuildDisplayLinkForDrawableResize()
+    CAMetalLayer *createMetalLayer(const bool edrEnabled)
+    {
+        CAMetalLayer *layer = [[CAMetalLayer layer] retain];
+        layer.device = device;
+        layer.pixelFormat = MTLPixelFormatRGBA16Float;
+        layer.framebufferOnly = NO;
+        layer.opaque = YES;
+        layer.colorspace = outputColorSpace;
+        layer.wantsExtendedDynamicRangeContent = edrEnabled;
+        layer.presentsWithTransaction = NO;
+        layer.allowsNextDrawableTimeout = YES;
+        layer.maximumDrawableCount = 3;
+        layer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+        if (@available(macOS 15.0, *))
+            layer.toneMapMode =
+                    compositorMapsMetalHDR() ? CAToneMapModeAutomatic : CAToneMapModeNever;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+        if (@available(macOS 26.0, *))
+            layer.preferredDynamicRange = edrEnabled ? CADynamicRangeHigh : CADynamicRangeStandard;
+#endif
+        layer.hidden = YES;
+        layer.opacity = 0.0F;
+        return layer;
+    }
+
+    bool rebuildDisplayLinkForDrawableResize(CAMetalLayer *layer)
     {
         if (!displayLink || !displayLinkDelegate)
-            return;
+            return false;
         if (@available(macOS 14.0, *)) {
-            CAMetalDisplayLink *replacement =
-                    [[CAMetalDisplayLink alloc] initWithMetalLayer:metalLayer];
+            CAMetalDisplayLink *replacement = [[CAMetalDisplayLink alloc] initWithMetalLayer:layer];
             if (!replacement)
-                return;
+                return false;
 
             CAMetalDisplayLink *previous = displayLink;
             previous.paused = YES;
@@ -1607,36 +1604,54 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             [presentationState setMetalDisplayLink:displayLink];
             [previous release];
             ++state.displayLinkRebuildCount;
+            return true;
         }
+        return false;
     }
 
-    bool setImage(const HDRImagePtr &newImage, bool retainPrevious = true)
+    void retainVisibleMetalLayer(const CGSize newDrawableSize)
+    {
+        // The visible drawable and its metadata stay together while the new
+        // Metal layer prepares and presents the incoming image.
+        CAMetalLayer *replacement = createMetalLayer(state.wantsExtendedDynamicRangeContent);
+        replacement.drawableSize = newDrawableSize;
+        if (!rebuildDisplayLinkForDrawableResize(replacement)) {
+            [replacement release];
+            return;
+        }
+        retainedMetalLayer = metalLayer;
+        metalLayer = replacement;
+        [presentationState setMetalLayer:metalLayer];
+        [presentationContainerLayer addSublayer:metalLayer];
+    }
+
+    void clearRetainedMetalLayer()
+    {
+        [retainedMetalLayer removeFromSuperlayer];
+        [retainedMetalLayer release];
+        retainedMetalLayer = nil;
+    }
+
+    bool setImage(const HDRImagePtr &newImage, bool retainPrevious)
+    {
+        return setImageGraph(std::dynamic_pointer_cast<const NativeMetalImageGraph>(newImage),
+                             retainPrevious);
+    }
+
+    bool setSequenceFrame(const HDRImagePtr &newImage)
     {
         const auto graph = std::dynamic_pointer_cast<const NativeMetalImageGraph>(newImage);
-        if (!graph || !graph->sequenceSurface())
-            return setImageGraph(graph, retainPrevious);
-        if (!image || !image->sequenceSurface()) {
-            if (!setImageGraph(graph, false))
-                return false;
-        } else {
-            image = graph;
-        }
-        // The decoder prepared this frame off the GUI thread. Swap the
-        // tagged surface in the existing layer without restarting a still
-        // image's brightness ramp or rebuilding its drawable pool.
+        if (!image || !image->sequenceSurface() || !graph || !graph->sequenceSurface())
+            return false;
+
+        image = graph;
         imageIsHDR = graph->isHDR();
+        state.imageActive = true;
+        state.sdrImageActive = !imageIsHDR;
         state.contentHeadroom = graph->rendererMetadata().contentHeadroom;
-        state.transitionProgress = 1.0F;
-        state.presentedBrightnessProgress = 1.0F;
         state.hasGainMap = graph->rendererMetadata().hasISOGainMap
                 || graph->rendererMetadata().hasAppleGainMap;
-        presentationState->firstFramePresented = YES;
-        persistentSurfacePreparationGeneration = presentationState->generation;
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        installPersistentSurface(graph->sequenceSurface(), presentationState->generation, 0.0);
-        applyPresentationTarget(false);
-        [CATransaction commit];
+        installPersistentSurface(graph->sequenceSurface(), 0.0);
         return true;
     }
 
@@ -1652,8 +1667,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         const bool canHoldPrevious = retainPrevious && presentationActiveRequested && image
                 && nativeImage && currentPresentationOpacity() >= 0.999F
                 && (presentationState->firstFramePresented || holdingPreviousFrame);
-        const bool keepMetal =
-                canHoldPrevious && !metalLayer.hidden && metalLayer.opacity >= 0.999F;
+        const bool keepMetal = canHoldPrevious
+                && (retainedMetalLayer || (!metalLayer.hidden && metalLayer.opacity >= 0.999F));
         const bool keepPersistent = canHoldPrevious && persistentImage
                 && !persistentImageLayer.hidden && persistentImageLayer.opacity >= 0.999F;
         const bool keepTiles = canHoldPrevious && nativeImage->isHDR()
@@ -1682,11 +1697,11 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         // Release them only on image replacement, never on zoom or pan.
         if (context)
             [context clearCaches];
-        const CFTimeInterval changedAt = CACurrentMediaTime();
-        brightnessRapidSwitch = lastImageChangeTime > 0.0 && changedAt - lastImageChangeTime < 1.0;
-        lastImageChangeTime = changedAt;
-        brightnessPresentedAt = -1.0;
-        brightnessElapsedMilliseconds = 0.0;
+        metalHeadroomFrom = 1.0F;
+        metalHeadroomTo = 1.0F;
+        metalHeadroomPresentedAt = 0.0;
+        metalHeadroomElapsed = 0.0;
+        persistentSurfaceUnavailable = false;
         image = nativeImage;
         imageIsHDR = nativeImage && nativeImage->isHDR();
         // SDR requests 180...240 Hz only when the window's display can
@@ -1734,6 +1749,13 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.presentationActiveRequested = presentationActiveRequested;
         state.presentationAnimationInFlight = false;
         state.transitionProgress = 0.0F;
+        state.displayCurrentHeadroom = 1.0F;
+        state.displayPotentialHeadroom = 1.0F;
+        state.displayRenderingHeadroom = 1.0F;
+        state.displayHeadroomOverridden = false;
+        state.displayCurrentHeadroomOverridden = false;
+        state.usesLayerContentsHeadroomTag = false;
+        state.layerContentsHeadroom = 0.0F;
         state.targetHeadroom = 1.0F;
         state.renderCount = 0;
         state.lastRenderMilliseconds = 0.0;
@@ -1775,7 +1797,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         presentationContainerLayer.hidden = !holdingPreviousFrame;
         presentationContainerLayer.opacity = holdingPreviousFrame ? 1.0F : 0.0F;
         metalLayer.hidden = nativeImage == nullptr;
-        metalLayer.opacity = keepMetal ? 1.0F : 0.0F;
+        metalLayer.opacity = keepMetal && !retainedMetalLayer ? 1.0F : 0.0F;
+        if (!keepMetal)
+            clearRetainedMetalLayer();
         if (keepTiles)
             viewportBackgroundLayer.hidden = NO;
         if (!nativeImage) {
@@ -1789,13 +1813,23 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.layerOpacity = holdingPreviousFrame ? 1.0F : 0.0F;
         setExtendedDynamicRangeEnabled(nativeImage && presentationActiveRequested
                                        && (imageIsHDR || (holdingPreviousFrame && previousEDR)));
+        if (imageIsHDR && !image->sequenceSurface() && state.rendererAvailable)
+            schedulePersistentSurfacePreparation();
         return nativeImage != nullptr && state.rendererAvailable;
     }
 
     void invalidateGeometry()
     {
-        if (!image || image->sequenceSurface())
+        if (!image)
             return;
+
+        if (image->sequenceSurface() || !persistentSurfaceUnavailable) {
+            // Materialization is independent of the viewport. Its callback
+            // will wait for the next valid geometry before publishing.
+            latestViewportSize = { };
+            latestCorners.clear();
+            return;
+        }
 
         renderPending = false;
         interactiveKeepAliveUntil = 0.0;
@@ -1841,17 +1875,18 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         preparationTexture = nil;
     }
 
-    CIImage *preparedDisplayImage(const float targetHeadroom, const float progress)
+    CIImage *preparedDisplayImage(const float targetHeadroom)
     {
         return hdrBrightnessDisplayImage(*image, preparedSDRImage, preparedHDRImage, targetHeadroom,
-                                         progress);
+                                         1.0F);
     }
 
     void syncPresentationDiagnostics()
     {
         state.firstFrameSubmitted = presentationState->firstFrameSubmitted;
         state.firstFramePresented = presentationState->firstFramePresented;
-        state.hdrPreparationInFlight = presentationState->hdrPreparationInFlight;
+        state.hdrPreparationInFlight =
+                persistentSurfacePreparationInFlight || presentationState->hdrPreparationInFlight;
         state.hdrPrepared = presentationState->hdrPrepared;
         state.framesInFlight = frameFlow ? frameFlow->framesInFlight.load() : 0;
         state.frameInFlight = state.framesInFlight > 0;
@@ -1902,7 +1937,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.presentationActiveRequested = presentationActiveRequested;
         state.presentationAnimationInFlight = presentationAnimationInFlight ||
                 [presentationContainerLayer animationForKey:@"fovelle.hdr.presentation"] != nil;
-        state.persistentHDRSurfaceReady = persistentSurfaceReady;
+        state.persistentHDRSurfaceReady =
+                persistentSurfaceReady && presentationState->firstFramePresented;
     }
 
     std::optional<CGAffineTransform> sourceToTextureTransform(const CGRect sourceExtent,
@@ -2056,7 +2092,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                                  const bool finalHeadroom)
     {
         if (presentationState->firstFrameSubmitted || !state.drawableGeometryMatches
-            || (imageIsHDR && !presentationState->hdrPrepared))
+            || (imageIsHDR && (!presentationState->hdrPrepared || !finalHeadroom)))
             return;
 
         presentationState->firstFrameSubmitted = YES;
@@ -2078,12 +2114,11 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             if (owner) {
                 // The new opaque drawable now covers any retained surface.
                 owner->holdingPreviousFrame = false;
+                owner->clearRetainedMetalLayer();
                 if (!owner->persistentSurfaceReady && owner->persistentImage)
                     owner->discardPersistentSurface(false);
                 if (!owner->persistentSDRTileSurfaceReady && !owner->persistentSDRTileLayer.hidden)
                     owner->clearPersistentSDRTileSurface();
-                owner->updateDrawableHeadroom(owner->state.targetHeadroom);
-                owner->brightnessPresentedAt = CACurrentMediaTime();
                 owner->applyPresentationTarget(false);
             }
             [CATransaction commit];
@@ -2103,8 +2138,12 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             if (completedBuffer.status != MTLCommandBufferStatusError)
                 return;
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (gate->generation == frameGeneration)
-                    gate->firstFrameSubmitted = NO;
+                if (gate->generation != frameGeneration || gate->firstFramePresented)
+                    return;
+                gate->firstFrameSubmitted = NO;
+                auto *owner = static_cast<Impl *>(ownerGate->owner.load());
+                if (owner)
+                    owner->render(owner->latestViewportSize, owner->latestCorners, 1.0, false);
             });
         }];
     }
@@ -2116,13 +2155,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             return;
 
         if (!imageIsHDR) {
-            presentationState->hdrPrepared = YES;
-            return;
-        }
-
-        // An SDR display never needs to evaluate the >1 branch merely to show
-        // a compatible result.
-        if (state.displayRenderingHeadroom <= 1.001F) {
             presentationState->hdrPrepared = YES;
             return;
         }
@@ -2178,9 +2210,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         const NSUInteger preparationGeneration = presentationState->generation;
         QVHDRPresentationState *gate = presentationState;
         const CGRect bounds = CGRectMake(0, 0, textureSize.width, textureSize.height);
-        const float fullTargetHeadroom = static_cast<float>(QVCocoaFunctions::effectiveHDRHeadroom(
-                state.contentHeadroom, state.displayRenderingHeadroom, 1.0));
-        CIImage *finalDisplayImage = preparedDisplayImage(fullTargetHeadroom, 1.0F);
+        CIImage *finalDisplayImage = compositorMapsMetalHDR()
+                ? preparedHDRImage
+                : preparedDisplayImage(displayTargetHeadroom());
         CIImage *preparedHDRFrame =
                 imageForTexture(finalDisplayImage, viewportSize, corners, textureSize);
         if (!preparedHDRFrame) {
@@ -2313,7 +2345,17 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             syncPresentationDiagnostics();
             return;
         }
+        if (imageIsHDR)
+            refreshDisplayHeadroom();
+        if (image->sequenceSurface() && !persistentSurfaceReady) {
+            installPersistentSurface(image->sequenceSurface(), 0.0);
+            return;
+        }
         if (persistentSurfaceReady) {
+            if (!presentationState->firstFramePresented) {
+                presentPersistentSurface();
+                return;
+            }
             QElapsedTimer geometryTimer;
             geometryTimer.start();
             ++state.renderRequestCount;
@@ -2330,6 +2372,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             return;
         }
 
+        if (persistentSurfacePreparationInFlight)
+            return;
+
         // Resize the CAMetalLayer on the AppKit/Qt thread that observed the
         // viewport change, before CAMetalDisplayLink vends its next drawable.
         // Mutating drawableSize from inside needsUpdate can leave the link
@@ -2342,18 +2387,23 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                            std::max<CGFloat>(1.0, viewportSize.height() * backingScale));
         state.requestedDrawableWidth = static_cast<int>(std::lround(requestedSize.width));
         state.requestedDrawableHeight = static_cast<int>(std::lround(requestedSize.height));
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        if (holdingPreviousFrame && !retainedMetalLayer && metalLayer.opacity >= 0.999F)
+            retainVisibleMetalLayer(requestedSize);
         const bool drawableSizeChanged =
                 std::abs(metalLayer.drawableSize.width - requestedSize.width) > 0.5
                 || std::abs(metalLayer.drawableSize.height - requestedSize.height) > 0.5;
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
         metalLayer.frame = presentationContainerLayer.bounds;
         metalLayer.contentsScale = backingScale;
+        metalLayer.hidden = NO;
+        if (metalLayer.opacity == 0.0F && compositorMapsMetalHDR())
+            updateDrawableHeadroom(imageIsHDR ? std::max(1.0F, state.contentHeadroom) : 1.0F);
         if (drawableSizeChanged)
             metalLayer.drawableSize = requestedSize;
         [CATransaction commit];
         if (drawableSizeChanged)
-            rebuildDisplayLinkForDrawableResize();
+            rebuildDisplayLinkForDrawableResize(metalLayer);
 
         ++state.renderRequestCount;
         if (renderPending)
@@ -2392,7 +2442,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         // and WindowServer scanout can overlap without starving a 120 Hz
         // display link. Pending geometry remains latest-only, so this does not
         // turn input events into an unbounded frame queue.
-        const int maximumFramesInFlight = imageIsHDR ? 2 : 3;
+        const int maximumFramesInFlight = imageIsHDR && !compositorMapsMetalHDR() ? 1
+                : imageIsHDR                                                      ? 2
+                                                                                  : 3;
         if (frameFlow && frameFlow->framesInFlight.load() >= maximumFramesInFlight) {
             ++state.deferredDisplayLinkCallbackCount;
             return;
@@ -2427,6 +2479,80 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
     }
 
+    void refreshDisplayHeadroom()
+    {
+        NSScreen *screen = nativeView.window.screen ?: NSScreen.mainScreen;
+        const qreal current = screen ? screen.maximumExtendedDynamicRangeColorComponentValue : 1.0;
+        const qreal potential =
+                screen ? screen.maximumPotentialExtendedDynamicRangeColorComponentValue : 1.0;
+        const float override =
+                qgetenv("FOVELLE_TEST_DISPLAY_HEADROOM").toFloat(&state.displayHeadroomOverridden);
+        const float currentOverride = qgetenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM")
+                                              .toFloat(&state.displayCurrentHeadroomOverridden);
+        const qreal sampledCurrent = state.displayCurrentHeadroomOverridden ? currentOverride
+                : state.displayHeadroomOverridden                           ? override
+                                                                            : current;
+        state.displayCurrentHeadroom = QVCocoaFunctions::displayHeadroomForRendering(
+                sampledCurrent, potential, state.contentHeadroom);
+        state.displayPotentialHeadroom =
+                state.displayHeadroomOverridden ? std::max(1.0F, override) : potential;
+        state.displayRenderingHeadroom = state.displayCurrentHeadroom;
+    }
+
+    bool compositorMapsMetalHDR() const
+    {
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+        if (@available(macOS 26.0, *))
+            return true;
+#endif
+        return false;
+    }
+
+    float displayTargetHeadroom() const
+    {
+        return QVCocoaFunctions::effectiveHDRHeadroom(state.contentHeadroom,
+                                                      state.displayRenderingHeadroom, 1.0);
+    }
+
+    void updateMetalHeadroom(const bool compositorMaps)
+    {
+        state.transitionProgress = 1.0F;
+        if (!imageIsHDR) {
+            state.targetHeadroom = 1.0F;
+            return;
+        }
+        if (compositorMaps) {
+            state.targetHeadroom = std::max(1.0F, state.contentHeadroom);
+            return;
+        }
+
+        // macOS 15 has no explicit content headroom tag for a drawable.
+        // Only a real change in the available range starts a transition.
+        const float target = displayTargetHeadroom();
+        const double presentedAt = frameFlow->lastPresentedTime.load();
+        if (!presentationState->firstFramePresented
+            || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+            metalHeadroomFrom = metalHeadroomTo = target;
+            metalHeadroomPresentedAt = presentedAt;
+            metalHeadroomElapsed = 0.0;
+        } else if (std::abs(target - metalHeadroomTo) >= 0.001F) {
+            metalHeadroomFrom = frameFlow->presentedHeadroom.load();
+            metalHeadroomTo = target;
+            metalHeadroomPresentedAt = presentedAt;
+            metalHeadroomElapsed = 0.0;
+        }
+        if (metalHeadroomFrom != metalHeadroomTo) {
+            QVCocoaFunctions::advanceHDRBrightnessClock(presentedAt, metalHeadroomPresentedAt,
+                                                        metalHeadroomElapsed);
+            const qreal progress =
+                    QVCocoaFunctions::easedHDRTransition(metalHeadroomElapsed / 250.0);
+            state.transitionProgress = progress >= 0.999 ? 1.0F : static_cast<float>(progress);
+        }
+        state.targetHeadroom = state.transitionProgress == 1.0F ? metalHeadroomTo
+                                                                : metalHeadroomFrom
+                        + (metalHeadroomTo - metalHeadroomFrom) * state.transitionProgress;
+    }
+
     void updateDrawableHeadroom(const float headroom)
     {
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
@@ -2459,98 +2585,42 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 return false;
             }
 
-            NSScreen *screen = nativeView.window.screen ?: NSScreen.mainScreen;
-            state.displayCurrentHeadroom = screen
-                    ? static_cast<float>(screen.maximumExtendedDynamicRangeColorComponentValue)
-                    : 1.0F;
-            state.displayPotentialHeadroom = screen
-                    ? static_cast<float>(
-                              screen.maximumPotentialExtendedDynamicRangeColorComponentValue)
-                    : 1.0F;
-            bool overrideIsValid = false;
-            const double overriddenHeadroom =
-                    qgetenv("FOVELLE_TEST_DISPLAY_HEADROOM").toDouble(&overrideIsValid);
-            state.displayHeadroomOverridden = overrideIsValid;
-            if (overrideIsValid) {
-                state.displayCurrentHeadroom =
-                        static_cast<float>(std::max(1.0, overriddenHeadroom));
-                state.displayPotentialHeadroom = state.displayCurrentHeadroom;
-            }
-            bool currentOverrideIsValid = false;
-            const double overriddenCurrentHeadroom =
-                    qgetenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM")
-                            .toDouble(&currentOverrideIsValid);
-            state.displayCurrentHeadroomOverridden = currentOverrideIsValid;
-            if (currentOverrideIsValid)
-                state.displayCurrentHeadroom =
-                        static_cast<float>(std::max(1.0, overriddenCurrentHeadroom));
-            state.displayRenderingHeadroom =
-                    static_cast<float>(QVCocoaFunctions::displayHeadroomForRendering(
-                            state.displayCurrentHeadroom, state.displayPotentialHeadroom,
-                            state.contentHeadroom));
-            state.bootstrappingEDR = state.displayCurrentHeadroom <= 1.001F
-                    && state.displayRenderingHeadroom > 1.001F;
-            bool durationValid = false;
-            const double configuredDuration =
-                    qgetenv("FOVELLE_HDR_FADE_MS").toDouble(&durationValid);
-            if (brightnessPresentedAt >= 0.0 && frameFlow)
-                QVCocoaFunctions::advanceHDRBrightnessClock(frameFlow->lastPresentedTime.load(),
-                                                            brightnessPresentedAt,
-                                                            brightnessElapsedMilliseconds);
-            const qreal brightnessProgress = brightnessPresentedAt < 0.0
-                    ? 0.0
-                    : QVCocoaFunctions::hdrBrightnessProgress(
-                              brightnessElapsedMilliseconds, brightnessRapidSwitch,
-                              NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion,
-                              durationValid ? configuredDuration : 600.0);
-            state.transitionProgress =
-                    brightnessProgress >= 0.999 ? 1.0F : static_cast<float>(brightnessProgress);
-            state.targetHeadroom = 1.0F
-                    + (std::min(std::max(1.0F, state.contentHeadroom),
-                                state.displayRenderingHeadroom)
-                       - 1.0F)
-                            * state.transitionProgress;
-            if (!imageIsHDR) {
-                // SDR uses the same color-managed float drawable, but never
-                // opts the layer into EDR or evaluates HDR transition graphs.
-                state.displayCurrentHeadroom = 1.0F;
-                state.displayPotentialHeadroom = 1.0F;
-                state.displayRenderingHeadroom = 1.0F;
-                state.displayHeadroomOverridden = false;
-                state.displayCurrentHeadroomOverridden = false;
-                state.bootstrappingEDR = false;
-                state.transitionProgress = 1.0F;
-                state.targetHeadroom = 1.0F;
-            }
+            if (imageIsHDR)
+                refreshDisplayHeadroom();
+            const bool compositorMaps = imageIsHDR && compositorMapsMetalHDR();
+            updateMetalHeadroom(compositorMaps);
 
             const CGSize requestedSize =
                     CGSizeMake(state.requestedDrawableWidth, state.requestedDrawableHeight);
 
             [CATransaction begin];
             [CATransaction setDisableActions:YES];
+            if (holdingPreviousFrame && metalLayer.opacity > 0.0F) {
+                // A replacement drawable pool could not be allocated.
+                metalLayer.opacity = 0.0F;
+                presentationContainerLayer.hidden = YES;
+                holdingPreviousFrame = false;
+            }
             metalLayer.hidden = NO;
-            if (!holdingPreviousFrame)
-                updateDrawableHeadroom(state.targetHeadroom);
+            updateDrawableHeadroom(state.targetHeadroom);
             [CATransaction commit];
 
-            const bool needsManagedPreparation = state.displayRenderingHeadroom > 1.001F;
+            const bool needsManagedPreparation = imageIsHDR;
             const bool preparedEndpointsAvailable =
                     presentationState->hdrPrepared && preparedSDRImage && preparedHDRImage;
 
             // A full-resolution RAW or adaptive-HDR graph may evaluate its
             // tiles lazily. Never reveal that first evaluation: it can contain
             // only the already-resolved top-left tiles even though its extent
-            // and drawable dimensions are correct. Keep the complete Qt SDR
-            // proxy visible while Core Image owns and warms full-frame float
-            // intermediates, then make the first visible Metal frame from the
-            // prepared graph.
+            // and drawable dimensions are correct. Warm the source-space
+            // intermediates before making a drawable visible.
             if (needsManagedPreparation && !preparedEndpointsAvailable) {
                 if (presentationState->hdrPrepared) {
                     clearPreparedImages();
                     presentationState->hdrPrepared = NO;
                 }
                 scheduleHDRPreparation(viewportSize, corners, requestedSize);
-                displayLink.paused = YES;
+                displayLink.paused = presentationState->hdrPreparationInFlight;
                 syncPresentationDiagnostics();
                 return false;
             }
@@ -2579,10 +2649,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             if (nativeSDR) {
                 source = tiledSDRImageForTexture(*nativeSDR, viewportSize, corners, actualSize);
             } else {
-                source = hdrBrightnessDisplayImage(
-                        *image, preparedEndpointsActive ? preparedSDRImage : image->sdrCIImage(),
-                        preparedEndpointsActive ? preparedHDRImage : image->hdrCIImage(),
-                        state.displayRenderingHeadroom, state.transitionProgress);
+                source = compositorMaps ? preparedHDRImage
+                                        : preparedDisplayImage(state.targetHeadroom);
                 source = imageForTexture(source, viewportSize, corners, actualSize);
             }
             const bool usesAuthoritativeSDRFrame = nativeSDR != nullptr;
@@ -2591,6 +2659,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
             const CGRect destinationBounds = CGRectMake(0, 0, actualSize.width, actualSize.height);
             const float submittedBrightness = state.transitionProgress;
+            const float submittedHeadroom = state.targetHeadroom;
             const bool finalHeadroom = submittedBrightness >= 0.999F;
             revealAfterPresentation(drawable, commandBuffer, finalHeadroom);
             state.submittedRenderGeneration = renderGeneration;
@@ -2627,6 +2696,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                     // so use its monotonic timestamp as the auditable fallback.
                     const double presentedTime = reportedPresentedTime > 0.0 ? reportedPresentedTime
                                                                              : CACurrentMediaTime();
+                    submittedFlow->presentedHeadroom.store(submittedHeadroom);
                     const double previousTime =
                             submittedFlow->lastPresentedTime.exchange(presentedTime);
                     const double intervalMilliseconds =
@@ -2642,8 +2712,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                     const float previousBrightness =
                             submittedFlow->presentedBrightnessProgress.exchange(
                                     submittedBrightness);
-                    updateAtomicMaximum(submittedFlow->maximumPresentedBrightnessStep,
-                                        std::abs(submittedBrightness - previousBrightness));
+                    if (presentedCount > 1)
+                        updateAtomicMaximum(submittedFlow->maximumPresentedBrightnessStep,
+                                            std::abs(submittedBrightness - previousBrightness));
                     if (submittedBrightness > 0.01F && submittedBrightness < 0.99F)
                         submittedFlow->presentedIntermediateBrightnessFrames.fetch_add(1);
                     if (usesAuthoritativeSDRFrame)
@@ -2708,8 +2779,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 CGColorSpaceRelease(renderColorSpace);
             });
             syncPresentationDiagnostics();
-            if (imageIsHDR && finalHeadroom && presentationState->hdrPrepared)
-                schedulePersistentSurfacePreparation();
             return true;
         }
         return false;
@@ -2729,6 +2798,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     CALayer *persistentSDRTileLayer{ nil };
     CALayer *persistentImageLayer{ nil };
     CAMetalLayer *metalLayer{ nil };
+    CAMetalLayer *retainedMetalLayer{ nil };
     CALayer *navigationOverlayLayer{ nil };
     CALayer *boundaryHintLayer{ nil };
     CALayer *thumbnailLayer{ nil };
@@ -2770,7 +2840,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     bool presentationActiveRequested{ true };
     bool presentationAnimationInFlight{ false };
     quint64 presentationTransitionGeneration{ 0 };
-    NSUInteger persistentSurfacePreparationGeneration{ 0 };
+    bool persistentSurfaceUnavailable{ false };
     QSize latestViewportSize;
     QPolygonF latestCorners;
     id<MTLTexture> preparationTexture{ nil };
@@ -2778,14 +2848,12 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     CIImage *preparedHDRImage{ nil };
     std::shared_ptr<const NativeMetalImageGraph> image;
     QTimer *headroomMonitor{ nullptr };
-    float persistentSurfaceHeadroom{ 1.0F };
-    quint64 persistentSurfaceSerial{ 0 };
     bool imageIsHDR{ false };
     bool holdingPreviousFrame{ false };
-    bool brightnessRapidSwitch{ false };
-    double brightnessPresentedAt{ -1.0 };
-    double brightnessElapsedMilliseconds{ 0.0 };
-    CFTimeInterval lastImageChangeTime{ 0.0 };
+    float metalHeadroomFrom{ 1.0F };
+    float metalHeadroomTo{ 1.0F };
+    double metalHeadroomPresentedAt{ 0.0 };
+    double metalHeadroomElapsed{ 0.0 };
     bool renderPending{ false };
     QSize pendingViewportSize;
     QPolygonF pendingCorners;
@@ -2813,6 +2881,11 @@ bool QVCocoaFunctions::HDRRenderer::isAvailable() const
 bool QVCocoaFunctions::HDRRenderer::setImage(const HDRImagePtr &image, bool retainPrevious)
 {
     return impl && impl->setImage(image, retainPrevious);
+}
+
+bool QVCocoaFunctions::HDRRenderer::setSequenceFrame(const HDRImagePtr &image)
+{
+    return impl && impl->setSequenceFrame(image);
 }
 
 bool QVCocoaFunctions::HDRRenderer::setSDRImage(const SDRImagePtr &image, bool retainPrevious)
@@ -2859,7 +2932,7 @@ void QVCocoaFunctions::HDRRenderer::refreshViewportFrame()
 void QVCocoaFunctions::HDRRenderer::clear()
 {
     if (impl)
-        impl->setImage({ });
+        impl->setImage({ }, false);
 }
 
 void QVCocoaFunctions::HDRRenderer::render(const QSize &viewportSize, const QPolygonF &imageCorners,

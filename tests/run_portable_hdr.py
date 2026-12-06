@@ -130,7 +130,8 @@ def main():
                FOVELLE_HDR_FULLSCREEN_IMAGE=str(FIXTURES / 'bayer.dng'))
     runs = [
         ('RemediationTests', ['testPortableHDR'], None),
-        ('HDRPolicyTests', ['testHDRBrightnessNativeColorFidelity'], None),
+        ('HDRPolicyTests', ['testHDRBrightnessNativeColorFidelity',
+                            'testHDRBrightnessNativePresentation'], None),
         ('WindowBehaviorTests', ['testHDRFullScreenVisualContinuity'],
          {'testHDRFullScreenVisualContinuity': FULLSCREEN_ROWS}),
     ]

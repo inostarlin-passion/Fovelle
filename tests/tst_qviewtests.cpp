@@ -3251,8 +3251,7 @@ void HDRPolicyTests::testTransitionCurveIsBoundedAndMonotonic()
     }
 }
 
-// BR-07/08: real CAMetalDisplayLink presentation, geometry reuse, replacement
-// generation cancellation, and persistent-surface handoff on a gain-map JPEG.
+// First reveal, geometry reuse, and replacement cancellation on a real gain-map JPEG.
 void HDRPolicyTests::testHDRBrightnessNativePresentation()
 {
     const QString path = qEnvironmentVariable("FOVELLE_HDR_JPEG_SAMPLE");
@@ -3271,19 +3270,22 @@ void HDRPolicyTests::testHDRBrightnessNativePresentation()
     const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 240), QPointF(0, 240) };
     renderer.render(viewport.size(), corners, 1.0);
     QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().firstFramePresented, 30000);
-    QVERIFY(renderer.diagnostics().transitionProgress < 0.5F);
-    QVERIFY(!renderer.diagnostics().firstVisibleFrameUsesFinalHeadroom);
-    QCOMPARE(renderer.diagnostics().layerOpacity, 1.0F);
-    QTest::qWait(160);
-    const auto partial = renderer.diagnostics();
-    QVERIFY(partial.transitionProgress > 0.0F && partial.transitionProgress < 1.0F);
+    const auto first = renderer.diagnostics();
+    QCOMPARE(first.transitionProgress, 1.0F);
+    QVERIFY(first.firstVisibleFrameUsesFinalHeadroom);
+    QVERIFY(first.persistentHDRSurfaceReady);
+    QTRY_COMPARE(renderer.diagnostics().layerOpacity, 1.0F);
+    QCOMPARE(first.displayLinkCallbackCount, 0);
+    const auto originalPixels = renderer.probePersistentHDRPixels();
+    QVERIFY(!originalPixels.isEmpty());
+
+    viewport.resize(350, 250);
     QPolygonF moved = corners;
     moved.translate(1, 1);
     renderer.render(viewport.size(), moved, 1.0, true);
-    QTest::qWait(30);
-    QVERIFY(renderer.diagnostics().transitionProgress >= partial.transitionProgress);
-    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().transitionProgress >= 0.999F, 3000);
-    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().persistentHDRSurfaceReady, 30000);
+    QVERIFY(renderer.diagnostics().firstFramePresented);
+    QCOMPARE(renderer.diagnostics().presentedBrightnessProgress, 1.0F);
+    QCOMPARE(renderer.probePersistentHDRPixels(), originalPixels);
     const QByteArray priorHeadroom = qgetenv("FOVELLE_TEST_DISPLAY_HEADROOM");
     const bool hadHeadroom = qEnvironmentVariableIsSet("FOVELLE_TEST_DISPLAY_HEADROOM");
     const auto restoreHeadroom = qScopeGuard([&]() {
@@ -3298,17 +3300,49 @@ void HDRPolicyTests::testHDRBrightnessNativePresentation()
     qputenv("FOVELLE_TEST_DISPLAY_HEADROOM", "3");
     QTRY_COMPARE_WITH_TIMEOUT(renderer.diagnostics().displayRenderingHeadroom, 3.0F, 3000);
     QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().persistentHDRSurfaceReady, 30000);
-    // Replace twice immediately; only the newest image generation may reveal.
+    QCOMPARE(renderer.probePersistentHDRPixels(), originalPixels);
+    const QString rawPath = QStringLiteral(FOVELLE_TEST_FIXTURE_DIR) + "/portable-hdr/bayer.dng";
+    const auto raw = QVCocoaFunctions::readImageWithImageIO(rawPath, 512);
+    QVERIFY(raw.hdrImage);
+    const QByteArray priorDelay = qgetenv("FOVELLE_TEST_PERSISTENT_SURFACE_DELAY_MS");
+    const auto restoreDelay =
+            qScopeGuard([&] { qputenv("FOVELLE_TEST_PERSISTENT_SURFACE_DELAY_MS", priorDelay); });
+    qputenv("FOVELLE_TEST_PERSISTENT_SURFACE_DELAY_MS", "120");
+    QVERIFY(renderer.setImage(raw.hdrImage));
+    renderer.render(viewport.size(), moved, 1.0);
+    QTest::qWait(25);
+    QVERIFY(renderer.diagnostics().hdrPreparationInFlight);
+    QVERIFY(renderer.diagnostics().holdingPreviousFrame);
+    QVERIFY(!renderer.diagnostics().firstFramePresented);
     QVERIFY(renderer.setImage(decoded.hdrImage));
-    QVERIFY(renderer.setImage(decoded.hdrImage));
-    QCOMPARE(renderer.diagnostics().layerOpacity, 0.0F);
     renderer.render(viewport.size(), corners, 1.0);
     QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().firstFramePresented, 30000);
-    QTest::qWait(350);
-    QVERIFY(renderer.diagnostics().transitionProgress >= 0.999F);
-    QVERIFY(renderer.setImage({ }) == false);
-    QTest::qWait(100);
+    QVERIFY(renderer.diagnostics().firstVisibleFrameUsesFinalHeadroom);
+    QVERIFY(!renderer.diagnostics().holdingPreviousFrame);
+    QCOMPARE(renderer.probePersistentHDRPixels(), originalPixels);
+    QVERIFY(!renderer.setImage({ }));
     QVERIFY(!renderer.diagnostics().imageActive);
+
+    const QByteArray previousForceMetal = qgetenv("FOVELLE_TEST_HDR_FORCE_METAL");
+    const auto restoreForceMetal = qScopeGuard([&] {
+        if (previousForceMetal.isNull())
+            qunsetenv("FOVELLE_TEST_HDR_FORCE_METAL");
+        else
+            qputenv("FOVELLE_TEST_HDR_FORCE_METAL", previousForceMetal);
+    });
+    qputenv("FOVELLE_TEST_HDR_FORCE_METAL", "1");
+    for (const auto &source : { decoded.hdrImage, raw.hdrImage }) {
+        const bool replacing = renderer.diagnostics().firstFramePresented;
+        QVERIFY(renderer.setImage(source));
+        renderer.render(viewport.size(), corners, 1.0);
+        QCOMPARE(renderer.diagnostics().holdingPreviousFrame, replacing);
+        QVERIFY(!renderer.diagnostics().firstFramePresented);
+        QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().firstFramePresented, 30000);
+        QVERIFY(renderer.diagnostics().firstVisibleFrameUsesFinalHeadroom);
+        QVERIFY(!renderer.diagnostics().persistentHDRSurfaceReady);
+        QVERIFY(!renderer.diagnostics().holdingPreviousFrame);
+        QTRY_COMPARE(renderer.diagnostics().layerOpacity, 1.0F);
+    }
 }
 
 // CR-04: read actual materialized compositor contents after the real Metal
