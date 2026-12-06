@@ -16,6 +16,7 @@ QColorSpace qColorSpaceFromCGColorSpace(CGColorSpaceRef colorSpace);
 QImage imageFromCGImage(CGImageRef cgImage, int largestDimension = 0, bool interpolate = true);
 bool maximumCIImageRGBComponent(CIImage *source, CIContext *context, CGColorSpaceRef colorSpace,
                                 float &maximum);
+CIImage *toneMapHeadroom(CIImage *image, float sourceHeadroom, float targetHeadroom);
 QString colorSpaceName(CGColorSpaceRef colorSpace);
 } // namespace CocoaImageInternal
 

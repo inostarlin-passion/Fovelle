@@ -678,7 +678,9 @@ add_test(NAME FovelleColorRenderingStatic
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/color_rendering_static.py)
 add_test(NAME FovelleColorRenderingDynamic COMMAND fovelle_tests
     testColorSvgWideGamut testColorSvgMixedPaints testColorNetpbm
-    testColorNativeMultiImage testColorPdfPrecision testColorBoundedProvider
+    testColorNativeMultiImage testColorDdsChannelMasks testColorAstcOrientation
+    testColorFloatmapHighlights testColorHeifSequencePlayback testColorPdfPrecision
+    testColorBoundedProvider
     testColorAnimationClearsStaticRepresentations testColorUnspecifiedSource)
 set_tests_properties(FovelleColorRenderingDynamic PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=ImageLoaderTests"

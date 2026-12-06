@@ -180,6 +180,17 @@ QString colorSpaceName(CGColorSpaceRef colorSpace)
     return QStringFromCFString(CGColorSpaceGetName(colorSpace));
 }
 
+CIImage *toneMapHeadroom(CIImage *image, const float sourceHeadroom, const float targetHeadroom)
+{
+    if (!image || sourceHeadroom <= targetHeadroom)
+        return image;
+    CIFilter *filter = [CIFilter filterWithName:@"CIToneMapHeadroom"];
+    [filter setValue:image forKey:kCIInputImageKey];
+    [filter setValue:@(sourceHeadroom) forKey:@"inputSourceHeadroom"];
+    [filter setValue:@(targetHeadroom) forKey:@"inputTargetHeadroom"];
+    return filter.outputImage;
+}
+
 } // namespace CocoaImageInternal
 
 QRect QVCocoaFunctions::coreImageTileRect(const QRect &topLeftPixelRect, const int sourceHeight)

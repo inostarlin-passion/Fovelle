@@ -2498,10 +2498,15 @@ bool QVGraphicsView::isSmoothScalingRequested() const
 
 bool QVGraphicsView::isExpensiveScalingRequested() const
 {
-    if (getCurrentFileDetails().isNativeHDRLoaded || getCurrentFileDetails().isNativeSDRLoaded
-        || getCurrentFileDetails().isVectorLoaded || !isSmoothScalingRequested()
-        || smoothScalingMode != Qv::SmoothScalingMode::Expensive
-        || !getCurrentFileDetails().isPixmapLoaded)
+    const auto &details = getCurrentFileDetails();
+    if (details.isNativeHDRLoaded || details.isNativeSDRLoaded || details.isVectorLoaded
+        || !details.isPixmapLoaded || !isSmoothScalingRequested())
+        return false;
+    // A bilinear paint samples at most two source pixels per axis. Reuse the
+    // area resampler after deep reductions of static Qt-backed images.
+    const bool deepMinification = zoomLevel * getDpiAdjustment() * devicePixelRatioF() < 0.5;
+    if (smoothScalingMode != Qv::SmoothScalingMode::Expensive
+        && (!deepMinification || details.isMovieLoaded))
         return false;
 
     // Don't go over the maximum scaling size (a small tolerance is added to cover rounding errors)

@@ -53,7 +53,7 @@ bool isStandardNetpbm(const QByteArray &header);
 QColorSpace bt709ColorSpace();
 QImage readStandardNetpbm(const QString &path, QString *error);
 bool isPortableFloatmap(const QByteArray &header);
-QSize readPortableFloatmap(QIODevice &file, QImage *pixels = nullptr);
+QSize readPortableFloatmap(QIODevice &file, QImage *pixels = nullptr, float *peak = nullptr);
 SourceInfo readSource(const QString &path);
 bool ensureJpegIccProfile(QFile &file, const QByteArray &icc, qint64 sizeLimit);
 QString spaceName(const QColorSpace &space);

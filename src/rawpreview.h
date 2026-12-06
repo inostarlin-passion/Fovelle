@@ -6,5 +6,7 @@
 CGImageRef copyEmbeddedRawThumbnail(CGImageSourceRef source, int longestEdge) CF_RETURNS_RETAINED;
 CGImageRef copyDevelopedKodakRaw(CFURLRef url, bool halfSize,
                                  bool (*canceled)() = nullptr) CF_RETURNS_RETAINED;
+CGImageRef copyDevelopedRaw(CFURLRef url, bool kodakOnly,
+                            bool (*canceled)() = nullptr) CF_RETURNS_RETAINED;
 
 #endif

@@ -202,6 +202,121 @@ void ImageLoaderTests::testColorNativeMultiImage()
         QVERIFY(!core.getCurrentFileDetails().isMovieLoaded);
     }
 }
+
+void ImageLoaderTests::testColorDdsChannelMasks()
+{
+    QTemporaryDir directory;
+    for (const bool bgr : { false, true }) {
+        QByteArray dds(128, '\0');
+        dds.replace(0, 4, "DDS ");
+        const auto field = [&](int offset, quint32 value) {
+            qToLittleEndian(value, dds.data() + offset);
+        };
+        field(4, 124);
+        field(8, 0x100f);
+        field(12, 2);
+        field(16, 3);
+        field(20, 12);
+        field(76, 32);
+        field(80, 0x40);
+        field(88, 24);
+        field(92, bgr ? 0xff0000 : 0xff);
+        field(96, 0xff00);
+        field(100, bgr ? 0xff : 0xff0000);
+        field(108, 0x1000);
+        const QByteArray red = QByteArray::fromHex(bgr ? "0000ff" : "ff0000");
+        const QByteArray blue = QByteArray::fromHex(bgr ? "ff0000" : "0000ff");
+        dds += red.repeated(3) + QByteArray(3, '\0');
+        dds += blue.repeated(3) + QByteArray(3, '\0');
+        QFile file(directory.filePath(bgr ? "bgr.dds" : "rgb.dds"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(dds), qint64(dds.size()));
+        file.close();
+
+        const auto image = loadImage(file.fileName());
+        QVERIFY(image && !image->errorData && image->sdrImage);
+        QCOMPARE(image->intrinsicSize, QSize(3, 2));
+        QCOMPARE(image->image.pixelColor(1, 0), QColor(Qt::red));
+        QCOMPARE(image->image.pixelColor(1, 1), QColor(Qt::blue));
+    }
+}
+
+void ImageLoaderTests::testColorAstcOrientation()
+{
+    QTemporaryDir directory;
+    QFile file(directory.filePath("rows.astc"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    // A 4×8 texture with two 4×4 constant-color blocks, red above blue.
+    const auto astc = QByteArray::fromHex(
+            "13aba15c040401040000080000010000"
+            "fcfdffffffffffffffff00000000ffff"
+            "fcfdffffffffffff00000000ffffffff");
+    QCOMPARE(file.write(astc), qint64(astc.size()));
+    file.close();
+
+    const auto image = loadImage(file.fileName());
+    QVERIFY(image && !image->errorData && image->sdrImage);
+    QCOMPARE(image->intrinsicSize, QSize(4, 8));
+    QCOMPARE(image->image.pixelColor(2, 1), QColor(Qt::red));
+    QCOMPARE(image->image.pixelColor(2, 6), QColor(Qt::blue));
+}
+
+void ImageLoaderTests::testColorFloatmapHighlights()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
+    QTemporaryDir directory;
+    QFile file(directory.filePath("highlights.pfm"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QByteArray pfm = "Pf\n2 2\n-2\n";
+    // Bottom row is first. The two highlights remain distinct above white.
+    for (const float sample : { .125F, .25F, .625F, 1.0F }) {
+        quint32 encoded;
+        std::memcpy(&encoded, &sample, sizeof(encoded));
+        const auto littleEndian = qToLittleEndian(encoded);
+        pfm.append(reinterpret_cast<const char *>(&littleEndian), sizeof(littleEndian));
+    }
+    QCOMPARE(file.write(pfm), qint64(pfm.size()));
+    file.close();
+
+    const auto result = loadImage(file.fileName());
+    QVERIFY(result && !result->errorData && result->hdrImage);
+    QCOMPARE(result->hdrMetadata.contentHeadroom, 2.0F);
+    QCOMPARE(result->hdrMetadata.bitsPerComponent, 32);
+    const auto stats = QVCocoaFunctions::probeHDRPixelStatistics(result->hdrImage);
+    QVERIFY(stats.valid);
+    QVERIFY(std::abs(stats.hdrMaximumComponent - 2.0F) < .005F);
+    QVERIFY(stats.sdrMaximumComponent <= 1.001F);
+    QVERIFY(result->image.pixelColor(1, 0).red() > result->image.pixelColor(0, 0).red());
+    QVERIFY(result->image.pixelColor(0, 0).red() > result->image.pixelColor(0, 1).red());
+#endif
+}
+
+void ImageLoaderTests::testColorHeifSequencePlayback()
+{
+    QTemporaryDir directory;
+    const QString path = createColorMultiImage(directory.path(), QStringLiteral("heics"));
+    QVERIFY(!path.isEmpty());
+    const auto result = loadImage(path);
+    QVERIFY(result && !result->errorData && result->playback.animated);
+    const auto &animation = result->playback.native;
+    QVERIFY(animation);
+    QCOMPARE(animation->frameCount(), 2);
+    QCOMPARE(animation->frameDelay(0), 80);
+    const auto red = animation->frame(0).pixelColor(12, 12);
+    const auto green = animation->frame(1).pixelColor(12, 12);
+    QVERIFY(red.red() > 235 && red.green() < 20);
+    QVERIFY(green.green() > 235 && green.red() < 20);
+
+    TestableImageCore core;
+    core.loadPixmap(*result);
+    QVERIFY(core.getCurrentFileDetails().isMovieLoaded);
+    QTRY_COMPARE(core.getLoadedMovie().currentFrameNumber(), 0);
+    core.setPaused(true);
+    core.jumpToNextFrame();
+    QTRY_COMPARE(core.getLoadedMovie().currentFrameNumber(), 1);
+    core.closeImage();
+}
+
 void ImageLoaderTests::testColorPdfPrecision()
 {
     const QByteArray pdf = createColorP3Pdf();
@@ -302,14 +417,12 @@ void ImageLoaderTests::testColorAnimationClearsStaticRepresentations()
     const auto hdr = QVCocoaFunctions::readImageWithImageIO(QStringLiteral(FOVELLE_TEST_FIXTURE_DIR)
                                                             + "/portable-hdr/gain-map.jpg");
     QVERIFY(hdr.hdrImage);
-    QVImageLoader::Result result;
-    result.absoluteFilePath = QStringLiteral(FOVELLE_TEST_FIXTURE_DIR) + "/remediation.gif";
-    result.image = QImage(result.absoluteFilePath);
-    QVERIFY(!result.image.isNull());
-    result.hdrImage = hdr.hdrImage;
-    result.hdrMetadata = hdr.hdrMetadata;
+    auto result = loadImage(QStringLiteral(FOVELLE_TEST_FIXTURE_DIR) + "/remediation.gif");
+    QVERIFY(result && !result->errorData && result->playback.animated);
+    result->hdrImage = hdr.hdrImage;
+    result->hdrMetadata = hdr.hdrMetadata;
     TestableImageCore core;
-    core.loadPixmap(result);
+    core.loadPixmap(*result);
     QVERIFY(core.getCurrentFileDetails().isMovieLoaded);
     QVERIFY(!core.getLoadedHDRImage());
     QVERIFY(!core.getLoadedSDRImage());

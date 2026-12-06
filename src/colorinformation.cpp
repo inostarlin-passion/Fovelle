@@ -4,6 +4,7 @@
 #include <QMap>
 #include <QtEndian>
 #include <zlib.h>
+#include <algorithm>
 #include <cmath>
 #include <QImageReader>
 #include <limits>
@@ -451,7 +452,7 @@ bool isPortableFloatmap(const QByteArray &header)
             && (header[2] == ' ' || header[2] == '\n' || header[2] == '\r' || header[2] == '\t');
 }
 
-QSize readPortableFloatmap(QIODevice &file, QImage *pixels)
+QSize readPortableFloatmap(QIODevice &file, QImage *pixels, float *peak)
 {
     const auto magic = file.readLine(32).trimmed();
     if (magic != "PF" && magic != "Pf")
@@ -482,41 +483,65 @@ QSize readPortableFloatmap(QIODevice &file, QImage *pixels)
     const qint64 allocationLimit = QImageReader::allocationLimit() > 0
             ? qint64(QImageReader::allocationLimit()) * 1024 * 1024
             : fallbackAllocationLimit;
+    QImage::Format format = QImage::Format_RGBX64;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
+    if (peak)
+        format = QImage::Format_RGBX32FPx4;
+#endif
+    const int pixelBytes = format == QImage::Format_RGBX64 ? 8 : 16;
     if (dimensions.size() != 2 || !widthOk || !heightOk || !scaleOk || width < 1 || height < 1
         || !std::isfinite(scale) || scale == 0 || rowBytes > (file.size() - file.pos()) / height
-        || qint64(width) > allocationLimit / height / 8)
+        || qint64(width) > allocationLimit / height / pixelBytes)
         return { };
     const QSize size(width, height);
     if (!pixels)
         return size;
-    QImage image(size, QImage::Format_RGBX64);
+    QImage image(size, format);
     if (image.isNull())
         return { };
+    const double multiplier = std::abs(scale);
+    float maximum = 1.0F;
     for (int y = height - 1; y >= 0; --y) {
         const auto row = file.read(rowBytes);
         if (row.size() != rowBytes)
             return { };
-        auto *destination = reinterpret_cast<QRgba64 *>(image.scanLine(y));
+        auto *destination = image.scanLine(y);
         const char *input = row.constData();
         for (int x = 0; x < width; ++x) {
-            quint16 color[3]{ };
+            double color[3]{ };
             for (int channel = 0; channel < channels; ++channel, input += 4) {
                 const quint32 bits = scale < 0 ? qFromLittleEndian<quint32>(input)
                                                : qFromBigEndian<quint32>(input);
                 float sample;
                 memcpy(&sample, &bits, sizeof sample);
-                if (!std::isfinite(sample))
+                color[channel] = sample * multiplier;
+                if (!std::isfinite(color[channel]))
                     return { };
-                color[channel] =
-                        quint16(qRound(qBound(0.0, sample * std::abs(scale), 1.0) * 65535.0));
             }
             if (channels == 1)
                 color[1] = color[2] = color[0];
-            destination[x] = QRgba64::fromRgba64(color[0], color[1], color[2], 65535);
+            if (pixelBytes == 16) {
+                auto *pixel = reinterpret_cast<float *>(destination) + 4 * x;
+                for (int channel = 0; channel < 3; ++channel) {
+                    if (std::abs(color[channel]) > std::numeric_limits<float>::max())
+                        return { };
+                    pixel[channel] = float(color[channel]);
+                    maximum = std::max(maximum, pixel[channel]);
+                }
+                pixel[3] = 1.0F;
+            } else {
+                const auto component = [](double value) {
+                    return quint16(qRound(std::clamp(value, 0.0, 1.0) * 65535.0));
+                };
+                reinterpret_cast<QRgba64 *>(destination)[x] = QRgba64::fromRgba64(
+                        component(color[0]), component(color[1]), component(color[2]), 65535);
+            }
         }
     }
     image.setColorSpace(QColorSpace(QColorSpace::SRgbLinear));
     *pixels = std::move(image);
+    if (peak)
+        *peak = maximum;
     return size;
 }
 QColorSpace bt709ColorSpace()

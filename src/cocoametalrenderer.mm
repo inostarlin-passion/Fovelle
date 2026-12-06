@@ -643,7 +643,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     {
         const bool smooth = smoothScalingMode != Qv::SmoothScalingMode::Disabled;
         layer.magnificationFilter = smooth ? kCAFilterLinear : kCAFilterNearest;
-        layer.minificationFilter = smoothScalingMode == Qv::SmoothScalingMode::Expensive
+        layer.minificationFilter = smooth
+                        && (deepMinification
+                            || smoothScalingMode == Qv::SmoothScalingMode::Expensive)
                 ? kCAFilterTrilinear
                 : layer.magnificationFilter;
     }
@@ -653,13 +655,38 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         if (smoothScalingMode == mode)
             return;
         smoothScalingMode = mode;
+        updateImageLayerSampling();
+    }
 
+    void updateImageLayerSampling()
+    {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         configureImageLayerSampling(persistentImageLayer);
         for (CALayer *tile in persistentSDRTileLayer.sublayers)
             configureImageLayerSampling(tile);
         [CATransaction commit];
+    }
+
+    static bool needsMinificationPrefilter(const CGAffineTransform &transform,
+                                           const CGFloat backingScale = 1.0)
+    {
+        // At this scale an output pixel spans more than two source pixels.
+        // A single bilinear sample cannot suppress texture above Nyquist.
+        return std::min(std::hypot(transform.a, transform.b), std::hypot(transform.c, transform.d))
+                * backingScale
+                < 0.5;
+    }
+
+    void updateImageLayerMinification(const CGAffineTransform &transform,
+                                      const CGFloat backingScale)
+    {
+        const bool minifying = needsMinificationPrefilter(transform, backingScale);
+        if (deepMinification == minifying)
+            return;
+        deepMinification = minifying;
+        if (smoothScalingMode == Qv::SmoothScalingMode::Bilinear)
+            updateImageLayerSampling();
     }
 
     CGRect viewportFrameInNativeView() const
@@ -1234,6 +1261,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 CGRectMake(0.0, 0.0, viewportSize.width(), viewportSize.height());
         const CGImageRef preview = nativeImage.layerPreview();
         const CGFloat backingScale = nativeView.window.backingScaleFactor ?: 1.0;
+        updateImageLayerMinification(transform, backingScale);
         const bool needsSourceTiles = !preview
                 || std::hypot(transform.a, transform.b) * sourceSize.width() * backingScale
                         > CGImageGetWidth(preview)
@@ -1352,6 +1380,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         const CGAffineTransform transform =
                 CGAffineTransformMake(qtTransform.m11(), qtTransform.m12(), qtTransform.m21(),
                                       qtTransform.m22(), qtTransform.dx(), qtTransform.dy());
+        updateImageLayerMinification(transform, nativeView.window.backingScaleFactor ?: 1.0);
 
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
@@ -1927,7 +1956,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     {
         if (smoothScalingMode == Qv::SmoothScalingMode::Disabled)
             source = [source imageBySamplingNearest];
-        const bool highQuality = smoothScalingMode == Qv::SmoothScalingMode::Expensive;
+        const bool highQuality = smoothScalingMode == Qv::SmoothScalingMode::Expensive
+                || (smoothScalingMode == Qv::SmoothScalingMode::Bilinear
+                    && needsMinificationPrefilter(transform));
         return [source imageByApplyingTransform:transform highQualityDownsample:highQuality];
     }
 
@@ -2696,6 +2727,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     CGColorSpaceRef backgroundColorSpace{ nullptr };
     QColor backgroundColor{ Qv::viewportBackgroundColor(Qv::Theme::Light) };
     bool checkerboardBackground{ false };
+    bool deepMinification{ false };
     Qv::SmoothScalingMode smoothScalingMode{ Qv::SmoothScalingMode::Bilinear };
     QVHDRPresentationState *presentationState{ nil };
     std::shared_ptr<HDRFrameFlowState> frameFlow{ std::make_shared<HDRFrameFlowState>() };

@@ -941,7 +941,14 @@ void WindowBehaviorTests::testCompareFormatCoverage()
     const auto control = fixture.first;
     if (asReference)
         fixture.first = path;
-    OPEN_COMPARISON(fixture);
+    // The external NEFX fixture needs a full 16512×11008 decode on a
+    // separate volume before the comparison session can open.
+    QVERIFY(!fixture.first.isEmpty());
+    fixture.window.openFile(fixture.first);
+    QTRY_VERIFY_WITH_TIMEOUT(fixture.window.getIsPixmapLoaded(), 15000);
+    QVERIFY(fixture.action("compare"));
+    fixture.action("compare")->trigger();
+    QTRY_VERIFY(fixture.candidate());
     const auto &reference = fixture.reference()->getCurrentFileDetails();
     QCOMPARE(reference.fileInfo.absoluteFilePath(), fixture.first);
     QVERIFY(reference.loadedPixmapSize.isValid());
@@ -949,7 +956,7 @@ void WindowBehaviorTests::testCompareFormatCoverage()
         QVERIFY(!reference.isMovieLoaded);
     const auto candidatePath = asReference ? control : path;
     QVERIFY(fixture.select(candidatePath));
-    QTRY_VERIFY2(fixture.ready(candidatePath), qPrintable(fixture.feedback()));
+    QTRY_VERIFY2_WITH_TIMEOUT(fixture.ready(candidatePath), qPrintable(fixture.feedback()), 15000);
     const auto &candidate = fixture.candidate()->getCurrentFileDetails();
     QVERIFY(candidate.loadedPixmapSize.isValid());
     QVERIFY(!candidate.isMovieLoaded);

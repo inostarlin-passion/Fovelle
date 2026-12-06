@@ -210,6 +210,10 @@ private slots:
     void testColorNetpbm_data();
     void testColorNetpbm();
     void testColorNativeMultiImage();
+    void testColorDdsChannelMasks();
+    void testColorAstcOrientation();
+    void testColorFloatmapHighlights();
+    void testColorHeifSequencePlayback();
     void testColorPdfPrecision();
     void testColorBoundedProvider();
     void testColorAnimationClearsStaticRepresentations();

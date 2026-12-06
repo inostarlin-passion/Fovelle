@@ -8,7 +8,10 @@ QString createColorMultiImage(const QString &directory, const QString &format)
 {
     @autoreleasepool {
         const QString path = directory + "/multi." + format;
-        CFStringRef type = format == "tiff" ? CFSTR("public.tiff") : CFSTR("com.apple.icns");
+        const bool heics = format == "heics";
+        CFStringRef type = heics   ? CFSTR("public.heics")
+                : format == "tiff" ? CFSTR("public.tiff")
+                                   : CFSTR("com.apple.icns");
         NSURL *url = [NSURL fileURLWithPath:path.toNSString()];
         CGImageDestinationRef destination =
                 CGImageDestinationCreateWithURL((CFURLRef)url, type, 2, nullptr);
@@ -16,7 +19,7 @@ QString createColorMultiImage(const QString &directory, const QString &format)
             return { };
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         for (int i = 0; i < 2; ++i) {
-            const size_t size = format == "tiff" ? 16 : (i == 0 ? 16 : 32);
+            const size_t size = heics ? 32 : (format == "tiff" || i == 0 ? 16 : 32);
             CGContextRef context =
                     CGBitmapContextCreate(nullptr, size, size, 8, size * 4, space,
                                           kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
@@ -28,7 +31,14 @@ QString createColorMultiImage(const QString &directory, const QString &format)
             CGContextSetRGBFillColor(context, i == 0 ? 1 : 0, i == 0 ? 0 : 1, 0, 1);
             CGContextFillRect(context, CGRectMake(0, 0, size, size));
             CGImageRef image = CGBitmapContextCreateImage(context);
-            CGImageDestinationAddImage(destination, image, nullptr);
+            NSDictionary *properties = heics ? @{
+                (id)kCGImagePropertyHEICSDictionary : @{
+                    (id)kCGImagePropertyHEICSUnclampedDelayTime : @0.08,
+                    (id)kCGImagePropertyHEICSDelayTime : @0.08
+                }
+            }
+                                             : nil;
+            CGImageDestinationAddImage(destination, image, (CFDictionaryRef)properties);
             CGImageRelease(image);
             CGContextRelease(context);
         }

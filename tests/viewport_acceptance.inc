@@ -341,7 +341,13 @@ void GraphicsViewTests::testNativeRasterHonorsSmoothScalingSetting()
         const int index = combo->findData(static_cast<int>(mode));
         QVERIFY(index >= 0);
         combo->setCurrentIndex(index);
+        fixture.view->zoomAbsolute(2.0);
         QTRY_COMPARE(layer().minificationFilter, QString::fromLatin1(minification));
+        QCOMPARE(layer().magnificationFilter, QString::fromLatin1(magnification));
+        fixture.view->zoomAbsolute(0.125);
+        QTRY_COMPARE(layer().minificationFilter,
+                     QString::fromLatin1(mode == Qv::SmoothScalingMode::Disabled ? "nearest"
+                                                                               : "trilinear"));
         QCOMPARE(layer().magnificationFilter, QString::fromLatin1(magnification));
     }
 }

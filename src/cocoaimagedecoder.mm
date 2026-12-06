@@ -388,7 +388,12 @@ CFMutableDictionaryRef thumbnailOptions(CGImageSourceRef source, const int large
                                       &kCFTypeDictionaryValueCallBacks);
     if (options) {
         CFDictionarySetValue(options, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue);
-        CFDictionarySetValue(options, kCGImageSourceCreateThumbnailWithTransform, kCFBooleanTrue);
+        // ASTC has no EXIF orientation field. Image I/O's decoded rows already
+        // match the file, but its synthesized orientation flips the thumbnail.
+        const auto type = CGImageSourceGetType(source);
+        const bool transform = !type || !CFEqual(type, CFSTR("org.khronos.astc"));
+        CFDictionarySetValue(options, kCGImageSourceCreateThumbnailWithTransform,
+                             transform ? kCFBooleanTrue : kCFBooleanFalse);
         CFDictionarySetValue(options, kCGImageSourceThumbnailMaxPixelSize, maxPixelSizeNumber);
         if (@available(macOS 14.0, *)) {
             CFDictionarySetValue(options, kCGImageSourceDecodeRequest,
@@ -1154,6 +1159,19 @@ public:
     CIImage *fullSingleCIImage() const override { return fullSingleImage; }
     quint64 materializedBytes() const override { return materializedByteCount; }
 
+    static CIImage *extendedLinearSRGBImage(const QImage &image)
+    {
+        const auto space = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+        if (!space)
+            return nil;
+        const auto cgImage = createQImageBand(image, 0, image.height(), space);
+        CGColorSpaceRelease(space);
+        CIImage *result = cgImage ? [CIImage imageWithCGImage:cgImage] : nil;
+        if (cgImage)
+            CGImageRelease(cgImage);
+        return result;
+    }
+
     QImage copyImage() const
     {
         if (!backingImage.isNull())
@@ -1289,7 +1307,8 @@ private:
         delete static_cast<QImage *>(info);
     }
 
-    static CGImageRef createQImageBand(const QImage &image, const int top, const int height)
+    static CGImageRef createQImageBand(const QImage &image, const int top, const int height,
+                                       CGColorSpaceRef overrideSpace = nullptr)
     {
         if (image.isNull() || top < 0 || height <= 0 || top + height > image.height()
             || !supportsDirectQImageFormat(image.format()))
@@ -1306,7 +1325,8 @@ private:
             return nullptr;
         }
 
-        CGColorSpaceRef colorSpace = colorSpaceForQImage(*retainedImage);
+        CGColorSpaceRef colorSpace = overrideSpace ? CGColorSpaceRetain(overrideSpace)
+                                                   : colorSpaceForQImage(*retainedImage);
         const size_t bitsPerPixel = static_cast<size_t>(retainedImage->depth());
         CGImageRef band = colorSpace
                 ? CGImageCreate(
@@ -1467,22 +1487,38 @@ public:
         const auto type = CGImageSourceGetType(source);
         if (!type)
             return;
-        webp = CFEqual(type, CFSTR("org.webmproject.webp"));
-        if (!webp && !CFEqual(type, CFSTR("public.png")))
+        if (CFEqual(type, CFSTR("org.webmproject.webp"))) {
+            dictionaryKey = kCGImagePropertyWebPDictionary;
+            loopKey = kCGImagePropertyWebPLoopCount;
+            delayKey = kCGImagePropertyWebPDelayTime;
+            unclampedDelayKey = kCGImagePropertyWebPUnclampedDelayTime;
+        } else if (CFEqual(type, CFSTR("public.png"))) {
+            dictionaryKey = kCGImagePropertyPNGDictionary;
+            loopKey = kCGImagePropertyAPNGLoopCount;
+            delayKey = kCGImagePropertyAPNGDelayTime;
+            unclampedDelayKey = kCGImagePropertyAPNGUnclampedDelayTime;
+        } else if (CFEqual(type, CFSTR("public.heics")) || CFEqual(type, CFSTR("public.avis"))) {
+            // Image I/O uses the same timing keys for both sequences.
+            dictionaryKey = CFEqual(type, CFSTR("public.heics")) ? kCGImagePropertyHEICSDictionary
+                                                                 : kCGImagePropertyAVISDictionary;
+            loopKey = kCGImagePropertyHEICSLoopCount;
+            delayKey = kCGImagePropertyHEICSDelayTime;
+            unclampedDelayKey = kCGImagePropertyHEICSUnclampedDelayTime;
+            applyOrientation = true;
+        } else {
             return;
+        }
         const auto count = CGImageSourceGetCount(source);
         if (count <= 1 || count > size_t(INT_MAX))
             return;
         frameTotal = int(count);
 
-        if (const CFDictionaryRef properties =
-                    animationProperties(source, dictionary(), webp ? -1 : 0)) {
+        if (const CFDictionaryRef properties = animationProperties(source, dictionaryKey, -1)) {
             double loopValue = 0;
-            const auto loopKey =
-                    webp ? kCGImagePropertyWebPLoopCount : kCGImagePropertyAPNGLoopCount;
             if (numberFromDictionary(properties, loopKey, loopValue) && std::isfinite(loopValue)
                 && loopValue >= 0 && loopValue <= INT_MAX) {
-                loops = loopValue == 0 ? -1 : qMax(0, qRound(loopValue) - (webp ? 1 : 0));
+                // The container counts plays. QVMovie counts repeats after the first play.
+                loops = loopValue == 0 ? -1 : qMax(0, qRound(loopValue) - 1);
             }
             CFRelease(properties);
         }
@@ -1507,8 +1543,16 @@ public:
         if (!valid || frameNumber < 0 || frameNumber >= frameTotal)
             return { };
 
-        CGImageRef cgImage =
-                CGImageSourceCreateImageAtIndex(source, static_cast<size_t>(frameNumber), nullptr);
+        const size_t index = static_cast<size_t>(frameNumber);
+        CGImageRef cgImage = nullptr;
+        if (applyOrientation && sourceOrientation(source, index) != kCGImagePropertyOrientationUp) {
+            if (CFDictionaryRef options = thumbnailOptions(source, 0, false, index)) {
+                cgImage = CGImageSourceCreateThumbnailAtIndex(source, index, options);
+                CFRelease(options);
+            }
+        } else {
+            cgImage = CGImageSourceCreateImageAtIndex(source, index, nullptr);
+        }
         if (!cgImage)
             return { };
 
@@ -1524,14 +1568,10 @@ public:
 
         int delay = 100;
         if (const CFDictionaryRef properties =
-                    animationProperties(source, dictionary(), frameNumber)) {
+                    animationProperties(source, dictionaryKey, frameNumber)) {
             double seconds = 0;
-            const auto exact = webp ? kCGImagePropertyWebPUnclampedDelayTime
-                                    : kCGImagePropertyAPNGUnclampedDelayTime;
-            const auto fallback =
-                    webp ? kCGImagePropertyWebPDelayTime : kCGImagePropertyAPNGDelayTime;
-            if (!numberFromDictionary(properties, exact, seconds)
-                && !numberFromDictionary(properties, fallback, seconds)) {
+            if (!numberFromDictionary(properties, unclampedDelayKey, seconds)
+                && !numberFromDictionary(properties, delayKey, seconds)) {
                 seconds = 0.1;
             }
 
@@ -1543,15 +1583,15 @@ public:
     }
 
 private:
-    CFStringRef dictionary() const
-    {
-        return webp ? kCGImagePropertyWebPDictionary : kCGImagePropertyPNGDictionary;
-    }
+    CFStringRef dictionaryKey{ nullptr };
+    CFStringRef loopKey{ nullptr };
+    CFStringRef delayKey{ nullptr };
+    CFStringRef unclampedDelayKey{ nullptr };
     CGImageSourceRef source{ nullptr };
     int frameTotal{ 0 };
     int loops{ -1 };
     bool valid{ false };
-    bool webp{ false };
+    bool applyOrientation{ false };
 };
 
 } // namespace
@@ -1680,6 +1720,45 @@ static QImage developKodakRaw(CFURLRef url, const int longestEdge = 0)
         return { };
     const auto releaseImage = qScopeGuard([developed] { CGImageRelease(developed); });
     return imageFromCGImage(developed, longestEdge);
+}
+
+// Image I/O interprets legacy 24-bit DDS bytes as RGB regardless of the
+// header's channel masks. Read the two standard byte-aligned layouts directly.
+static QImage readLegacyRgbDds(const QString &path, const quint64 maxPixels)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return { };
+    const QByteArray header = file.read(128);
+    if (header.size() != 128 || !header.startsWith("DDS "))
+        return { };
+    const auto field = [&](int offset) {
+        return qFromLittleEndian<quint32>(header.constData() + offset);
+    };
+    const quint32 width = field(16);
+    const quint32 height = field(12);
+    const bool bgr = field(92) == 0xff0000 && field(100) == 0xff;
+    const bool rgb = field(92) == 0xff && field(100) == 0xff0000;
+    if (field(4) != 124 || field(76) != 32 || field(80) != 0x40 || field(88) != 24
+        || field(96) != 0xff00 || (!bgr && !rgb) || !width || !height
+        || quint64(width) * height > maxPixels || width > INT_MAX / 3 || height > INT_MAX)
+        return { };
+
+    const qint64 rowBytes = qint64(width) * 3;
+    const qint64 stride = (field(8) & 0x8) ? field(20) : rowBytes;
+    if (stride < rowBytes || stride > (file.size() - header.size()) / height)
+        return { };
+    QImage image(int(width), int(height), bgr ? QImage::Format_BGR888 : QImage::Format_RGB888);
+    if (image.isNull())
+        return { };
+    for (quint32 y = 0; y < height; ++y) {
+        if (QvAsync::isCanceled()
+            || file.read(reinterpret_cast<char *>(image.scanLine(int(y))), rowBytes) != rowBytes
+            || (stride != rowBytes && !file.seek(file.pos() + stride - rowBytes)))
+            return { };
+    }
+    image.setColorSpace(QColorSpace::SRgb);
+    return image;
 }
 
 QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdge,
@@ -1834,9 +1913,21 @@ QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdg
             return { };
         }
 
+        if (CFEqual(type, CFSTR("com.microsoft.dds"))) {
+            const auto decoded = readLegacyRgbDds(path, MaxOtherThumbnailPixels);
+            if (!decoded.isNull()) {
+                allowQtFallback = false;
+                return qMax(decoded.width(), decoded.height()) > longestEdge
+                        ? decoded.scaled(longestEdge, longestEdge, Qt::KeepAspectRatio,
+                                         Qt::SmoothTransformation)
+                        : decoded;
+            }
+        }
+
         NSMutableDictionary *options = [@{
             (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
-            (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
+            (id)kCGImageSourceCreateThumbnailWithTransform :
+                    @(!CFEqual(type, CFSTR("org.khronos.astc"))),
             (id)kCGImageSourceThumbnailMaxPixelSize : @(longestEdge),
             (id)kCGImageSourceDecodeRequest : (id)kCGImageSourceDecodeToSDR,
         } mutableCopy];
@@ -2231,6 +2322,49 @@ static bool readNefxSDR(CGImageSourceRef source, CGImagePropertyOrientation orie
     return true;
 }
 
+static QVCocoaFunctions::NativeImageReadResult readFloatmap(QFile &file)
+{
+    QVCocoaFunctions::NativeImageReadResult result;
+    result.isImageIOType = true;
+    result.allowsQtFallback = false;
+    result.typeIdentifier = result.hdrMetadata.typeIdentifier = QStringLiteral("public.pfm");
+    float headroom = 1.0F;
+    result.intrinsicSize = QvColor::readPortableFloatmap(file, &result.image, &headroom);
+    if (result.image.isNull()) {
+        result.errorString = QStringLiteral("Invalid or oversized Portable FloatMap");
+        return result;
+    }
+    result.hdrMetadata.pixelSize = result.intrinsicSize;
+    result.hdrMetadata.bitsPerComponent = 32;
+    if (headroom <= 1.0F) {
+        result.sdrImage = QVCocoaFunctions::createSDRImage(result.image, false);
+        return result;
+    }
+
+    CIImage *hdr = NativeSDRImage::extendedLinearSRGBImage(result.image);
+    if (hdr) {
+        CIImage *sdr = toneMapHeadroom(hdr, headroom, 1.0F);
+        if (sdr) {
+            result.hdrMetadata.sourceKind = QStringLiteral("linear-hdr");
+            result.hdrMetadata.transferFunction = QStringLiteral("extended-linear");
+            result.hdrMetadata.colorSpaceName = colorSpaceName(hdr.colorSpace);
+            result.hdrMetadata.contentHeadroom = headroom;
+            result.hdrMetadata.decodedToHDR = true;
+            result.hdrImage = std::make_shared<NativeHDRImage>(hdr, sdr, result.hdrMetadata);
+            const auto working = colorSyncDisplayP3ColorSpace(true);
+            const auto output = colorSyncDisplayP3ColorSpace(false);
+            CIContext *context = metalCIContext(working, output);
+            result.image = imageFromCIImage(sdr, context, output, 0);
+            CGColorSpaceRelease(output);
+            CGColorSpaceRelease(working);
+            return result;
+        }
+    }
+    result.image = { };
+    result.errorString = QStringLiteral("The HDR Portable FloatMap could not be rendered");
+    return result;
+}
+
 QVCocoaFunctions::NativeImageReadResult
 QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallbackLargestDimension)
 {
@@ -2255,17 +2389,8 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
         }
 
         QFile pnmFile(filePath);
-        if (pnmFile.open(QIODevice::ReadOnly) && QvColor::isPortableFloatmap(pnmFile.peek(16))) {
-            result.isImageIOType = true;
-            result.allowsQtFallback = false;
-            result.typeIdentifier = QStringLiteral("public.pfm");
-            result.intrinsicSize = QvColor::readPortableFloatmap(pnmFile, &result.image);
-            if (result.image.isNull())
-                result.errorString = QStringLiteral("Invalid or oversized Portable FloatMap");
-            else
-                result.sdrImage = createSDRImage(result.image, false);
-            return result;
-        }
+        if (pnmFile.open(QIODevice::ReadOnly) && QvColor::isPortableFloatmap(pnmFile.peek(16)))
+            return readFloatmap(pnmFile);
         if (pnmFile.isOpen() && QvColor::isStandardNetpbm(pnmFile.peek(16))) {
             QImage decoded = QvColor::readStandardNetpbm(filePath, &result.errorString);
             result.isImageIOType = true;
@@ -2314,25 +2439,32 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                 result.errorString = QStringLiteral("Sony AXR has no readable embedded JPEG");
             return result;
         }
-        const auto readDcr = [&] {
-            result.image = developKodakRaw(url);
-            if (result.image.isNull())
+        const auto developRawFallback = [&](bool kodakOnly) {
+            const auto developed = copyDevelopedRaw(url, kodakOnly, QvAsync::isCanceled);
+            if (!developed)
                 return false;
-            result.typeIdentifier = result.hdrMetadata.typeIdentifier =
-                    QStringLiteral("com.kodak.raw-image");
+            const auto releaseDeveloped = qScopeGuard([developed] { CGImageRelease(developed); });
+            auto native = std::make_shared<NativeSDRImage>(developed, false);
+            if (native->sourceTiles().isEmpty())
+                return false;
+            if (kodakOnly)
+                result.typeIdentifier = result.hdrMetadata.typeIdentifier =
+                        QStringLiteral("com.kodak.raw-image");
             result.isRaw = result.hdrMetadata.isRaw = true;
             result.isImageIOType = true;
             result.allowsQtFallback = false;
-            result.intrinsicSize = result.image.size();
+            result.intrinsicSize = native->pixelSize();
+            result.sdrImage = std::move(native);
+            result.image = imageFromCGImage(developed, fallbackLargestDimension);
             result.hdrMetadata.pixelSize = result.intrinsicSize;
-            result.hdrMetadata.bitsPerComponent = 8;
-            result.hdrMetadata.colorSpaceName = QStringLiteral("sRGB");
+            result.hdrMetadata.bitsPerComponent = int(CGImageGetBitsPerComponent(developed));
+            result.hdrMetadata.colorSpaceName = colorSpaceName(CGImageGetColorSpace(developed));
             result.hdrMetadata.sourceKind = QStringLiteral("camera-raw");
             return true;
         };
         const CFStringRef sourceType = source ? CGImageSourceGetType(source) : nullptr;
         result.isRaw = isRawImageType(sourceType);
-        if (suffix == "dcr" && !result.isRaw && readDcr())
+        if (suffix == "dcr" && !result.isRaw && developRawFallback(true))
             return result;
         if (!source) {
             result.errorString = QStringLiteral("Image I/O could not create an image source");
@@ -2342,6 +2474,24 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
         result.typeIdentifier = QStringFromCFString(sourceType);
         result.isImageIOType = sourceType != nullptr;
         result.cameraModel = sourceCameraModel(source);
+        if (sourceType && CFEqual(sourceType, CFSTR("com.microsoft.dds"))) {
+            const int allocationLimit = QImageReader::allocationLimit();
+            const quint64 maxBytes = allocationLimit > 0
+                    ? quint64(allocationLimit) * 1024 * 1024
+                    : quint64(std::numeric_limits<qsizetype>::max());
+            QImage decoded = readLegacyRgbDds(filePath, maxBytes / sizeof(QRgb));
+            if (!decoded.isNull()) {
+                result.intrinsicSize = decoded.size();
+                result.image = fallbackLargestDimension > 0
+                                && qMax(decoded.width(), decoded.height())
+                                        > fallbackLargestDimension
+                        ? decoded.scaled(fallbackLargestDimension, fallbackLargestDimension,
+                                         Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                        : decoded;
+                result.sdrImage = createSDRImage(std::move(decoded), false);
+                return result;
+            }
+        }
         size_t selectedImageIndex = 0;
         const size_t imageCount = CGImageSourceGetCount(source);
         const bool icon = sourceType
@@ -2621,11 +2771,16 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                 }
             }
 
+            if (result.image.isNull() && !result.hdrImage && !isNefx
+                && developRawFallback(suffix == "dcr"))
+                return result;
+
             if (result.image.isNull() && embeddedRawProxy) {
                 CGColorSpaceRef workingColorSpace = colorSyncDisplayP3ColorSpace(true);
                 CGColorSpaceRef fallbackColorSpace = colorSyncDisplayP3ColorSpace(false);
                 CIContext *context = metalCIContext(workingColorSpace, fallbackColorSpace);
                 result.image = imageFromCIImage(embeddedRawProxy, context, fallbackColorSpace, 0);
+                result.usedRawPreview = !result.image.isNull();
                 if (context)
                     [context clearCaches];
                 if (workingColorSpace)
@@ -2668,8 +2823,11 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
 
             result.hdrMetadata.usedRawPreview = result.usedRawPreview;
 
-            if (result.image.isNull() && !result.hdrImage && suffix == "dcr")
-                readDcr();
+            if (result.usedRawPreview && !result.hdrImage) {
+                result.intrinsicSize = result.image.size();
+                result.hdrMetadata.pixelSize = result.intrinsicSize;
+                result.hdrMetadata.sourceKind = QStringLiteral("camera-raw-preview");
+            }
             if (result.image.isNull() && !result.hdrImage) {
                 result.errorString =
                         QStringLiteral("Core Image RAW decoder does not support this camera model "
@@ -2740,12 +2898,25 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                         result.hdrMetadata.colorSpaceName = colorSpaceName(hdrImage.colorSpace);
                         result.hdrMetadata.transferFunction =
                                 transferFunctionName(hdrImage.colorSpace, hasGainMap);
-                        result.hdrImage = std::make_shared<NativeHDRImage>(hdrImage, sdrImage,
-                                                                           result.hdrMetadata);
-
                         CGColorSpaceRef workingColorSpace = colorSyncDisplayP3ColorSpace(true);
                         CGColorSpaceRef fallbackColorSpace = colorSyncDisplayP3ColorSpace(false);
                         CIContext *context = metalCIContext(workingColorSpace, fallbackColorSpace);
+                        // Scene-linear formats such as EXR and Radiance have
+                        // no authored SDR rendition or declared peak.
+                        if (!hasGainMap && result.hdrMetadata.contentHeadroom <= 0.0F
+                            && hdrImage.colorSpace
+                            && CGColorSpaceUsesExtendedRange(hdrImage.colorSpace)) {
+                            float measured = 1.0F;
+                            if (maximumCIImageRGBComponent(hdrImage, context, hdrImage.colorSpace,
+                                                           measured)) {
+                                result.hdrMetadata.contentHeadroom = std::max(1.0F, measured);
+                                sdrImage = toneMapHeadroom(hdrImage,
+                                                           result.hdrMetadata.contentHeadroom, 1.0F)
+                                        ?: sdrImage;
+                            }
+                        }
+                        result.hdrImage = std::make_shared<NativeHDRImage>(hdrImage, sdrImage,
+                                                                           result.hdrMetadata);
                         // This is the inactive-focus endpoint too, not only a
                         // short-lived loading placeholder. Keep every source
                         // pixel so the stable SDR image remains as detailed as
@@ -2886,7 +3057,10 @@ QVCocoaFunctions::createAnimatedImage(const QString &filePath)
 {
     const QString suffix = QFileInfo(filePath).suffix().toLower();
     if (suffix != QStringLiteral("png") && suffix != QStringLiteral("apng")
-        && suffix != QStringLiteral("webp"))
+        && suffix != QStringLiteral("webp") && suffix != QStringLiteral("heics")
+        && suffix != QStringLiteral("heic") && suffix != QStringLiteral("heif")
+        && suffix != QStringLiteral("heifs") && suffix != QStringLiteral("hif")
+        && suffix != QStringLiteral("avif") && suffix != QStringLiteral("avifs"))
         return nullptr;
 
     auto animatedImage = std::make_unique<NativeAnimatedImage>(filePath);

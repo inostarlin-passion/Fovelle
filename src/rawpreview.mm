@@ -33,7 +33,9 @@ CGImageRef copyEmbeddedRawThumbnail(CGImageSourceRef source, const int longestEd
     return transformed;
 }
 
-CGImageRef copyDevelopedKodakRaw(CFURLRef url, const bool halfSize, bool (*canceled)())
+namespace {
+CGImageRef developRaw(CFURLRef url, const bool halfSize, const bool kodakOnly,
+                      const bool highPrecision, bool (*canceled)())
 {
     constexpr uint64_t MaxRawPixels = 64 * 1000 * 1000;
     const auto isCanceled = [canceled] { return canceled && canceled(); };
@@ -48,17 +50,20 @@ CGImageRef copyDevelopedKodakRaw(CFURLRef url, const bool halfSize, bool (*cance
         return nullptr;
     const auto &size = decoder->imgdata.sizes;
     const auto &camera = decoder->imgdata.idata;
-    if (strcasecmp(camera.normalized_make, "Kodak") || !size.raw_width || !size.raw_height
-        || uint64_t(size.raw_width) * size.raw_height > MaxRawPixels || isCanceled())
+    if ((kodakOnly && strcasecmp(camera.normalized_make, "Kodak")) || !size.raw_width
+        || !size.raw_height || uint64_t(size.raw_width) * size.raw_height > MaxRawPixels
+        || isCanceled())
         return nullptr;
 
     auto &params = decoder->imgdata.params;
     params.half_size = halfSize;
-    params.output_color = 1; // sRGB
-    params.gamm[0] = 1.0 / 2.4;
-    params.gamm[1] = 12.92;
+    // Use Adobe RGB (1998) for a developed full-resolution image. Match the
+    // transfer curve to its profile, and keep the existing sRGB thumbnails.
+    params.output_color = highPrecision ? 2 : 1;
+    params.gamm[0] = highPrecision ? 256.0 / 563.0 : 1.0 / 2.4;
+    params.gamm[1] = highPrecision ? 0.0 : 12.92;
     params.use_camera_wb = 1;
-    params.output_bps = 8;
+    params.output_bps = highPrecision ? 16 : 8;
     if (decoder->unpack() != LIBRAW_SUCCESS || isCanceled()
         || decoder->dcraw_process() != LIBRAW_SUCCESS || isCanceled())
         return nullptr;
@@ -66,9 +71,10 @@ CGImageRef copyDevelopedKodakRaw(CFURLRef url, const bool halfSize, bool (*cance
     auto *pixels = decoder->dcraw_make_mem_image();
     if (!pixels)
         return nullptr;
-    const size_t stride = size_t(pixels->width) * 3;
-    if (pixels->type != LIBRAW_IMAGE_BITMAP || pixels->colors != 3 || pixels->bits != 8 || !stride
-        || !pixels->height || stride * pixels->height > pixels->data_size) {
+    const size_t stride = size_t(pixels->width) * 3 * (params.output_bps / 8);
+    if (pixels->type != LIBRAW_IMAGE_BITMAP || pixels->colors != 3
+        || pixels->bits != params.output_bps || !stride || !pixels->height
+        || stride * pixels->height > pixels->data_size) {
         LibRaw::dcraw_clear_mem(pixels);
         return nullptr;
     }
@@ -81,11 +87,27 @@ CGImageRef copyDevelopedKodakRaw(CFURLRef url, const bool halfSize, bool (*cance
         LibRaw::dcraw_clear_mem(pixels);
         return nullptr;
     }
-    const auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    const auto image =
-            CGImageCreate(pixels->width, pixels->height, 8, 24, stride, space, kCGImageAlphaNone,
-                          provider, nullptr, true, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(space);
+    const auto space = CGColorSpaceCreateWithName(highPrecision ? kCGColorSpaceAdobeRGB1998
+                                                                : kCGColorSpaceSRGB);
+    const auto layout = static_cast<CGBitmapInfo>(kCGImageAlphaNone
+                                                  | (highPrecision ? kCGBitmapByteOrder16Host : 0));
+    const auto image = space
+            ? CGImageCreate(pixels->width, pixels->height, pixels->bits, pixels->bits * 3, stride,
+                            space, layout, provider, nullptr, true, kCGRenderingIntentDefault)
+            : nullptr;
+    if (space)
+        CGColorSpaceRelease(space);
     CGDataProviderRelease(provider);
     return image;
+}
+} // namespace
+
+CGImageRef copyDevelopedKodakRaw(CFURLRef url, const bool halfSize, bool (*canceled)())
+{
+    return developRaw(url, halfSize, true, false, canceled);
+}
+
+CGImageRef copyDevelopedRaw(CFURLRef url, const bool kodakOnly, bool (*canceled)())
+{
+    return developRaw(url, false, kodakOnly, true, canceled);
 }

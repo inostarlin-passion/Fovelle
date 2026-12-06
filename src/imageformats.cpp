@@ -44,6 +44,10 @@ ImageFormats::Catalog installedCatalog()
         if (format == "avif")
             addExtension(".avifs");
     }
+    if (catalog.extensions.contains(".png"))
+        addExtension(".apng");
+    if (catalog.extensions.contains(".heif"))
+        addExtension(".heifs");
 
     // Image I/O exposes TIFF under both conventional filename tags. Keep both
     // aliases visible in Settings even when a system UTI only reports one

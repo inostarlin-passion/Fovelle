@@ -41,14 +41,8 @@ static CIImage *hdrDisplayEndpoint(const NativeMetalImageGraph &image, CIImage *
     if (@available(macOS 15.0, *)) {
         if (sdr && image.gainMapCIImage())
             return [sdr imageByApplyingGainMap:image.gainMapCIImage() headroom:headroom];
-        if (contentHeadroom > 1.0F) {
-            CIFilter *toneMap = [CIFilter filterWithName:@"CIToneMapHeadroom"];
-            [toneMap setValue:hdr forKey:kCIInputImageKey];
-            [toneMap setValue:@(contentHeadroom) forKey:@"inputSourceHeadroom"];
-            [toneMap setValue:@(headroom) forKey:@"inputTargetHeadroom"];
-            if (toneMap.outputImage)
-                return toneMap.outputImage;
-        }
+        if (CIImage *mapped = toneMapHeadroom(hdr, contentHeadroom, headroom))
+            return mapped;
     }
     // Earlier systems use their EDR compositor for an unsupported tone mapper.
     return hdr;

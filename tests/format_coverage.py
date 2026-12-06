@@ -97,7 +97,9 @@ def check_static():
         assert contract in codecs, contract
     assert 'supportsAnimation()' not in (src / "qvimageloader.cpp").read_text().split(
         "QVImageLoader::readComparisonImage", 1)[1].split("QVImageLoader::readFile", 1)[0]
-    assert "loadedMovie.supportsAnimation()" in (src / "qvimagecore.cpp").read_text()
+    image_core = (src / "qvimagecore.cpp").read_text()
+    assert "!comparisonImage && readData.playback.animated" in image_core
+    assert "loadedMovie.setPreparedFileName" in image_core
     assert "resultList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff)" in (
         src / "conversiondialog.cpp").read_text()
     assert "-dSAFER" in (src / "cocoaimagedecoder.mm").read_text()
