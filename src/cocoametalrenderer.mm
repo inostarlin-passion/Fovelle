@@ -1188,8 +1188,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
         [CATransaction commit];
 
-        const auto layerCount = static_cast<NSUInteger>(nativeImage.sourceTiles().size())
-                + (preview ? 1 : 0);
+        const auto layerCount =
+                static_cast<NSUInteger>(nativeImage.sourceTiles().size()) + (preview ? 1 : 0);
         persistentSDRTileSurfaceReady = persistentSDRTileLayer.sublayers.count == layerCount;
         if (!persistentSDRTileSurfaceReady)
             clearPersistentSDRTileSurface();
@@ -1224,15 +1224,19 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         for (const NativeSDRGraph::Tile &tile : nativeImage.sourceTiles()) {
+            // Sublayers are placed in the flipped tile container, while the
+            // viewport transform takes top-left image coordinates.
+            CGRect viewportTile = tile.layerFrame;
+            viewportTile.origin.y = sourceSize.height() - CGRectGetMaxY(tile.layerFrame);
             const CGRect output = CGRectIntersection(
-                    CGRectApplyAffineTransform(tile.layerFrame, transform), viewportBounds);
+                    CGRectApplyAffineTransform(viewportTile, transform), viewportBounds);
             const bool visible = !CGRectIsNull(output) && !CGRectIsEmpty(output);
             if (visible && needsSourceTiles)
                 ++visibleTileCount;
             if (preview) {
                 CALayer *tileLayer = layers[tileIndex++];
-                id contents = visible && needsSourceTiles ? reinterpret_cast<id>(tile.layerImage)
-                                                         : nil;
+                id contents =
+                        visible && needsSourceTiles ? reinterpret_cast<id>(tile.layerImage) : nil;
                 if (tileLayer.contents != contents)
                     tileLayer.contents = contents;
             }

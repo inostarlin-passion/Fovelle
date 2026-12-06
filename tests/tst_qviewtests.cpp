@@ -590,6 +590,8 @@ private slots:
     void testThumbnailCorpus();
     void testThumbnailRawOrientation_data();
     void testThumbnailRawOrientation();
+    void testSampleRawThumbnails_data();
+    void testSampleRawThumbnails();
     void testThumbnailReportedSample_data();
     void testThumbnailReportedSample();
     void testThumbnailSingle();
@@ -8105,6 +8107,17 @@ void GraphicsViewTests::testTouchpadPanUsesPixelsWithoutChangingZoom()
     QVERIFY(view->verticalScrollBar()->value() >= view->verticalScrollBar()->minimum());
     QVERIFY(view->verticalScrollBar()->value() <= view->verticalScrollBar()->maximum());
     QVERIFY(QVGraphicsView::zoomLevelsEquivalent(view->getZoomLevel(), zoomBefore));
+
+    // Cocoa can deliver precise scroll deltas before the device is classified
+    // as a trackpad, and it can omit the phase.
+    const int afterTrackpadPan = view->verticalScrollBar()->value();
+    QWheelEvent precise(QPointF(position), QPointF(globalPosition), QPoint(0, 30), QPoint(0, 60),
+                        Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false,
+                        Qt::MouseEventSynthesizedBySystem);
+    QVERIFY(QCoreApplication::sendEvent(view->viewport(), &precise));
+    QVERIFY(precise.isAccepted());
+    QCOMPARE(view->verticalScrollBar()->value(), afterTrackpadPan - 30);
+    QCOMPARE(view->getZoomLevel(), zoomBefore);
 
     window.close();
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);

@@ -117,7 +117,7 @@ for tool in base64 codesign ditto file lipo otool security spctl xattr xcrun; do
 done
 
 echo "Deploying Qt and plugin dependencies with $MACDEPLOYQT"
-"$MACDEPLOYQT" "$APP_PATH" -always-overwrite
+"$MACDEPLOYQT" "$APP_PATH" -always-overwrite -no-codesign
 
 echo "Staging a macOS ${EXPECTED_MACOS_DEPLOYMENT_TARGET}-compatible universal Ghostscript runtime from source"
 FOVELLE_GHOSTSCRIPT_FORCE_SOURCE=true \

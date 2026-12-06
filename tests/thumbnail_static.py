@@ -186,8 +186,8 @@ class ThumbnailRepairs(unittest.TestCase):
         self.assertIn("fileVersion(path) == verified", versioned)
 
     def test_over_budget_raw_is_embedded_only(self):
-        raw = self.native.split("QImage readEmbeddedRawStripThumbnail(", 1)[1].split(
-            "\n}", 1)[0]
+        preview = (ROOT / "src/rawpreview.mm").read_text()
+        raw = preview.split("CGImageRef copyEmbeddedRawThumbnail(", 1)[1].split("\n}", 1)[0]
         self.assertIn("kCGImageSourceCreateThumbnailFromImageIfAbsent : @NO", raw)
         self.assertNotIn("kCGImageSourceCreateThumbnailFromImageAlways", raw)
         self.assertIn("imageByApplyingCGOrientation", raw)

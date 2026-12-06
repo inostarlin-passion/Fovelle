@@ -33,11 +33,13 @@ SOURCES += \
     $$PWD/nativedialogs.cpp
 
 macx:SOURCES += \
+    $$PWD/axrpreview.mm \
     $$PWD/cocoahdr.mm \
     $$PWD/cocoaimagedecoder.mm \
     $$PWD/cocoaimageutils.mm \
     $$PWD/cocoametalrenderer.mm \
-    $$PWD/cocoawindow.mm
+    $$PWD/cocoawindow.mm \
+    $$PWD/rawpreview.mm
 
 HEADERS += \
     $$PWD/mainwindow.h \
@@ -84,7 +86,8 @@ FORMS += \
 macx:include($$PWD/../dist/mac/sparkle.pri)
 
 CONFIG += link_pkgconfig
-PKGCONFIG += libpng libwebp libwebpdemux libwebpmux
+PKGCONFIG += libpng libwebp libwebpdemux libwebpmux libraw_r
+INCLUDEPATH += $$system(pkg-config --variable=includedir libraw_r)
 LIBS += -lz
 
 SOURCES += \

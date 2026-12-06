@@ -719,11 +719,21 @@ void WindowBehaviorTests::testThumbnailNativeBrowse()
     fixture.hover();
     QTRY_COMPARE(fixture.strip->opacity(), 1.0);
     const QPoint pos = fixture.strip->panelRect().center();
+    QVERIFY(sendNativeGesture(fixture.view, Qt::BeginNativeGesture, pos));
     QVERIFY(sendNativeGesture(fixture.view, Qt::PanNativeGesture, pos, 0, QPointF(-76, 0)));
     QCOMPARE(fixture.strip->browseIndex(), 0.5);
     QVERIFY(sendNativeGesture(fixture.view, Qt::SwipeNativeGesture, pos, 180));
     QCOMPARE(fixture.strip->browseIndex(), 1.5);
+    QVERIFY(sendNativeGesture(fixture.view, Qt::EndNativeGesture, pos));
     QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), fixture.first);
+
+    const QPoint imagePoint = fixture.view->viewport()->rect().center();
+    QVERIFY(sendNativeGesture(fixture.view, Qt::BeginNativeGesture, imagePoint));
+    QVERIFY(sendNativeGesture(fixture.view, Qt::ZoomNativeGesture, imagePoint, 0.15));
+    QVERIFY(sendNativeGesture(fixture.view, Qt::EndNativeGesture, imagePoint));
+    QCOMPARE(fixture.strip->opacity(), 0.0);
+    fixture.strip->focusStrip();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
 }
 
 void WindowBehaviorTests::testThumbnailReopenRecenters()
@@ -923,6 +933,51 @@ void WindowBehaviorTests::testThumbnailRawOrientation()
     revealNewThumbnail(fixture);
     QTRY_VERIFY_WITH_TIMEOUT(!thumbnailCell(fixture, path).version.isEmpty(), 15000);
     verifyRawThumbnailOrientation(fixture, path, thumbnailCell(fixture, path).preview);
+}
+
+void WindowBehaviorTests::testSampleRawThumbnails_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QSize>("openedSize");
+    QTest::addColumn<qreal>("thumbnailRatio");
+    QTest::newRow("axr") << QString("Sony-ILCE-9M3-7360_ExNR.AXR") << QSize(6000, 4000) << 1.5;
+    QTest::newRow("crw") << QString("canon-powershot-g1.crw") << QSize() << 640.0 / 480;
+    QTest::newRow("raf") << QString("fujifilm-finepix-s5000.raf") << QSize() << 1280.0 / 960;
+    QTest::newRow("dcr") << QString("kodak-dcs760c.dcr") << QSize(3040, 2016) << 3040.0 / 2016;
+    QTest::newRow("orf") << QString("olympus-c5060wz.orf") << QSize() << 160.0 / 120;
+    QTest::newRow("iiq") << QString("phase-one-p40-plus.iiq") << QSize() << 304.0 / 220;
+    QTest::newRow("srw") << QString("samsung-nx500.srw") << QSize() << 6480.0 / 4320;
+    QTest::newRow("nefx") << QString("nikon-z8-monitor.nefx") << QSize() << 160.0 / 120;
+}
+
+void WindowBehaviorTests::testSampleRawThumbnails()
+{
+    QFETCH(QString, name);
+    QFETCH(QSize, openedSize);
+    QFETCH(qreal, thumbnailRatio);
+    const auto samples = qEnvironmentVariable("FOVELLE_RAW_SAMPLES");
+    if (samples.isEmpty())
+        QSKIP("Set FOVELLE_RAW_SAMPLES to the samples directory.");
+    const QString original = QDir(samples).filePath(name);
+    if (QFileInfo(original).size() < 1024)
+        QSKIP("The binary sample is unavailable.");
+
+    ThumbnailWindow fixture(1);
+    const auto path = fixture.dir.filePath("02." + QFileInfo(name).suffix());
+    QVERIFY(QFile::link(original, path));
+    revealNewThumbnail(fixture);
+    QTRY_COMPARE(thumbnailCell(fixture, path).status, QVThumbnailStrip::PreviewStatus::Ready);
+    const auto preview = thumbnailCell(fixture, path).preview;
+    QVERIFY(!preview.isNull());
+    QVERIFY(qAbs(qreal(preview.width()) / preview.height() - thumbnailRatio) < 0.03);
+
+    if (openedSize.isValid()) {
+        fixture.window.openFile(path);
+        QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), path);
+        QTRY_VERIFY(fixture.window.getIsPixmapLoaded());
+        QCOMPARE(fixture.window.getCurrentFileDetails().baseImageSize, openedSize);
+        QVERIFY(fixture.window.getCurrentFileDetails().sourceColor.isRaw);
+    }
 }
 
 void WindowBehaviorTests::testThumbnailReportedSample_data()

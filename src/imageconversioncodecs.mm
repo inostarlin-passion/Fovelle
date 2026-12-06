@@ -1,4 +1,5 @@
 #include "conversioninternals_p.h"
+#include "axrpreview.h"
 #include "imagedecoding.h"
 #include "conversionlimits.h"
 #include "conversionplanning.h"
@@ -351,6 +352,17 @@ struct Source
 
     bool loadRaw(UTType *detected, const QString &suffix)
     {
+        if (suffix == "axr") {
+            rawPreview.reset(copySonyAXRPreview(file.handle()));
+            if (!rawPreview) {
+                error = "raw-unavailable";
+                return true;
+            }
+            type = "still";
+            sizes.append(QSize(int(CGImageGetWidth(rawPreview.get())),
+                               int(CGImageGetHeight(rawPreview.get()))));
+            return true;
+        }
         NSMutableOrderedSet<UTType *> *candidates = [NSMutableOrderedSet orderedSet];
         if ([detected conformsToType:UTTypeRAWImage])
             [candidates addObject:detected];

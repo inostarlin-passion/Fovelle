@@ -1,6 +1,8 @@
 #include "cocoaimagedecoder.h"
 #include "cocoaimagerendering_p.h"
 #include "cocoaimageutils_p.h"
+#include "axrpreview.h"
+#include "rawpreview.h"
 #include "cocoahdr.h"
 #include "asyncwork.h"
 #include "qvpngthumbnail.h"
@@ -1664,22 +1666,20 @@ static bool allowsLargeTiffThumbnail(CGImageSourceRef source, const QSize &pixel
 
 static QImage readEmbeddedRawStripThumbnail(CGImageSourceRef source, int longestEdge)
 {
-    const NSDictionary *options = @{
-        (id)kCGImageSourceCreateThumbnailFromImageIfAbsent : @NO,
-        (id)kCGImageSourceCreateThumbnailWithTransform : @NO,
-        (id)kCGImageSourceThumbnailMaxPixelSize : @(longestEdge),
-        (id)kCGImageSourceDecodeRequest : (id)kCGImageSourceDecodeToSDR,
-    };
-    CGImageRef thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, (CFDictionaryRef)options);
+    const auto thumbnail = copyEmbeddedRawThumbnail(source, longestEdge);
     if (!thumbnail)
         return { };
     const auto releaseThumbnail = qScopeGuard([thumbnail] { CGImageRelease(thumbnail); });
-    CIImage *oriented = [[CIImage imageWithCGImage:thumbnail]
-            imageByApplyingCGOrientation:sourceOrientation(source, 0)];
-    CIContext *context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates : @NO}];
-    CGColorSpaceRef space = colorSyncSrgbColorSpace();
-    const auto releaseSpace = qScopeGuard([space] { CGColorSpaceRelease(space); });
-    return imageFromCIImage(oriented, context, space, longestEdge);
+    return imageFromCGImage(thumbnail, longestEdge);
+}
+
+static QImage developKodakRaw(CFURLRef url, const int longestEdge = 0)
+{
+    const auto developed = copyDevelopedKodakRaw(url, longestEdge > 0, QvAsync::isCanceled);
+    if (!developed)
+        return { };
+    const auto releaseImage = qScopeGuard([developed] { CGImageRelease(developed); });
+    return imageFromCGImage(developed, longestEdge);
 }
 
 QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdge,
@@ -1708,43 +1708,60 @@ QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdg
             return std::move(*png);
         }
         const bool largeFile = fileBytes > MaxThumbnailFileBytes;
+        const auto suffix = QFileInfo(path).suffix().toLower();
         if (largeFile) {
             allowQtFallback = false;
-            if (fileBytes > MaxTiffThumbnailFileBytes || !hasTiffSignature(path)) {
+            // NEFX is nearly a gigabyte in the sample corpus. ImageIO can
+            // seek directly to its small embedded preview.
+            const bool embeddedOnly = suffix == "nefx" || suffix == "axr";
+            if ((!embeddedOnly && fileBytes > MaxTiffThumbnailFileBytes)
+                || !hasTiffSignature(path)) {
                 limited = true;
                 return { };
             }
         }
 
         NSURL *url = [NSURL fileURLWithPath:path.toNSString()];
+        if (suffix == "axr") {
+            allowQtFallback = false;
+            const auto preview = copySonyAXRPreview((CFURLRef)url, longestEdge);
+            if (!preview)
+                return { };
+            const auto releasePreview = qScopeGuard([preview] { CGImageRelease(preview); });
+            return imageFromCGImage(preview, longestEdge);
+        }
         CGImageSourceRef source =
                 CGImageSourceCreateWithURL((CFURLRef)url,
                                            (CFDictionaryRef)
                                                    @{(id)kCGImageSourceShouldCache : @NO});
         if (!source)
-            return { };
+            return suffix == "dcr" && !largeFile ? developKodakRaw((CFURLRef)url, longestEdge)
+                                                 : QImage();
         const auto releaseSource = qScopeGuard([source] { CFRelease(source); });
 
         const CFStringRef type = CGImageSourceGetType(source);
+        const auto embeddedFallback = [&] {
+            if (QvAsync::isCanceled())
+                return QImage();
+            const auto embedded = readEmbeddedRawStripThumbnail(source, longestEdge);
+            return embedded.isNull() && suffix == "dcr"
+                    ? developKodakRaw((CFURLRef)url, longestEdge)
+                    : embedded;
+        };
         if (!type)
-            return { };
+            return suffix == "dcr" && !largeFile ? embeddedFallback() : QImage();
         const bool tiff = CFEqual(type, CFSTR("public.tiff"));
-        if (largeFile && !tiff)
-            return { };
-
         if (isRawImageType(type)) {
             allowQtFallback = false;
             const QSize pixels = sourcePixelSize(source);
-            if (pixels.isEmpty())
-                return { };
-            if (qint64(pixels.width()) * pixels.height() > MaxRawThumbnailPixels) {
+            if (largeFile || qint64(pixels.width()) * pixels.height() > MaxRawThumbnailPixels) {
                 const auto embedded = readEmbeddedRawStripThumbnail(source, longestEdge);
                 limited = embedded.isNull();
                 return embedded;
             }
-            CIRAWFilter *filter = [CIRAWFilter filterWithImageURL:url];
+            CIRAWFilter *filter = pixels.isEmpty() ? nil : [CIRAWFilter filterWithImageURL:url];
             if (!filter)
-                return { };
+                return embeddedFallback();
 
             filter.orientation = sourceOrientation(source, 0);
             filter.draftModeEnabled = YES;
@@ -1766,8 +1783,15 @@ QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdg
                 filter.draftModeEnabled = NO;
                 thumbnail = imageFromCIImage(filter.outputImage, context, space, longestEdge);
             }
-            return thumbnail;
+            return thumbnail.isNull() ? embeddedFallback() : thumbnail;
         }
+        if (suffix == "dcr" && !largeFile) {
+            const auto developed = developKodakRaw((CFURLRef)url, longestEdge);
+            if (!developed.isNull())
+                return developed;
+        }
+        if (largeFile && !tiff)
+            return { };
 
         UTType *imageType = [UTType typeWithIdentifier:(NSString *)type];
         const bool heif = [imageType conformsToType:UTTypeHEIF] ||
@@ -1844,8 +1868,9 @@ QList<QByteArray> QVCocoaFunctions::getAdditionalImageFormats()
     // current macOS releases. The native bridge renders its PostScript program
     // through Ghostscript, so expose the conventional filename aliases through
     // the same registry consumed by Settings and folder enumeration.
-    for (const QByteArray &format : { QByteArrayLiteral("eps"), QByteArrayLiteral("epsf"),
-                                      QByteArrayLiteral("epsi"), QByteArrayLiteral("pfm") }) {
+    for (const QByteArray &format :
+         { QByteArrayLiteral("eps"), QByteArrayLiteral("epsf"), QByteArrayLiteral("epsi"),
+           QByteArrayLiteral("pfm"), QByteArrayLiteral("axr"), QByteArrayLiteral("dcr") }) {
         if (!formats.contains(format))
             formats.append(format);
     }
@@ -1871,7 +1896,8 @@ bool QVCocoaFunctions::supportsAdditionalImageFormat(const QByteArray &format)
     QByteArray normalized = normalizedExtension(format);
     if (normalized == "avifs")
         normalized = "avif";
-    if (normalized == "eps" || normalized == "epsf" || normalized == "epsi" || normalized == "pfm")
+    if (normalized == "eps" || normalized == "epsf" || normalized == "epsi" || normalized == "pfm"
+        || normalized == "axr" || normalized == "dcr")
         return true;
     for (const auto identifier : imageIOTypeIdentifiers()) {
         const bool supported =
@@ -2181,12 +2207,12 @@ static bool readNefxSDR(CGImageSourceRef source, CGImagePropertyOrientation orie
     if (!provider)
         return false;
     const auto releaseProvider = qScopeGuard([provider] { CGDataProviderRelease(provider); });
-    const CGImageRef developed = CGImageCreate(
-            CGImageGetWidth(decoded), CGImageGetHeight(decoded),
-            CGImageGetBitsPerComponent(decoded), CGImageGetBitsPerPixel(decoded),
-            CGImageGetBytesPerRow(decoded), CGImageGetColorSpace(decoded),
-            CGImageGetBitmapInfo(decoded), provider, CGImageGetDecode(decoded),
-            CGImageGetShouldInterpolate(decoded), CGImageGetRenderingIntent(decoded));
+    const CGImageRef developed =
+            CGImageCreate(CGImageGetWidth(decoded), CGImageGetHeight(decoded),
+                          CGImageGetBitsPerComponent(decoded), CGImageGetBitsPerPixel(decoded),
+                          CGImageGetBytesPerRow(decoded), CGImageGetColorSpace(decoded),
+                          CGImageGetBitmapInfo(decoded), provider, CGImageGetDecode(decoded),
+                          CGImageGetShouldInterpolate(decoded), CGImageGetRenderingIntent(decoded));
     if (!developed)
         return false;
     const auto releaseDeveloped = qScopeGuard([developed] { CGImageRelease(developed); });
@@ -2255,17 +2281,66 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
         }
 
         const QUrl fileUrl = QUrl::fromLocalFile(filePath);
-        CGImageSourceRef source = CGImageSourceCreateWithURL((CFURLRef)fileUrl.toNSURL(), nullptr);
+        const auto url = (CFURLRef)fileUrl.toNSURL();
+        const auto suffix = QFileInfo(filePath).suffix().toLower();
+        CGImageSourceRef source = CGImageSourceCreateWithURL(url, nullptr);
+        const auto releaseSource = qScopeGuard([source] {
+            if (source)
+                CFRelease(source);
+        });
+        if (suffix == "axr") {
+            if (source) {
+                result.cameraModel = sourceCameraModel(source);
+                result.fileProperties =
+                        sourceFileProperties(source, 0, 1, CGImageSourceGetType(source));
+            }
+            result.typeIdentifier = result.hdrMetadata.typeIdentifier =
+                    QStringLiteral("com.sony.axr-raw-image");
+            result.isRaw = result.hdrMetadata.isRaw = true;
+            result.isImageIOType = true;
+            result.allowsQtFallback = false;
+            const auto preview = copySonyAXRPreview(url);
+            if (preview) {
+                const auto releasePreview = qScopeGuard([preview] { CGImageRelease(preview); });
+                result.image = imageFromCGImage(preview);
+                result.intrinsicSize = result.image.size();
+                result.hdrMetadata.pixelSize = result.intrinsicSize;
+                result.hdrMetadata.bitsPerComponent = int(CGImageGetBitsPerComponent(preview));
+                result.hdrMetadata.colorSpaceName = colorSpaceName(CGImageGetColorSpace(preview));
+                result.hdrMetadata.sourceKind = QStringLiteral("camera-raw-preview");
+                result.usedRawPreview = result.hdrMetadata.usedRawPreview = !result.image.isNull();
+            }
+            if (result.image.isNull())
+                result.errorString = QStringLiteral("Sony AXR has no readable embedded JPEG");
+            return result;
+        }
+        const auto readDcr = [&] {
+            result.image = developKodakRaw(url);
+            if (result.image.isNull())
+                return false;
+            result.typeIdentifier = result.hdrMetadata.typeIdentifier =
+                    QStringLiteral("com.kodak.raw-image");
+            result.isRaw = result.hdrMetadata.isRaw = true;
+            result.isImageIOType = true;
+            result.allowsQtFallback = false;
+            result.intrinsicSize = result.image.size();
+            result.hdrMetadata.pixelSize = result.intrinsicSize;
+            result.hdrMetadata.bitsPerComponent = 8;
+            result.hdrMetadata.colorSpaceName = QStringLiteral("sRGB");
+            result.hdrMetadata.sourceKind = QStringLiteral("camera-raw");
+            return true;
+        };
+        const CFStringRef sourceType = source ? CGImageSourceGetType(source) : nullptr;
+        result.isRaw = isRawImageType(sourceType);
+        if (suffix == "dcr" && !result.isRaw && readDcr())
+            return result;
         if (!source) {
             result.errorString = QStringLiteral("Image I/O could not create an image source");
             return result;
         }
 
-        const auto releaseSource = qScopeGuard([source] { CFRelease(source); });
-        const CFStringRef sourceType = CGImageSourceGetType(source);
         result.typeIdentifier = QStringFromCFString(sourceType);
         result.isImageIOType = sourceType != nullptr;
-        result.isRaw = isRawImageType(sourceType);
         result.cameraModel = sourceCameraModel(source);
         size_t selectedImageIndex = 0;
         const size_t imageCount = CGImageSourceGetCount(source);
@@ -2448,9 +2523,8 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                         CGColorSpaceRef workingColorSpace = colorSyncDisplayP3ColorSpace(true);
                         CGColorSpaceRef fallbackColorSpace = colorSyncDisplayP3ColorSpace(false);
                         CIContext *context = metalCIContext(workingColorSpace, fallbackColorSpace);
-                        result.image =
-                                imageFromCIImage(processedSDR, context, fallbackColorSpace,
-                                                 isNefx ? proxyLimit : 0);
+                        result.image = imageFromCIImage(processedSDR, context, fallbackColorSpace,
+                                                        isNefx ? proxyLimit : 0);
                         if (context)
                             [context clearCaches];
                         if (workingColorSpace)
@@ -2498,9 +2572,8 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                     if (result.image.isNull()) {
                         CIImage *coldOpenImage = sdrImage
                                 ?: embeddedRawProxy ?: sdrRawFilter.previewImage;
-                        result.image =
-                                imageFromCIImage(coldOpenImage, context, fallbackColorSpace,
-                                                 isNefx ? proxyLimit : 0);
+                        result.image = imageFromCIImage(coldOpenImage, context, fallbackColorSpace,
+                                                        isNefx ? proxyLimit : 0);
                     }
 
                     // CIRAWFilter currently reports contentHeadroom == 0 for
@@ -2595,6 +2668,8 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
 
             result.hdrMetadata.usedRawPreview = result.usedRawPreview;
 
+            if (result.image.isNull() && !result.hdrImage && suffix == "dcr")
+                readDcr();
             if (result.image.isNull() && !result.hdrImage) {
                 result.errorString =
                         QStringLiteral("Core Image RAW decoder does not support this camera model "

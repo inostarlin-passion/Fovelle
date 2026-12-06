@@ -60,6 +60,7 @@ find_package(ZLIB REQUIRED)
 
 include(cmake/Sparkle.cmake)
 include(cmake/ThumbnailCodecs.cmake)
+include(cmake/RawCodec.cmake)
 
 include(cmake/Components.cmake)
 
@@ -80,8 +81,10 @@ set_source_files_properties("${FOVELLE_LIBPNG_LICENSE}" PROPERTIES
     MACOSX_PACKAGE_LOCATION "Resources/licenses/libpng")
 set_source_files_properties(${FOVELLE_LIBWEBP_NOTICES} PROPERTIES
     MACOSX_PACKAGE_LOCATION "Resources/licenses/libwebp")
+set_source_files_properties(${FOVELLE_LIBRAW_NOTICES} PROPERTIES
+    MACOSX_PACKAGE_LOCATION "Resources/licenses/libraw")
 target_sources(${PROJECT_NAME} PRIVATE
-    ${app_icon_macos} "${FOVELLE_LIBPNG_LICENSE}" ${FOVELLE_LIBWEBP_NOTICES})
+    ${app_icon_macos} "${FOVELLE_LIBPNG_LICENSE}" ${FOVELLE_LIBWEBP_NOTICES} ${FOVELLE_LIBRAW_NOTICES})
 
 set(MACOSX_ICON_FILENAME ${MACOSX_BUNDLE_ICON_FILE})
 configure_file(
@@ -98,6 +101,7 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
 )
+include(cmake/AXRQuickLook.cmake)
 
 if(FOVELLE_BUNDLE_GHOSTSCRIPT)
     # Make changes to the staging policy or license notice invalidate the

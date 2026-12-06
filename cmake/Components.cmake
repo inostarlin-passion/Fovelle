@@ -23,13 +23,15 @@ target_link_libraries(fovelle_image_data PUBLIC ${FOVELLE_QT}::Gui PRIVATE ZLIB:
 fovelle_component(fovelle_platform_imaging
     src/cocoahdr.mm
     src/cocoaimagedecoder.mm
+    src/axrpreview.mm
+    src/rawpreview.mm
     src/cocoaimageutils.mm
     src/imageformats.cpp
     src/qvpngthumbnail.cpp
 )
 target_link_libraries(fovelle_platform_imaging
     PUBLIC fovelle_image_data
-    PRIVATE fovelle_async png_static webpdemux
+    PRIVATE fovelle_async fovelle_raw png_static webpdemux
         "-framework Cocoa"
         "-framework CoreGraphics"
         "-framework ImageIO"

@@ -874,6 +874,46 @@ void WindowBehaviorTests::testLargeNefxLoadsAsNativeTiles()
     view->zoomAbsolute(1.0);
     QTRY_VERIFY(diagnostics().sdrVisibleTileCount > 0);
     QVERIFY(diagnostics().sdrVisibleTileCount < diagnostics().sdrTileCount);
+
+    const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
+    if (!evidence.isEmpty()) {
+        nativeActivateTestWindow(fixture.window.windowHandle());
+        const int number = nativeWindowNumber(fixture.window.windowHandle());
+        QVERIFY(number > 0);
+        auto *horizontal = view->horizontalScrollBar();
+        auto *vertical = view->verticalScrollBar();
+        horizontal->setValue((horizontal->minimum() + horizontal->maximum()) / 2);
+        for (const int percent : { 35, 65 }) {
+            vertical->setValue(vertical->minimum()
+                               + (vertical->maximum() - vertical->minimum()) * percent / 100);
+            QTest::qWait(200);
+            const auto fileName = QString("nefx-100-percent-pan-%1.png").arg(percent);
+            const auto capturePath = QDir(evidence).filePath(fileName);
+            QCOMPARE(QProcess::execute("/usr/sbin/screencapture",
+                                       { "-x", "-o", "-a", "-l", QString::number(number),
+                                         capturePath }), 0);
+            const auto luma = QImage(capturePath).convertToFormat(QImage::Format_Grayscale8);
+            QVERIFY(!luma.isNull());
+            const int lag = qMax(1, qRound(fixture.window.devicePixelRatio()));
+            const int left = luma.width() * 15 / 100;
+            const int right = luma.width() * 85 / 100;
+            for (const int band : { 2, 4, 6 }) {
+                const int top = luma.height() * band / 10;
+                const int bottom = luma.height() * (band + 2) / 10;
+                qint64 contrast = 0;
+                for (int y = top; y < bottom; ++y) {
+                    const auto *row = luma.constScanLine(y);
+                    for (int x = left; x < right; ++x)
+                        contrast += qAbs(int(row[x + lag]) - int(row[x]));
+                }
+                const auto mean = qreal(contrast) / ((bottom - top) * (right - left));
+                // The sample shows illuminated LCD subpixels in each band.
+                // The upscaled proxy loses most of their local contrast.
+                QVERIFY2(mean > 4.0, qPrintable(QString("Pan %1%, band %2: contrast %3")
+                                                       .arg(percent).arg(band).arg(mean)));
+            }
+        }
+    }
 }
 
 void WindowBehaviorTests::testCompareFormatCoverage_data()

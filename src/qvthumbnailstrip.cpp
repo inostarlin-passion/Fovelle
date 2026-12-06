@@ -12,6 +12,7 @@
 #include <QApplication>
 #include <QCache>
 #include <QColorSpace>
+#include <QCursor>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -528,6 +529,7 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
     setAccessibleName(tr("Thumbnails"));
     setFocusPolicy(Qt::NoFocus);
     hide();
+    lastPointer = view->viewport()->mapFromGlobal(QCursor::pos());
     qApp->installEventFilter(this);
     watch = std::make_unique<ThumbnailWatch>(
             [this](bool rescan, const QSet<QString> &paths, bool all) {
@@ -557,7 +559,12 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
         }
     });
     connect(&leaveTimer, &QTimer::timeout, this, [this] { animateTo(false); });
-    connect(&gestureTimer, &QTimer::timeout, this, [this] { updatePointer(lastPointer, true); });
+    connect(&gestureTimer, &QTimer::timeout, this, [this] {
+        if (focusRequested)
+            focusStrip();
+        else
+            updatePointer(lastPointer, true);
+    });
     connect(&validationTimer, &QTimer::timeout, this, [this] {
         cancelActivation();
         emit messageRequested(tr("Could not verify the image. Try again."));
@@ -800,7 +807,7 @@ void QVThumbnailStrip::setSlideshowRunning(const bool running)
 
 void QVThumbnailStrip::focusStrip()
 {
-    if (qApp->property("fovelleNativeMenuTracking").toBool()) {
+    if (gestureTimer.isActive() || qApp->property("fovelleNativeMenuTracking").toBool()) {
         focusRequested = true;
         return;
     }
@@ -1329,12 +1336,10 @@ bool QVThumbnailStrip::handleNativeBrowse(QNativeGestureEvent *event)
     const bool inside = canBrowseAt(event->position());
     if (type == Qt::BeginNativeGesture) {
         nativeGestureOwner = inside ? ScrollOwner::Strip : ScrollOwner::Viewport;
+        return false;
     } else if (type == Qt::EndNativeGesture) {
-        const bool owned = nativeGestureOwner == ScrollOwner::Strip;
         nativeGestureOwner = ScrollOwner::None;
-        if (owned)
-            event->accept();
-        return owned;
+        return false;
     } else if (type != Qt::PanNativeGesture && type != Qt::SwipeNativeGesture) {
         if (nativeGestureOwner != ScrollOwner::None)
             nativeGestureOwner = ScrollOwner::Viewport;
@@ -1696,6 +1701,9 @@ void QVThumbnailStrip::paintEvent(QPaintEvent *)
 bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
 {
     const auto type = event->type();
+    if (watched == window && (type == QEvent::WindowActivate || type == QEvent::Move)) {
+        updatePointer(view->viewport()->mapFromGlobal(QCursor::pos()), true);
+    }
     if (watched == window
         && (type == QEvent::WindowDeactivate || type == QEvent::Hide || type == QEvent::Close)) {
         lastPointer = { -1, -1 };
@@ -1704,6 +1712,7 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
         fileDragActive = false;
         ownsPress = false;
         wheelSequenceTimer.stop();
+        gestureTimer.stop();
         wheelOwner = ScrollOwner::None;
         nativeGestureOwner = ScrollOwner::None;
         cancelActivation();
@@ -1748,7 +1757,9 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
 #endif
         )
             QTimer::singleShot(0, this, &QVThumbnailStrip::refresh);
-        if (type == QEvent::Leave)
+        if (type == QEvent::Enter)
+            updatePointer(static_cast<QEnterEvent *>(event)->position().toPoint(), true);
+        else if (type == QEvent::Leave)
             updatePointer({ -1, -1 }, false);
         if (type == QEvent::UngrabMouse) {
             pressedSlot = -1;
@@ -1761,16 +1772,22 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
             fileDragActive = false;
         }
         if (type == QEvent::NativeGesture) {
-            if (handleNativeBrowse(static_cast<QNativeGestureEvent *>(event)))
+            auto *gesture = static_cast<QNativeGestureEvent *>(event);
+            if (handleNativeBrowse(gesture))
                 return true;
-            gestureTimer.start(250);
-            hideImmediately();
+            if (gesture->gestureType() != Qt::BeginNativeGesture
+                && gesture->gestureType() != Qt::EndNativeGesture) {
+                lastPointer = gesture->position().toPoint();
+                gestureTimer.start(250);
+                hideImmediately();
+            }
         }
         if (type == QEvent::Wheel) {
             auto *wheel = static_cast<QWheelEvent *>(event);
             if (handleWheel(wheel))
                 return true;
             if (wheel->phase() != Qt::NoScrollPhase) {
+                lastPointer = wheel->position().toPoint();
                 gestureTimer.start(wheel->phase() == Qt::ScrollEnd ? 80 : 250);
                 hideImmediately();
             }

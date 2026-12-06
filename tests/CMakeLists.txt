@@ -145,6 +145,10 @@ add_test(NAME FovelleLocalWindows COMMAND fovelle_tests
 set_tests_properties(FovelleLocalWindows PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
+add_test(NAME FovelleRawSamples COMMAND fovelle_tests testSampleRawThumbnails)
+set_tests_properties(FovelleRawSamples PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1;FOVELLE_RAW_SAMPLES=${PROJECT_SOURCE_DIR}/samples")
+
 add_test(NAME FovelleDefaultFitScrollBars
     COMMAND fovelle_tests testDefaultFitScrollBars -v1)
 set_tests_properties(FovelleDefaultFitScrollBars PROPERTIES
@@ -156,7 +160,9 @@ add_test(NAME FovelleViewportInteraction COMMAND fovelle_tests
     testViewportKeyboardScrollingAndFocus testViewportWheelActionsApplyOverScrollBars
     testViewportZoomKeepsPanAndClearsOldPointer testViewportResizePreservesOnlyExactEdges
     testSmallImageOneToOnePolicyUsesViewportAndWindowMode
-    testSmallImageOneToOneAppliedWhenOpeningAndBrowsingImages testScrollBarsMatchTheme)
+    testSmallImageOneToOneAppliedWhenOpeningAndBrowsingImages testScrollBarsMatchTheme
+    testTouchpadPanUsesPixelsWithoutChangingZoom testTouchpadWheelRespectsConfiguredZoomWithScrollBars
+    testNativePinchZoomChangesScaleAtGesturePosition testNativePanChangesViewport)
 set_tests_properties(FovelleViewportInteraction PROPERTIES RUN_SERIAL TRUE
     LABELS "viewport;dynamic"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")

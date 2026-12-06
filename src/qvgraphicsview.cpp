@@ -841,11 +841,17 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
 
     const bool isTouchpad =
             device != nullptr && device->type() == QInputDevice::DeviceType::TouchPad;
-    const bool isPhasedTouchpadScroll = isTouchpad && event->phase() != Qt::NoScrollPhase
-            && event->modifiers() == Qt::NoModifier;
-    if (isPhasedTouchpadScroll) {
+    // Cocoa also marks native precise deltas as synthesized by the system.
+    // Some devices report precise events before Qt classifies them as touchpads
+    // or without a scroll phase.
+    const bool preciseScroll =
+            event->source() == Qt::MouseEventSynthesizedBySystem && !event->pixelDelta().isNull();
+    const bool plainScroll = (event->modifiers() & ~Qt::ShiftModifier) == Qt::NoModifier;
+    if (plainScroll && (preciseScroll || (isTouchpad && event->phase() != Qt::NoScrollPhase))) {
         QPointF trackpadDelta = !event->pixelDelta().isNull() ? QPointF(event->pixelDelta())
                                                               : QPointF(event->angleDelta()) / 2.0;
+        if (event->modifiers().testFlag(Qt::ShiftModifier))
+            trackpadDelta = trackpadDelta.transposed();
         if (horizontalScrollAction == Qv::ViewportScrollAction::None)
             trackpadDelta.setX(0);
         if (verticalScrollAction == Qv::ViewportScrollAction::None)
@@ -2794,6 +2800,13 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
         }
         break;
     }
+    case Qt::SwipeNativeGesture:
+        if (horizontalScrollAction != Qv::ViewportScrollAction::Navigate
+            || (event->value() != 0 && event->value() != 180))
+            return false;
+        goToFile((event->value() == 180) != isRightToLeft() ? Qv::GoToFileMode::Next
+                                                            : Qv::GoToFileMode::Previous);
+        break;
     default:
         return false;
     }

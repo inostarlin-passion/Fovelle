@@ -34,7 +34,7 @@ stage="$(mktemp -d "$build/package.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Fovelle.app"
 ditto "$build/Fovelle.app" "$app"
-"$qt/bin/macdeployqt" "$app" -always-overwrite
+"$qt/bin/macdeployqt" "$app" -always-overwrite -no-codesign
 
 FOVELLE_GHOSTSCRIPT_FORCE_SOURCE=true \
 FOVELLE_GHOSTSCRIPT_ARCHITECTURES="$architecture" \

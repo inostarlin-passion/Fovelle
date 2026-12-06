@@ -78,7 +78,7 @@ def sign_adhoc(app):
         kind=subprocess.run(['file','-b',str(path)],capture_output=True,text=True,check=True).stdout
         if 'Mach-O' in kind:
             subprocess.run(['codesign','--force','--sign','-',str(path)],check=True,timeout=30)
-    subprocess.run(['codesign','--force','--deep','--sign','-',str(app)],check=True,timeout=60)
+    subprocess.run(['codesign','--force','--deep','--preserve-metadata=entitlements','--sign','-',str(app)],check=True,timeout=60)
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('app'); parser.add_argument('--sanitize',action='store_true'); parser.add_argument('--sign-adhoc',action='store_true'); args=parser.parse_args()
