@@ -20,6 +20,9 @@ CIImage *mapHDRHighlights(CIImage *source, float contentHeadroom, float displayH
     // Core Image supplies premultiplied extended-linear pixels. At reference
     // white the largest straight RGB component is 1 (alpha in premultiplied
     // form). Scale the whole highlight by one factor to preserve its hue.
+    // The inline Core Image kernels keep this rendering path self-contained.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     static CIColorKernel *kernel = [[CIColorKernel
             kernelWithString:
                     @"kernel vec4 fovelleHighlights(__sample pixel, float gain, float headroom) {"
@@ -29,6 +32,7 @@ CIImage *mapHDRHighlights(CIImage *source, float contentHeadroom, float displayH
                      "gain);"
                      "    return vec4(pixel.rgb * (mapped / peak), pixel.a);"
                      "}"] retain];
+#pragma clang diagnostic pop
     return [kernel applyWithExtent:source.extent arguments:@[ source, @(gain), @(target) ]];
 }
 
@@ -46,11 +50,14 @@ CIImage *makeHDRPresentationImage(CIImage *hdr, CIImage *sdr, float contentHeadr
     if (!base || !highlights)
         return base ?: highlights;
     // Both samples are premultiplied linear-light colors in the same extent.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     static CIColorKernel *kernel = [[CIColorKernel
             kernelWithString:
                     @"kernel vec4 fovelleHDRBlend(__sample sdr, __sample hdr, float blend) {"
                      "    return mix(sdr, hdr, blend);"
                      "}"] retain];
+#pragma clang diagnostic pop
     return [kernel applyWithExtent:highlights.extent arguments:@[ base, highlights, @(blend) ]];
 }
 
