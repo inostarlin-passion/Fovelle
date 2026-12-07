@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <QFileInfo>
 #include <QDateTime>
+#include <QDebug>
 #include <QTimeZone>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -15159,13 +15160,26 @@ void WindowBehaviorTests::testHDRFullScreenVisualContinuity()
                     && qAbs(state.submittedImageBounds.height() - expected.height()) <= 2;
         return QLineF(state.submittedImageBounds.center(), expected.center()).length() <= 2;
     };
+    const auto geometryDiagnostics = [&] {
+        const auto state = presentation();
+        const auto expected = view->viewportTransform().mapRect(QRectF(QPointF(), sourceSize));
+        QString detail;
+        QDebug(&detail) << "requested/submitted/presented" << state.requestedRenderGeneration
+                        << state.submittedRenderGeneration << state.presentedRenderGeneration
+                        << "persistent layer ready" << state.persistentHDRSurfaceReady
+                        << "drawable geometry matches" << state.drawableGeometryMatches
+                        << "native viewport" << state.nativeViewportFrame << "Qt viewport"
+                        << view->viewport()->size() << "submitted bounds"
+                        << state.submittedImageBounds << "expected bounds" << expected;
+        return detail;
+    };
     if (!entering) {
         const int entries = nativeTitlebarSnapshot(window.windowHandle()).entries;
         window.toggleFullScreen();
         QTRY_VERIFY_WITH_TIMEOUT(nativeTitlebarSnapshot(window.windowHandle()).entries > entries,
                                  5000);
     }
-    QTRY_VERIFY_WITH_TIMEOUT(settledGeometry(), 5000);
+    QTRY_VERIFY2_WITH_TIMEOUT(settledGeometry(), qPrintable(geometryDiagnostics()), 5000);
 
     const auto imageGeneration = presentation().geometryGeneration;
     int samples = 0;
@@ -15183,7 +15197,7 @@ void WindowBehaviorTests::testHDRFullScreenVisualContinuity()
             entering ? nativeTitlebarSnapshot(window.windowHandle()).entries > before.entries
                      : nativeTitlebarSnapshot(window.windowHandle()).exits > before.exits,
             5000);
-    QTRY_VERIFY_WITH_TIMEOUT(settledGeometry(), 5000);
+    QTRY_VERIFY2_WITH_TIMEOUT(settledGeometry(), qPrintable(geometryDiagnostics()), 5000);
     nativeSetResizeProbe(window.windowHandle(), { });
     QVERIFY(samples > 0);
     QCOMPARE(interrupted, 0);

@@ -1268,7 +1268,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         persistentResources.reset();
     }
 
-    void updatePersistentSurfaceGeometry(const QSize &viewportSize, const QPolygonF &corners)
+    void updatePersistentSurfaceGeometry(const QSize &viewportSize, const QPolygonF &corners,
+                                         const quint64 geometryGeneration)
     {
         latestViewportSize = viewportSize;
         latestCorners = corners;
@@ -1293,12 +1294,19 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
+        const auto visibleFlow = frameFlow;
+        // Persistent layers can present geometry without a Metal drawable.
+        [CATransaction setCompletionBlock:^{
+            updateAtomicMaximum(visibleFlow->presentedRenderGeneration, geometryGeneration);
+        }];
         viewportBackgroundLayer.frame = presentationContainerLayer.bounds;
         persistentImageLayer.bounds = CGRectMake(0.0, 0.0, sourceWidth, sourceHeight);
         persistentImageLayer.anchorPoint = CGPointZero;
         persistentImageLayer.position = CGPointZero;
         persistentImageLayer.affineTransform = transform;
         [CATransaction commit];
+        state.submittedRenderGeneration = geometryGeneration;
+        state.submittedImageBounds = corners.boundingRect();
         if (qEnvironmentVariableIsSet("FOVELLE_HDR_DIAGNOSTIC_LOG")) {
             const CGRect viewBounds = nativeView.bounds;
             const CGRect rootBounds = nativeView.layer.bounds;
@@ -1334,7 +1342,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
         const bool firstReveal = !presentationState->firstFrameSubmitted;
         if (!firstReveal && !presentationState->firstFramePresented) {
-            updatePersistentSurfaceGeometry(latestViewportSize, latestCorners);
+            updatePersistentSurfaceGeometry(latestViewportSize, latestCorners,
+                                            state.requestedRenderGeneration);
             return;
         }
         [CATransaction begin];
@@ -1354,7 +1363,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         viewportBackgroundLayer.hidden = NO;
         metalLayer.opacity = 0.0F;
         metalLayer.hidden = YES;
-        updatePersistentSurfaceGeometry(latestViewportSize, latestCorners);
+        updatePersistentSurfaceGeometry(latestViewportSize, latestCorners,
+                                        state.requestedRenderGeneration);
 
         holdingPreviousFrame = false;
         presentationState->hdrPrepared = YES;
@@ -2407,17 +2417,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             geometryTimer.start();
             ++state.renderRequestCount;
             const quint64 geometryGeneration = ++state.requestedRenderGeneration;
-            const auto visibleFlow = frameFlow;
-            // Persistent layers can present geometry without a Metal drawable.
-            // Confirm this generation when Core Animation commits the change.
-            [CATransaction begin];
-            [CATransaction setCompletionBlock:^{
-                updateAtomicMaximum(visibleFlow->presentedRenderGeneration, geometryGeneration);
-            }];
-            updatePersistentSurfaceGeometry(viewportSize, corners);
-            [CATransaction commit];
-            state.submittedRenderGeneration = geometryGeneration;
-            state.submittedImageBounds = corners.boundingRect();
+            updatePersistentSurfaceGeometry(viewportSize, corners, geometryGeneration);
             state.lastRenderMilliseconds = geometryTimer.nsecsElapsed() / 1000000.0;
             ++state.renderCount;
             if (interactive)
