@@ -248,9 +248,11 @@ struct HDRFrameFlowState
     std::atomic<quint64> sdrAuthoritativePresentedFrameCount{ 0 };
 };
 
-void updateAtomicMaximum(std::atomic<double> &destination, const double value)
+template <typename Value>
+void updateAtomicMaximum(std::atomic<Value> &destination,
+                         const typename std::atomic<Value>::value_type value)
 {
-    double previous = destination.load();
+    Value previous = destination.load();
     while (value > previous && !destination.compare_exchange_weak(previous, value)) { }
 }
 // Background full-resolution renders resolve ownership through this gate.
@@ -2405,7 +2407,15 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             geometryTimer.start();
             ++state.renderRequestCount;
             const quint64 geometryGeneration = ++state.requestedRenderGeneration;
+            const auto visibleFlow = frameFlow;
+            // Persistent layers can present geometry without a Metal drawable.
+            // Confirm this generation when Core Animation commits the change.
+            [CATransaction begin];
+            [CATransaction setCompletionBlock:^{
+                updateAtomicMaximum(visibleFlow->presentedRenderGeneration, geometryGeneration);
+            }];
             updatePersistentSurfaceGeometry(viewportSize, corners);
+            [CATransaction commit];
             state.submittedRenderGeneration = geometryGeneration;
             state.submittedImageBounds = corners.boundingRect();
             state.lastRenderMilliseconds = geometryTimer.nsecsElapsed() / 1000000.0;
@@ -2780,7 +2790,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                         submittedFlow->firstPresentedHeadroom.store(submittedHeadroom);
                         submittedFlow->firstPresentedHDRBlend.store(submittedHDRBlend);
                     }
-                    submittedFlow->presentedRenderGeneration.store(renderGeneration);
+                    updateAtomicMaximum(submittedFlow->presentedRenderGeneration, renderGeneration);
                     const float previousBrightness =
                             submittedFlow->presentedBrightnessProgress.exchange(
                                     submittedBrightness);

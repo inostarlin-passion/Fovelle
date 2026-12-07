@@ -1337,7 +1337,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     QSettings settings;
     settings.setValue("geometry", saveGeometry());
 
-    qvApp->deleteFromActiveWindows(this);
+    unregisterFromApplication();
     QMainWindow::closeEvent(event);
 }
 
