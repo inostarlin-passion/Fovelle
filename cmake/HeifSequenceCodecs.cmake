@@ -3,7 +3,9 @@ include(FetchContent)
 FetchContent_Declare(fovelle_aom
     URL https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz
     URL_HASH SHA256=12c01dc731ed7b5a999e28120b45bf58a002ba3435a4ba2cfbc1e084a27c9c04
-    TLS_VERIFY ON)
+    TLS_VERIFY ON
+    PATCH_COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
+        -P "${CMAKE_CURRENT_LIST_DIR}/PatchLibaom.cmake")
 FetchContent_Declare(fovelle_de265
     URL https://codeload.github.com/strukturag/libde265/tar.gz/refs/tags/v1.1.3
     URL_HASH SHA256=189baa08fd6d2dd34db099de411bd6b2e6bd5eb88e81236a3d0fa3826b9715c4
@@ -25,6 +27,9 @@ function(fovelle_build_heif_sequence_codecs)
     set(CMAKE_AUTOMOC OFF)
     set(CMAKE_AUTORCC OFF)
     set(CMAKE_AUTOUIC OFF)
+    # The fetched codecs are built and tested as dependencies. clang-tidy's
+    # warnings-as-errors policy applies to Fovelle's sources.
+    set(CMAKE_CXX_CLANG_TIDY "")
     set(ENABLE_TOOLS OFF CACHE BOOL "" FORCE)
     set(ENABLE_DOCS OFF CACHE BOOL "" FORCE)
     set(ENABLE_TESTS OFF CACHE BOOL "" FORCE)
