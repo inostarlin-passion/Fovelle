@@ -3482,6 +3482,10 @@ You can reenable it in Preferences.</source>
         <translation>%1 每邊最多支援 %2 像素。</translation>
     </message>
     <message>
+        <source>The conversion could not allocate enough memory.</source>
+        <translation>無法為轉換配置足夠的記憶體。</translation>
+    </message>
+    <message>
         <source>The source dimensions cannot be read.</source>
         <translation>無法讀取原始影像尺寸。</translation>
     </message>

@@ -3088,6 +3088,10 @@ You can reenable it in Preferences.</source>
         <translation>%1 は各辺 %2 ピクセルまで対応します。</translation>
     </message>
     <message>
+        <source>The conversion could not allocate enough memory.</source>
+        <translation>変換に必要なメモリを確保できませんでした。</translation>
+    </message>
+    <message>
         <source>The source dimensions cannot be read.</source>
         <translation>元の画像サイズを読み取れません。</translation>
     </message>

@@ -3088,6 +3088,10 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>%1 admite hasta %2 píxeles por lado.</translation>
     </message>
     <message>
+        <source>The conversion could not allocate enough memory.</source>
+        <translation>No se pudo reservar suficiente memoria para la conversión.</translation>
+    </message>
+    <message>
         <source>The source dimensions cannot be read.</source>
         <translation>No se pueden leer las dimensiones del original.</translation>
     </message>

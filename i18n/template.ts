@@ -2994,6 +2994,10 @@ You can reenable them in the options dialog.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>The conversion could not allocate enough memory.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The source dimensions cannot be read.</source>
         <translation type="unfinished"></translation>
     </message>
