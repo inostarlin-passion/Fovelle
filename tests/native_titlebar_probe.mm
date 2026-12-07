@@ -69,6 +69,17 @@ QSize nativeWindowContentSize(QWindow *window)
     return QSize(qRound(size.width), qRound(size.height));
 }
 
+QRect nativeWindowFrame(QWindow *window)
+{
+    NSView *view = reinterpret_cast<NSView *>(window->winId());
+    if (!view.window)
+        return { };
+    const NSRect frame = view.window.frame;
+    const CGFloat desktopTop = NSMaxY(NSScreen.screens.firstObject.frame);
+    return QRect(qRound(NSMinX(frame)), qRound(desktopTop - NSMaxY(frame)),
+                 qRound(NSWidth(frame)), qRound(NSHeight(frame)));
+}
+
 int nativeWindowNumber(QWindow *window)
 {
     NSView *view = reinterpret_cast<NSView *>(window->winId());

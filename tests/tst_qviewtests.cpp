@@ -729,6 +729,7 @@ private slots:
     void testSettingsHoverDoesNotShowTooltips();
     void testSettingsControlsKeepBindingsAndKeyboard();
     void testSettingsPopupEscapeClearsHighlight();
+    void testNewWindowStartsMaximized_data();
     void testNewWindowStartsMaximized();
     void testSystemThemeResolvesFromControlledAppearance();
     void testHelpMenuContract();
@@ -15481,30 +15482,98 @@ void WindowBehaviorTests::testSmoothScalingDefaultIsBilinear()
 }
 
 // TC-WINDOW-MAXIMIZED
-// Test purpose: verify every application-created image window is shown
-// maximized, independent of the removed image-size matching preferences.
-// Preconditions: the Cocoa application is running and last-window quit is
-// temporarily disabled so the test-owned window can be inspected.
-// Input data: an empty QVApplication::newWindow() request.
-// Steps: create the production window, wait for the native show operation,
-// and inspect its Qt window state.
-// Expected result: WindowMaximized is set before the function returns to the
-// event loop.
-// Postcondition: the test-owned window is closed and deleted; app policy is restored.
+// Check the requested state before native show and the actual frame when
+// the first show returns, before the window factory can change either one.
+void WindowBehaviorTests::testNewWindowStartsMaximized_data()
+{
+    QTest::addColumn<bool>("restoreMaximizedGeometry");
+    QTest::newRow("fresh-settings") << false;
+    QTest::newRow("saved-maximized-geometry") << true;
+}
+
 void WindowBehaviorTests::testNewWindowStartsMaximized()
 {
+    class FirstShowRecorder : public QObject
+    {
+    public:
+        QSet<MainWindow *> requestedMaximized;
+        QHash<MainWindow *, QRect> frames;
+
+    private:
+        bool eventFilter(QObject *object, QEvent *event) override
+        {
+            if (event->type() == QEvent::Show) {
+                if (auto *window = qobject_cast<MainWindow *>(object);
+                    window && window->isMaximized())
+                    requestedMaximized.insert(window);
+            } else if (event->type() == QEvent::ShowToParent) {
+                if (auto *window = qobject_cast<MainWindow *>(object);
+                    window && window->windowHandle() && !frames.contains(window))
+                    frames.insert(window, nativeWindowFrame(window->windowHandle()));
+            }
+            return false;
+        }
+    } firstShow;
+
+    QFETCH(bool, restoreMaximizedGeometry);
     const bool originalQuitOnLastWindowClosed = qvApp->quitOnLastWindowClosed();
     qvApp->setQuitOnLastWindowClosed(false);
+    const auto restoreQuitPolicy = qScopeGuard([originalQuitOnLastWindowClosed] {
+        qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
+    });
+    const ScopedWindowGeometry scopedGeometry;
+    const auto preexisting = QApplication::topLevelWidgets();
+    const auto closeWindows = qScopeGuard([preexisting] {
+        for (auto *widget : QApplication::topLevelWidgets()) {
+            if (qobject_cast<MainWindow *>(widget) && !preexisting.contains(widget))
+                widget->close();
+        }
+    });
 
-    MainWindow *window = QVApplication::newWindow();
-    QVERIFY(window);
-    window->setAttribute(Qt::WA_DeleteOnClose, false);
-    QTRY_VERIFY_WITH_TIMEOUT(window->isVisible(), 1000);
-    QVERIFY(window->windowState().testFlag(Qt::WindowMaximized));
-    window->close();
-    delete window;
+    if (restoreMaximizedGeometry) {
+        const QScreen *screen = QGuiApplication::primaryScreen();
+        const QRect maximized = screen->availableGeometry();
+        const QRect normal = maximized.adjusted(1, 33, -1, -1);
+        // QWidget::saveGeometry() v3, with the near-maximized normal frame
+        // that reproduces Cocoa clearing the second window's zoom state.
+        QByteArray geometry;
+        QDataStream stream(&geometry, QIODevice::WriteOnly);
+        stream.setVersion(QDataStream::Qt_4_0);
+        stream << quint32(0x1D9D0CB) << quint16(3) << quint16(0) << maximized << normal
+               << qint32(QGuiApplication::screens().indexOf(screen)) << quint8(Qt::WindowMaximized)
+               << quint8(0) << qint32(screen->geometry().width()) << maximized;
+        QSettings().setValue(QStringLiteral("geometry"), geometry);
+    }
 
-    qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
+    qvApp->installEventFilter(&firstShow);
+    MainWindow *first = QVApplication::newWindow();
+    QVERIFY(firstShow.requestedMaximized.contains(first));
+    QCOMPARE(firstShow.frames.value(first), first->screen()->availableGeometry());
+    QVERIFY(QTest::qWaitForWindowExposed(first));
+    QTRY_COMPARE_WITH_TIMEOUT(nativeWindowFrame(first->windowHandle()),
+                              first->screen()->availableGeometry(), 1000);
+    QVERIFY(first->isMaximized());
+
+    const auto actions = qvApp->getActionManager().getAllClonesOfAction("newwindow", first);
+    QCOMPARE(actions.size(), 1);
+    actions.constFirst()->trigger();
+
+    MainWindow *second = nullptr;
+    for (auto *widget : QApplication::topLevelWidgets()) {
+        if (widget != first && !preexisting.contains(widget)) {
+            if (auto *window = qobject_cast<MainWindow *>(widget)) {
+                second = window;
+                break;
+            }
+        }
+    }
+    QVERIFY(second);
+    QVERIFY(firstShow.requestedMaximized.contains(second));
+    QCOMPARE(firstShow.frames.value(second), second->screen()->availableGeometry());
+    QVERIFY(QTest::qWaitForWindowExposed(second));
+    QTRY_COMPARE_WITH_TIMEOUT(nativeWindowFrame(second->windowHandle()),
+                              second->screen()->availableGeometry(), 1000);
+    QVERIFY(second->isMaximized());
 }
 
 // TC-SETTINGS-SYSTEM-THEME

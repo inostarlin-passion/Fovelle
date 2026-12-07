@@ -146,7 +146,7 @@ set_tests_properties(FovelleSettingsFocus PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
 add_test(NAME FovelleLocalWindows COMMAND fovelle_tests
-    testStartupMenusReadyBeforeEvents testThumbnailContent:jpeg)
+    testStartupMenusReadyBeforeEvents testNewWindowStartsMaximized testThumbnailContent:jpeg)
 set_tests_properties(FovelleLocalWindows PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 

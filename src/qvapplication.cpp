@@ -20,6 +20,7 @@
 #include <QUrl>
 #include <QElapsedTimer>
 #include <QDebug>
+#include <QWindow>
 
 QVApplication::QVApplication(int &argc, char **argv) : QApplication(argc, argv)
 {
@@ -255,12 +256,12 @@ void QVApplication::pickFile(MainWindow *parent)
 MainWindow *QVApplication::newWindow(const QJsonObject &windowSessionState)
 {
     auto *w = new MainWindow(nullptr, windowSessionState, true);
-    // Set the final state before showing the native peer. This preserves the
-    // application-created-window invariant without a second showMaximized()
-    // round trip after the peer is visible.
-    // The equivalent historical call was: w->showMaximized();
-    w->setWindowState(Qt::WindowMaximized);
-    w->show();
+    // Geometry restoration can leave the hidden native window at a stale
+    // frame. Apply the widget's geometry before requesting maximization so
+    // Cocoa can report any resulting state change before the first show.
+    if (auto *handle = w->windowHandle(); handle && handle->geometry() != w->geometry())
+        handle->setGeometry(w->geometry());
+    w->showMaximized();
     w->raise();
 
     return w;
