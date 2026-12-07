@@ -76,8 +76,8 @@ QRect nativeWindowFrame(QWindow *window)
         return { };
     const NSRect frame = view.window.frame;
     const CGFloat desktopTop = NSMaxY(NSScreen.screens.firstObject.frame);
-    return QRect(qRound(NSMinX(frame)), qRound(desktopTop - NSMaxY(frame)),
-                 qRound(NSWidth(frame)), qRound(NSHeight(frame)));
+    return QRect(qRound(NSMinX(frame)), qRound(desktopTop - NSMaxY(frame)), qRound(NSWidth(frame)),
+                 qRound(NSHeight(frame)));
 }
 
 int nativeWindowNumber(QWindow *window)

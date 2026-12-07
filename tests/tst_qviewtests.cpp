@@ -3188,17 +3188,17 @@ void HDRPolicyTests::testHDRBrightnessPreservesEndpointColors_data()
     QTest::addColumn<QVector<float>>("expected");
     QTest::addColumn<float>("headroom");
     QTest::newRow("reference-white") << QVector<float>{ 1.0F, 1.0F, 1.0F, 1.0F }
-                                    << QVector<float>{ 1.0F, 1.0F, 1.0F, 1.0F } << 1.0F;
+                                     << QVector<float>{ 1.0F, 1.0F, 1.0F, 1.0F } << 1.0F;
     QTest::newRow("shadow-and-midtone") << QVector<float>{ 0.02F, 0.18F, 0.62F, 1.0F }
-                                       << QVector<float>{ 0.02F, 0.18F, 0.62F, 1.0F } << 2.5F;
+                                        << QVector<float>{ 0.02F, 0.18F, 0.62F, 1.0F } << 2.5F;
     QTest::newRow("colored-highlight-at-open") << QVector<float>{ 4.0F, 2.0F, 1.0F, 1.0F }
-                                              << QVector<float>{ 1.0F, 0.5F, 0.25F, 1.0F } << 1.0F;
+                                               << QVector<float>{ 1.0F, 0.5F, 0.25F, 1.0F } << 1.0F;
     QTest::newRow("peak-limited-display") << QVector<float>{ 4.0F, 2.0F, 1.0F, 1.0F }
-                                         << QVector<float>{ 2.0F, 1.0F, 0.5F, 1.0F } << 2.0F;
+                                          << QVector<float>{ 2.0F, 1.0F, 0.5F, 1.0F } << 2.0F;
     QTest::newRow("premultiplied-alpha") << QVector<float>{ 2.0F, 1.0F, 0.5F, 0.5F }
-                                        << QVector<float>{ 0.5F, 0.25F, 0.125F, 0.5F } << 1.0F;
+                                         << QVector<float>{ 0.5F, 0.25F, 0.125F, 0.5F } << 1.0F;
     QTest::newRow("sufficient-headroom") << QVector<float>{ 4.0F, 0.7F, 0.2F, 1.0F }
-                                        << QVector<float>{ 4.0F, 0.7F, 0.2F, 1.0F } << 4.0F;
+                                         << QVector<float>{ 4.0F, 0.7F, 0.2F, 1.0F } << 4.0F;
 }
 
 void HDRPolicyTests::testHDRBrightnessPreservesEndpointColors()
@@ -3468,7 +3468,8 @@ void HDRPolicyTests::testHDRSettledSurfaceMatchesMetalPixels()
                                  && std::abs(actual.green() - expected.green()) <= 12
                                  && std::abs(actual.blue() - expected.blue()) <= 12,
                          qPrintable(QString("screen point (%1,%2), SDR %3, HDR path %4")
-                                            .arg(point.x()).arg(point.y())
+                                            .arg(point.x())
+                                            .arg(point.y())
                                             .arg(expected.name(), actual.name())));
             }
         }
@@ -3574,7 +3575,8 @@ void HDRPolicyTests::testHDRBrightnessWaitsForStableHeadroom()
 void HDRPolicyTests::testHDRBrightnessRepeatsAfterStall_data()
 {
     QTest::addColumn<QString>("path");
-    QTest::newRow("portable") << QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg");
+    QTest::newRow("portable") << QStringLiteral(FOVELLE_TEST_FIXTURE_DIR
+                                                "/portable-hdr/gain-map.jpg");
     if (const QString sample = qEnvironmentVariable("FOVELLE_HDR_JPEG_SAMPLE"); !sample.isEmpty())
         QTest::newRow("local-sample") << sample;
 }
@@ -3614,7 +3616,8 @@ void HDRPolicyTests::testHDRBrightnessRepeatsAfterStall()
         playback.exec();
         const auto final = renderer.diagnostics();
         qInfo() << "HDR_REOPEN" << stall << final.firstPresentedHeadroom << final.presentedHeadroom
-                << final.presentedIntermediateBrightnessFrames << final.maximumPresentedBrightnessStep;
+                << final.presentedIntermediateBrightnessFrames
+                << final.maximumPresentedBrightnessStep;
         QCOMPARE(stalled, stall);
         QCOMPARE(final.firstPresentedHeadroom, 1.0F);
         QCOMPARE(final.presentedHeadroom, endpoint);
@@ -3631,8 +3634,9 @@ void HDRPolicyTests::testHDRPresentationUsesSDRAndHDRPixels()
     for (const float blend : { 0.0F, 0.25F, 1.0F }) {
         const auto pixels = QVCocoaFunctions::probeHDRPresentationPixel(hdr, &sdr, 3.0F, blend);
         for (size_t channel = 0; channel < hdr.size(); ++channel)
-            QVERIFY(std::abs(pixels[channel] - (sdr[channel]
-                    + (hdr[channel] - sdr[channel]) * blend)) < 0.002F);
+            QVERIFY(std::abs(pixels[channel]
+                             - (sdr[channel] + (hdr[channel] - sdr[channel]) * blend))
+                    < 0.002F);
     }
     const auto fallback = QVCocoaFunctions::probeHDRPresentationPixel(hdr, nullptr, 3.0F, 0.0F);
     QVERIFY(std::abs(fallback[0] - 0.5F) < 0.002F);
@@ -13895,8 +13899,7 @@ void WindowBehaviorTests::testSettingsEveryTabFitsEveryLanguage()
             QTRY_COMPARE(nativeSettingsPaneLabels(dialog.windowHandle()),
                          (QStringList{ QCoreApplication::translate("QVOptionsDialog", "General"),
                                        QCoreApplication::translate("QVOptionsDialog", "Shortcuts"),
-                                       QCoreApplication::translate("QVOptionsDialog",
-                                                                   "Mouse") }));
+                                       QCoreApplication::translate("QVOptionsDialog", "Mouse") }));
             tabs->setCurrentIndex(0);
             QTRY_VERIFY_WITH_TIMEOUT(!dialog.property("settingsCategoryTransitionActive").toBool(),
                                      2500);
@@ -15146,8 +15149,7 @@ void WindowBehaviorTests::testHDRFullScreenVisualContinuity()
         const auto state = presentation();
         if (state.presentedRenderGeneration != state.requestedRenderGeneration)
             return false;
-        const auto expected =
-                view->viewportTransform().mapRect(QRectF(QPointF(), sourceSize));
+        const auto expected = view->viewportTransform().mapRect(QRectF(QPointF(), sourceSize));
         if (metric == "bottom")
             return state.drawableGeometryMatches
                     && qAbs(state.nativeViewportFrame.height() - view->viewport()->height()) <= 2
@@ -15236,10 +15238,9 @@ void WindowBehaviorTests::testFullScreenBottomBackgroundHandoff()
     QVERIFY(view);
     if (hdr) {
         QVERIFY(view->getCurrentFileDetails().isNativeHDRLoaded);
-        QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation()
-                                         .nativeMetalRendererDiagnostics()
-                                         .firstFramePresented,
-                                 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+                view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented,
+                15000);
     }
     window.setWindowState(Qt::WindowNoState);
     window.setGeometry(210, 160, 720, 500);

@@ -79,8 +79,7 @@ void NativeImagePresentation::synchronizeNativeImageGeometryForFullScreenTransit
         return;
 
     const auto &details = view.getCurrentFileDetails();
-    const bool hdrReady =
-            details.isNativeHDRLoaded && renderer->diagnostics().firstFramePresented;
+    const bool hdrReady = details.isNativeHDRLoaded && renderer->diagnostics().firstFramePresented;
     if (!details.isNativeSDRLoaded && !hdrReady)
         return;
 
@@ -495,9 +494,8 @@ void NativeImagePresentation::configureImage(bool retainPrevious)
         ensureHDRRenderer();
 
     if (view.imageCore.getLoadedHDRImage())
-        hdrRendererActive = renderer
-                && renderer->setImage(view.imageCore.getLoadedHDRImage(),
-                                      retainPrevious);
+        hdrRendererActive =
+                renderer && renderer->setImage(view.imageCore.getLoadedHDRImage(), retainPrevious);
     else
         hdrRendererActive = renderer
                 && renderer->setSDRImage(view.imageCore.getLoadedSDRImage(), retainPrevious);

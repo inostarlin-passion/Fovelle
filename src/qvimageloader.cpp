@@ -704,8 +704,8 @@ void QVImageLoader::startJob(const QString &key)
         registry.insert(identity, task);
         const auto weak = std::weak_ptr<DecodeTask>(task);
         const auto relay = QvAsync::relayFor(DecodeTask::receiver());
-        task->work = [weak, read, path, dimension, imageIndex, initialVersion,
-                      sourceLifetime, identity, relay] {
+        task->work = [weak, read, path, dimension, imageIndex, initialVersion, sourceLifetime,
+                      identity, relay] {
             const auto active = weak.lock();
             if (!active)
                 return;
@@ -741,11 +741,11 @@ void QVImageLoader::startJob(const QString &key)
     const auto generation = ++nextJobGeneration;
     entry->generation = generation;
     entry->task = task;
-    task->subscribers.insert(this, [guard = QPointer(this), key, generation](
-                                           const Result &result, bool changed) {
-        if (guard)
-            guard->jobFinished(key, generation, result, changed);
-    });
+    task->subscribers.insert(
+            this, [guard = QPointer(this), key, generation](const Result &result, bool changed) {
+                if (guard)
+                    guard->jobFinished(key, generation, result, changed);
+            });
     if (create) {
         DecodeTask::schedule(task, priority);
         emit loadStarted(path, priority);
@@ -775,7 +775,8 @@ void QVImageLoader::jobFinished(const QString &key, quint64 generation, Result r
         result = { };
         result.absoluteFilePath = entry->path;
         result.versionMismatch = true;
-    } else if (entry->reloadAfterFinish || changedDuringRead || (visible && result.deferredByBudget)) {
+    } else if (entry->reloadAfterFinish || changedDuringRead
+               || (visible && result.deferredByBudget)) {
         entry->state = State::Queued;
         entry->reloadAfterFinish = false;
         entry->result.reset();

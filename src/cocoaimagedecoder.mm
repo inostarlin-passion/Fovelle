@@ -1200,7 +1200,8 @@ public:
                 const int x = int(tile.coreRect.origin.x);
                 const int y = sourceSize.height() - int(CGRectGetMaxY(tile.coreRect));
                 const int offsetX = x - int(tile.dataRect.origin.x);
-                const int offsetY = int(CGRectGetMaxY(tile.dataRect) - CGRectGetMaxY(tile.coreRect));
+                const int offsetY =
+                        int(CGRectGetMaxY(tile.dataRect) - CGRectGetMaxY(tile.coreRect));
                 const size_t rowBytes = size_t(tile.coreRect.size.width) * bytesPerPixel;
                 for (int row = 0; row < int(tile.coreRect.size.height); ++row) {
                     std::memcpy(output.scanLine(y + row) + qsizetype(x) * bytesPerPixel,
@@ -1504,8 +1505,8 @@ private:
                 if (QvAsync::isCanceled())
                     break;
                 const QRect core = QRect(x, y, tileSize, tileSize).intersected(source);
-                const QRect data = core.adjusted(-border, -border, border, border)
-                                           .intersected(source);
+                const QRect data =
+                        core.adjusted(-border, -border, border, border).intersected(source);
                 const QImage pixels = backingImage.copy(data);
                 const auto provider = createQImageBand(pixels, 0, pixels.height());
                 if (!provider)
@@ -3180,10 +3181,11 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                 && CFEqual(sourceType, CFSTR("com.sony.arw-raw-image"))) {
                 if (const auto jpeg = copyEmbeddedRawJpeg(url)) {
                     const auto release = qScopeGuard([jpeg] { CGImageRelease(jpeg); });
-                    CIImage *preview =
-                            [[CIImage imageWithCGImage:jpeg] imageByApplyingCGOrientation:orientation];
+                    CIImage *preview = [[CIImage imageWithCGImage:jpeg]
+                            imageByApplyingCGOrientation:orientation];
                     const auto space = CGImageGetColorSpace(jpeg);
-                    result.image = imageFromCIImage(preview, metalCIContext(space, space), space, 0);
+                    result.image =
+                            imageFromCIImage(preview, metalCIContext(space, space), space, 0);
                     result.usedRawPreview = result.hdrMetadata.usedRawJpegPreview =
                             !result.image.isNull();
                     if (result.usedRawPreview) {

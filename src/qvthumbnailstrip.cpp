@@ -1269,7 +1269,8 @@ void QVThumbnailStrip::requestPreviews()
         if (cell.index == currentIndex && !currentSourceChanged && details.imageIndex == 0
             && !details.isMovieLoaded && !details.fileVersion.isEmpty() && !pixmap.isNull()
             && qMax(pixmap.width(), pixmap.height()) <= 2048
-            && (cell.preview.isNull() || (cell.currentProxy && cell.requestedPreviewSize != size))) {
+            && (cell.preview.isNull()
+                || (cell.currentProxy && cell.requestedPreviewSize != size))) {
             auto image = pixmap.toImage();
             if (image.width() > size.width() || image.height() > size.height())
                 image = image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);

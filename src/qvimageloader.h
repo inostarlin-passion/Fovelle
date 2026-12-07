@@ -132,8 +132,7 @@ private:
 
     static QString normalizePath(const QString &path);
     static Result readFile(const QString &absoluteFilePath, int largestDimension, int imageIndex,
-                           const std::atomic<int> &priority,
-                           bool thumbnailOnly = false);
+                           const std::atomic<int> &priority, bool thumbnailOnly = false);
     quint64 request(const QString &path, bool forceReload, std::shared_ptr<void> sourceLifetime,
                     int imageIndex, quint64 requestId, QByteArray expectedVersion = { });
     void detach(Entry &entry);

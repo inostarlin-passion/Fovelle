@@ -849,8 +849,7 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
             device != nullptr && device->type() == QInputDevice::DeviceType::TouchPad;
     // Cocoa uses the same device type and source for scrolling gestures and
     // high-resolution wheels. Gesture scrolls also carry a phase.
-    const bool preciseScroll =
-            event->source() == Qt::MouseEventSynthesizedBySystem;
+    const bool preciseScroll = event->source() == Qt::MouseEventSynthesizedBySystem;
     if (event->phase() != Qt::NoScrollPhase && (isTouchpad || preciseScroll)) {
         QPointF trackpadDelta = !event->pixelDelta().isNull() ? QPointF(event->pixelDelta())
                                                               : QPointF(event->angleDelta()) / 2.0;

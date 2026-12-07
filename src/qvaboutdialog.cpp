@@ -47,8 +47,9 @@ void QVAboutDialog::retranslateContent()
         return back + (foreground - back) * emphasis;
     };
     const auto color = QColor::fromRgbF(blend(text.redF(), background.redF()),
-                                       blend(text.greenF(), background.greenF()),
-                                       blend(text.blueF(), background.blueF())).name();
+                                        blend(text.greenF(), background.greenF()),
+                                        blend(text.blueF(), background.blueF()))
+                               .name();
     information = paragraphs.join(
             QStringLiteral("</p><p style='margin:0; margin-top:7px; color:%1'>").arg(color));
     information.replace(QStringLiteral("<a href="),

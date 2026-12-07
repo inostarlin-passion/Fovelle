@@ -194,7 +194,8 @@ constexpr double HDRHeadroomObservationSeconds = 0.05;
 
 struct HDRBrightnessRamp
 {
-    explicit HDRBrightnessRamp(float initial = 1.0F) : from(initial), to(initial), value(initial) {}
+    explicit HDRBrightnessRamp(float initial = 1.0F)
+        : from(initial), to(initial), value(initial) { }
 
     void retarget(float target, double time)
     {
@@ -533,8 +534,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             if (!imageIsHDR)
                 return;
             refreshDisplayHeadroom();
-            if ((!renderPending && presentationState->firstFramePresented
-                 && presentationActive
+            if ((!renderPending && presentationState->firstFramePresented && presentationActive
                  && std::abs(displayTargetHeadroom() - metalHeadroom.to) >= HDRHeadroomTolerance)
                 || maximumFramesPerSecondForCurrentDisplay() != state.displayMaximumFramesPerSecond)
                 render(latestViewportSize, latestCorners, 1.0, false);
@@ -1158,8 +1158,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
         [CATransaction commit];
 
-        const auto layerCount =
-                static_cast<NSUInteger>(nativeImage.sourceTiles().size());
+        const auto layerCount = static_cast<NSUInteger>(nativeImage.sourceTiles().size());
         persistentSDRTileSurfaceReady = persistentSDRTileLayer.sublayers.count == layerCount;
         if (!persistentSDRTileSurfaceReady)
             clearPersistentSDRTileSurface();
@@ -1340,7 +1339,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         [CATransaction setDisableActions:YES];
         persistentImageLayer.opaque = !imageIsHDR && !image->sequenceHasAlpha();
         if (@available(macOS 15.0, *))
-            persistentImageLayer.toneMapMode = imageIsHDR ? CAToneMapModeNever : CAToneMapModeAutomatic;
+            persistentImageLayer.toneMapMode =
+                    imageIsHDR ? CAToneMapModeNever : CAToneMapModeAutomatic;
         persistentImageLayer.contents = reinterpret_cast<id>(persistentImage);
         state.layerContentsHeadroom = std::max(1.0F, CGImageGetContentHeadroom(persistentImage));
         state.targetHeadroom = state.layerContentsHeadroom;
@@ -1411,15 +1411,16 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     bool needsHDRBrightnessUpdate() const
     {
         return metalHDRBlend.value != desiredHDRBlend() || metalHeadroom.progress < 1.0F
-                || (presentationActive && std::abs(displayTargetHeadroom() - metalHeadroom.to)
+                || (presentationActive
+                    && std::abs(displayTargetHeadroom() - metalHeadroom.to)
                             >= HDRHeadroomTolerance);
     }
 
     void scheduleSettledHDRSurface(const float headroom, const float blend)
     {
         if (persistentSurfaceReady || settledHDRSurfacePreparing || settledHDRSurfaceUnavailable
-            || !imageIsHDR || image->sequenceSurface() || !preparedHDRImage
-            || !presentationActive || latestViewportSize.isEmpty() || needsHDRBrightnessUpdate()
+            || !imageIsHDR || image->sequenceSurface() || !preparedHDRImage || !presentationActive
+            || latestViewportSize.isEmpty() || needsHDRBrightnessUpdate()
             || headroom != state.targetHeadroom || blend != metalHDRBlend.value)
             return;
 #ifdef FOVELLE_HDR_SURFACE_TESTING
@@ -1437,8 +1438,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             settledHDRSurfaceUnavailable = true;
             return;
         }
-        const auto footprint = ImageDecoding::estimate(
-                QSize(extent.size.width, extent.size.height), 8, 256);
+        const auto footprint =
+                ImageDecoding::estimate(QSize(extent.size.width, extent.size.height), 8, 256);
         if (footprint.state != ImageDecoding::SizeState::Known
             || footprint.bytes > 512ULL * 1024 * 1024) {
             settledHDRSurfaceUnavailable = true;
@@ -1452,8 +1453,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             // The opening texture speeds up the ramp. Once the image has
             // settled, prefer spending that budget on the compositor surface.
             if (!QvImage::underMemoryPressure() && available + preparedHDRTextureBytes >= cacheBytes
-                && decoded
-                && CGRectEqualToRect(decoded.extent, source.extent)) {
+                && decoded && CGRectEqualToRect(decoded.extent, source.extent)) {
                 clearPreparedImages();
                 preparedHDRImage = [decoded retain];
                 source = preparedHDRImage;
@@ -1487,9 +1487,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                                                                  format:kCIFormatRGBAh
                                                              colorSpace:space
                                                                deferred:NO];
-                    CGImageRef surface = rendered ? CGImageCreateCopyWithContentHeadroom(
-                                                           headroom, rendered)
-                                                  : nullptr;
+                    CGImageRef surface = rendered
+                            ? CGImageCreateCopyWithContentHeadroom(headroom, rendered)
+                            : nullptr;
                     if (rendered)
                         CGImageRelease(rendered);
                     [surfaceContext clearCaches];
@@ -1499,12 +1499,14 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                         if (owner && gate->surfaceSerial.load() == serial) {
                             owner->settledHDRSurfacePreparing = false;
                             owner->refreshDisplayHeadroom();
-                            if (!surface || !reservation->tryResize(
-                                      2 * CGImageGetBytesPerRow(surface) * CGImageGetHeight(surface))) {
+                            if (!surface
+                                || !reservation->tryResize(2 * CGImageGetBytesPerRow(surface)
+                                                           * CGImageGetHeight(surface))) {
                                 if (qEnvironmentVariableIsSet("FOVELLE_HDR_DIAGNOSTIC_LOG"))
                                     qInfo() << "FOVELLE_HDR_SURFACE allocation" << bool(surface);
                                 owner->settledHDRSurfaceUnavailable = true;
-                            } else if (owner->presentationActive && !owner->latestViewportSize.isEmpty()
+                            } else if (owner->presentationActive
+                                       && !owner->latestViewportSize.isEmpty()
                                        && !owner->needsHDRBrightnessUpdate()
                                        && owner->state.targetHeadroom == headroom
                                        && owner->metalHDRBlend.value == blend) {
@@ -1675,8 +1677,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     bool setImageGraph(const std::shared_ptr<const NativeMetalImageGraph> &nativeImage,
                        bool retainPrevious)
     {
-        const bool canHoldPrevious = retainPrevious && image
-                && nativeImage && currentPresentationOpacity() >= 0.999F
+        const bool canHoldPrevious = retainPrevious && image && nativeImage
+                && currentPresentationOpacity() >= 0.999F
                 && (presentationState->firstFramePresented || holdingPreviousFrame);
         const bool keepMetal = canHoldPrevious
                 && (retainedMetalLayer || (!metalLayer.hidden && metalLayer.opacity >= 0.999F));
@@ -1684,7 +1686,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 && !persistentImageLayer.hidden && persistentImageLayer.opacity >= 0.999F;
         const bool keepTiles = canHoldPrevious
                 && (retainedSDRTileLayer
-                    || (!persistentSDRTileLayer.hidden && persistentSDRTileLayer.opacity >= 0.999F));
+                    || (!persistentSDRTileLayer.hidden
+                        && persistentSDRTileLayer.opacity >= 0.999F));
         const bool previousEDR = state.wantsExtendedDynamicRangeContent;
         holdingPreviousFrame = keepMetal || keepPersistent || keepTiles;
         if (displayLink)
@@ -1704,7 +1707,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             retainedSDRTileLayer = persistentSDRTileLayer;
             persistentSDRTileLayer = createSDRTileContainer();
             [presentationContainerLayer insertSublayer:persistentSDRTileLayer
-                                                   above:retainedSDRTileLayer];
+                                                 above:retainedSDRTileLayer];
             persistentSDRTileSurfaceReady = false;
         } else {
             clearPersistentSDRTileSurface();
@@ -1830,7 +1833,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
         [CATransaction commit];
         state.layerOpacity = holdingPreviousFrame ? 1.0F : 0.0F;
-        setExtendedDynamicRangeEnabled(nativeImage && (imageIsHDR || (holdingPreviousFrame && previousEDR)));
+        setExtendedDynamicRangeEnabled(nativeImage
+                                       && (imageIsHDR || (holdingPreviousFrame && previousEDR)));
         return nativeImage != nullptr && state.rendererAvailable;
     }
 
@@ -1904,9 +1908,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.firstPresentedHDRBlend = frameFlow->firstPresentedHDRBlend.load();
         state.presentedIntermediateBlendFrames = frameFlow->presentedIntermediateBlendFrames.load();
         const double firstTime = frameFlow->firstPresentedTime.load();
-        state.timeSinceFirstPresentationMilliseconds = firstTime > 0.0
-                ? (frameFlow->lastPresentedTime.load() - firstTime) * 1000.0
-                : 0.0;
+        state.timeSinceFirstPresentationMilliseconds =
+                firstTime > 0.0 ? (frameFlow->lastPresentedTime.load() - firstTime) * 1000.0 : 0.0;
         state.holdingPreviousFrame = holdingPreviousFrame;
         state.presentedBrightnessProgress =
                 frameFlow ? frameFlow->presentedBrightnessProgress.load() : 0.0F;
@@ -2016,8 +2019,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             return sdr;
         const CGFloat sx = CGRectGetWidth(target) / CGRectGetWidth(extent);
         const CGFloat sy = CGRectGetHeight(target) / CGRectGetHeight(extent);
-        const auto placement = CGAffineTransformMake(sx, 0, 0, sy,
-                CGRectGetMinX(target) - sx * CGRectGetMinX(extent),
+        const auto placement = CGAffineTransformMake(
+                sx, 0, 0, sy, CGRectGetMinX(target) - sx * CGRectGetMinX(extent),
                 CGRectGetMinY(target) - sy * CGRectGetMinY(extent));
         return [sdr imageByApplyingTransform:placement];
     }
@@ -2032,7 +2035,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         if (!transform)
             return nil;
         CIImage *sdr = imageIsHDR && metalHDRBlend.value < 1.0F
-                ? alignedSDRSource(image->sdrCIImage(), source.extent) : nil;
+                ? alignedSDRSource(image->sdrCIImage(), source.extent)
+                : nil;
         source = scaleImage(source, *transform);
         if (imageIsHDR)
             source = makeHDRPresentationImage(source, scaleImage(sdr, *transform),
@@ -2186,8 +2190,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             CIImage *source = image->hdrCIImage();
             if (!source)
                 return;
-            const auto transform = sourceToTextureTransform(source.extent, viewportSize, corners,
-                                                            textureSize);
+            const auto transform =
+                    sourceToTextureTransform(source.extent, viewportSize, corners, textureSize);
             if (!transform)
                 return;
 
@@ -2216,8 +2220,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             const auto footprint = ImageDecoding::estimate(graph->rendererMetadata().pixelSize, 8);
             const bool canMaterialize = !retryHDRWithoutTexture && !graph->sequenceSurface()
                     && footprint.state == ImageDecoding::SizeState::Known && footprint.bytes > 0
-                    && footprint.bytes <= 512ULL * 1024 * 1024
-                    && extent.size.width <= 16384 && extent.size.height <= 16384;
+                    && footprint.bytes <= 512ULL * 1024 * 1024 && extent.size.width <= 16384
+                    && extent.size.height <= 16384;
             const auto reservation = canMaterialize
                     ? QvImage::reserveResources(footprint.bytes, true)
                     : QvImage::ResourceReservation();
@@ -2229,9 +2233,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             const bool highQuality = smoothScalingMode == Qv::SmoothScalingMode::Expensive
                     || (smoothScalingMode == Qv::SmoothScalingMode::Bilinear
                         && needsMinificationPrefilter(*transform));
-            CIImage *background = backgroundImageForTexture(bounds,
-                                                            textureSize.width / viewportSize.width(),
-                                                            textureSize.height / viewportSize.height());
+            CIImage *background =
+                    backgroundImageForTexture(bounds, textureSize.width / viewportSize.width(),
+                                              textureSize.height / viewportSize.height());
             CIContext *conversionContext = persistentContext;
             CIContext *renderContext = context;
             CGColorSpaceRef space = CGColorSpaceRetain(outputColorSpace);
@@ -2252,22 +2256,24 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                             full.storageMode = MTLStorageModePrivate;
                             full.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite
                                     | MTLTextureUsageRenderTarget;
-                            if (id<MTLTexture> texture = [renderDevice newTextureWithDescriptor:full]) {
-                                CIImage *linear = [CIImage imageWithMTLTexture:texture
-                                                                       options:@{
-                                    kCIImageColorSpace : (id)space
-                                }];
+                            if (id<MTLTexture> texture =
+                                        [renderDevice newTextureWithDescriptor:full]) {
+                                CIImage *linear = [CIImage
+                                        imageWithMTLTexture:texture
+                                                    options:@{ kCIImageColorSpace : (id)space }];
                                 if (linear) {
                                     const auto normalize = CGAffineTransformMakeTranslation(
                                             -extent.origin.x, -extent.origin.y);
-                                    [conversionContext render:[source imageByApplyingTransform:normalize]
-                                                  toMTLTexture:texture
-                                                 commandBuffer:command
-                                                        bounds:CGRectMake(0, 0, extent.size.width,
-                                                                          extent.size.height)
-                                                    colorSpace:space];
-                                    prepared = [linear imageByApplyingTransform:
-                                                              CGAffineTransformInvert(normalize)];
+                                    [conversionContext render:[source imageByApplyingTransform:
+                                                                              normalize]
+                                                 toMTLTexture:texture
+                                                commandBuffer:command
+                                                       bounds:CGRectMake(0, 0, extent.size.width,
+                                                                         extent.size.height)
+                                                   colorSpace:space];
+                                    prepared = [linear
+                                            imageByApplyingTransform:CGAffineTransformInvert(
+                                                                             normalize)];
                                     retainedBytes = footprint.bytes;
                                 }
                                 [texture release];
@@ -2279,16 +2285,17 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                             if (nearest)
                                 base = [base imageBySamplingNearest];
                             base = [base imageByApplyingTransform:*transform
-                                           highQualityDownsample:highQuality];
-                            CIImage *sample = [makeHDRPresentationImage(base, base, headroom, 1.0F, 0.0F)
-                                    imageByCroppingToRect:bounds];
+                                            highQualityDownsample:highQuality];
+                            CIImage *sample =
+                                    [makeHDRPresentationImage(base, base, headroom, 1.0F, 0.0F)
+                                            imageByCroppingToRect:bounds];
                             CIImage *frame = [sample imageByCompositingOverImage:background];
                             if (frame)
                                 [renderContext render:frame
-                                          toMTLTexture:target
-                                         commandBuffer:command
-                                                bounds:bounds
-                                            colorSpace:space];
+                                         toMTLTexture:target
+                                        commandBuffer:command
+                                               bounds:bounds
+                                           colorSpace:space];
                             [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
                                 const bool ready = frame
                                         && completed.status == MTLCommandBufferStatusCompleted;
@@ -2502,10 +2509,10 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         const bool interactive = pendingInteractive;
         const CFTimeInterval requestTimestamp = pendingRequestTimestamp;
         const quint64 renderGeneration = pendingRenderGeneration;
-        const bool submitted = renderToDrawable(update.drawable, viewportSize, corners,
-                                                linearProgress, renderGeneration, requestTimestamp,
-                                                update.targetTimestamp,
-                                                update.targetPresentationTimestamp, interactive);
+        const bool submitted =
+                renderToDrawable(update.drawable, viewportSize, corners, linearProgress,
+                                 renderGeneration, requestTimestamp, update.targetTimestamp,
+                                 update.targetPresentationTimestamp, interactive);
         if (submitted && pendingRenderGeneration == renderGeneration) {
             if (interactive)
                 ++state.displayLinkInteractiveSubmissionCount;
@@ -2569,7 +2576,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 metalHeadroom.retarget(metalHeadroom.value, presentationTime);
         } else if (std::abs(target - metalHeadroom.to) < HDRHeadroomTolerance) {
             candidateHeadroom.reset();
-        } else if (!candidateHeadroom || std::abs(target - *candidateHeadroom) >= HDRHeadroomTolerance) {
+        } else if (!candidateHeadroom
+                   || std::abs(target - *candidateHeadroom) >= HDRHeadroomTolerance) {
             candidateHeadroom = target;
             candidateHeadroomSince = now;
         } else if (now - candidateHeadroomSince >= HDRHeadroomObservationSeconds
@@ -2587,7 +2595,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         metalHDRBlend.advance(presentationTime);
         state.targetHeadroom = 1.0F + (metalHeadroom.value - 1.0F) * metalHDRBlend.value;
         state.transitionProgress = candidateHeadroom && metalHDRBlend.value == 0.0F
-                ? 0.0F : std::min(metalHeadroom.progress, metalHDRBlend.progress);
+                ? 0.0F
+                : std::min(metalHeadroom.progress, metalHDRBlend.progress);
     }
 
     void updateDrawableHeadroom(const float headroom)
@@ -2646,7 +2655,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
             if (imageIsHDR && !presentationState->hdrPrepared) {
                 scheduleHDRPreparation(viewportSize, corners, requestedSize);
-                displayLink.paused = presentationState->hdrPreparationInFlight || state.hdrPreparationFailed;
+                displayLink.paused =
+                        presentationState->hdrPreparationInFlight || state.hdrPreparationFailed;
                 return false;
             }
             if (!imageIsHDR)
@@ -2665,7 +2675,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
             if (!persistentSurfaceReady)
                 updateMetalHeadroom(targetPresentationTime > 0.0 ? targetPresentationTime
-                                                                   : CACurrentMediaTime());
+                                                                 : CACurrentMediaTime());
             const float taggedHeadroom = state.targetHeadroom;
             if (state.layerContentsHeadroom != taggedHeadroom || persistentSurfaceReady) {
                 [CATransaction begin];
@@ -2698,8 +2708,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 #ifdef FOVELLE_HDR_SURFACE_TESTING
             constexpr size_t sampleStride = 256;
             constexpr size_t sampleCount = 5;
-            id<MTLBuffer> pixelSamples = imageIsHDR
-                            && qEnvironmentVariableIsSet("FOVELLE_HDR_SAMPLE_PRESENTED_PIXELS")
+            id<MTLBuffer> pixelSamples =
+                    imageIsHDR && qEnvironmentVariableIsSet("FOVELLE_HDR_SAMPLE_PRESENTED_PIXELS")
                     ? [device newBufferWithLength:sampleCount * sampleStride
                                           options:MTLResourceStorageModeShared]
                     : nil;
@@ -2725,16 +2735,17 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             }];
             if ([drawable respondsToSelector:@selector(addPresentedHandler:)]) {
                 if (imageIsHDR && presentationActive && presentationState->firstFramePresented
-                    && !persistentSurfaceReady
-                    && !settledHDRSurfacePreparing && !settledHDRSurfaceUnavailable
-                    && !image->sequenceSurface() && finalHeadroom && !needsHDRBrightnessUpdate()) {
+                    && !persistentSurfaceReady && !settledHDRSurfacePreparing
+                    && !settledHDRSurfaceUnavailable && !image->sequenceSurface() && finalHeadroom
+                    && !needsHDRBrightnessUpdate()) {
                     const auto gate = persistentSurfaceGate;
                     const auto serial = gate->surfaceSerial.load();
                     [drawable addPresentedHandler:^(id<MTLDrawable>) {
                         dispatch_async(dispatch_get_main_queue(), ^{
                             auto *owner = static_cast<Impl *>(gate->owner.load());
                             if (owner && gate->surfaceSerial.load() == serial)
-                                owner->scheduleSettledHDRSurface(submittedHeadroom, submittedHDRBlend);
+                                owner->scheduleSettledHDRSurface(submittedHeadroom,
+                                                                 submittedHDRBlend);
                         });
                     }];
                 }
@@ -2794,7 +2805,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                         for (size_t i = 0; i < peak.size(); ++i) {
                             qfloat16 pixel[4];
                             std::memcpy(pixel, bytes + i * sampleStride, sizeof(pixel));
-                            peak[i] = std::max({ float(pixel[0]), float(pixel[1]), float(pixel[2]) });
+                            peak[i] =
+                                    std::max({ float(pixel[0]), float(pixel[1]), float(pixel[2]) });
                         }
                         std::fprintf(stderr,
                                      "FOVELLE_HDR_PIXELS {\"time\":%.6f,\"frame\":%llu,"
@@ -2810,7 +2822,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                                 "FOVELLE_PRESENT {\"generation\":%llu,"
                                 "\"presented_count\":%llu,\"interactive\":%s,"
                                 "\"final_headroom\":%s,\"brightness\":%.4f,\"interval_ms\":%.3f,"
-                                "\"headroom\":%.5f,\"hdr_blend\":%.5f,\"request_to_present_ms\":%.3f,"
+                                "\"headroom\":%.5f,\"hdr_blend\":%.5f,\"request_to_present_ms\":%."
+                                "3f,"
                                 "\"missed_target\":%s}\n",
                                 static_cast<unsigned long long>(renderGeneration),
                                 static_cast<unsigned long long>(presentedCount),
@@ -2848,14 +2861,14 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                         const auto x = std::min(texture.width - 1,
                                                 texture.width * (2 * i + 1) / (2 * sampleCount));
                         [blit copyFromTexture:texture
-                                  sourceSlice:0
-                                  sourceLevel:0
-                                 sourceOrigin:MTLOriginMake(x, texture.height / 2, 0)
-                                   sourceSize:MTLSizeMake(1, 1, 1)
-                                     toBuffer:pixelSamples
-                            destinationOffset:i * sampleStride
-                       destinationBytesPerRow:sampleStride
-                     destinationBytesPerImage:sampleStride];
+                                             sourceSlice:0
+                                             sourceLevel:0
+                                            sourceOrigin:MTLOriginMake(x, texture.height / 2, 0)
+                                              sourceSize:MTLSizeMake(1, 1, 1)
+                                                toBuffer:pixelSamples
+                                       destinationOffset:i * sampleStride
+                                  destinationBytesPerRow:sampleStride
+                                destinationBytesPerImage:sampleStride];
                     }
                     [blit endEncoding];
                 }
