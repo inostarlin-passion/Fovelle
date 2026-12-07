@@ -68,6 +68,11 @@ function(fovelle_build_heif_sequence_codecs)
     set(BUILD_DOCUMENTATION OFF)
     FetchContent_MakeAvailable(fovelle_heif)
     target_include_directories(heif PRIVATE "${fovelle_de265_BINARY_DIR}")
+    # The source archive keeps the API headers under libheif/api and
+    # generates libheif/heif_version.h in the build tree.
+    target_include_directories(heif BEFORE INTERFACE
+        "$<BUILD_INTERFACE:${fovelle_heif_SOURCE_DIR}/libheif/api>"
+        "$<BUILD_INTERFACE:${fovelle_heif_BINARY_DIR}>")
 
     set(FOVELLE_HEIF_NOTICES "${fovelle_heif_SOURCE_DIR}/COPYING" PARENT_SCOPE)
     set(FOVELLE_DE265_NOTICES "${fovelle_de265_SOURCE_DIR}/COPYING" PARENT_SCOPE)
