@@ -1002,12 +1002,11 @@ void QVOptionsDialog::populateLanguages()
 void QVOptionsDialog::languageComboBoxCurrentIndexChanged(int index)
 {
     Q_UNUSED(index)
-    if (!languageRestartMessageShown) {
-        NativeDialogs::showMessage(
-                QMessageBox::Information, tr("Restart Required"),
-                tr("You must restart Fovelle for the language change to take effect."),
-                QMessageBox::Ok, this);
+    if (isVisible() && !languageRestartMessageShown) {
         languageRestartMessageShown = true;
+        NativeDialogs::showInformationSheet(
+                this, tr("Restart Required"),
+                tr("You must restart Fovelle for the language change to take effect."));
     }
 }
 

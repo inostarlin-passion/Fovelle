@@ -52,10 +52,6 @@ QVApplication::QVApplication(int &argc, char **argv) : QApplication(argc, argv)
             &QVApplication::settingsUpdated);
     connect(&actionManager, &ActionManager::recentsMenuUpdated, this,
             &QVApplication::recentsMenuUpdated);
-    connect(&updateChecker, &UpdateChecker::stateChanged, this, [this]() {
-        if (aboutDialog)
-            aboutDialog->updateCheckForUpdatesButtonState();
-    });
 
     settingsUpdated();
     markConstruction("settings-ready");

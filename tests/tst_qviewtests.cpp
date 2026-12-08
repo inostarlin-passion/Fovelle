@@ -69,6 +69,8 @@
 #include <QStyleHints>
 #include <QTimer>
 #include <QSvgRenderer>
+#include <QTextBlock>
+#include <QTextDocument>
 #include <QTextDocumentFragment>
 #include <QTemporaryDir>
 #include <QThreadPool>
@@ -230,7 +232,9 @@ class ActionManagerTests : public QObject
 private slots:
     void testClonedActionsUntracked();
     void testApplicationIdentity();
+    void testAboutDialogIdentity_data();
     void testAboutDialogIdentity();
+    void testAboutDialogLocaleLayout();
     void testWindowTitleIdentity();
     void testLastWindowClosedPolicy();
     void testReturnKeyEntersFullscreen();
@@ -740,6 +744,7 @@ private slots:
     void testNativeDialogsFollowSelectedTheme();
     void testNativeMessageBoxesUseCocoaAlertsAcrossAppearanceAndSeverity();
     void testNativeMessageBoxStandardButtonResponses();
+    void testLanguageRestartAlertCentersOnSettings();
     void testOpenUrlDialogFollowsSelectedTheme();
     void testZoomCustomDialogStartsAtCurrentLevel();
     void testThemeAppliesNativeAppearanceAndViewportBackground();
@@ -1274,6 +1279,24 @@ public:
         Q_UNUSED(disambiguation)
         Q_UNUSED(n)
         return QString::fromUtf8(sourceText);
+    }
+};
+
+class AboutSampleTranslator final : public QTranslator
+{
+public:
+    QString credits;
+    Qt::LayoutDirection direction = Qt::LeftToRight;
+
+    bool isEmpty() const override { return false; }
+
+    QString translate(const char *context, const char *sourceText, const char *, int) const override
+    {
+        if (qstrcmp(sourceText, "QT_LAYOUT_DIRECTION") == 0)
+            return direction == Qt::RightToLeft ? QStringLiteral("RTL") : QStringLiteral("LTR");
+        if (qstrcmp(context, "QVAboutDialog") == 0 && qstrncmp(sourceText, "Copyright ", 10) == 0)
+            return credits;
+        return { };
     }
 };
 
@@ -11787,8 +11810,18 @@ void GraphicsViewTests::testVectorInteractionPaintCpuBudgetFor120Hz()
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
 }
 
+void ActionManagerTests::testAboutDialogIdentity_data()
+{
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("light") << false;
+    QTest::newRow("dark") << true;
+}
+
 void ActionManagerTests::testAboutDialogIdentity()
 {
+    QFETCH(bool, dark);
+    const auto theme = dark ? Qv::Theme::Dark : Qv::Theme::Light;
+    ScopedOptionValues options({ { "theme", static_cast<int>(theme) } });
     QVAboutDialog dialog;
     dialog.setAttribute(Qt::WA_DeleteOnClose, false);
     dialog.show();
@@ -11805,18 +11838,19 @@ void ActionManagerTests::testAboutDialogIdentity()
     QVERIFY(infoLabel->wordWrap());
     QCOMPARE(infoLabel->textFormat(), Qt::RichText);
     QVERIFY(infoLabel->openExternalLinks());
-    QVERIFY(infoLabel->alignment().testFlag(Qt::AlignLeading));
+    QVERIFY(infoLabel->alignment().testFlag(Qt::AlignHCenter));
+    QVERIFY(infoLabel->textInteractionFlags().testFlag(Qt::LinksAccessibleByKeyboard));
+    for (const auto *label : { icon, logoLabel, subtitleLabel, infoLabel })
+        QVERIFY(qAbs(label->geometry().center().x() - dialog.rect().center().x()) <= 1);
     const int creditsWidth = infoLabel->width();
     QVERIFY(infoLabel->height() >= infoLabel->heightForWidth(infoLabel->width()));
-    const auto *updates = dialog.findChild<QPushButton *>("checkForUpdatesButton");
-    QVERIFY(updates && updates->isEnabled());
+    QVERIFY(dialog.findChildren<QPushButton *>().isEmpty());
     QCOMPARE(dialog.windowTitle(), QString("About Fovelle"));
     QCOMPARE(logoLabel->text(), QString("Fovelle"));
     QCOMPARE(subtitleLabel->text(), QStringLiteral("Version ") + QStringLiteral(VERSION_STRING));
 
     const QString visibleText = QTextDocumentFragment::fromHtml(infoLabel->text()).toPlainText();
-    const QString expectedText = "Based on qView\n"
-                                 "Copyright © 2018–2025 jurplel and qView contributors\n"
+    const QString expectedText = "Copyright © 2018–2025 jurplel and qView contributors\n"
                                  "Fovelle changes © 2026 Fovelle contributors\n"
                                  "Includes parts of commits from jdpurcell’s qView fork.\n"
                                  "GNU General Public License, version 3 (GPLv3)";
@@ -11826,7 +11860,7 @@ void ActionManagerTests::testAboutDialogIdentity()
     QVERIFY(!infoLabel->text().contains("interversehq.com"));
     const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
     if (!evidence.isEmpty())
-        QVERIFY(dialog.grab().save(QDir(evidence).filePath("about.png")));
+        QVERIFY(dialog.grab().save(QDir(evidence).filePath(dark ? "about.png" : "about-light.png")));
 #ifdef FOVELLE_TRANSLATIONS_DIR
     for (const auto language : { "es", "ja", "zh_Hans", "zh_Hant" }) {
         QTranslator translator;
@@ -11842,6 +11876,97 @@ void ActionManagerTests::testAboutDialogIdentity()
         QVERIFY(infoLabel->height() >= infoLabel->heightForWidth(creditsWidth));
         QVERIFY(subtitleLabel->text()
                 != QStringLiteral("Version ") + QStringLiteral(VERSION_STRING));
+    }
+#endif
+}
+
+void ActionManagerTests::testAboutDialogLocaleLayout()
+{
+#ifndef FOVELLE_TRANSLATIONS_DIR
+    QSKIP("Translation catalogs were disabled for this build");
+#else
+    QTranslator chinese;
+    QVERIFY(chinese.load(QStringLiteral(FOVELLE_TRANSLATIONS_DIR "/qview_zh_Hans.qm")));
+    AboutSampleTranslator german;
+    german.credits = QStringLiteral(
+            "Urheberrecht © 2018–2025 bei jurplel und allen Mitwirkenden des ursprünglichen qView-Projekts<br>"
+            R"(Urheberrecht der Änderungen an Fovelle © 2026 bei den Mitwirkenden des <a href="https://github.com/inostarlin-passion/Fovelle">Fovelle</a>-Projekts.<br><br>)"
+            R"(Enthält Teile von Änderungen aus dem von jdpurcell gepflegten <a href="https://github.com/jdpurcell/qView">qView-Fork</a>.<br><br>)"
+            "Veröffentlicht unter der GNU General Public License, Version 3 (GPLv3).");
+    AboutSampleTranslator arabic;
+    arabic.direction = Qt::RightToLeft;
+    arabic.credits = QStringLiteral(
+            "حقوق النشر © 2018–2025 لـ jurplel والمساهمين في qView<br>"
+            R"(حقوق نشر تعديلات Fovelle © 2026 للمساهمين في <a href="https://github.com/inostarlin-passion/Fovelle">Fovelle</a><br><br>)"
+            R"(يتضمن أجزاءً من تعديلات <a href="https://github.com/jdpurcell/qView">نسخة qView المتفرعة التي يديرها jdpurcell</a>.<br><br>)"
+            "مرخّص بموجب رخصة جنو العمومية، الإصدار الثالث (GPLv3).");
+
+    const auto savedDirection = QApplication::layoutDirection();
+    const auto restoreDirection = qScopeGuard([savedDirection] {
+        QApplication::setLayoutDirection(savedDirection);
+    });
+    QVAboutDialog dialog;
+    dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    dialog.show();
+    auto *body = dialog.findChild<QLabel *>("infoLabel2");
+    QVERIFY(body);
+    const int dialogWidth = dialog.width();
+    const int fontSize = body->font().pointSize();
+    const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
+    const QStringList expectedLinks{ "https://github.com/inostarlin-passion/Fovelle",
+                                     "https://github.com/jdpurcell/qView" };
+    const QList<QPair<QString, QTranslator *>> samples{ { "zh-Hans", &chinese }, { "de", &german },
+                                                        { "ar", &arabic }, { "zh-Hans", &chinese } };
+    int chineseHeight = 0;
+    for (const auto &[language, translator] : samples) {
+        QVERIFY(QCoreApplication::installTranslator(translator));
+        const auto removeTranslator = qScopeGuard([translator] {
+            QCoreApplication::removeTranslator(translator);
+        });
+        QEvent change(QEvent::LanguageChange);
+        QCoreApplication::sendEvent(&dialog, &change);
+        dialog.layout()->activate();
+        const auto direction = language == "ar" ? Qt::RightToLeft : Qt::LeftToRight;
+        QCOMPARE(dialog.layoutDirection(), direction);
+        QCOMPARE(dialog.width(), dialogWidth);
+        QCOMPARE(body->font().pointSize(), fontSize);
+        QCOMPARE(body->width(), dialog.layout()->contentsRect().width());
+        QCOMPARE(body->x(), 26);
+        QCOMPARE(dialog.width() - body->geometry().right() - 1, 26);
+        QCOMPARE(dialog.height() - body->geometry().bottom() - 1, 28);
+        QVERIFY(body->height() >= body->heightForWidth(body->width()));
+
+        QTextDocument document;
+        document.setHtml(body->text());
+        const auto visible = document.toPlainText();
+        const auto opening = language == "zh-Hans" ? QStringLiteral("版权所有 © 2018")
+                : language == "de" ? QStringLiteral("Urheberrecht © 2018")
+                                   : QStringLiteral("حقوق النشر © 2018");
+        QVERIFY2(visible.startsWith(opening), qPrintable(visible));
+        for (const auto &credit : { "jurplel", "qView", "Fovelle", "jdpurcell", "GPLv3" })
+            QVERIFY(visible.contains(QString::fromLatin1(credit)));
+        QCOMPARE(document.blockCount(), 3);
+        QStringList links;
+        for (auto block = document.begin(); block.isValid(); block = block.next()) {
+            QCOMPARE(block.blockFormat().layoutDirection(), direction);
+            QVERIFY(block.blockFormat().alignment().testFlag(Qt::AlignHCenter));
+            for (auto fragment = block.begin(); !fragment.atEnd(); ++fragment) {
+                const auto href = fragment.fragment().charFormat().anchorHref();
+                if (!href.isEmpty() && (links.isEmpty() || links.constLast() != href))
+                    links.append(href);
+            }
+        }
+        QCOMPARE(links, expectedLinks);
+
+        if (language == "zh-Hans") {
+            if (chineseHeight != 0)
+                QCOMPARE(dialog.height(), chineseHeight);
+            chineseHeight = dialog.height();
+        } else if (language == "de") {
+            QVERIFY(dialog.height() > chineseHeight);
+        }
+        if (!evidence.isEmpty())
+            QVERIFY(dialog.grab().save(QDir(evidence).filePath("about-" + language + ".png")));
     }
 #endif
 }
@@ -15968,6 +16093,34 @@ void WindowBehaviorTests::testNativeMessageBoxStandardButtonResponses()
                  qPrintable(nativeMessages.join('\n')));
         delete messageBox;
     }
+}
+
+void WindowBehaviorTests::testLanguageRestartAlertCentersOnSettings()
+{
+    ScopedOptionValues options({ { "language", QStringLiteral("en") } });
+    QVOptionsDialog settings;
+    settings.setAttribute(Qt::WA_DeleteOnClose, false);
+    settings.prepareForDisplay();
+    const auto workArea = settings.screen()->availableGeometry();
+    settings.move(workArea.topLeft() + QPoint(36, 36));
+    settings.show();
+    QVERIFY(QTest::qWaitForWindowExposed(settings.windowHandle()));
+
+    auto *language = settings.findChild<QComboBox *>("langComboBox");
+    QVERIFY(language);
+    const int chinese = language->findData(QStringLiteral("zh_Hans"));
+    QVERIFY(chinese >= 0 && chinese != language->currentIndex());
+    // A regression to an app-modal alert must still leave the test able to exit.
+    QTimer::singleShot(2500, &settings, [&settings] { nativeAcceptAlert(settings.windowHandle()); });
+    const auto dismissAlert = qScopeGuard([&settings] { nativeAcceptAlert(settings.windowHandle()); });
+    language->setCurrentIndex(chinese);
+
+    const auto sheetFrame = [&settings] { return nativeAttachedSheetFrame(settings.windowHandle()); };
+    QTRY_VERIFY_WITH_TIMEOUT(!sheetFrame().isEmpty(), 1500);
+    const int centerX = nativeWindowFrame(settings.windowHandle()).center().x();
+    QTRY_VERIFY_WITH_TIMEOUT(qAbs(sheetFrame().center().x() - centerX) <= 1, 1500);
+    QVERIFY(nativeAcceptAlert(settings.windowHandle()));
+    QTRY_VERIFY_WITH_TIMEOUT(sheetFrame().isEmpty(), 1500);
 }
 
 // TC-OPEN-URL-THEME

@@ -6,11 +6,11 @@
    <string>About Fovelle</string>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
-   <property name="leftMargin"><number>24</number></property>
-   <property name="topMargin"><number>16</number></property>
-   <property name="rightMargin"><number>24</number></property>
-   <property name="bottomMargin"><number>16</number></property>
-   <property name="spacing"><number>12</number></property>
+   <property name="leftMargin"><number>26</number></property>
+   <property name="topMargin"><number>24</number></property>
+   <property name="rightMargin"><number>26</number></property>
+   <property name="bottomMargin"><number>28</number></property>
+   <property name="spacing"><number>24</number></property>
    <item>
     <layout class="QVBoxLayout" name="identity">
      <property name="spacing"><number>3</number></property>
@@ -36,20 +36,12 @@
    </item>
    <item>
     <widget class="QLabel" name="infoLabel2">
-     <property name="minimumSize"><size><width>360</width><height>0</height></size></property>
-     <property name="maximumSize"><size><width>360</width><height>16777215</height></size></property>
-     <property name="font"><font><pointsize>11</pointsize></font></property>
-     <property name="foregroundRole"><enum>QPalette::PlaceholderText</enum></property>
-     <property name="alignment"><set>Qt::AlignLeading|Qt::AlignTop</set></property>
+     <property name="font"><font><pointsize>12</pointsize></font></property>
+     <property name="alignment"><set>Qt::AlignHCenter|Qt::AlignTop</set></property>
      <property name="textFormat"><enum>Qt::RichText</enum></property>
      <property name="textInteractionFlags"><set>Qt::TextBrowserInteraction</set></property>
      <property name="openExternalLinks"><bool>true</bool></property>
      <property name="wordWrap"><bool>true</bool></property>
-    </widget>
-   </item>
-   <item alignment="Qt::AlignHCenter">
-    <widget class="QPushButton" name="checkForUpdatesButton">
-     <property name="text"><string>Check for Updates</string></property>
     </widget>
    </item>
   </layout>

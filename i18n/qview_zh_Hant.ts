@@ -734,8 +734,8 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <location filename="../src/qvaboutdialog.cpp" line="62"/>
-        <source>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell’s qView fork&lt;/a&gt;.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
-        <translation>基於 qView&lt;br&gt;版權所有 © 2018–2025 jurplel 與 qView 貢獻者&lt;br&gt;版權所有 © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; 貢獻者（Fovelle 修改部分）&lt;br&gt;&lt;br&gt;包含 jdpurcell 在 &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; 中提交的部分內容。&lt;br&gt;&lt;br&gt;依《GNU 通用公共授權條款》第 3 版（GPLv3）授權。</translation>
+        <source>Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell’s qView fork&lt;/a&gt;.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
+        <translation>版權所有 © 2018–2025 jurplel 與 qView 貢獻者&lt;br&gt;版權所有 © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; 貢獻者（Fovelle 修改部分）&lt;br&gt;&lt;br&gt;包含 jdpurcell 在 &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; 中提交的部分內容。&lt;br&gt;&lt;br&gt;依《GNU 通用公共授權條款》第 3 版（GPLv3）授權。</translation>
     </message>
     <message>
         <location filename="../src/qvaboutdialog.cpp" line="93"/>
@@ -757,10 +757,6 @@ No write permission or file is read-only.</source>
         <location filename="../src/qvaboutdialog.cpp" line="105"/>
         <source>Error checking for updates</source>
         <translation>檢查更新出錯</translation>
-    </message>
-    <message>
-        <source>Check for Updates</source>
-        <translation>檢查更新</translation>
     </message>
 </context>
 <context>

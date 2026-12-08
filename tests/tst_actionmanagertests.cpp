@@ -68,8 +68,7 @@ void ActionManagerTests::testAboutDialogIdentity()
 
     const QString visibleText = QTextDocumentFragment::fromHtml(infoLabel->text()).toPlainText();
     QCOMPARE(visibleText,
-             QString("Based on qView\n"
-                     "Copyright © 2018–2025 jurplel and qView contributors\n"
+             QString("Copyright © 2018–2025 jurplel and qView contributors\n"
                      "Fovelle changes © 2026 Fovelle contributors\n"
                      "Includes parts of commits from jdpurcell’s qView fork.\n"
                      "GNU General Public License, version 3 (GPLv3)"));

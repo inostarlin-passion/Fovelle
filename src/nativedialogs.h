@@ -26,6 +26,9 @@ void showMessage(QMessageBox::Icon severity, const QString &messageText,
                  const QString &informativeText = { },
                  QMessageBox::StandardButtons buttons = QMessageBox::Ok, QWidget *parent = nullptr);
 
+void showInformationSheet(QWidget *parent, const QString &messageText,
+                          const QString &informativeText);
+
 double getDouble(QWidget *parent, const QString &title, const QString &label, double value,
                  double minimum, double maximum, int decimals, bool *ok);
 } // namespace NativeDialogs

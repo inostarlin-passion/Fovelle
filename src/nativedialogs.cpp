@@ -81,6 +81,16 @@ void showMessage(const QMessageBox::Icon severity, const QString &messageText,
     messageBox->show();
 }
 
+void showInformationSheet(QWidget *parent, const QString &messageText,
+                          const QString &informativeText)
+{
+    if (!QVCocoaFunctions::showInformationSheet(
+                parent->windowHandle(), plainAlertText(messageText), plainAlertText(informativeText),
+                QCoreApplication::translate("QPlatformTheme", "OK"))) {
+        showMessage(QMessageBox::Information, messageText, informativeText, QMessageBox::Ok, parent);
+    }
+}
+
 double getDouble(QWidget *parent, const QString &title, const QString &label, const double value,
                  const double minimum, const double maximum, const int decimals, bool *ok)
 {

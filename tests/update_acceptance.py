@@ -59,9 +59,8 @@ class StaticTests(unittest.TestCase):
 
     def test_about_stays_application_modal(self):
         about = (ROOT/'src/qvaboutdialog.cpp').read_text()
-        constructor, handler = about.split('void QVAboutDialog::checkForUpdatesButtonClicked()', 1)
-        self.assertIn('setWindowModality(Qt::ApplicationModal)', constructor)
-        self.assertNotRegex(handler.split('\n}', 1)[0], r'\b(?:setModal|setWindowModality)\s*\(')
+        self.assertIn('setWindowModality(Qt::ApplicationModal)', about)
+        self.assertEqual(about.count('setWindowModality('), 1)
 
     def test_main_window_releases_registrations_on_close_and_destruction(self):
         source = (ROOT/'src/mainwindow.cpp').read_text()
@@ -92,7 +91,7 @@ class StaticTests(unittest.TestCase):
         for case in ('canCancelAndRetry', 'closingAboutKeepsProgressUsable'):
             body = tests.split(f'void AboutUpdateTests::{case}()', 1)[1].split('\n}', 1)[0]
             self.assertLess(body.index('const auto previousConnections = startedConnections();'),
-                            body.index('QTest::mouseClick(checkButton'))
+                            body.index('ActionManager::actionTriggered(checkUpdatesAction);'))
             self.assertLess(body.index('checkingProgressReady(previousConnections,'),
                             body.index('postMouseClick(cancel);'))
 
@@ -112,21 +111,13 @@ class StaticTests(unittest.TestCase):
         self.assertIn('[parent addChildWindow:window ordered:NSWindowAbove]', bridge)
         self.assertNotIn('QDesktopServices', bridge)
         self.assertNotIn('api.github.com', (ROOT/'src/updatechecker.cpp').read_text())
-        self.assertIn('getUpdateChecker().check(true)', (ROOT/'src/actionmanager.cpp').read_text())
-        about = (ROOT/'src/qvaboutdialog.cpp').read_text()
-        self.assertRegex(about, r'connect\(ui->checkForUpdatesButton,\s*&QPushButton::clicked,\s*this,\s*'
-                                r'&QVAboutDialog::checkForUpdatesButtonClicked\)')
-        handler = about.split('void QVAboutDialog::checkForUpdatesButtonClicked()', 1)[1]
-        self.assertIn('getUpdateChecker().check(true)', handler.split('\n}', 1)[0])
+        actions = (ROOT/'src/actionmanager.cpp').read_text()
+        self.assertIn('addCloneOfAction(helpMenu, "checkupdates")', actions)
+        self.assertRegex(actions, r'else if \(key == "checkupdates"\) \{\s*'
+                                  r'qvApp->getUpdateChecker\(\).check\(true\);')
 
-    def test_about_button_tracks_update_state(self):
-        app = (ROOT/'src/qvapplication.cpp').read_text()
-        about = (ROOT/'src/qvaboutdialog.cpp').read_text()
+    def test_sparkle_reports_update_state(self):
         bridge = (ROOT/'src/updatechecker_sparkle.mm').read_text()
-        self.assertRegex(app, r'connect\(&updateChecker, &UpdateChecker::stateChanged, this,'
-                              r'\s*\[this\]\(\)\s*\{\s*if \(aboutDialog\)'
-                              r'\s*aboutDialog->updateCheckForUpdatesButtonState\(\);')
-        self.assertIn('setEnabled(!qvApp->getUpdateChecker().getIsChecking())', about)
         self.assertIn('return impl->started && !impl->updater.canCheckForUpdates;', bridge)
         self.assertRegex(bridge, r'isEqualToString:@"canCheckForUpdates"\]\)\s*'
                                  r'emit self.owner->stateChanged\(\);')

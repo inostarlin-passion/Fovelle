@@ -80,6 +80,31 @@ QRect nativeWindowFrame(QWindow *window)
                  qRound(NSHeight(frame)));
 }
 
+QRect nativeAttachedSheetFrame(QWindow *window)
+{
+    auto *view = reinterpret_cast<NSView *>(window->winId());
+    NSWindow *sheet = view.window.attachedSheet;
+    if (!sheet.visible)
+        return { };
+    const NSRect frame = sheet.frame;
+    const CGFloat desktopTop = NSMaxY(NSScreen.screens.firstObject.frame);
+    return QRect(qRound(NSMinX(frame)), qRound(desktopTop - NSMaxY(frame)), qRound(NSWidth(frame)),
+                 qRound(NSHeight(frame)));
+}
+
+bool nativeAcceptAlert(QWindow *window)
+{
+    auto *view = reinterpret_cast<NSView *>(window->winId());
+    NSWindow *alertWindow = view.window.attachedSheet ?: NSApp.modalWindow;
+    if (alertWindow == view.window)
+        return false;
+    NSButtonCell *button = alertWindow.defaultButtonCell;
+    if (!button)
+        return false;
+    [button performClick:button.controlView];
+    return true;
+}
+
 int nativeWindowNumber(QWindow *window)
 {
     NSView *view = reinterpret_cast<NSView *>(window->winId());

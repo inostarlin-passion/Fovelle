@@ -16,15 +16,11 @@ public:
     explicit QVAboutDialog(QWidget *parent = nullptr);
     ~QVAboutDialog() override;
 
-    void updateCheckForUpdatesButtonState();
     void done(int result) override;
 
 protected:
     void showEvent(QShowEvent *event) override;
     void changeEvent(QEvent *event) override;
-
-private slots:
-    void checkForUpdatesButtonClicked();
 
 private:
     void retranslateContent();

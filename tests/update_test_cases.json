@@ -5,9 +5,9 @@
     "kind": "静态",
     "purpose": "手动检查显示进度",
     "preconditions": "仓库源文件存在；Python/CMake 可用。",
-    "input": "慢速 appcast，菜单/关于按钮",
-    "steps": "两个入口调用标准检查 API；延迟响应期间观察 NSProgressIndicator",
-    "expected": "进度在响应前可见，关于窗口不阻挡 Cocoa UI",
+    "input": "慢速 appcast，帮助菜单中的检查更新命令",
+    "steps": "检查命令调用 Sparkle 标准检查 API；验证关于窗口打开时进度窗口的挂载逻辑",
+    "expected": "Sparkle 显示检查进度，并将进度窗口挂载到打开的关于窗口上方",
     "postcondition": "生产文件与配置不变。",
     "code": [
       "StaticTests.test_manual_entries_use_standard_ui"
@@ -19,9 +19,9 @@
     "kind": "动态",
     "purpose": "手动检查显示进度",
     "preconditions": "macOS 桌面已登录；Qt、CMake、Sparkle 已按固定版本配置；测试使用临时应用和测试密钥。",
-    "input": "慢速 appcast，菜单/关于按钮",
-    "steps": "两个入口调用标准检查 API；延迟响应期间观察 NSProgressIndicator",
-    "expected": "进度在响应前可见，关于窗口不阻挡 Cocoa UI",
+    "input": "慢速 appcast 和可安装更新",
+    "steps": "调用 Sparkle 标准检查 API，观察延迟响应期间的进度和下载安装流程",
+    "expected": "进度在响应前可见，更新可安装并重新启动",
     "postcondition": "临时应用、私钥、更新缓存和测试 defaults 清理；生产应用与密钥不变。",
     "code": [
       "test_check_cancel",

@@ -3,7 +3,6 @@
 #include "qvapplication.h"
 
 #include <QFileInfo>
-#include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -126,7 +125,7 @@ private slots:
 
 private:
     QPointer<QVAboutDialog> about;
-    QPushButton *checkButton = nullptr;
+    QAction *checkUpdatesAction = nullptr;
     NSWindow *aboutWindow = nil;
 };
 
@@ -142,9 +141,8 @@ void AboutUpdateTests::init()
 
     QVERIFY(about);
     QVERIFY(QTest::qWaitForWindowExposed(about->windowHandle()));
-    checkButton = about->findChild<QPushButton *>("checkForUpdatesButton");
-    QVERIFY(checkButton);
-    QVERIFY(checkButton->isEnabled());
+    checkUpdatesAction = qvApp->getActionManager().getAction("checkupdates");
+    QVERIFY(checkUpdatesAction);
     aboutWindow = reinterpret_cast<NSView *>(about->winId()).window;
     QVERIFY(aboutWindow.visible);
     [aboutWindow center];
@@ -239,7 +237,7 @@ void AboutUpdateTests::showsProgressInFront()
     QVERIFY2(qvApp->getUpdateChecker().configurationError().isEmpty(),
              qPrintable(qvApp->getUpdateChecker().configurationError()));
     const auto previousConnections = startedConnections();
-    QTest::mouseClick(checkButton, Qt::LeftButton);
+    ActionManager::actionTriggered(checkUpdatesAction);
     QTRY_VERIFY(checkingProgressReady(previousConnections, aboutWindow));
     NSWindow *progressWindow = visibleProgressCancelButton().window;
     QVERIFY(aboutWindow.visible);
@@ -260,8 +258,7 @@ void AboutUpdateTests::canCancelAndRetry()
              qPrintable(qvApp->getUpdateChecker().configurationError()));
     for (int attempt = 0; attempt < 2; ++attempt) {
         const auto previousConnections = startedConnections();
-        QTest::mouseClick(checkButton, Qt::LeftButton);
-        QVERIFY(!checkButton->isEnabled());
+        ActionManager::actionTriggered(checkUpdatesAction);
         QTRY_VERIFY(checkingProgressReady(previousConnections, aboutWindow));
         NSButton *cancel = visibleProgressCancelButton();
         // Sparkle can accept another click to refocus visible progress. Wait
@@ -270,8 +267,8 @@ void AboutUpdateTests::canCancelAndRetry()
         postMouseClick(cancel);
         QTRY_VERIFY(!visibleProgressCancelButton());
         QTRY_VERIFY(!stateChanges.isEmpty());
-        QTRY_VERIFY(about && about->isVisible() && checkButton->isEnabled());
-        QVERIFY(!qvApp->getUpdateChecker().getIsChecking());
+        QTRY_VERIFY(!qvApp->getUpdateChecker().getIsChecking());
+        QVERIFY(about && about->isVisible());
         QCOMPARE(QApplication::activeModalWidget(), about.data());
         QCOMPARE(NSApp.modalWindow, aboutWindow);
     }
@@ -282,7 +279,7 @@ void AboutUpdateTests::closingAboutKeepsProgressUsable()
     QVERIFY2(qvApp->getUpdateChecker().configurationError().isEmpty(),
              qPrintable(qvApp->getUpdateChecker().configurationError()));
     const auto previousConnections = startedConnections();
-    QTest::mouseClick(checkButton, Qt::LeftButton);
+    ActionManager::actionTriggered(checkUpdatesAction);
     QTRY_VERIFY(checkingProgressReady(previousConnections, aboutWindow));
     NSWindow *progressWindow = visibleProgressCancelButton().window;
 

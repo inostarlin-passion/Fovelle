@@ -584,10 +584,6 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Version %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -596,7 +592,7 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell’s qView fork&lt;/a&gt;.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
+        <source>Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell’s qView fork&lt;/a&gt;.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

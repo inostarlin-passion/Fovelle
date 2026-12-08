@@ -1553,10 +1553,10 @@ void WindowBehaviorTests::testUiCatalogsAtRuntime()
     QFAIL("UI localization acceptance requires compiled translation catalogs");
 #else
     const QList<QStringList> languages{
-        { "zh_Hans", "参考图", "图像", "基于 qView", "取消", "全选" },
-        { "zh_Hant", "參考圖", "影像", "基於 qView", "取消", "全選" },
-        { "es", "Referencia", "Imagen", "Basado en qView", "Cancelar", "Seleccionar todo" },
-        { "ja", "基準画像", "画像", "qView をベースに", "キャンセル", "すべて選択" }
+        { "zh_Hans", "参考图", "图像", "版权所有 © 2018", "取消", "全选" },
+        { "zh_Hant", "參考圖", "影像", "版權所有 © 2018", "取消", "全選" },
+        { "es", "Referencia", "Imagen", "Copyright © 2018", "Cancelar", "Seleccionar todo" },
+        { "ja", "基準画像", "画像", "Copyright © 2018", "キャンセル", "すべて選択" }
     };
     const QLocale previousLocale;
     const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(previousLocale); });

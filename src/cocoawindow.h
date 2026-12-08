@@ -53,6 +53,9 @@ void setWindowTheme(Qv::Theme theme, QWindow *window);
 QString getWindowAppearanceName(const QWindow *window);
 QString getActiveModalWindowAppearanceName();
 
+bool showInformationSheet(QWindow *parent, const QString &messageText,
+                          const QString &informativeText, const QString &buttonText);
+
 // Install the system Settings toolbar used to switch the hidden Qt page
 // model.  The AppKit toolbar supplies native layout, selection, vibrancy,
 // accessibility, and automatic Light/Dark rendering.

@@ -648,6 +648,29 @@ QString QVCocoaFunctions::getActiveModalWindowAppearanceName()
     return name ? QString::fromUtf8(name.UTF8String) : QString();
 }
 
+bool QVCocoaFunctions::showInformationSheet(QWindow *parent, const QString &messageText,
+                                           const QString &informativeText,
+                                           const QString &buttonText)
+{
+    if (!parent || QGuiApplication::platformName() != QStringLiteral("cocoa"))
+        return false;
+    auto *view = reinterpret_cast<NSView *>(parent->winId());
+    NSWindow *window = view.window;
+    if (!window.visible)
+        return false;
+
+    // AppKit lays out the sheet on the centerline of its parent window.
+    auto *sheet = [[NSAlert alloc] init];
+    sheet.alertStyle = NSAlertStyleInformational;
+    sheet.messageText = messageText.toNSString();
+    sheet.informativeText = informativeText.toNSString();
+    [sheet addButtonWithTitle:buttonText.toNSString()];
+    [sheet beginSheetModalForWindow:window completionHandler:^(NSModalResponse) {
+        [sheet release];
+    }];
+    return true;
+}
+
 void QVCocoaFunctions::configureSettingsToolbar(QWindow *window, QTabBar *categoryTabs)
 {
     if (!window || !categoryTabs || categoryTabs->count() == 0)

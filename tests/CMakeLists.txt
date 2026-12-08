@@ -199,7 +199,8 @@ set_tests_properties(FovelleViewportInteraction PROPERTIES RUN_SERIAL TRUE
     LABELS "viewport;dynamic"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
-add_test(NAME FovelleAboutPresentation COMMAND fovelle_tests testAboutDialogIdentity)
+add_test(NAME FovelleAboutPresentation COMMAND fovelle_tests
+    testAboutDialogIdentity testAboutDialogLocaleLayout)
 set_tests_properties(FovelleAboutPresentation PROPERTIES TIMEOUT 0
     ENVIRONMENT "FOVELLE_TEST_SUITE=ActionManagerTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
@@ -339,7 +340,7 @@ set_tests_properties(FovelleNativeAlertsStatic PROPERTIES
 
 add_test(NAME FovelleNativeAlertsDynamic COMMAND fovelle_tests
     testNativeMessageBoxesUseCocoaAlertsAcrossAppearanceAndSeverity
-    testNativeMessageBoxStandardButtonResponses -v1)
+    testNativeMessageBoxStandardButtonResponses testLanguageRestartAlertCentersOnSettings -v1)
 set_tests_properties(FovelleNativeAlertsDynamic PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=WindowBehaviorTests"
     TIMEOUT 0

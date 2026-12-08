@@ -593,10 +593,6 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>Acerca de Fovelle</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation>Buscar actualizaciones</translation>
-    </message>
-    <message>
         <source>Version %1</source>
         <translation>Versión %1</translation>
     </message>
@@ -605,8 +601,8 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>Versión no especificada</translation>
     </message>
     <message>
-        <source>Based on qView&lt;br&gt;Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell’s qView fork&lt;/a&gt;.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
-        <translation>Basado en qView&lt;br&gt;Copyright © 2018–2025 jurplel y los colaboradores de qView&lt;br&gt;Copyright © 2026 los colaboradores de &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; (modificaciones de Fovelle)&lt;br&gt;&lt;br&gt;Incorpora partes de cambios aportados por jdpurcell en &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt;.&lt;br&gt;&lt;br&gt;Distribuido bajo la Licencia Pública General de GNU, versión 3 (GPLv3).</translation>
+        <source>Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell’s qView fork&lt;/a&gt;.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
+        <translation>Copyright © 2018–2025 jurplel y los colaboradores de qView&lt;br&gt;Copyright © 2026 los colaboradores de &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; (modificaciones de Fovelle)&lt;br&gt;&lt;br&gt;Incorpora partes de cambios aportados por jdpurcell en &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt;.&lt;br&gt;&lt;br&gt;Distribuido bajo la Licencia Pública General de GNU, versión 3 (GPLv3).</translation>
     </message>
 </context>
 <context>
