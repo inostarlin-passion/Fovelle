@@ -53,6 +53,7 @@
 #include <QDebug>
 #include <QAccessible>
 #include <QtMath>
+#include <cmath>
 
 namespace {
 class ImageNavigationButton : public QPushButton
@@ -1613,7 +1614,7 @@ void MainWindow::zoomLevelChanged()
 void MainWindow::syncCalculatedZoomMode()
 {
     const bool isFillWindow =
-            viewForZoom()->getCalculatedZoomMode() == Qv::CalculatedZoomMode::FillWindow;
+            activeImageView()->getCalculatedZoomMode() == Qv::CalculatedZoomMode::FillWindow;
     for (const auto &action : qvApp->getActionManager().getAllClonesOfAction("fillwindow", this))
         action->setChecked(isFillWindow);
 }
@@ -1691,25 +1692,33 @@ void MainWindow::disableActions()
 
     auto &actions = qvApp->getActionManager();
     const bool comparing = isComparing();
-    const auto setComparisonAction = [this, &actions](const QString &key, bool enabled,
-                                                      bool checked = false) {
+    const auto setAction = [this, &actions](const QString &key, bool enabled, bool checked = false) {
         for (auto *clone : actions.getAllClonesOfAction(key, this)) {
             clone->setEnabled(enabled);
             if (clone->isCheckable())
                 clone->setChecked(checked);
         }
     };
-    setComparisonAction("compare", comparison && (comparing || comparison->canStart()), comparing);
-    setComparisonAction("comparezoom", comparing, comparing && comparison->syncZoom());
-    setComparisonAction("comparepan", comparing, comparing && comparison->syncPan());
-    setComparisonAction("compareswap", comparing && comparison->canSwap());
+    setAction("compare", comparison && (comparing || comparison->canStart()), comparing);
+    setAction("comparezoom", comparing, comparing && comparison->syncZoom());
+    setAction("comparepan", comparing, comparing && comparison->syncPan());
+    setAction("compareswap", comparing && comparison->canSwap());
+
+    const auto &activeDetails = activeImageView()->getCurrentFileDetails();
+    const bool activeHasPath = !activeDetails.fileInfo.filePath().isEmpty();
+    const bool hasFile = getIsPixmapLoaded() && getCurrentFileDetails().sourceIsFile;
+    setAction("copy", activeDetails.isPixmapLoaded);
+    setAction("opencontainingfolder", activeDetails.isPixmapLoaded && activeHasPath);
+    setAction("reloadfile", activeHasPath);
+    setAction("paste", !comparing);
+    for (const auto &key : { "rename", "delete", "deletepermanent" })
+        setAction(key, hasFile && !comparing);
     if (comparing) {
         static const QStringList singleImageActions{
-            "firstfile",      "previousfile", "nextfile",  "lastfile",
-            "randomfile",     "rename",       "delete",    "deletepermanent",
-            "undo",           "reload",       "slideshow", "rotateright",
-            "rotateleft",     "mirror",       "flip",      "resettransformation",
-            "matchimagesize", "paste"
+            "firstfile",  "previousfile", "nextfile",  "lastfile",
+            "randomfile", "undo",         "slideshow", "rotateright",
+            "rotateleft", "mirror",       "flip",      "resettransformation",
+            "matchimagesize"
         };
         for (const auto &key : singleImageActions)
             for (auto *clone : actions.getAllClonesOfAction(key, this))
@@ -1717,22 +1726,19 @@ void MainWindow::disableActions()
         for (const auto &key :
              { "zoomin", "zoomout", "zoomcustom", "togglefitand100", "fillwindow" })
             for (auto *clone : actions.getAllClonesOfAction(key, this))
-                clone->setEnabled(viewForZoom()->getCurrentFileDetails().isPixmapLoaded);
-    } else {
-        for (auto *clone : actions.getAllClonesOfAction("paste", this))
-            clone->setEnabled(true);
+                clone->setEnabled(activeDetails.isPixmapLoaded);
     }
 
     const auto &openWithMenus = actions.getAllClonesOfMenu("openwith", this);
     for (const auto &menu : openWithMenus) {
-        menu->setEnabled(getIsPixmapLoaded());
-        menu->menuAction()->setVisible(getIsPixmapLoaded());
+        menu->setEnabled(hasFile);
+        menu->menuAction()->setVisible(hasFile);
     }
 
     const auto &openWithPlaceholderActions =
             qvApp->getActionManager().getAllClonesOfAction("openwithplaceholder", this);
     for (const auto &action : openWithPlaceholderActions) {
-        action->setVisible(!getIsPixmapLoaded());
+        action->setVisible(!hasFile);
     }
 }
 
@@ -2254,7 +2260,12 @@ void MainWindow::pickUrl()
 
 void MainWindow::reloadFile()
 {
-    graphicsView->reloadFile();
+    auto *view = activeImageView();
+    if (view == graphicsView)
+        view->reloadFile();
+    else if (const auto path = view->getCurrentFileDetails().fileInfo.absoluteFilePath();
+             !path.isEmpty())
+        comparison->selectFile(path);
 }
 
 void MainWindow::openWith(const OpenWith::OpenWithItem &openWithItem)
@@ -2264,12 +2275,37 @@ void MainWindow::openWith(const OpenWith::OpenWithItem &openWithItem)
 
 void MainWindow::openContainingFolder()
 {
-    if (!getIsPixmapLoaded())
+    const auto *view = activeImageView();
+    const auto &details = view->getCurrentFileDetails();
+    if (!details.isPixmapLoaded || details.fileInfo.filePath().isEmpty())
         return;
 
-    const QFileInfo selectedFileInfo = getCurrentFileDetails().fileInfo;
-
-    QProcess::execute("open", QStringList() << "-R" << selectedFileInfo.absoluteFilePath());
+    const auto selectedFile = details.fileInfo;
+    auto *process = new QProcess(this);
+    const auto showError = [this, selectedFile]() {
+        if (isClosing)
+            return;
+        NativeDialogs::showMessage(QMessageBox::Warning,
+                                   tr("Could not show %1 in Finder.").arg(selectedFile.fileName()),
+                                   { }, QMessageBox::Ok, this);
+    };
+    connect(process, &QProcess::errorOccurred, this,
+            [process, showError](QProcess::ProcessError error) {
+                if (error == QProcess::FailedToStart) {
+                    process->deleteLater();
+                    showError();
+                }
+            });
+    connect(process, &QProcess::finished, this,
+            [process, showError, sourceLifetime = view->getSourceLifetime()](
+                    int exitCode, QProcess::ExitStatus status) {
+                Q_UNUSED(sourceLifetime);
+                process->deleteLater();
+                if (exitCode != 0 || status != QProcess::NormalExit)
+                    showError();
+            });
+    process->start(QStringLiteral("/usr/bin/open"),
+                   { QStringLiteral("-R"), selectedFile.absoluteFilePath() });
 }
 
 void MainWindow::showFileInfo()
@@ -2292,7 +2328,13 @@ void MainWindow::askDeleteFile(bool permanent)
     const QString fileName = getCurrentFileDetails().fileInfo.fileName();
     const auto target = FileOperations::captureDeleteTarget(fileInfo.absoluteFilePath());
 
-    if (!target || !fileInfo.isWritable()) {
+    if (!target) {
+        NativeDialogs::showMessage(QMessageBox::Critical, tr("Can't delete %1.").arg(fileName),
+                                   { }, QMessageBox::Ok, this);
+        return;
+    }
+
+    if (permanent && !fileInfo.isWritable()) {
         NativeDialogs::showMessage(
                 QMessageBox::Critical,
                 tr("Can't delete %1:\nNo write permission or file is read-only.").arg(fileName),
@@ -2402,22 +2444,17 @@ void MainWindow::undoDelete()
 
 void MainWindow::copy()
 {
-    auto *mimeData = graphicsView->getMimeData();
-    if (!mimeData->hasImage() || !mimeData->hasUrls()) {
-        mimeData->deleteLater();
+    auto mimeData = std::unique_ptr<QMimeData>(activeImageView()->getMimeData());
+    if (!mimeData->hasImage() && !mimeData->hasUrls())
         return;
-    }
 
-    QApplication::clipboard()->setMimeData(mimeData);
+    QApplication::clipboard()->setMimeData(mimeData.release());
 }
 
 void MainWindow::paste()
 {
     const QMimeData *mimeData = QApplication::clipboard()->mimeData();
-    if (mimeData == nullptr)
-        return;
-
-    if (mimeData->hasText()) {
+    if (mimeData && mimeData->hasText()) {
         auto url = QUrl(mimeData->text());
 
         if (url.isValid() && (url.scheme() == "http" || url.scheme() == "https")) {
@@ -2426,12 +2463,16 @@ void MainWindow::paste()
         }
     }
 
-    graphicsView->loadMimeData(mimeData);
+    if (!graphicsView->loadMimeData(mimeData)) {
+        NativeDialogs::showMessage(QMessageBox::Information,
+                                   tr("The clipboard does not contain an image or an image URL."),
+                                   { }, QMessageBox::Ok, this);
+    }
 }
 
 void MainWindow::rename()
 {
-    if (!getIsPixmapLoaded())
+    if (!getIsPixmapLoaded() || !getCurrentFileDetails().sourceIsFile)
         return;
 
     auto *renameDialog = new QVRenameDialog(this, getCurrentFileDetails().fileInfo);
@@ -2453,7 +2494,7 @@ bool MainWindow::isComparing() const
     return comparison && comparison->isActive();
 }
 
-QVGraphicsView *MainWindow::viewForZoom() const
+QVGraphicsView *MainWindow::activeImageView() const
 {
     return isComparing() ? comparison->activeView() : graphicsView;
 }
@@ -2522,25 +2563,31 @@ void MainWindow::zoomOut()
 
 void MainWindow::zoomCustom()
 {
+    const QPointer<QVGraphicsView> view = activeImageView();
+    const double oldValue = view->getZoomLevel() * 100.0;
+    const double minimum = view->minimumViewZoom() * 100.0;
+    const int decimals = minimum < 1.0 ? qCeil(-std::log10(minimum)) + 2 : 1;
+    const double precision = std::pow(10.0, decimals);
     bool ok;
-    const double oldValue = viewForZoom()->getZoomLevel() * 100.0;
     const double newValue = NativeDialogs::getDouble(
             this, tr("Set Zoom Level"), tr("Zoom Level (%):"), oldValue,
-            Qv::MinimumZoomLevel * 100.0, Qv::MaximumZoomLevel * 100.0, 1, &ok);
-    if (!ok)
+            std::floor(minimum * precision) / precision, Qv::MaximumZoomLevel * 100.0, decimals,
+            &ok);
+    if (!ok || !view || view != activeImageView()
+        || qRound64(newValue * precision) == qRound64(oldValue * precision))
         return;
     if (isComparing()) {
-        comparison->absoluteZoom(viewForZoom(), newValue / 100.0);
+        comparison->absoluteZoom(view, newValue / 100.0);
         return;
     }
-    graphicsView->zoomAbsolute(newValue / 100.0, Qv::CalculateViewportCenterPos);
-    graphicsView->fitOrConstrainImage();
+    view->zoomAbsolute(newValue / 100.0, Qv::CalculateViewportCenterPos);
+    view->fitOrConstrainImage();
 }
 
 void MainWindow::toggleFitAnd100()
 {
     if (isComparing()) {
-        auto *view = viewForZoom();
+        auto *view = activeImageView();
         comparison->calculatedZoom(view,
                                    view->isImageAtFit() ? Qv::CalculatedZoomMode::OriginalSize
                                                         : Qv::CalculatedZoomMode::ZoomToFit);
@@ -2551,14 +2598,13 @@ void MainWindow::toggleFitAnd100()
 
 void MainWindow::setFillWindow(const bool value)
 {
+    const auto mode = value ? Qv::CalculatedZoomMode::FillWindow
+                            : Qv::CalculatedZoomMode::ZoomToFit;
     if (isComparing()) {
-        comparison->calculatedZoom(viewForZoom(),
-                                   value ? Qv::CalculatedZoomMode::FillWindow
-                                         : Qv::CalculatedZoomMode::ZoomToFit);
+        comparison->calculatedZoom(activeImageView(), mode);
         return;
     }
-    graphicsView->setCalculatedZoomMode(value ? std::optional(Qv::CalculatedZoomMode::FillWindow)
-                                              : std::nullopt);
+    graphicsView->setCalculatedZoomMode(mode);
 }
 
 void MainWindow::setSortMode(const Qv::SortMode mode)
@@ -2678,7 +2724,7 @@ bool MainWindow::saveFrameImage(const QImage &frame, const QString &fileName)
 
 bool MainWindow::canConvertImage() const
 {
-    const auto &details = viewForZoom()->getCurrentFileDetails();
+    const auto &details = activeImageView()->getCurrentFileDetails();
     return details.sourceIsFile && details.isPixmapLoaded && !details.errorData;
 }
 
@@ -2686,7 +2732,7 @@ void MainWindow::convertImage()
 {
     if (!canConvertImage())
         return;
-    auto *view = viewForZoom();
+    auto *view = activeImageView();
     const auto &details = view->getCurrentFileDetails();
     ConversionDialog::showSingle(details.fileInfo.absoluteFilePath(), view->getSourceLifetime(),
                                  this);

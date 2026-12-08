@@ -551,6 +551,14 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <source> — Image %1 of %2</source>
         <translation> — Imagen %1 de %2</translation>
     </message>
+    <message>
+        <source>Could not show %1 in Finder.</source>
+        <translation>No se pudo mostrar %1 en Finder.</translation>
+    </message>
+    <message>
+        <source>The clipboard does not contain an image or an image URL.</source>
+        <translation>El portapapeles no contiene una imagen ni una URL de imagen.</translation>
+    </message>
 </context>
 <context>
     <name>OpenWith</name>
@@ -1886,6 +1894,10 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     <message>
         <source>Could not rename %1 because the original file changed or is no longer available.</source>
         <translation>No se pudo renombrar %1 porque el archivo original cambió o ya no está disponible.</translation>
+    </message>
+    <message>
+        <source>Enter a file name without a path.</source>
+        <translation>Introduce un nombre de archivo sin ruta.</translation>
     </message>
 </context>
 <context>

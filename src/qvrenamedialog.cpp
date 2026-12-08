@@ -28,11 +28,18 @@ void QVRenameDialog::onFinished(int result)
     if (result != QDialog::Accepted)
         return;
 
-    const auto source = fileInfo.absoluteFilePath();
-    const auto destination =
-            QDir::cleanPath(fileInfo.absolutePath() + QDir::separator() + textValue());
-    if (source == destination)
+    const QString name = textValue();
+    if (name == fileInfo.fileName())
         return;
+    if (name.isEmpty() || name == "." || name == ".." || name.contains('/')
+        || name.contains(QChar::Null)) {
+        NativeDialogs::showMessage(QMessageBox::Critical, tr("Enter a file name without a path."),
+                                   { }, QMessageBox::Ok, parentWidget());
+        return;
+    }
+
+    const auto source = fileInfo.absoluteFilePath();
+    const auto destination = fileInfo.absoluteDir().filePath(name);
 
     const auto sameEntry = [&] {
         if (!originalVersion.isEmpty()

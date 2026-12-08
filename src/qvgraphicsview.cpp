@@ -1236,34 +1236,34 @@ QMimeData *QVGraphicsView::getMimeData() const
     if (!getCurrentFileDetails().isPixmapLoaded)
         return mimeData;
 
-    mimeData->setUrls(
-            { QUrl::fromLocalFile(imageCore.getCurrentFileDetails().fileInfo.absoluteFilePath()) });
+    const QString filePath = getCurrentFileDetails().fileInfo.absoluteFilePath();
+    if (!filePath.isEmpty())
+        mimeData->setUrls({ QUrl::fromLocalFile(filePath) });
     const QImage image = imageCore.clipboardImage();
     if (!image.isNull())
         mimeData->setImageData(image);
     return mimeData;
 }
 
-void QVGraphicsView::loadMimeData(const QMimeData *mimeData)
+bool QVGraphicsView::loadMimeData(const QMimeData *mimeData)
 {
-    if (mimeData == nullptr)
-        return;
+    if (!mimeData)
+        return false;
 
-    if (!mimeData->hasUrls())
-        return;
-
-    const QList<QUrl> urlList = mimeData->urls();
-
-    bool first = true;
-    for (const auto &url : urlList) {
-        if (first) {
-            loadFile(url.toString());
-            emit cancelSlideshow();
-            first = false;
-            continue;
-        }
-        QVApplication::openFile(url.toString());
+    QList<QUrl> urls = mimeData->urls();
+    urls.removeIf([](const QUrl &url) { return !url.isLocalFile(); });
+    if (!urls.isEmpty()) {
+        loadFile(urls.takeFirst().toString());
+        for (const auto &url : std::as_const(urls))
+            QVApplication::openFile(url.toString());
+    } else {
+        const QImage image = qvariant_cast<QImage>(mimeData->imageData());
+        if (image.isNull())
+            return false;
+        imageCore.loadClipboardImage(image);
     }
+    emit cancelSlideshow();
+    return true;
 }
 
 void QVGraphicsView::loadFile(const QString &fileName, const QString &baseDir,
@@ -1276,8 +1276,9 @@ void QVGraphicsView::reloadFile()
 {
     imageCore.markFolderInfoDirty();
 
-    if (getCurrentFileDetails().isPixmapLoaded)
-        imageCore.loadFile(getCurrentFileDetails().fileInfo.absoluteFilePath(), true);
+    const auto path = getCurrentFileDetails().fileInfo.absoluteFilePath();
+    if (!path.isEmpty())
+        imageCore.loadFile(path, true);
 }
 
 void QVGraphicsView::shutdownAsyncWork()
@@ -1398,7 +1399,7 @@ void QVGraphicsView::postLoad()
         && !fileDetails.fileInfo.filePath().isEmpty() && !fileDetails.errorData.has_value())
         qvApp->getActionManager().addFileToRecentsList(fileDetails.fileInfo);
 
-    const bool closedImage = fileDetails.fileInfo.filePath().isEmpty();
+    const bool closedImage = !fileDetails.isPixmapLoaded && fileDetails.fileInfo.filePath().isEmpty();
     if (closedImage) {
         lastSuccessfulZoom.reset();
         preservedLoadZoom.reset();
@@ -2159,20 +2160,14 @@ qreal QVGraphicsView::calculateZoomLevelForMode(const Qv::CalculatedZoomMode mod
     if (!keepSmallImageAtOneToOne && mode == Qv::CalculatedZoomMode::ZoomToFit) {
         targetRatio = ZoomPolicy::containedFitScale(imageSize, viewSize);
     } else if (!keepSmallImageAtOneToOne && mode == Qv::CalculatedZoomMode::FillWindow) {
-        const LogicalPixelFitter fitter = getPixelFitter();
-        const int imageOverflowX = fitter.snapWidth(imageSize.width()) - viewSize.width();
-        const int imageOverflowY = fitter.snapHeight(imageSize.height()) - viewSize.height();
-        if (!((imageOverflowX == 0 && imageOverflowY >= 0)
-              || (imageOverflowY == 0 && imageOverflowX >= 0))) {
-            const qreal fitXRatio = fitter.unsnapWidth(viewSize.width()) / imageSize.width();
-            const qreal fitYRatio = fitter.unsnapHeight(viewSize.height()) / imageSize.height();
-            targetRatio = qMax(fitXRatio, fitYRatio);
-        }
+        targetRatio = ZoomPolicy::fillScale(
+                imageSize, usableViewportSize,
+                style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, this));
     }
 
     if (fitZoomLimit.has_value() && targetRatio > fitZoomLimit.value())
         targetRatio = fitZoomLimit.value();
-    if (mode == Qv::CalculatedZoomMode::ZoomToFit && targetRatio > 0
+    if (mode != Qv::CalculatedZoomMode::OriginalSize && targetRatio > 0
         && targetRatio < Qv::MinimumZoomLevel)
         return targetRatio;
     return ZoomPolicy::boundedZoomLevel(targetRatio);

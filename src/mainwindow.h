@@ -278,7 +278,7 @@ private:
     void syncThumbnailActions();
     void leaveComparison();
     bool isComparing() const;
-    QVGraphicsView *viewForZoom() const;
+    QVGraphicsView *activeImageView() const;
     void ensureMenus();
     void ensureThumbnailStrip();
     void ensureImageNavigation();

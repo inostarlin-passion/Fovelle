@@ -41,7 +41,7 @@ public:
     };
 
     QMimeData *getMimeData() const;
-    void loadMimeData(const QMimeData *mimeData);
+    bool loadMimeData(const QMimeData *mimeData);
     void loadFile(const QString &fileName, const QString &baseDir = "",
                   std::shared_ptr<void> sourceLifetime = { });
     const std::shared_ptr<void> &getSourceLifetime() const { return imageCore.getSourceLifetime(); }
@@ -55,6 +55,8 @@ public:
     void cancelComparisonInput();
 
     void reloadFile();
+
+    qreal minimumViewZoom() const;
 
     void shutdownAsyncWork();
 
@@ -378,7 +380,6 @@ private:
     friend class QVComparison;
     friend class NativeImagePresentation;
     QVComparison *comparison = nullptr;
-    qreal minimumViewZoom() const;
     qreal boundedViewZoom(qreal level) const;
     void panFromInput(QPointF delta);
     void routeWheel(QWheelEvent *event, const QPoint &viewportPosition);

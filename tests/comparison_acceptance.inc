@@ -1067,6 +1067,37 @@ void WindowBehaviorTests::testCompareZoomCommands()
     QVERIFY(b->isImageAtFit());
 }
 
+void WindowBehaviorTests::testComparisonFileActionsFollowActivePane()
+{
+    CompareFixture fixture;
+    ReviewWindowScope scope(fixture.window);
+    PREPARE_PAIR(fixture);
+    QTest::mouseClick(fixture.candidate()->viewport(), Qt::LeftButton);
+    QVERIFY(fixture.candidate()->accessibleName().contains("Active pane:"));
+
+    auto *reload = fixture.action("reloadfile");
+    QVERIFY(reload && reload->isEnabled());
+    QVERIFY(!fixture.writeImage("other/b.bmp", { 640, 400 }, Qt::green).isEmpty());
+    ActionManager::actionTriggered(reload, &fixture.window);
+    QTRY_COMPARE(fixture.candidate()->getCurrentFileDetails().baseImageSize, QSize(640, 400));
+    QCOMPARE(fixture.reference()->getCurrentFileDetails().baseImageSize, QSize(2000, 1250));
+
+    auto *reveal = fixture.action("opencontainingfolder");
+    QVERIFY(reveal && reveal->isEnabled());
+    QVERIFY(QFile::remove(fixture.first));
+    QVERIFY(QFile::remove(fixture.second));
+    const bool nativeDialogsDisabled = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restoreDialogs = qScopeGuard([nativeDialogsDisabled] {
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDialogsDisabled);
+    });
+    ActionManager::actionTriggered(reveal, &fixture.window);
+    QTRY_VERIFY(fixAlertVisible(fixture.window));
+    auto *message = fixture.window.findChild<QMessageBox *>();
+    QVERIFY(message);
+    QVERIFY(message->text().contains(QFileInfo(fixture.second).fileName()));
+}
+
 void WindowBehaviorTests::testCompareRemove()
 {
     CompareFixture fixture;

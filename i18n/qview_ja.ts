@@ -551,6 +551,14 @@ No write permission or file is read-only.</source>
         <source> — Image %1 of %2</source>
         <translation> — 画像 %1／%2</translation>
     </message>
+    <message>
+        <source>Could not show %1 in Finder.</source>
+        <translation>Finderで%1を表示できませんでした。</translation>
+    </message>
+    <message>
+        <source>The clipboard does not contain an image or an image URL.</source>
+        <translation>クリップボードに画像や画像のURLがありません。</translation>
+    </message>
 </context>
 <context>
     <name>OpenWith</name>
@@ -1886,6 +1894,10 @@ No write permission or file is read-only.</source>
     <message>
         <source>Could not rename %1 because the original file changed or is no longer available.</source>
         <translation>元のファイルが変更されたか利用できなくなったため、%1 の名前を変更できませんでした。</translation>
+    </message>
+    <message>
+        <source>Enter a file name without a path.</source>
+        <translation>パスを含めず、ファイル名だけを入力してください。</translation>
     </message>
 </context>
 <context>

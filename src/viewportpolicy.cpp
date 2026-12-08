@@ -6,12 +6,27 @@
 #include <limits>
 
 namespace ZoomPolicy {
+// QGraphicsView compares floating-point scene bounds before computing
+// integer scrollbar ranges. Leave room for transform and inset rounding.
+constexpr qreal roundingMargin = 1.0 - 8.0 * std::numeric_limits<qreal>::epsilon();
+
 qreal containedFitScale(const QSizeF &content, const QSize &viewport)
 {
-    // QGraphicsView compares floating-point scene bounds before computing
-    // integer scrollbar ranges. Leave room for transform and inset rounding.
-    constexpr qreal roundingMargin = 1.0 - 8.0 * std::numeric_limits<qreal>::epsilon();
     return qMin(viewport.width() / content.width(), viewport.height() / content.height())
+            * roundingMargin;
+}
+
+qreal fillScale(const QSizeF &content, const QSize &viewport, const int scrollBarExtent)
+{
+    const qreal widthScale = viewport.width() / content.width();
+    const qreal heightScale = viewport.height() / content.height();
+
+    // The shorter image axis fits the space left by the other axis's bar.
+    // Near matching aspect ratios can fit without enough overflow for a bar.
+    if (heightScale > widthScale)
+        return qMax(widthScale, (viewport.height() - scrollBarExtent) / content.height())
+                * roundingMargin;
+    return qMax(heightScale, (viewport.width() - scrollBarExtent) / content.width())
             * roundingMargin;
 }
 

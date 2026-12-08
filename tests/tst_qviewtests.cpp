@@ -420,6 +420,8 @@ private slots:
     void testDefaultFitScrollBars_data();
     void testDefaultFitScrollBars();
     void testDefaultFitScrollBarsAfterRefinement();
+    void testFillWindowScrollBars_data();
+    void testFillWindowScrollBars();
     void testScrollBarsFollowImageOverflowAxes();
     void testScrollBarsReachImageEdges();
     void testZoomScrollBarsLeaveImageUncovered_data();
@@ -663,8 +665,13 @@ private slots:
     void testEPSRendererTimeout();
     void testClipboardFullResolution();
     void testClipboardRepresentations();
+    void testClipboardImageWithoutFile();
     void testRenameKeepsConfirmedIdentity_data();
     void testRenameKeepsConfirmedIdentity();
+    void testRenameRejectsDirectoryChange();
+    void testTrashAcceptsReadOnlyFile();
+    void testReloadAfterMissingFile();
+    void testComparisonFileActionsFollowActivePane();
     void testDownloadUsesFinalImageFormat_data();
     void testDownloadUsesFinalImageFormat();
     void testOpenAndNavigationYieldForFileProbe_data();
@@ -747,6 +754,7 @@ private slots:
     void testLanguageRestartAlertCentersOnSettings();
     void testOpenUrlDialogFollowsSelectedTheme();
     void testZoomCustomDialogStartsAtCurrentLevel();
+    void testZoomCustomDialogPreservesSubOnePercentFit();
     void testThemeAppliesNativeAppearanceAndViewportBackground();
     void testCheckerboardOverridesThemeAndRestoresBackground();
     void testNavigationEdgeActivationExcludesTitlebar();
@@ -9425,6 +9433,70 @@ void GraphicsViewTests::testDefaultFitScrollBarsAfterRefinement()
 // Expected result: none, horizontal-only, vertical-only, and both axes are
 // observed respectively; visible bars touch the required window edges.
 // Postcondition: every window and fixture is released.
+void GraphicsViewTests::testFillWindowScrollBars_data()
+{
+    QTest::addColumn<int>("shape");
+    QTest::newRow("wide") << 1;
+    QTest::newRow("tall") << -1;
+    QTest::newRow("matching") << 0;
+    QTest::newRow("nearly-matching") << 2;
+}
+
+void GraphicsViewTests::testFillWindowScrollBars()
+{
+    QFETCH(int, shape);
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "onetoonepixelsizing", false },
+              { "smallimageoneone", false },
+              { "calculatedzoommode", static_cast<int>(Qv::CalculatedZoomMode::ZoomToFit) } });
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(640, 480);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(window.windowHandle()));
+    auto *view = window.findChild<QVGraphicsView *>("graphicsView");
+    QVERIFY(view);
+    const QSize viewportSize =
+            view->maximumViewportSize() - QSize(0, window.getViewportPosition().obscuredHeight);
+    QTemporaryDir dir;
+    QSize imageSize = viewportSize * 2;
+    if (shape == 2)
+        imageSize.rwidth() += 2;
+    else if (shape != 0)
+        imageSize = shape > 0 ? QSize(1920, 480) : QSize(480, 1920);
+    const auto path = createTestImage(dir, "fill", Qt::darkGreen, imageSize);
+    QVERIFY(!path.isEmpty());
+    window.openFile(path);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+
+    const auto barsMatch = [&](int expected) {
+        const auto axisMatches = [](const QScrollBar *bar, bool overflow) {
+            return bar->isVisible() == overflow
+                    && (bar->maximum() > bar->minimum()) == overflow;
+        };
+        return axisMatches(view->horizontalScrollBar(), expected > 0)
+                && axisMatches(view->verticalScrollBar(), expected < 0);
+    };
+    window.setFillWindow(true);
+    QTRY_VERIFY(barsMatch(shape == 2 ? 0 : shape));
+    if (qAbs(shape) == 1) {
+        const auto drawnSize =
+                view->viewportTransform().mapRect(view->scene()->itemsBoundingRect()).size();
+        const QSize usable =
+                view->viewport()->size() - QSize(0, window.getViewportPosition().obscuredHeight);
+        QVERIFY(shape > 0 ? qAbs(drawnSize.height() - usable.height()) <= 1.0
+                          : qAbs(drawnSize.width() - usable.width()) <= 1.0);
+        window.rotateRight();
+        QTRY_VERIFY(barsMatch(-shape));
+        window.resize(710, 525);
+        QTRY_VERIFY(barsMatch(-shape));
+    }
+    window.setFillWindow(false);
+    QTRY_VERIFY(barsMatch(0));
+    QVERIFY(view->isImageAtFit());
+}
+
 void GraphicsViewTests::testScrollBarsFollowImageOverflowAxes()
 {
     ScopedOptionValues options(

@@ -679,6 +679,14 @@ No write permission or file is read-only.</source>
         <source> — Image %1 of %2</source>
         <translation> — 第 %1 張，共 %2 張</translation>
     </message>
+    <message>
+        <source>Could not show %1 in Finder.</source>
+        <translation>無法在 Finder 中顯示 %1。</translation>
+    </message>
+    <message>
+        <source>The clipboard does not contain an image or an image URL.</source>
+        <translation>剪貼簿中沒有影像或影像網址。</translation>
+    </message>
 </context>
 <context>
     <name>OpenWith</name>
@@ -2058,6 +2066,10 @@ No write permission or file is read-only.</source>
     <message>
         <source>Could not rename %1 because the original file changed or is no longer available.</source>
         <translation>原始檔案已變更或無法存取，無法重新命名 %1。</translation>
+    </message>
+    <message>
+        <source>Enter a file name without a path.</source>
+        <translation>請只輸入檔案名稱，不要包含路徑。</translation>
     </message>
 </context>
 <context>

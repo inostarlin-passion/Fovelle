@@ -542,6 +542,14 @@ No write permission or file is read-only.</source>
         <source> — Image %1 of %2</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Could not show %1 in Finder.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The clipboard does not contain an image or an image URL.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>OpenWith</name>
@@ -1869,6 +1877,10 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Could not rename %1 because the original file changed or is no longer available.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enter a file name without a path.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

@@ -199,6 +199,18 @@ set_tests_properties(FovelleViewportInteraction PROPERTIES RUN_SERIAL TRUE
     LABELS "viewport;dynamic"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
+add_test(NAME FovelleFileOperationRegressions COMMAND fovelle_tests
+    testClipboardImageWithoutFile testRenameRejectsDirectoryChange testTrashAcceptsReadOnlyFile
+    testReloadAfterMissingFile testComparisonFileActionsFollowActivePane
+    testZoomCustomDialogPreservesSubOnePercentFit)
+set_tests_properties(FovelleFileOperationRegressions PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
+    RUN_SERIAL TRUE TIMEOUT 0)
+add_test(NAME FovelleFillWindowScrollBars COMMAND fovelle_tests testFillWindowScrollBars)
+set_tests_properties(FovelleFillWindowScrollBars PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
+    RUN_SERIAL TRUE TIMEOUT 0)
+
 add_test(NAME FovelleAboutPresentation COMMAND fovelle_tests
     testAboutDialogIdentity testAboutDialogLocaleLayout)
 set_tests_properties(FovelleAboutPresentation PROPERTIES TIMEOUT 0

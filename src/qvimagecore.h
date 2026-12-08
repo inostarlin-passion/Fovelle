@@ -64,6 +64,7 @@ public:
 
     void loadFile(const QString &fileName, bool isReloading = false, const QString &baseDir = "",
                   bool debouncePreloading = false, std::shared_ptr<void> sourceLifetime = { });
+    void loadClipboardImage(const QImage &image);
     void closeImage(const bool stayInDir = false);
     void commitComparisonImage(const ReadData &data);
     void setComparisonPreloadsSuspended(bool suspended);
@@ -137,6 +138,7 @@ protected:
 private:
     void beginImageLoad(const QString &path, bool forceReload, bool debouncePreloading);
     void cancelFileResolution();
+    void resetImageWork();
     void stepPage(int direction);
 
     QvAsync::Ticket fileResolutionTicket;

@@ -9,6 +9,7 @@ class AxisLocker;
 
 namespace ZoomPolicy {
 qreal containedFitScale(const QSizeF &content, const QSize &viewport);
+qreal fillScale(const QSizeF &content, const QSize &viewport, int scrollBarExtent);
 qreal boundedZoomLevel(qreal level);
 bool zoomLevelsEquivalent(qreal lhs, qreal rhs);
 bool shouldDisplaySmallImageAtOneToOne(const QSizeF &imageSize, const QSize &viewportSize,

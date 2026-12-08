@@ -119,6 +119,120 @@ void WindowBehaviorTests::testRenameKeepsConfirmedIdentity()
     }
 }
 
+void WindowBehaviorTests::testClipboardImageWithoutFile()
+{
+    QTemporaryDir dir;
+    const auto path = createTestImage(dir, "source", Qt::red);
+    QVERIFY(!path.isEmpty());
+    MainWindow window;
+    ReviewWindowScope scope(window);
+    window.openFile(path);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+
+    QImage image(QSize(30, 20), QImage::Format_RGB32);
+    image.setDevicePixelRatio(2.0);
+    image.fill(Qt::green);
+    QMimeData data;
+    data.setImageData(image);
+    auto *view = window.graphicsView;
+    QVERIFY(view->loadMimeData(&data));
+    const auto &details = view->getCurrentFileDetails();
+    QVERIFY(details.isPixmapLoaded);
+    QVERIFY(details.fileInfo.filePath().isEmpty());
+    QVERIFY(details.folderFileInfoList.isEmpty());
+    QCOMPARE(details.baseImageSize, image.size());
+    std::unique_ptr<QMimeData> copied(view->getMimeData());
+    QVERIFY(!copied->hasUrls());
+    const auto copiedImage = qvariant_cast<QImage>(copied->imageData());
+    QCOMPARE(copiedImage.devicePixelRatio(), 1.0);
+    const auto rgb = copiedImage.colorSpace().isValid()
+            ? copiedImage.convertedToColorSpace(QColorSpace::SRgb)
+            : copiedImage;
+    const auto color = ioCenter(rgb);
+    QVERIFY(color.isValid() && color.green() >= 250 && color.red() <= 5 && color.blue() <= 5);
+
+    const auto reloadActions = qvApp->getActionManager().getAllClonesOfAction("reloadfile", &window);
+    QVERIFY(!reloadActions.isEmpty());
+    QVERIFY(!reloadActions.first()->isEnabled());
+    QVERIFY(QFile::exists(path));
+}
+
+void WindowBehaviorTests::testRenameRejectsDirectoryChange()
+{
+    QTemporaryDir dir;
+    QVERIFY(QDir(dir.path()).mkdir("inner"));
+    const auto source = dir.filePath("inner/original.png");
+    QVERIFY(writeIoFixture(source, ioImageBytes(Qt::red, "PNG")));
+    MainWindow window;
+    ReviewWindowScope scope(window);
+    window.show();
+    window.openFile(source);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+
+    window.rename();
+    auto *dialog = window.findChild<QVRenameDialog *>();
+    QVERIFY(dialog);
+    dialog->setTextValue("../moved.png");
+    dialog->accept();
+    QVERIFY(fixAlertVisible(window));
+    QVERIFY(QFile::exists(source));
+    QVERIFY(!QFile::exists(dir.filePath("moved.png")));
+}
+
+void WindowBehaviorTests::testTrashAcceptsReadOnlyFile()
+{
+    ScopedOptionValues options({ { "askdelete", true } });
+    QTemporaryDir dir;
+    const auto source = createTestImage(dir, "read-only", Qt::red);
+    QVERIFY(!source.isEmpty());
+    QCOMPARE(::chmod(QFile::encodeName(source).constData(), 0444), 0);
+    MainWindow window;
+    ReviewWindowScope scope(window);
+    window.show();
+    window.openFile(source);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+    const auto cleanup = qScopeGuard([&] {
+        for (const auto &entry : std::as_const(window.lastDeletedFiles))
+            QFile::remove(entry.pathInTrash);
+    });
+
+    window.askDeleteFile();
+    auto *dialog = window.findChild<QMessageBox *>();
+    QVERIFY(dialog);
+    auto *confirm = dialog->button(QMessageBox::Yes);
+    QVERIFY(confirm);
+    confirm->click();
+    QTRY_VERIFY(!QFile::exists(source));
+    QVERIFY(!window.lastDeletedFiles.isEmpty());
+    window.undoDelete();
+    QTRY_VERIFY(QFile::exists(source));
+    QVERIFY(window.lastDeletedFiles.isEmpty());
+}
+
+void WindowBehaviorTests::testReloadAfterMissingFile()
+{
+    QTemporaryDir dir;
+    const auto source = createTestImage(dir, "reload", Qt::red);
+    QVERIFY(!source.isEmpty());
+    MainWindow window;
+    ReviewWindowScope scope(window);
+    window.show();
+    window.openFile(source);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+    auto reload = qvApp->getActionManager().getAllClonesOfAction("reloadfile", &window);
+    QVERIFY(!reload.isEmpty());
+    QVERIFY(reload.first()->isEnabled());
+
+    QVERIFY(QFile::remove(source));
+    ActionManager::actionTriggered(reload.first(), &window);
+    QTRY_VERIFY(window.getCurrentFileDetails().errorData.has_value());
+    QVERIFY(reload.first()->isEnabled());
+    QVERIFY(writeIoFixture(source, ioImageBytes(Qt::green, "PNG")));
+    ActionManager::actionTriggered(reload.first(), &window);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+    QCOMPARE(ioCenter(window.graphicsView->thumbnailImageCore().clipboardImage()), QColor(Qt::green));
+}
+
 void ImageLoaderTests::testCacheDetectsSameMetadataReplacement_data()
 {
     QTest::addColumn<bool>("eps");
@@ -295,4 +409,35 @@ void WindowBehaviorTests::testAsyncDirectoryOpen()
     window.openFile(directory.path());
     QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
     QCOMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), first);
+}
+
+void WindowBehaviorTests::testZoomCustomDialogPreservesSubOnePercentFit()
+{
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "onetoonepixelsizing", false },
+              { "calculatedzoommode", static_cast<int>(Qv::CalculatedZoomMode::ZoomToFit) } });
+    QTemporaryDir dir;
+    const auto path = createTestImage(dir, "long", Qt::red, QSize(64, 60000));
+    QVERIFY(!path.isEmpty());
+    MainWindow window;
+    ReviewWindowScope scope(window);
+    window.resize(640, 480);
+    window.show();
+    window.openFile(path);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+    const double originalZoom = window.graphicsView->getZoomLevel();
+    QVERIFY(originalZoom < Qv::MinimumZoomLevel);
+
+    double dialogValue = -1.0;
+    QTimer::singleShot(0, &window, [&] {
+        if (auto *dialog = window.findChild<QInputDialog *>()) {
+            dialogValue = dialog->doubleValue();
+            dialog->accept();
+        }
+    });
+    window.zoomCustom();
+    QVERIFY(dialogValue > 0.0 && dialogValue < 1.0);
+    QCOMPARE(window.graphicsView->getZoomLevel(), originalZoom);
+    QCOMPARE(window.graphicsView->getCalculatedZoomMode(), Qv::CalculatedZoomMode::ZoomToFit);
 }

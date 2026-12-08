@@ -170,6 +170,23 @@ void QVImageCore::loadFile(const QString &fileName, const bool isReloading, cons
     emit imageRequestStarted();
 }
 
+void QVImageCore::loadClipboardImage(const QImage &image)
+{
+    if (asyncWorkShutDown || image.isNull())
+        return;
+
+    resetImageWork();
+    currentFileDetails.folderFileInfoList = { };
+    currentFileDetails.loadedIndexInFolder = -1;
+    ReadData data;
+    data.image = image;
+    data.image.setDevicePixelRatio(1.0);
+    data.dimensions.source = image.size();
+    data.dimensions.oriented = image.size();
+    fileOrLoadPending = true;
+    loadPixmap(data);
+}
+
 void QVImageCore::beginImageLoad(const QString &path, bool forceReload, bool debouncePreloading)
 {
     setPaused(true);
@@ -344,7 +361,8 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
     currentFileDetails.sourceFileSize = readData.fileSize;
     currentFileDetails.sourceIsFile = readData.sourceIsFile;
     currentFileDetails.updateLoadedIndexInFolder();
-    if (!comparisonImage && currentFileDetails.loadedIndexInFolder == -1) {
+    if (!comparisonImage && !readData.absoluteFilePath.isEmpty()
+        && currentFileDetails.loadedIndexInFolder == -1) {
         // If the current list of files doesn't contain this one, assume we're switching folders now
         if (pendingFolderPath != currentFileDetails.fileInfo.path())
             updateFolderInfo(currentFileDetails.fileInfo.path());
@@ -439,7 +457,7 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
     emit fileChanged();
 }
 
-void QVImageCore::closeImage(const bool stayInDir)
+void QVImageCore::resetImageWork()
 {
     cancelFileResolution();
     ++folderScanGeneration;
@@ -458,7 +476,11 @@ void QVImageCore::closeImage(const bool stayInDir)
     fileOrLoadPending = false;
     pendingNavigationIndex = -1;
     pendingPage = -1;
+}
 
+void QVImageCore::closeImage(const bool stayInDir)
+{
+    resetImageWork();
     emit fileChanging();
     FileDetails emptyDetails;
     if (stayInDir) {
