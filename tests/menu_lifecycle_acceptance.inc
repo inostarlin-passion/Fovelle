@@ -46,7 +46,9 @@ void WindowBehaviorTests::testLateMenuState()
         }
     };
     check("toggletitlebar", hidden ? MainWindow::tr("Show Title&bar") : MainWindow::tr("Hide Title&bar"), false);
-    check("slideshow", MainWindow::tr("Stop S&lideshow"), false);
+    check("slideshow", MainWindow::tr("Start S&lideshow"), false);
+    for (auto *action : manager.getAllClonesOfAction("slideshow", &window))
+        QVERIFY(!action->isEnabled());
     check("windowontop", {}, true);
     check("fillwindow", {}, true);
     // Audit every remaining action against its static template and enable rule.

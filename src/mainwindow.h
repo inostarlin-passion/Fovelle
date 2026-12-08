@@ -276,6 +276,7 @@ private:
     void syncNavigationBoundaryHintOverlay();
 
     void syncThumbnailActions();
+    void syncFileNavigationActions();
     void leaveComparison();
     bool isComparing() const;
     QVGraphicsView *activeImageView() const;
@@ -286,6 +287,8 @@ private:
     void syncMenuState();
     void syncTitlebarAction();
     void syncSlideshowAction();
+    Qv::GoToFileMode slideshowNavigationMode() const;
+    bool hasSlideshowTarget() const;
     void syncWindowOnTopAction();
     void syncFullscreenAction();
     void syncStatefulAction(const QString &key, const QString &text, Qv::MaterialIcon icon);
@@ -345,7 +348,7 @@ private:
     QMenu *contextMenu{ nullptr };
     QMenu *virtualMenu{ nullptr };
 
-    QTimer *slideshowTimer;
+    QTimer *slideshowTimer = nullptr;
     QTimer *zoomTitlebarUpdateTimer;
 
     QShortcut *escShortcut;

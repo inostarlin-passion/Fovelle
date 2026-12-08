@@ -69,6 +69,8 @@ public:
     void commitComparisonImage(const ReadData &data);
     void setComparisonPreloadsSuspended(bool suspended);
     GoToFileResult goToFile(const Qv::GoToFileMode mode, const int index = 0);
+    bool canNavigateFiles() const;
+    int navigationIndex() const;
     void markFolderInfoDirty();
     void refreshThumbnailListing();
     bool checkThumbnailListing(const QSet<QString> &paths = { });
@@ -123,6 +125,7 @@ signals:
     void folderInfoChanged();
     void thumbnailListingChanged();
     void imageRequestStarted();
+    void fileNavigationStateChanged();
     void thumbnailOpenRejected(bool unavailable);
     void thumbnailOpenVerified();
 

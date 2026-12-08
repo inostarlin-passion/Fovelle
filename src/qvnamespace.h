@@ -19,6 +19,9 @@ inline constexpr int SessionStateVersion = 1;
 inline constexpr qreal MinimumZoomLevel = 0.01;
 inline constexpr qreal MaximumZoomLevel = 64.0;
 
+inline constexpr int MinimumAnimationSpeed = 25;
+inline constexpr int MaximumAnimationSpeed = 1000;
+
 // Preloading is intentionally a fixed policy. Keep the adjacent distance
 // as a scalar instead of exposing a user-selectable mode enum.
 inline constexpr int AdjacentPreloadDistance = 1;

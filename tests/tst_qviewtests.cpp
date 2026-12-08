@@ -686,6 +686,11 @@ private slots:
     void testFrameExportRejected();
     void testFrameExportWrite();
     void testFrameExportSnapshot();
+    void testGoMenuNavigationAvailability();
+    void testSlideshowNeedsTarget();
+    void testAnimationMenuStepping();
+    void testAnimationSpeedMenu();
+    void testAnimationPauseMenuAfterFinish();
     void testStartupMenusReadyBeforeEvents();
     void testLateMenuState_data();
     void testLateMenuState();
@@ -17467,6 +17472,8 @@ int main(int argc, char *argv[])
 #include "important_fixes_acceptance.inc"
 
 #include "review_fixes_acceptance.inc"
+
+#include "go_tools_acceptance.inc"
 
 #include "thumbnail_acceptance.inc"
 

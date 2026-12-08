@@ -124,6 +124,7 @@ Q_SIGNALS:
 public Q_SLOTS:
     void start();
     bool jumpToNextFrame();
+    bool jumpToPreviousFrame();
     void setPaused(bool paused);
     void stop();
     void setSpeed(int percentSpeed);

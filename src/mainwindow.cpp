@@ -57,6 +57,8 @@
 #include <cmath>
 
 namespace {
+constexpr int AnimationSpeedStep = 25;
+
 int zoomPercentDecimals(const double minimumPercent)
 {
     return minimumPercent < 1.0 ? qCeil(-std::log10(minimumPercent)) + 2 : 1;
@@ -295,6 +297,10 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
 
     connect(&graphicsView->thumbnailImageCore(), &QVImageCore::imageRequestStarted, this,
             &MainWindow::ensureThumbnailStrip);
+    connect(&graphicsView->thumbnailImageCore(), &QVImageCore::imageRequestStarted, this,
+            &MainWindow::syncFileNavigationActions);
+    connect(&graphicsView->thumbnailImageCore(), &QVImageCore::fileNavigationStateChanged, this,
+            &MainWindow::syncFileNavigationActions);
     connect(graphicsView, &QVGraphicsView::navigationBoundaryReached, this,
             &MainWindow::showNavigationBoundaryHint);
 
@@ -327,6 +333,8 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
 
     // Connect graphicsview signals
     connect(graphicsView, &QVGraphicsView::fileChanged, this, &MainWindow::fileChanged);
+    connect(&graphicsView->getLoadedMovie(), &QVMovie::stateChanged, this,
+            &MainWindow::pauseChanged);
     connect(graphicsView, &QVGraphicsView::folderInfoChanged, this, [this] {
         buildWindowTitle();
         disableActions();
@@ -1517,11 +1525,13 @@ void MainWindow::endNativeFullScreenTransition()
 
 void MainWindow::pauseChanged()
 {
-    const bool isPaused =
-            getIsMovieLoaded() && graphicsView->getLoadedMovie().state() != QVMovie::Running;
-
-    syncStatefulAction("pause", isPaused ? tr("Res&ume") : tr("Pa&use"),
-                       isPaused ? Qv::MaterialIcon::PlayArrow : Qv::MaterialIcon::Pause);
+    const auto state = graphicsView->getLoadedMovie().state();
+    const bool canPlay = getIsMovieLoaded() && state != QVMovie::Running;
+    const QString label = !canPlay ? tr("Pa&use")
+                         : state == QVMovie::Paused ? tr("Res&ume")
+                                                   : tr("Re&play");
+    syncStatefulAction("pause", label,
+                       canPlay ? Qv::MaterialIcon::PlayArrow : Qv::MaterialIcon::Pause);
 }
 
 void MainWindow::openFile(const QString &fileName, const QString &baseDir)
@@ -1559,6 +1569,7 @@ void MainWindow::settingsUpdated()
     const int slideshowInterval = qRound(settingsManager.getDouble("slideshowtimer") * 1000);
     if (slideshowTimer->interval() != slideshowInterval)
         slideshowTimer->setInterval(slideshowInterval);
+    syncFileNavigationActions();
 
     // The former "Show titlebar text in full screen" preference was removed;
     // fullscreen titlebar details are now always hidden.
@@ -1664,6 +1675,26 @@ void MainWindow::syncThumbnailActions()
         action->setEnabled(!isComparing() && thumbnailStrip->canOfferFocus());
 }
 
+void MainWindow::syncFileNavigationActions()
+{
+    const auto &core = graphicsView->thumbnailImageCore();
+    const auto count = getCurrentFileDetails().folderFileInfoList.size();
+    const int index = core.navigationIndex();
+    const bool available = !isComparing() && core.canNavigateFiles();
+    auto &actions = qvApp->getActionManager();
+    const auto setEnabled = [this, &actions](const char *key, bool enabled) {
+        for (auto *action : actions.getAllClonesOfAction(QLatin1String(key), this))
+            action->setEnabled(enabled);
+    };
+    setEnabled("firstfile", available && index != 0);
+    setEnabled("previousfile", available);
+    setEnabled("nextfile", available);
+    setEnabled("lastfile", available && index != count - 1);
+    setEnabled("randomfile", available && (count > 1 || index < 0));
+    const bool canStartSlideshow = available && getIsPixmapLoaded() && hasSlideshowTarget();
+    setEnabled("slideshow", slideshowTimer && (slideshowTimer->isActive() || canStartSlideshow));
+}
+
 void MainWindow::disableActions()
 {
     syncThumbnailActions();
@@ -1683,9 +1714,13 @@ void MainWindow::disableActions()
                     clone->setEnabled(canConvertImage());
                 } else if (cloneData.last() == "gifdisable") {
                     const auto &key = cloneData.first();
+                    const auto &movie = graphicsView->getLoadedMovie();
                     const bool needsTimeline = key == "pause" || key.endsWith("speed");
                     const bool pages = getCurrentFileDetails().imageCount > 1
                             && (key == "nextframe" || key == "previousframe");
+                    const bool speedAvailable =
+                            (key != "decreasespeed" || movie.speed() > Qv::MinimumAnimationSpeed)
+                            && (key != "increasespeed" || movie.speed() < Qv::MaximumAnimationSpeed);
                     if (key == "nextframe")
                         clone->setText(pages ? tr("Next Image in File") : action->text());
                     else if (key == "previousframe")
@@ -1693,19 +1728,18 @@ void MainWindow::disableActions()
                     clone->setEnabled(!isComparing()
                                       && (pages
                                           || (getIsMovieLoaded()
-                                              && (!needsTimeline
-                                                  || graphicsView->getLoadedMovie().isTimed()))));
+                                              && (!needsTimeline || movie.isTimed())
+                                              && speedAvailable)));
                 } else if (cloneData.last() == "undodisable") {
                     clone->setEnabled(!lastDeletedFiles.isEmpty()
                                       && !lastDeletedFiles.top().pathInTrash.isEmpty());
-                } else if (cloneData.last() == "folderdisable") {
-                    clone->setEnabled(!getCurrentFileDetails().folderFileInfoList.isEmpty());
                 } else if (cloneData.last() == "windowdisable") {
                     clone->setEnabled(true);
                 }
             }
         }
     }
+    syncFileNavigationActions();
 
     auto &actions = qvApp->getActionManager();
     const bool comparing = isComparing();
@@ -1732,9 +1766,7 @@ void MainWindow::disableActions()
         setAction(key, hasFile && !comparing);
     if (comparing) {
         static const QStringList singleImageActions{
-            "firstfile",  "previousfile", "nextfile",  "lastfile",
-            "randomfile", "undo",         "slideshow", "rotateright",
-            "rotateleft", "mirror",       "flip",      "resettransformation",
+            "undo", "rotateright", "rotateleft", "mirror", "flip", "resettransformation",
             "matchimagesize"
         };
         for (const auto &key : singleImageActions)
@@ -2674,18 +2706,12 @@ void MainWindow::firstFile()
 
 void MainWindow::previousFile()
 {
-    const auto mode = Qv::GoToFileMode::Previous;
-    graphicsView->goToFile(
-            mode, 0,
-            FileNavigation::reportsBoundary(mode, slideshowTimer && slideshowTimer->isActive()));
+    graphicsView->goToFile(Qv::GoToFileMode::Previous);
 }
 
 void MainWindow::nextFile()
 {
-    const auto mode = Qv::GoToFileMode::Next;
-    graphicsView->goToFile(
-            mode, 0,
-            FileNavigation::reportsBoundary(mode, slideshowTimer && slideshowTimer->isActive()));
+    graphicsView->goToFile(Qv::GoToFileMode::Next);
 }
 
 void MainWindow::lastFile()
@@ -2762,23 +2788,34 @@ void MainWindow::saveFrameAs()
     if (!getIsMovieLoaded())
         return;
 
-    if (graphicsView->getLoadedMovie().state() == QVMovie::Running) {
-        pause();
-    }
-    const QImage frame = graphicsView->getLoadedMovie().currentImage();
+    const auto &movie = graphicsView->getLoadedMovie();
+    const bool resumeOnClose = movie.state() == QVMovie::Running;
+    if (resumeOnClose)
+        graphicsView->setPaused(true);
+    const QImage frame = movie.currentImage();
     QFileDialog *saveDialog = new QFileDialog(this, tr("Save Frame As..."));
     saveDialog->setAttribute(Qt::WA_DeleteOnClose);
     saveDialog->setDirectory(settings.value("lastFileDialogDir", QDir::homePath()).toString());
     saveDialog->setNameFilters(frameExportNameFilters());
     saveDialog->selectFile(getCurrentFileDetails().fileInfo.baseName() + "-"
-                           + QString::number(graphicsView->getLoadedMovie().currentFrameNumber())
+                           + QString::number(movie.currentFrameNumber())
                            + ".png");
     saveDialog->setDefaultSuffix("png");
     saveDialog->setAcceptMode(QFileDialog::AcceptSave);
     NativeDialogs::applyTheme(saveDialog);
-    saveDialog->open();
     connect(saveDialog, &QFileDialog::fileSelected, this,
             [this, frame](const QString &fileName) { saveFrameImage(frame, fileName); });
+    if (resumeOnClose) {
+        const auto resumePlayback = connect(saveDialog, &QFileDialog::finished, this, [this] {
+            if (!isClosing && !isComparing()
+                && !graphicsView->thumbnailImageCore().thumbnailNavigationBusy()
+                && graphicsView->getLoadedMovie().state() == QVMovie::Paused)
+                graphicsView->setPaused(false);
+        });
+        connect(graphicsView, &QVGraphicsView::fileChanged, saveDialog,
+                [resumePlayback] { QObject::disconnect(resumePlayback); });
+    }
+    saveDialog->open();
 }
 
 void MainWindow::pause()
@@ -2788,31 +2825,33 @@ void MainWindow::pause()
 
     const bool isPausing = graphicsView->getLoadedMovie().state() == QVMovie::Running;
     graphicsView->setPaused(isPausing);
-    pauseChanged();
 }
 
 void MainWindow::nextFrame()
 {
     graphicsView->jumpToNextFrame();
-    pauseChanged();
 }
 
 void MainWindow::previousFrame()
 {
     graphicsView->jumpToPreviousFrame();
-    pauseChanged();
 }
 
 void MainWindow::toggleSlideshow()
 {
     const bool isStarting = !slideshowTimer->isActive();
-    if (isStarting)
+    if (isStarting) {
+        if (isComparing() || !getIsPixmapLoaded()
+            || !graphicsView->thumbnailImageCore().canNavigateFiles() || !hasSlideshowTarget())
+            return;
         slideshowTimer->start();
-    else
+    } else {
         slideshowTimer->stop();
+    }
     if (thumbnailStrip)
         thumbnailStrip->setSlideshowRunning(isStarting);
     syncSlideshowAction();
+    syncFileNavigationActions();
 }
 
 void MainWindow::cancelSlideshow()
@@ -2821,19 +2860,43 @@ void MainWindow::cancelSlideshow()
         toggleSlideshow();
 }
 
-void MainWindow::slideshowAction()
+Qv::GoToFileMode MainWindow::slideshowNavigationMode() const
 {
     switch (qvApp->getSettingsManager().getEnum<Qv::SlideshowDirection>("slideshowdirection")) {
-    case Qv::SlideshowDirection::Forward:
-        nextFile();
-        break;
     case Qv::SlideshowDirection::Backward:
-        previousFile();
-        break;
+        return Qv::GoToFileMode::Previous;
     case Qv::SlideshowDirection::Random:
-        randomFile();
-        break;
+        return Qv::GoToFileMode::Random;
+    case Qv::SlideshowDirection::Forward:
+        return Qv::GoToFileMode::Next;
     }
+    return Qv::GoToFileMode::Next;
+}
+
+bool MainWindow::hasSlideshowTarget() const
+{
+    const auto &core = graphicsView->thumbnailImageCore();
+    const auto count = getCurrentFileDetails().folderFileInfoList.size();
+    const int index = core.navigationIndex();
+    if (count == 0)
+        return false;
+    const auto mode = slideshowNavigationMode();
+    if (mode == Qv::GoToFileMode::Random || core.thumbnailLoopEnabled())
+        return count > 1 || index < 0;
+    return mode == Qv::GoToFileMode::Next ? index < count - 1 : index > 0;
+}
+
+void MainWindow::slideshowAction()
+{
+    if (!slideshowTimer->isActive() || graphicsView->thumbnailImageCore().thumbnailNavigationBusy())
+        return;
+    if (!hasSlideshowTarget()) {
+        cancelSlideshow();
+        return;
+    }
+
+    const auto mode = slideshowNavigationMode();
+    graphicsView->goToFile(mode, 0, FileNavigation::reportsBoundary(mode, true));
 }
 
 void MainWindow::decreaseSpeed()
@@ -2841,7 +2904,8 @@ void MainWindow::decreaseSpeed()
     if (!getIsMovieLoaded())
         return;
 
-    graphicsView->setSpeed(graphicsView->getLoadedMovie().speed() - 25);
+    graphicsView->setSpeed(graphicsView->getLoadedMovie().speed() - AnimationSpeedStep);
+    disableActions();
 }
 
 void MainWindow::resetSpeed()
@@ -2850,6 +2914,7 @@ void MainWindow::resetSpeed()
         return;
 
     graphicsView->setSpeed(100);
+    disableActions();
 }
 
 void MainWindow::increaseSpeed()
@@ -2857,7 +2922,8 @@ void MainWindow::increaseSpeed()
     if (!getIsMovieLoaded())
         return;
 
-    graphicsView->setSpeed(graphicsView->getLoadedMovie().speed() + 25);
+    graphicsView->setSpeed(graphicsView->getLoadedMovie().speed() + AnimationSpeedStep);
+    disableActions();
 }
 
 void MainWindow::exitFullScreen()

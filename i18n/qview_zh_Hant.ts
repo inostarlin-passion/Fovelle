@@ -595,6 +595,10 @@ No write permission or file is read-only.</source>
         <translation>繼續(&amp;U)</translation>
     </message>
     <message>
+        <source>Re&amp;play</source>
+        <translation>重新播放</translation>
+    </message>
+    <message>
         <location filename="../src/mainwindow.cpp" line="1106"/>
         <source>Pause</source>
         <translation>暫停</translation>

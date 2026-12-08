@@ -401,6 +401,10 @@
         <translation>播放</translation>
     </message>
     <message>
+        <source>Re&amp;play</source>
+        <translation>重新播放</translation>
+    </message>
+    <message>
         <source>Pa&amp;use</source>
         <translation>暂停</translation>
     </message>

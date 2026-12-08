@@ -74,6 +74,7 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
                 if (readData.versionMismatch) {
                     emit thumbnailOpenRejected(readData.versionUnavailable);
                     refreshDesiredImages();
+                    emit fileNavigationStateChanged();
                     return;
                 }
                 loadPixmap(readData);
@@ -294,6 +295,8 @@ bool QVImageCore::openThumbnail(const int index, const QString &path, const quin
     pendingLoadRequestId =
             imageLoader.requestVersionedImage(path, fileVersion, std::move(readVersion));
     thumbnailValidating = loadInProgress = pendingLoadRequestId != 0;
+    if (thumbnailValidating)
+        emit fileNavigationStateChanged();
     return thumbnailValidating;
 }
 
@@ -306,6 +309,7 @@ void QVImageCore::cancelThumbnailValidation()
     pendingLoadRequestId = 0;
     imageLoader.cancelPendingRequest();
     refreshDesiredImages();
+    emit fileNavigationStateChanged();
 }
 
 void QVImageCore::shutdownAsyncWork()
@@ -506,22 +510,29 @@ void QVImageCore::loadEmptyPixmap()
     emit fileChanged();
 }
 
+bool QVImageCore::canNavigateFiles() const
+{
+    return !asyncWorkShutDown && !thumbnailValidating && !openDirectoryAfterScan
+            && (!loadInProgress || pendingNavigationIndex >= 0)
+            && !currentFileDetails.folderFileInfoList.isEmpty();
+}
+
+int QVImageCore::navigationIndex() const
+{
+    return pendingNavigationIndex >= 0 ? pendingNavigationIndex
+                                       : currentFileDetails.loadedIndexInFolder;
+}
+
 QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, const int index)
 {
     GoToFileResult result;
-    if (asyncWorkShutDown || thumbnailValidating || openDirectoryAfterScan
-        || (loadInProgress && pendingNavigationIndex < 0))
+    if (!canNavigateFiles())
         return result;
 
     const auto &fileList = currentFileDetails.folderFileInfoList;
-    if (fileList.isEmpty())
-        return result;
-
     const auto destination = FileNavigation::destination(
-            mode,
-            pendingNavigationIndex >= 0 ? pendingNavigationIndex
-                                        : currentFileDetails.loadedIndexInFolder,
-            index, fileList.size(), fileEnumerator.getIsLoopFoldersEnabled());
+            mode, navigationIndex(), index, fileList.size(),
+            fileEnumerator.getIsLoopFoldersEnabled());
     result.reachedEnd = destination.reachedEnd;
     const int newIndex = destination.index;
     const int searchDirection = destination.direction;
@@ -544,6 +555,7 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
             pendingLoadRequestId = 0;
             loadInProgress = false;
             refreshDesiredImages();
+            emit fileNavigationStateChanged();
         }
         return result;
     }
@@ -580,6 +592,7 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
                         updateFolderInfo();
                     else
                         refreshDesiredImages(!preloadDebounceTimer.isActive());
+                    emit fileNavigationStateChanged();
                     return;
                 }
 
@@ -763,6 +776,7 @@ void QVImageCore::seekFrame(int index)
         pendingLoadRequestId =
                 imageLoader.requestImage(currentFileDetails.fileInfo.absoluteFilePath(), false,
                                          loadedSourceLifetime, pendingPage == 0 ? -1 : pendingPage);
+        emit fileNavigationStateChanged();
     } else if (currentFileDetails.isMovieLoaded && !loadInProgress) {
         loadedMovie.setPaused(true);
         loadedMovie.jumpToFrame(index);
@@ -799,10 +813,7 @@ void QVImageCore::jumpToPreviousFrame()
         return;
 
     loadedMovie.setPaused(true);
-    int frameNumber = loadedMovie.currentFrameNumber() - 1;
-    if (frameNumber < 0)
-        frameNumber = loadedMovie.frameCount() - 1;
-    loadedMovie.jumpToFrame(frameNumber);
+    loadedMovie.jumpToPreviousFrame();
 }
 
 void QVImageCore::setPaused(bool desiredState)
@@ -814,7 +825,8 @@ void QVImageCore::setPaused(bool desiredState)
 void QVImageCore::setSpeed(int desiredSpeed)
 {
     if (currentFileDetails.isMovieLoaded)
-        loadedMovie.setSpeed(std::clamp(desiredSpeed, 0, 1000));
+        loadedMovie.setSpeed(std::clamp(desiredSpeed, Qv::MinimumAnimationSpeed,
+                                        Qv::MaximumAnimationSpeed));
 }
 
 QImage QVImageCore::clipboardImage() const

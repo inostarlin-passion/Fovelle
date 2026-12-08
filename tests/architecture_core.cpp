@@ -57,9 +57,16 @@ private slots:
         QVERIFY(FileNavigation::reportsBoundary(Mode::First, true));
         QVERIFY(FileNavigation::reportsBoundary(Mode::Next, false));
         QVERIFY(FileNavigation::destination(Mode::Previous, 0, 0, 3, false).reachedEnd);
+        QVERIFY(FileNavigation::destination(Mode::Previous, -1, 0, 3, false).reachedEnd);
         QCOMPARE(FileNavigation::destination(Mode::Previous, 0, 0, 3, true).index, 2);
+        QCOMPARE(FileNavigation::destination(Mode::Previous, -1, 0, 3, true).index, 2);
         QCOMPARE(FileNavigation::destination(Mode::Next, 2, 0, 3, true).index, 0);
         QCOMPARE(FileNavigation::destination(Mode::Random, 1, 0, 2, false).index, 0);
+        QCOMPARE(FileNavigation::destination(Mode::Random, -1, 0, 1, false).index, 0);
+        bool reachedFirst = false;
+        for (int attempt = 0; attempt < 32 && !reachedFirst; ++attempt)
+            reachedFirst = FileNavigation::destination(Mode::Random, -1, 0, 2, false).index == 0;
+        QVERIFY(reachedFirst);
     }
 
     void defaultCatalogOpensDirectory()

@@ -113,6 +113,8 @@ void WindowBehaviorTests::testFrameExportFormats()
     QTRY_VERIFY_WITH_TIMEOUT(window.getIsMovieLoaded(), 3000);
     auto *dialog = openFrameDialog(window);
     QVERIFY(dialog);
+    const auto &movie = window.graphicsView->getLoadedMovie();
+    QCOMPARE(movie.state(), QVMovie::Paused);
     const QByteArray writers = QImageWriter::supportedImageFormats().join(' ').toLower();
     const QRegularExpression extension("\\*\\.([a-zA-Z0-9]+)");
     bool png = false;
@@ -126,7 +128,16 @@ void WindowBehaviorTests::testFrameExportFormats()
     }
     QVERIFY(png);
     QCOMPARE(dialog->defaultSuffix(), QString("png"));
+    const QPointer<QFileDialog> cancelled = dialog;
     dialog->reject();
+    QCOMPARE(movie.state(), QVMovie::Running);
+    QTRY_VERIFY(cancelled.isNull());
+    window.pause();
+    QCOMPARE(movie.state(), QVMovie::Paused);
+    dialog = openFrameDialog(window);
+    QVERIFY(dialog);
+    dialog->reject();
+    QCOMPARE(movie.state(), QVMovie::Paused);
 }
 
 void WindowBehaviorTests::testFrameExportRejected()
@@ -244,7 +255,7 @@ void WindowBehaviorTests::testFrameExportSnapshot()
     QVERIFY(dialog);
     const QImage expected = window.graphicsView->getLoadedMovie().currentImage();
     window.nextFrame();
-    QVERIFY(window.graphicsView->getLoadedMovie().currentImage() != expected);
+    QTRY_VERIFY(window.graphicsView->getLoadedMovie().currentImage() != expected);
     const QString target = dir.filePath("snapshot.png");
     chooseFrameFile(dialog, target);
     QCOMPARE(QImage(target).convertToFormat(QImage::Format_RGBA8888),

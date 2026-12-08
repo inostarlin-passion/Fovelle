@@ -21,6 +21,7 @@
 #include "qdir.h"
 
 #include <chrono>
+#include <limits>
 #include <map>
 #include <memory>
 
@@ -163,9 +164,9 @@ public:
     bool next();
     int speedAdjustedDelay(int delay) const;
     bool isValid() const;
-    bool jumpToFrame(int frameNumber);
+    bool jumpToFrame(int frameNumber, bool wrapAtEnd = false);
     int frameCount() const;
-    bool jumpToNextFrame();
+    bool stepFrame(int direction);
     QFrameInfo infoForFrame(int frameNumber);
     void reset();
     void cancelNextLoad();
@@ -199,6 +200,7 @@ public:
     int preparedCount = -1;
     int preparedRepeats = 0;
     std::optional<int> seekTarget;
+    bool wrapSeekAtEnd = false;
     QByteArray sourceVersion;
     QSize canvas;
     int currentFrameNumber = -1;
@@ -283,6 +285,7 @@ void QVMoviePrivate::cancelNextLoad()
     asyncDecoder.reset();
     pendingFrame.reset();
     seekTarget.reset();
+    wrapSeekAtEnd = false;
     nextLoadTime = std::nullopt;
     nextImageTimer->stop();
 }
@@ -651,12 +654,17 @@ void QVMoviePrivate::acceptAsyncFrame(QFrameInfo info, int target, bool seek)
     Q_Q(QVMovie);
     if (!seek && movieState != QVMovie::Running)
         return;
+    const bool wrap = seek && wrapSeekAtEnd;
     seekTarget.reset();
+    wrapSeekAtEnd = false;
     const auto generation = playbackGeneration;
     if (info.endMark && target > 0) {
         haveReadAll = true;
-        if (seek)
+        if (seek) {
+            if (wrap)
+                jumpToFrame(0);
             return;
+        }
         if (isFirstIteration) {
             playCounter = q->loopCount();
             isFirstIteration = false;
@@ -757,7 +765,7 @@ bool QVMoviePrivate::isValid() const
     return canRead;
 }
 
-bool QVMoviePrivate::jumpToFrame(int frameNumber)
+bool QVMoviePrivate::jumpToFrame(int frameNumber, bool wrapAtEnd)
 {
     if (frameNumber < 0)
         return false;
@@ -773,6 +781,7 @@ bool QVMoviePrivate::jumpToFrame(int frameNumber)
             pendingFrame.reset();
         nextFrameNumber = frameNumber;
         seekTarget = frameNumber;
+        wrapSeekAtEnd = wrapAtEnd;
         nextImageTimer->stop();
         nextLoadTime.reset();
         loadAsyncFrame(true);
@@ -795,15 +804,15 @@ int QVMoviePrivate::frameCount() const
     return 0; // Don't know
 }
 
-bool QVMoviePrivate::jumpToNextFrame()
+bool QVMoviePrivate::stepFrame(int direction)
 {
-    const int next = seekTarget.value_or(currentFrameNumber) + 1;
-    const int count = preparedCount >= 0 ? preparedCount
-            : nativeAnimation            ? nativeAnimation->frameCount()
-                                         : 0;
-    if (nativeAnimation && nativeAnimation->hasNativeFrames() && count > 0)
-        return jumpToFrame(next % count);
-    return jumpToFrame(next);
+    const int target = seekTarget.value_or(currentFrameNumber) + direction;
+    const int count = q_ptr->frameCount();
+    if (target < 0)
+        return jumpToFrame(count - 1);
+    if (count > 0 && target >= count)
+        return jumpToFrame(0);
+    return jumpToFrame(target, direction > 0 && count == 0);
 }
 
 QVMovie::QVMovie(QObject *parent) : QObject(parent), d_ptr(new QVMoviePrivate)
@@ -1085,7 +1094,13 @@ int QVMovie::currentFrameNumber() const
 bool QVMovie::jumpToNextFrame()
 {
     Q_D(QVMovie);
-    return d->jumpToNextFrame();
+    return d->stepFrame(1);
+}
+
+bool QVMovie::jumpToPreviousFrame()
+{
+    Q_D(QVMovie);
+    return d->stepFrame(-1);
 }
 
 bool QVMovie::jumpToFrame(int frameNumber)
@@ -1138,6 +1153,19 @@ void QVMovie::setSpeed(int percentSpeed)
             d->cancelNextLoad();
         else if (!oldSpeed)
             d->_q_loadNextFrame();
+        else {
+            const auto withNewSpeed = [oldSpeed, percentSpeed](int duration) {
+                const qint64 scaled = qint64(duration) * oldSpeed / percentSpeed;
+                return int(qMin(scaled, qint64(std::numeric_limits<int>::max())));
+            };
+            d->nextDelay = withNewSpeed(d->nextDelay);
+            if (d->nextImageTimer->isActive()) {
+                const int remaining = withNewSpeed(d->nextImageTimer->remainingTime());
+                d->nextLoadTime = std::chrono::steady_clock::now()
+                        + std::chrono::milliseconds(remaining);
+                d->nextImageTimer->start(remaining);
+            }
+        }
     }
 }
 

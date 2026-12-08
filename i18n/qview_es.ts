@@ -402,6 +402,10 @@
         <translation>Continuar</translation>
     </message>
     <message>
+        <source>Re&amp;play</source>
+        <translation>Volver a reproducir</translation>
+    </message>
+    <message>
         <source>Pa&amp;use</source>
         <translation>Pausar</translation>
     </message>

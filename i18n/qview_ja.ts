@@ -402,6 +402,10 @@
         <translation>元に戻す</translation>
     </message>
     <message>
+        <source>Re&amp;play</source>
+        <translation>再生し直す</translation>
+    </message>
+    <message>
         <source>Pa&amp;use</source>
         <translation>一時停止</translation>
     </message>

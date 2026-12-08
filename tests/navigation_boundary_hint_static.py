@@ -39,7 +39,7 @@ def main() -> int:
         "S01",
         "FileNavigation::destination(" in navigation
         and bool(re.search(
-            r"case Mode::Previous:.*?if \(current == 0\).*?return \{.*?-1, !wrap \};"
+            r"case Mode::Previous:.*?if \(!currentInFolder \|\| current == 0\).*?return \{.*?-1, !wrap \};"
             r".*?case Mode::Next:.*?if \(current == fileCount - 1\).*?return \{.*?1, !wrap \};",
             policy, re.S,
         ))
