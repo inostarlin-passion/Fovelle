@@ -27,6 +27,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QToolTip>
 #include <algorithm>
 #include <cmath>
@@ -1085,10 +1086,15 @@ void QVThumbnailStrip::animateTo(const bool visible)
         }
         return;
     }
-    fade.setStartValue(opacityValue);
-    fade.setEndValue(target);
-    fade.setDuration(visible ? 160 : 180);
-    fade.setEasingCurve(visible ? QEasingCurve::OutQuad : QEasingCurve::InQuad);
+    {
+        // The setters recalculate the value at the previous animation time.
+        // Keep those values from reaching the renderer before start() resets the time.
+        const QSignalBlocker blocker(&fade);
+        fade.setStartValue(opacityValue);
+        fade.setEndValue(target);
+        fade.setDuration(visible ? 160 : 180);
+        fade.setEasingCurve(visible ? QEasingCurve::OutQuad : QEasingCurve::InQuad);
+    }
     fade.start();
     if (visible)
         updatePointer(lastPointer, false);
