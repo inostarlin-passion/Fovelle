@@ -17202,13 +17202,19 @@ void WindowBehaviorTests::testViewportImageRemainsSharpAfterFocusLoss()
     QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
     auto *view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
     QVERIFY(view);
+    const auto rendererState = [view] {
+        return view->nativePresentation().nativeMetalRendererDiagnostics();
+    };
+    const auto nativeSDRVisible = [&] {
+        const auto state = rendererState();
+        return view->nativePresentation().usesNativeSDRMetalRenderer()
+                && state.usesPersistentSDRTileSurface && state.firstFramePresented
+                && state.layerOpacity >= 0.999F
+                && view->viewportUpdateMode() == QGraphicsView::NoViewportUpdate;
+    };
     QTRY_VERIFY_WITH_TIMEOUT(window.getCurrentFileDetails().isNativeSDRLoaded, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().usesNativeSDRMetalRenderer(), 10000);
-    QTRY_VERIFY_WITH_TIMEOUT(
-            view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 10000);
-    QTRY_VERIFY_WITH_TIMEOUT(
-            view->nativePresentation().nativeMetalRendererDiagnostics().presentationActiveRequested,
-            10000);
+    QTRY_VERIFY_WITH_TIMEOUT(rendererState().presentationActiveRequested, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(nativeSDRVisible(), 10000);
     QTest::qWait(150);
 
     const QSize viewportSize = view->viewport()->size();
@@ -17280,11 +17286,10 @@ void WindowBehaviorTests::testViewportImageRemainsSharpAfterFocusLoss()
     informationWindow.activateWindow();
     QTRY_VERIFY_WITH_TIMEOUT(informationWindow.isActiveWindow(), 2000);
     QTRY_VERIFY_WITH_TIMEOUT(!window.isActiveWindow(), 2000);
-    QTRY_VERIFY_WITH_TIMEOUT(
-            view->nativePresentation().nativeMetalRendererDiagnostics().presentationActiveRequested,
-            2000);
+    QTRY_VERIFY_WITH_TIMEOUT(!rendererState().presentationActiveRequested, 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(nativeSDRVisible(), 2000);
     QTest::qWait(150);
-    QCOMPARE(view->viewportUpdateMode(), QGraphicsView::NoViewportUpdate);
+    QVERIFY(nativeSDRVisible());
     const QImage inactive = captureScreenViewport();
     QVERIFY(!inactive.isNull());
     QVERIFY(inactive.save(dir.filePath(QStringLiteral("inactive.png"))));

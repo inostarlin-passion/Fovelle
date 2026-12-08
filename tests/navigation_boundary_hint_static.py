@@ -117,19 +117,19 @@ def main() -> int:
         "Light/Dark theme, bottom placement, 180 ms fades, four-second dwell, and native HDR overlay are covered",
     ))
 
+    focus_test = test_cpp.partition(
+        "void WindowBehaviorTests::testViewportImageRemainsSharpAfterFocusLoss()"
+    )[2].partition("\n}\n")[0]
     focus = (
-        "renderer->setPresentationActive(active, true);" in presentation
-        and "Keep the aligned SDR proxy underneath the HDR surface throughout the" in presentation
-        and "Both directions use the renderer's same 450 ms opacity curve." in presentation
+        "renderer->setPresentationActive(active);" in presentation
         and "if (active != presentation->activeRequested)" in qv_view
         and "QEvent::WindowDeactivate" in mainwindow
         and "setHDRPresentationActive(false)" in mainwindow
-        and "testViewportImageRemainsSharpAfterFocusLoss" in test_cpp
-        and "screen->grabWindow" in test_cpp
-        and "window.isActiveWindow()" in test_cpp
-        and "usesNativeSDRMetalRenderer()" in test_cpp
-        and "inactive.copy(contentRect) == focused.copy(contentRect)" in test_cpp
-        and "transparentBackgroundSample(inactive), focusedBackdrop" in test_cpp
+        and "screen->grabWindow" in focus_test
+        and "informationWindow.isActiveWindow()" in focus_test
+        and "!window.isActiveWindow()" in focus_test
+        and "!rendererState().presentationActiveRequested" in focus_test
+        and "inactive.copy(contentRect) == focused.copy(contentRect)" in focus_test
     )
     cases.append(check(
         "AC-VIEWPORT-FOCUS-SHARP",
@@ -137,14 +137,24 @@ def main() -> int:
         "a real top-level window deactivates the image window and screen pixels are compared, not QWidget::render output",
     ))
 
+    native_visibility = presentation.partition(
+        "bool NativeImagePresentation::nativeImageFullyVisible("
+    )[2].partition("\n}\n")[0]
+    sdr_reveal = cocoa.partition(
+        "void revealPersistentSDRTileSurface("
+    )[2].partition("\n    }\n")[0]
     transparent_background = (
         (ROOT / "tests/data/focus_transparency.png").is_file()
-        and "fixture.hasAlphaChannel()" in test_cpp
-        and "nativeMetalRendererDiagnostics().presentationActiveRequested" in test_cpp
-        and "QGraphicsView::NoViewportUpdate" in test_cpp
-        and "if (view.getCurrentFileDetails().isNativeSDRLoaded)" in presentation
-        and "renderer->setPresentationActive(true, false)" in presentation
-        and "activeRequested || nativeSDRPresentation" in presentation
+        and "fixture.hasAlphaChannel()" in focus_test
+        and "usesNativeSDRMetalRenderer()" in focus_test
+        and "state.usesPersistentSDRTileSurface" in focus_test
+        and "QGraphicsView::NoViewportUpdate" in focus_test
+        and "transparentBackgroundSample(inactive), focusedBackdrop" in focus_test
+        and "state.firstFramePresented && state.layerOpacity >= 0.999F" in native_visibility
+        and "if (persistentSDRTileSurfaceReady && !imageIsHDR)" in cocoa
+        and "persistentSDRTileLayer.hidden = NO;" in sdr_reveal
+        and "viewportBackgroundLayer.hidden = NO;" in sdr_reveal
+        and "viewportBackgroundLayer.backgroundColor = layerColor;" in cocoa
     )
     cases.append(check(
         "AC-TRANSPARENT-RASTER-BACKGROUND",
