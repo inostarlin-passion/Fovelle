@@ -341,6 +341,14 @@
        <item row="42" column="1">
         <widget class="QLabel" name="displayHeadroomLabel"/>
        </item>
+       <item row="43" column="0">
+        <widget class="QLabel" name="zoomLevelCaption">
+         <property name="text"><string>Zoom Level</string></property>
+        </widget>
+       </item>
+       <item row="43" column="1">
+        <widget class="QLabel" name="zoomLevelLabel"/>
+       </item>
       </layout>
      </widget>
     </widget>

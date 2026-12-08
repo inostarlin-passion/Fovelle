@@ -16263,8 +16263,9 @@ void WindowBehaviorTests::testOpenUrlDialogFollowsSelectedTheme()
 // Preconditions: a visible MainWindow with a loaded vector image.
 // Input data: 6400 percent zoom (64x).
 // Steps: invoke the production zoomCustom path and inspect the modal dialog's
-// actual QDoubleSpinBox value before rejecting it.
-// Expected result: the displayed value matches the current zoom in percent.
+// actual QDoubleSpinBox value before rejecting it. Keep File Info open while
+// changing zoom so its final Rendering row can be checked against the input.
+// Expected result: both displays use the same localized percentage.
 // Postcondition: the modal dialog and window are closed.
 void WindowBehaviorTests::testZoomCustomDialogStartsAtCurrentLevel()
 {
@@ -16276,6 +16277,9 @@ void WindowBehaviorTests::testZoomCustomDialogStartsAtCurrentLevel()
     QVERIFY(dir.isValid());
     const QString svgPath = createSVGVectorImage(dir, "zoom-dialog-current-value");
     QVERIFY(!svgPath.isEmpty());
+    const QLocale previousLocale;
+    QLocale::setDefault(QLocale(QLocale::Spanish, QLocale::Spain));
+    const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(previousLocale); });
 
     MainWindow window;
     window.setAttribute(Qt::WA_DeleteOnClose, false);
@@ -16287,22 +16291,40 @@ void WindowBehaviorTests::testZoomCustomDialogStartsAtCurrentLevel()
                               QFileInfo(svgPath).absoluteFilePath(), 5000);
     auto *view = window.findChild<QVGraphicsView *>("graphicsView");
     QVERIFY(view);
+    window.showFileInfo();
+    auto *fileInfo = window.findChild<QVInfoDialog *>();
+    QVERIFY(fileInfo);
+    auto *zoomLabel = fileInfo->findChild<QLabel *>("zoomLevelLabel");
+    auto *layout = fileInfo->findChild<QFormLayout *>("formLayout");
+    QVERIFY(zoomLabel && layout);
+    int zoomRow = -1;
+    QFormLayout::ItemRole zoomRole;
+    layout->getWidgetPosition(zoomLabel, &zoomRow, &zoomRole);
+    QCOMPARE(zoomRow, layout->rowCount() - 1);
+    QCOMPARE(zoomRole, QFormLayout::FieldRole);
+    view->zoomAbsolute(1.256, Qv::CalculateViewportCenterPos);
+    QTRY_COMPARE(zoomLabel->text(), QStringLiteral("125,6") + window.locale().percent());
     view->zoomAbsolute(64.0, Qv::CalculateViewportCenterPos);
     const double expectedPercent = qRound(view->getZoomLevel() * 1000.0) / 10.0;
     QVERIFY(expectedPercent > 100.0);
+    QTRY_COMPARE(zoomLabel->text(), QStringLiteral("6400,0") + window.locale().percent());
 
     double dialogValue = -1.0;
     double visibleInputValue = -1.0;
+    QString inputText;
     QTimer::singleShot(0, &window, [&]() {
         auto *dialog = window.findChild<QInputDialog *>();
         if (!dialog)
             return;
         dialogValue = dialog->doubleValue();
-        if (auto *spinBox = dialog->findChild<QDoubleSpinBox *>())
-            visibleInputValue = QLocale().toDouble(spinBox->text());
+        if (auto *spinBox = dialog->findChild<QDoubleSpinBox *>()) {
+            inputText = spinBox->text();
+            visibleInputValue = spinBox->locale().toDouble(inputText);
+        }
         dialog->reject();
     });
     window.zoomCustom();
+    QCOMPARE(zoomLabel->text(), inputText + window.locale().percent());
     window.close();
 
     QVERIFY2(dialogValue >= 0.0, "Set Zoom Level did not open a double input dialog");

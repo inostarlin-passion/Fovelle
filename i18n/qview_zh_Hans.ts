@@ -891,6 +891,10 @@ No write permission or file is read-only.</source>
         <translation>显示器亮度余量</translation>
     </message>
     <message>
+        <source>Zoom Level</source>
+        <translation>缩放比例</translation>
+    </message>
+    <message>
         <source>Duration</source>
         <translation>播放时长</translation>
     </message>

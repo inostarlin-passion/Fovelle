@@ -202,7 +202,7 @@ set_tests_properties(FovelleViewportInteraction PROPERTIES RUN_SERIAL TRUE
 add_test(NAME FovelleFileOperationRegressions COMMAND fovelle_tests
     testClipboardImageWithoutFile testRenameRejectsDirectoryChange testTrashAcceptsReadOnlyFile
     testReloadAfterMissingFile testComparisonFileActionsFollowActivePane
-    testZoomCustomDialogPreservesSubOnePercentFit)
+    testZoomCustomDialogStartsAtCurrentLevel testZoomCustomDialogPreservesSubOnePercentFit)
 set_tests_properties(FovelleFileOperationRegressions PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
     RUN_SERIAL TRUE TIMEOUT 0)

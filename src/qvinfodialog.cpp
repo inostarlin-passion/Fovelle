@@ -183,6 +183,12 @@ void QVInfoDialog::setColorInfoProvider(std::function<QvColor::Information()> pr
     updateColorInfo(true);
 }
 
+void QVInfoDialog::setZoomLevelProvider(std::function<QString()> provider)
+{
+    zoomLevelProvider = std::move(provider);
+    updateColorInfo();
+}
+
 void QVInfoDialog::updateColorInfo(bool refreshMetadata)
 {
     const auto info = colorInfoProvider ? colorInfoProvider() : QvColor::Information{ };
@@ -376,7 +382,8 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
                    : QString(),
            true);
 
-    group(ui->fileInfoRenderingSection, info.hasOutput);
+    const QString zoomLevel = zoomLevelProvider ? zoomLevelProvider() : QString();
+    group(ui->fileInfoRenderingSection, info.hasOutput || !zoomLevel.isEmpty());
     QString output =
             info.hasOutput ? (info.outputSpace.isEmpty() ? unknown : info.outputSpace) : QString();
     if (info.hasOutput && info.rawJpegPreview)
@@ -392,6 +399,7 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
            true);
     assign(ui->displayHeadroomLabel,
            info.hasOutput ? formatNumber(info.displayHeadroom, tr("%1×")) : QString(), true);
+    assign(ui->zoomLevelLabel, zoomLevel, true);
     if (changed)
         fitToContent();
 }

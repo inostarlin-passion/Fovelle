@@ -1065,6 +1065,16 @@ void WindowBehaviorTests::testCompareZoomCommands()
     fixture.window.toggleFitAnd100();
     QCOMPARE(a->getZoomLevel(), 1.0);
     QVERIFY(b->isImageAtFit());
+
+    b->zoomAbsolute(1.5);
+    fixture.window.showFileInfo();
+    auto *zoomLabel = fixture.window.findChild<QLabel *>("zoomLevelLabel");
+    auto *comparison = fixture.window.findChild<QVComparison *>();
+    QVERIFY(zoomLabel && comparison);
+    const auto locale = fixture.window.locale();
+    QTRY_COMPARE(zoomLabel->text(), locale.toString(150.0, 'f', 1) + locale.percent());
+    comparison->activate(a);
+    QTRY_COMPARE(zoomLabel->text(), locale.toString(100.0, 'f', 1) + locale.percent());
 }
 
 void WindowBehaviorTests::testComparisonFileActionsFollowActivePane()

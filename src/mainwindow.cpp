@@ -30,6 +30,7 @@
 #include <QSettings>
 #include <QStyle>
 #include <QIcon>
+#include <QLocale>
 #include <QMimeDatabase>
 #include <QScreen>
 #include <QCursor>
@@ -56,6 +57,11 @@
 #include <cmath>
 
 namespace {
+int zoomPercentDecimals(const double minimumPercent)
+{
+    return minimumPercent < 1.0 ? qCeil(-std::log10(minimumPercent)) + 2 : 1;
+}
+
 class ImageNavigationButton : public QPushButton
 {
 public:
@@ -1256,6 +1262,17 @@ void MainWindow::ensureInfoDialog()
         const QPointer<QVGraphicsView> view(graphicsView);
         info->setColorInfoProvider([view]() {
             return view ? view->fileInfoColorInformation() : QvColor::Information{ };
+        });
+        info->setZoomLevelProvider([this]() -> QString {
+            const auto *activeView = activeImageView();
+            if (!activeView->getCurrentFileDetails().isPixmapLoaded)
+                return { };
+
+            QLocale numberLocale;
+            numberLocale.setNumberOptions(numberLocale.numberOptions() | QLocale::OmitGroupSeparator);
+            const int decimals = zoomPercentDecimals(activeView->minimumViewZoom() * 100.0);
+            return numberLocale.toString(activeView->getZoomLevel() * 100.0, 'f', decimals)
+                    + numberLocale.percent();
         });
     }
 }
@@ -2566,7 +2583,7 @@ void MainWindow::zoomCustom()
     const QPointer<QVGraphicsView> view = activeImageView();
     const double oldValue = view->getZoomLevel() * 100.0;
     const double minimum = view->minimumViewZoom() * 100.0;
-    const int decimals = minimum < 1.0 ? qCeil(-std::log10(minimum)) + 2 : 1;
+    const int decimals = zoomPercentDecimals(minimum);
     const double precision = std::pow(10.0, decimals);
     bool ok;
     const double newValue = NativeDialogs::getDouble(

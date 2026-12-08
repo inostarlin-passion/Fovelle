@@ -1073,6 +1073,10 @@ No write permission or file is read-only.</source>
         <translation>顯示器亮度餘裕</translation>
     </message>
     <message>
+        <source>Zoom Level</source>
+        <translation>縮放比例</translation>
+    </message>
+    <message>
         <source>Duration</source>
         <translation>播放時間</translation>
     </message>

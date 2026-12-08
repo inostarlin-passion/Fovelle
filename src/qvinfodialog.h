@@ -30,6 +30,7 @@ public:
     void setSequencePosition(int index, int count, bool animation);
     void updateInfo();
     void setColorInfoProvider(std::function<QvColor::Information()> provider);
+    void setZoomLevelProvider(std::function<QString()> provider);
 
     static QString formatModifiedDateTime(const QDateTime &dateTime, const QString &languageCode);
 
@@ -44,6 +45,7 @@ private:
     void updateColorInfo(bool refreshMetadata = false);
     void fitToContent();
     std::function<QvColor::Information()> colorInfoProvider;
+    std::function<QString()> zoomLevelProvider;
     QTimer *colorRefreshTimer;
     Ui::QVInfoDialog *ui;
     QWidget *sequenceControls;

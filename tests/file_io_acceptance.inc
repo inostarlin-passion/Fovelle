@@ -428,16 +428,23 @@ void WindowBehaviorTests::testZoomCustomDialogPreservesSubOnePercentFit()
     QTRY_VERIFY(window.getIsPixmapLoaded());
     const double originalZoom = window.graphicsView->getZoomLevel();
     QVERIFY(originalZoom < Qv::MinimumZoomLevel);
+    window.showFileInfo();
+    auto *zoomLabel = window.findChild<QLabel *>("zoomLevelLabel");
+    QVERIFY(zoomLabel && zoomLabel->isVisible());
 
     double dialogValue = -1.0;
+    QString inputText;
     QTimer::singleShot(0, &window, [&] {
         if (auto *dialog = window.findChild<QInputDialog *>()) {
             dialogValue = dialog->doubleValue();
+            if (auto *spinBox = dialog->findChild<QDoubleSpinBox *>())
+                inputText = spinBox->text();
             dialog->accept();
         }
     });
     window.zoomCustom();
     QVERIFY(dialogValue > 0.0 && dialogValue < 1.0);
+    QCOMPARE(zoomLabel->text(), inputText + window.locale().percent());
     QCOMPARE(window.graphicsView->getZoomLevel(), originalZoom);
     QCOMPARE(window.graphicsView->getCalculatedZoomMode(), Qv::CalculatedZoomMode::ZoomToFit);
 }

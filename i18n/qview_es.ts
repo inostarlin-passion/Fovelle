@@ -892,6 +892,10 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>Margen de luminancia de la pantalla</translation>
     </message>
     <message>
+        <source>Zoom Level</source>
+        <translation>Nivel de zoom</translation>
+    </message>
+    <message>
         <source>Duration</source>
         <translation>Duración</translation>
     </message>

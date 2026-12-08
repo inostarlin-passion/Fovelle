@@ -892,6 +892,10 @@ No write permission or file is read-only.</source>
         <translation>ディスプレイの輝度ヘッドルーム</translation>
     </message>
     <message>
+        <source>Zoom Level</source>
+        <translation>ズームレベル</translation>
+    </message>
+    <message>
         <source>Duration</source>
         <translation>再生時間</translation>
     </message>
