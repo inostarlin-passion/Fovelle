@@ -1071,6 +1071,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         if (!viewportBackgroundLayer)
             return;
         if (!checkerboardBackground || viewportSize.isEmpty()) {
+            if (!persistentCheckerboardImage)
+                return;
             [CATransaction begin];
             [CATransaction setDisableActions:YES];
             viewportBackgroundLayer.contents = nil;
@@ -1119,6 +1121,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             persistentCheckerboardPixelSize = pixelSize;
         }
 
+        if (viewportBackgroundLayer.contents == reinterpret_cast<id>(persistentCheckerboardImage)
+            && viewportBackgroundLayer.contentsScale == scale)
+            return;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         viewportBackgroundLayer.contents = reinterpret_cast<id>(persistentCheckerboardImage);
@@ -1192,22 +1197,14 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                                      viewportBounds))
                 ++visibleTileCount;
         }
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        viewportBackgroundLayer.frame = presentationContainerLayer.bounds;
-        persistentSDRTileLayer.bounds =
-                CGRectMake(0.0, 0.0, sourceSize.width(), sourceSize.height());
-        persistentSDRTileLayer.anchorPoint = CGPointZero;
-        persistentSDRTileLayer.position = CGPointZero;
         persistentSDRTileLayer.affineTransform = transform;
-        [CATransaction commit];
         state.sdrVisibleTileCount = visibleTileCount;
         ++state.compositorGeometryUpdateCount;
     }
 
     void revealPersistentSDRTileSurface(const QPolygonF &corners)
     {
-        if (!persistentSDRTileSurfaceReady)
+        if (!persistentSDRTileSurfaceReady || !persistentSDRTileLayer.hidden)
             return;
         const bool firstReveal = !presentationState->firstFramePresented;
 
@@ -1549,24 +1546,14 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
         const int displayMaximum = maximumFramesPerSecondForCurrentDisplay();
         state.displayMaximumFramesPerSecond = displayMaximum;
-        if (imageIsHDR) {
-            const float rate = std::min<float>(120.0F, displayMaximum);
-            link.preferredFrameRateRange = CAFrameRateRangeMake(rate, rate, rate);
-            state.requestedFrameRateMinimum = rate;
-            state.requestedFrameRateMaximum = rate;
-            state.requestedFrameRatePreferred = rate;
-            state.displayCanPresent180FPS = false;
-            return;
-        }
-
-        const auto policy = QVCocoaFunctions::sdrFrameRatePolicy(displayMaximum);
+        const auto policy = QVCocoaFunctions::displayFrameRatePolicy(displayMaximum);
         link.preferredFrameRateRange = CAFrameRateRangeMake(static_cast<float>(policy.minimum),
                                                             static_cast<float>(policy.maximum),
                                                             static_cast<float>(policy.preferred));
         state.requestedFrameRateMinimum = static_cast<float>(policy.minimum);
         state.requestedFrameRateMaximum = static_cast<float>(policy.maximum);
         state.requestedFrameRatePreferred = static_cast<float>(policy.preferred);
-        state.displayCanPresent180FPS = policy.displayCanPresent180FPS;
+        state.displayCanPresent240FPS = policy.displayCanPresent240FPS;
     }
 
     CAMetalLayer *createMetalLayer(const bool edrEnabled)
@@ -1733,10 +1720,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         candidateHeadroomSince = 0.0;
         image = nativeImage;
         imageIsHDR = nativeImage && nativeImage->isHDR();
-        // SDR requests 180...240 Hz only when the window's display can
-        // physically present it. Lower-refresh displays use their exact maximum
-        // instead of advertising an impossible cadence.
-        configureDisplayLinkFrameRate(displayLink);
         [presentationState resetForImage];
         discardPersistentSurface(keepPersistent);
         settledHDRSurfaceUnavailable = false;
@@ -2382,6 +2365,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             if (interactive)
                 ++state.compositorInteractiveSubmissionCount;
             if (frameFlow) {
+                // These timestamps acknowledge a Core Animation transaction
+                // commit. Only Metal drawables supply actual presentation time.
                 const double previous = frameFlow->lastPresentedTime.exchange(now);
                 frameFlow->lastPresentedIntervalMilliseconds.store(
                         previous > 0.0 ? (now - previous) * 1000.0 : 0.0);
@@ -3138,30 +3123,18 @@ QVCocoaFunctions::HDRRendererDiagnostics QVCocoaFunctions::HDRRenderer::diagnost
     return impl ? impl->diagnostics() : HDRRendererDiagnostics{ };
 }
 
-QVCocoaFunctions::SDRFrameRatePolicy
-QVCocoaFunctions::sdrFrameRatePolicy(const qreal displayMaximumFramesPerSecond)
+QVCocoaFunctions::DisplayFrameRatePolicy
+QVCocoaFunctions::displayFrameRatePolicy(const qreal displayMaximumFramesPerSecond)
 {
     constexpr qreal FallbackDisplayFramesPerSecond = 60.0;
-    constexpr qreal RequiredFramesPerSecond = 180.0;
-    constexpr qreal MaximumRequestedFramesPerSecond = 240.0;
+    constexpr qreal RequiredFramesPerSecond = 240.0;
     const qreal displayMaximum =
             std::isfinite(displayMaximumFramesPerSecond) && displayMaximumFramesPerSecond > 0.0
             ? displayMaximumFramesPerSecond
             : FallbackDisplayFramesPerSecond;
 
-    SDRFrameRatePolicy policy;
-    policy.displayCanPresent180FPS = displayMaximum >= RequiredFramesPerSecond;
-    if (!policy.displayCanPresent180FPS) {
-        policy.minimum = displayMaximum;
-        policy.maximum = displayMaximum;
-        policy.preferred = displayMaximum;
-        return policy;
-    }
-
-    policy.minimum = RequiredFramesPerSecond;
-    policy.maximum = std::min(displayMaximum, MaximumRequestedFramesPerSecond);
-    policy.preferred = policy.maximum;
-    return policy;
+    return { std::min(displayMaximum, RequiredFramesPerSecond), displayMaximum, displayMaximum,
+             displayMaximum >= RequiredFramesPerSecond };
 }
 
 QVector<float> QVCocoaFunctions::HDRRenderer::probePreparedHDRPixels() const

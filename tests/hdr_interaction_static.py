@@ -13,8 +13,8 @@ class HDRInteractionContracts(unittest.TestCase):
         policy = RENDERER.split("void configureDisplayLinkFrameRate", 1)[1].split(
             "CAMetalLayer *createMetalLayer", 1
         )[0]
-        self.assertIn("std::min<float>(120.0F, displayMaximum)", policy)
-        self.assertIn("CAFrameRateRangeMake(rate, rate, rate)", policy)
+        self.assertIn("displayFrameRatePolicy(displayMaximum)", policy)
+        self.assertIn("CAFrameRateRangeMake(static_cast<float>(policy.minimum)", policy)
 
     def test_idle_interaction_never_encodes_duplicate_geometry(self):
         callback = RENDERER.split("void renderDisplayLinkUpdate(", 1)[1].split(

@@ -170,7 +170,7 @@ set_tests_properties(FovelleHDRNavigation PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
 add_test(NAME FovelleHDRInteractionStatic
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hdr_interaction_static.py)
 add_test(NAME FovelleHDRInteractionDynamic COMMAND fovelle_tests
-    testHDRPanCoalescesAndParks testHDRSettledSurfacePanAndRetarget
+    testDisplayFrameRatePolicy testHDRPanCoalescesAndParks testHDRSettledSurfacePanAndRetarget
     testHDRSettledSurfaceReusesTextureBudget testHDRBrightnessWaitsForStableHeadroom
     testHDRPresentationBudgetIsBounded testHDRBrightnessRepeatsAfterStall
     testHDRPresentationUsesSDRAndHDRPixels -v1)

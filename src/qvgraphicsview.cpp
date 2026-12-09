@@ -222,8 +222,7 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
         if (getCurrentFileDetails().isVectorLoaded) {
             // Every pan source eventually changes a scrollbar: mouse drag,
             // wheel/trackpad, keyboard, scrollbar thumb, and constraint
-            // animation.  Keep source rasterization off the GUI thread for
-            // the whole burst, then request one exact terminal-density tile.
+            // updates. Prefetch the next device-density tile during the burst.
             setVectorInteractionPresentation(true);
         }
     };
@@ -1950,8 +1949,11 @@ void QVGraphicsView::zoomAbsolute(const qreal absoluteLevel, const std::optional
     }
 
     const bool isChanging = requestedLevel != zoomLevel;
-    if (isChanging && !isApplyingCalculation && getCurrentFileDetails().isVectorLoaded) {
-        setVectorInteractionPresentation(true);
+    if (isChanging && !isApplyingCalculation) {
+        if (getCurrentFileDetails().isVectorLoaded)
+            setVectorInteractionPresentation(true);
+        if (presentation->hdrActivationCompleted)
+            presentation->hdrScrollInteractionClock.restart();
     }
 
     const bool requestedViewportCenter = targetPos == Qv::CalculateViewportCenterPos;

@@ -325,7 +325,7 @@ private slots:
     void testHDRViewportGeometryEquivalenceUsesCompleteContract();
     void testPersistentHDRLayerUsesStableQtViewportCoordinates();
     void testSDRTilePlacementConvertsTopRowsToCoreImageCoordinates();
-    void testSDR180FPSPolicyRequiresCapableDisplay();
+    void testDisplayFrameRatePolicy();
     void testRawContentHeadroomUsesMeasuredPeakWhenUnknown();
     void testPreparedHDRPresentationCanBeReusedAcrossGeometry();
     void testViewportBackgroundColorsMatchTheme();
@@ -3901,34 +3901,20 @@ void HDRPolicyTests::testSDRTilePlacementConvertsTopRowsToCoreImageCoordinates()
                     .isEmpty());
 }
 
-// TC-SDR-180FPS-POLICY
-// Test purpose: distinguish renderer frame budget from the physical display
-// ceiling while unlocking 180...240 Hz presentation on capable screens.
-void HDRPolicyTests::testSDR180FPSPolicyRequiresCapableDisplay()
+void HDRPolicyTests::testDisplayFrameRatePolicy()
 {
-    const auto builtIn120 = QVCocoaFunctions::sdrFrameRatePolicy(120.0);
-    QCOMPARE(builtIn120.minimum, 120.0);
-    QCOMPARE(builtIn120.maximum, 120.0);
-    QCOMPARE(builtIn120.preferred, 120.0);
-    QVERIFY(!builtIn120.displayCanPresent180FPS);
-
-    const auto minimumCapable = QVCocoaFunctions::sdrFrameRatePolicy(180.0);
-    QCOMPARE(minimumCapable.minimum, 180.0);
-    QCOMPARE(minimumCapable.maximum, 180.0);
-    QCOMPARE(minimumCapable.preferred, 180.0);
-    QVERIFY(minimumCapable.displayCanPresent180FPS);
-
-    const auto highRefresh = QVCocoaFunctions::sdrFrameRatePolicy(240.0);
-    QCOMPARE(highRefresh.minimum, 180.0);
-    QCOMPARE(highRefresh.maximum, 240.0);
-    QCOMPARE(highRefresh.preferred, 240.0);
-    QVERIFY(highRefresh.displayCanPresent180FPS);
-
-    const auto boundedHighRefresh = QVCocoaFunctions::sdrFrameRatePolicy(360.0);
-    QCOMPARE(boundedHighRefresh.minimum, 180.0);
-    QCOMPARE(boundedHighRefresh.maximum, 240.0);
-    QCOMPARE(boundedHighRefresh.preferred, 240.0);
-    QVERIFY(boundedHighRefresh.displayCanPresent180FPS);
+    const auto verify = [](qreal displayMax, qreal minimum, qreal maximum, bool capable) {
+        const auto policy = QVCocoaFunctions::displayFrameRatePolicy(displayMax);
+        QCOMPARE(policy.minimum, minimum);
+        QCOMPARE(policy.maximum, maximum);
+        QCOMPARE(policy.preferred, maximum);
+        QCOMPARE(policy.displayCanPresent240FPS, capable);
+    };
+    verify(0.0, 60.0, 60.0, false);
+    verify(120.0, 120.0, 120.0, false);
+    verify(180.0, 180.0, 180.0, false);
+    verify(240.0, 240.0, 240.0, true);
+    verify(360.0, 240.0, 360.0, true);
 }
 
 // TC-HDR-UNIT-CONTENT-HEADROOM
@@ -10857,7 +10843,7 @@ void SDRSampleInteractionTests::testProvidedRaster120HzInteractionProbe()
                                      >= 30,
                              7000);
     const auto diagnostics = view->nativePresentation().nativeMetalRendererDiagnostics();
-    qInfo().noquote() << QStringLiteral("SDR_180FPS_BUDGET {\"interactive_submissions\":%1,"
+    qInfo().noquote() << QStringLiteral("SDR_GEOMETRY_BUDGET {\"interactive_submissions\":%1,"
                                         "\"presented_frames\":%2,\"last_interval_ms\":%3,"
                                         "\"missed_deadlines\":%4,\"callbacks\":%5,"
                                         "\"deferred_callbacks\":%6,\"gpu_ms\":%7,"
@@ -10865,7 +10851,7 @@ void SDRSampleInteractionTests::testProvidedRaster120HzInteractionProbe()
                                         "\"max_interactive_gpu_ms\":%10,"
                                         "\"max_interactive_encode_ms\":%11,"
                                         "\"display_max_fps\":%12,\"requested_min_fps\":%13,"
-                                        "\"requested_max_fps\":%14,\"display_can_present_180\":%15,"
+                                        "\"requested_max_fps\":%14,\"display_can_present_240\":%15,"
                                         "\"persistent_tiles\":%16,\"file\":\"%17\"}")
                                  .arg(diagnostics.compositorInteractiveSubmissionCount)
                                  .arg(diagnostics.presentedFrameCount)
@@ -10882,7 +10868,7 @@ void SDRSampleInteractionTests::testProvidedRaster120HzInteractionProbe()
                                  .arg(diagnostics.displayMaximumFramesPerSecond)
                                  .arg(diagnostics.requestedFrameRateMinimum, 0, 'f', 0)
                                  .arg(diagnostics.requestedFrameRateMaximum, 0, 'f', 0)
-                                 .arg(diagnostics.displayCanPresent180FPS ? QStringLiteral("true")
+                                 .arg(diagnostics.displayCanPresent240FPS ? QStringLiteral("true")
                                                                           : QStringLiteral("false"))
                                  .arg(diagnostics.usesPersistentSDRTileSurface
                                               ? QStringLiteral("true")
@@ -10899,10 +10885,10 @@ void SDRSampleInteractionTests::testProvidedRaster120HzInteractionProbe()
     QVERIFY(diagnostics.maximumInteractiveRenderMilliseconds > 0.0);
     QCOMPARE(diagnostics.maximumInteractiveGPUExecutionMilliseconds, 0.0);
     const auto frameRatePolicy =
-            QVCocoaFunctions::sdrFrameRatePolicy(diagnostics.displayMaximumFramesPerSecond);
+            QVCocoaFunctions::displayFrameRatePolicy(diagnostics.displayMaximumFramesPerSecond);
     QCOMPARE(static_cast<qreal>(diagnostics.requestedFrameRateMinimum), frameRatePolicy.minimum);
     QCOMPARE(static_cast<qreal>(diagnostics.requestedFrameRateMaximum), frameRatePolicy.maximum);
-    QCOMPARE(diagnostics.displayCanPresent180FPS, frameRatePolicy.displayCanPresent180FPS);
+    QCOMPARE(diagnostics.displayCanPresent240FPS, frameRatePolicy.displayCanPresent240FPS);
 
     window.close();
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);

@@ -997,6 +997,33 @@ void WindowBehaviorTests::testCompareFormatCoverage()
     const auto &candidate = fixture.candidate()->getCurrentFileDetails();
     QVERIFY(candidate.loadedPixmapSize.isValid());
     QVERIFY(!candidate.isMovieLoaded);
+
+    auto *view = asReference ? fixture.reference() : fixture.candidate();
+    view->setPaused(true);
+    const auto &details = view->getCurrentFileDetails();
+    const QSize sourceSize = details.loadedPixmapSize;
+    const auto imageSize = view->getEffectiveOriginalSize();
+    const QSize viewportSize = view->viewport()->size();
+    const qreal fit = std::min(viewportSize.width() / imageSize.width(),
+                               viewportSize.height() / imageSize.height());
+    const qreal zoom = std::clamp(fit * 3.0, 1.25, 64.0);
+    view->zoomAbsolute(zoom / 2.0, Qv::CalculateViewportCenterPos);
+    const auto beforeZoom = view->viewportTransform();
+    view->zoomAbsolute(zoom, Qv::CalculateViewportCenterPos);
+    QTRY_COMPARE(view->getZoomLevel(), zoom);
+    QVERIFY(view->viewportTransform().m11() != beforeZoom.m11());
+
+    auto *horizontal = view->horizontalScrollBar();
+    auto *vertical = view->verticalScrollBar();
+    auto *scrollbar = horizontal->maximum() > horizontal->minimum() ? horizontal : vertical;
+    QVERIFY(scrollbar->maximum() > scrollbar->minimum());
+    const auto beforePan = view->viewportTransform();
+    scrollbar->triggerAction(scrollbar->value() < scrollbar->maximum()
+                                     ? QAbstractSlider::SliderSingleStepAdd
+                                     : QAbstractSlider::SliderSingleStepSub);
+    QTRY_VERIFY(view->viewportTransform() != beforePan);
+    QCOMPARE(view->getZoomLevel(), zoom);
+    QCOMPARE(details.loadedPixmapSize, sourceSize);
 }
 
 void WindowBehaviorTests::testCompareNativeLayout()

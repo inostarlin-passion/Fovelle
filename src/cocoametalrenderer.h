@@ -64,7 +64,7 @@ struct HDRRendererDiagnostics
     bool usesMaterializedSDRTiles{ false };
     bool usesSDRFullSingleImage{ false };
     bool usesPersistentSDRTileSurface{ false };
-    bool displayCanPresent180FPS{ false };
+    bool displayCanPresent240FPS{ false };
     bool presentationActiveRequested{ true };
     bool presentationAnimationInFlight{ false };
     bool holdingPreviousFrame{ false };
@@ -138,12 +138,12 @@ struct HDRRendererDiagnostics
     double maximumInteractiveGPUExecutionMilliseconds{ 0.0 };
 };
 
-struct SDRFrameRatePolicy
+struct DisplayFrameRatePolicy
 {
     qreal minimum{ 0.0 };
     qreal maximum{ 0.0 };
     qreal preferred{ 0.0 };
-    bool displayCanPresent180FPS{ false };
+    bool displayCanPresent240FPS{ false };
 };
 
 class ComparisonDividerGuide
@@ -201,10 +201,8 @@ private:
     std::unique_ptr<Impl> impl;
 };
 
-// A display below 180 Hz is a physical presentation limit, not a renderer
-// tuning problem. Cap it at its actual maximum; capable displays request a
-// sustainable 180...240 Hz interactive range.
-SDRFrameRatePolicy sdrFrameRatePolicy(qreal displayMaximumFramesPerSecond);
+// Request at least 240 Hz on capable displays and the display maximum otherwise.
+DisplayFrameRatePolicy displayFrameRatePolicy(qreal displayMaximumFramesPerSecond);
 } // namespace QVCocoaFunctions
 
 namespace CocoaMetalRenderer = QVCocoaFunctions;

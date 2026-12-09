@@ -409,6 +409,7 @@ int QVGraphicsImageItem::bestReusableVectorTile(const QRectF &sourceRect, const 
 {
     int bestIndex = -1;
     qreal bestScore = 0.0;
+    bool bestHasFullDensityCoverage = false;
     for (int index = 0; index < vectorTiles.size(); ++index) {
         const VectorTile &tile = vectorTiles.at(index);
         if (tile.outputSpace != displayColorSpace || tile.outputImage.isNull())
@@ -416,13 +417,21 @@ int QVGraphicsImageItem::bestReusableVectorTile(const QRectF &sourceRect, const 
         const QRectF overlap = tile.sourceRect.intersected(sourceRect);
         if (overlap.isEmpty())
             continue;
+        // While refining a zoom-out, prefer a cached tile that covers all
+        // visible pixels at sufficient density over a closer scale with gaps.
+        const bool hasFullDensityCoverage = tile.sourceRect.contains(sourceRect)
+                && tile.outputImage.width() / tile.sourceRect.width() >= deviceScaleX
+                && tile.outputImage.height() / tile.sourceRect.height() >= deviceScaleY;
+        if (bestHasFullDensityCoverage && !hasFullDensityCoverage)
+            continue;
         const qreal overlapArea = overlap.width() * overlap.height();
         const qreal scalePenalty = 1.0 + qAbs(std::log(deviceScaleX / tile.deviceScaleX))
                 + qAbs(std::log(deviceScaleY / tile.deviceScaleY));
         const qreal score = overlapArea / scalePenalty;
-        if (score > bestScore) {
+        if (score > bestScore || (hasFullDensityCoverage && !bestHasFullDensityCoverage)) {
             bestScore = score;
             bestIndex = index;
+            bestHasFullDensityCoverage = hasFullDensityCoverage;
         }
     }
     return bestIndex;
@@ -485,6 +494,7 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
     asyncTileTicket = QvAsync::run(
             *this,
             [request = std::move(request)]() mutable {
+                Q_ASSERT(QThread::currentThread() != QCoreApplication::instance()->thread());
                 AsyncTileResult result;
                 result.generation = request.generation;
                 result.tile.sourceRect = request.sourceRect;

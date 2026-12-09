@@ -89,6 +89,7 @@ void ImageLoaderTests::testVectorRequestBurstAndDestruction()
         paint(item, 1.396, 199);
     } while (item.hasPendingVectorRefinement() && deadline.elapsed() < 5000);
     QVERIFY(!item.hasPendingVectorRefinement());
+    QCOMPARE(item.vectorGuiColorConversions(), quint64(0));
     QVERIFY(item.vectorRenderCount() > 0);
     QVERIFY(item.lastVectorSourceRect().contains(option.exposedRect));
     QVERIFY(item.lastVectorRasterSize().width() / item.lastVectorSourceRect().width() >= 1.396);

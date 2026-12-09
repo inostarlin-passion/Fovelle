@@ -155,7 +155,6 @@ void ImageLoaderTests::testVectorPresentationFrameBudget()
         const auto queries = item.vectorProfileQueries();
         for (int frame = 0; frame < 8; ++frame)
             warm.append(paint(scale, x + frame * 3.0 / scale, y, wallWarm));
-        // Baseline deliberately records this failure after the JSON metrics.
         warmQueriesStable = warmQueriesStable && queries == item.vectorProfileQueries();
     }
     QImage fast(canvas.size(), QImage::Format_ARGB32_Premultiplied);
@@ -353,6 +352,14 @@ static void verifyPartialVectorTile(const QString &path, Qv::VectorImageFormat f
     QCOMPARE(canvas.pixelColor(20, 160), QColor(Qt::green));
     QCOMPARE(canvas.pixelColor(280, 160), QColor(Qt::white));
     QCOMPARE(canvas.pixelColor(780, 160), QColor(Qt::magenta));
+    QCOMPARE(item.vectorGuiColorConversions(), quint64(0));
+
+    // The missed strip becomes exact when the worker publishes its tile.
+    item.setVectorInteractionActive(false);
+    QTRY_COMPARE_WITH_TIMEOUT(item.vectorTileGenerationCount(), quint64(2), 5000);
+    paint(35);
+    QCOMPARE(canvas.pixelColor(780, 160), QColor(Qt::green));
+    QCOMPARE(item.vectorGuiColorConversions(), quint64(0));
 }
 
 void ImageLoaderTests::testEpsPanPartialTile()
