@@ -391,6 +391,7 @@ void QVGraphicsView::paintEvent(QPaintEvent *event)
     handleDpiAdjustmentChange();
 
     QGraphicsView::paintEvent(event);
+    const double paintMilliseconds = logSDRPerformance ? paintTimer.nsecsElapsed() / 1000000.0 : 0.0;
 
     if (qEnvironmentVariableIsSet("FOVELLE_VECTOR_PAINT_LOG")
         && getCurrentFileDetails().isVectorLoaded) {
@@ -417,7 +418,7 @@ void QVGraphicsView::paintEvent(QPaintEvent *event)
             dirtyArea += static_cast<qint64>(rect.width()) * rect.height();
         const qint64 viewportArea = static_cast<qint64>(viewport()->width()) * viewport()->height();
         qInfo().noquote() << "FOVELLE_SDR_PAINT"
-                          << "duration_ms=" << paintTimer.nsecsElapsed() / 1000000.0
+                          << "duration_ms=" << paintMilliseconds
                           << "dirty_rects=" << event->region().rectCount()
                           << "dirty_area=" << dirtyArea << "viewport_area=" << viewportArea
                           << "dirty_ratio="
@@ -433,12 +434,35 @@ void QVGraphicsView::paintEvent(QPaintEvent *event)
 
 void QVGraphicsView::drawBackground(QPainter *painter, const QRectF &rect)
 {
-    Q_UNUSED(rect)
     if (!painter || !viewport()->testAttribute(Qt::WA_OpaquePaintEvent))
         return;
 
+    // The vector item paints its own background under transparent content.
+    // Keep the viewport background only outside the page. Round inward so
+    // that partially covered edge pixels still have a background.
+    QRect coveredViewport;
+    const QTransform sceneToViewport = painter->worldTransform();
+    if (loadedPixmapItem && loadedPixmapItem->hasVectorImage() && loadedPixmapItem->isVisible()
+        && loadedPixmapItem->effectiveOpacity() == 1.0
+        && sceneToViewport.type() <= QTransform::TxScale) {
+        const QRectF page = loadedPixmapItem->sceneBoundingRect();
+        if (page.contains(rect))
+            return;
+        const QRectF covered = sceneToViewport.mapRect(page).intersected(viewport()->rect());
+        if (!covered.isEmpty()) {
+            const int left = qCeil(covered.left());
+            const int top = qCeil(covered.top());
+            coveredViewport = QRect(left, top, qFloor(covered.right()) - left,
+                                   qFloor(covered.bottom()) - top);
+        }
+    }
+
     painter->save();
     painter->resetTransform();
+    if (!coveredViewport.isEmpty()) {
+        painter->setClipRegion(QRegion(viewport()->rect()).subtracted(coveredViewport),
+                               Qt::IntersectClip);
+    }
     const bool showCheckerboard = checkerboardBackground && getCurrentFileDetails().isPixmapLoaded;
     painter->fillRect(viewport()->rect(),
                       showCheckerboard ? checkerboardBackgroundBrush : viewportBackgroundBrush);
@@ -492,10 +516,8 @@ void QVGraphicsView::setVectorInteractionPresentation(const bool active)
     loadedPixmapItem->setVectorInteractionActive(false);
     if (getCurrentFileDetails().isVectorLoaded) {
         setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
-        // Publish one clean frame after the mode transition. This also
-        // retires any pixels produced by a pre-fix partial update before the
-        // exact terminal-density tile is painted.
-        viewport()->update();
+        // The final interaction already invalidated the viewport. The worker
+        // will invalidate the replacement tile when its pixels are ready.
         if (qEnvironmentVariableIsSet("FOVELLE_VECTOR_PRESENTATION_LOG"))
             qInfo().noquote() << "FOVELLE_VECTOR_PRESENTATION active=false update_mode=minimal";
     } else {

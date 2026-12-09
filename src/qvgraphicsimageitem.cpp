@@ -26,8 +26,8 @@ constexpr int VectorTilePanOverscanPixels = 128;
 // viewport that ordinary successive drag frames do not fall back to the
 // low-resolution preview while an asynchronous tile is being rendered. This
 // stays bounded in device pixels and uses the same budget as idle panning.
-constexpr int VectorTileInteractionOverscanPixels = 128;
-constexpr int VectorTilePrefetchMarginPixels = 64;
+constexpr int VectorTileInteractionOverscanPixels = 256;
+constexpr int VectorTilePrefetchMarginPixels = 96;
 // A vector tile must never be rendered below the density at which it is
 // displayed. Downsampling during a gesture throws away vector detail, and no
 // later filtering can reconstruct it when that tile is magnified again.
@@ -333,16 +333,7 @@ bool QVGraphicsImageItem::setVectorImage(const Qv::VectorImageData &image)
 
 void QVGraphicsImageItem::setVectorInteractionActive(const bool active)
 {
-    if (vectorInteractionActive == active)
-        return;
     vectorInteractionActive = active;
-    if (!active) {
-        // The next paint only accepts an exact-scale tile and queues it on the
-        // worker when needed.  Stale interaction work is replaced by that
-        // latest idle request; source rendering never blocks the GUI thread.
-        pendingAsyncRequest.reset();
-        update();
-    }
 }
 
 bool QVGraphicsImageItem::hasPendingVectorRefinement() const
@@ -443,15 +434,10 @@ void QVGraphicsImageItem::retainVectorTile(VectorTile tile) const
     const bool grid = tile.grid;
     vectorTiles.append(std::move(tile));
 
-    const auto retainedBytes = [this]() {
-        qsizetype total = 0;
-        for (const VectorTile &candidate : vectorTiles)
-            total += candidate.image.sizeInBytes() + candidate.outputImage.sizeInBytes();
-        return total;
-    };
     const auto countLimit = grid ? 16 : QvImage::underMemoryPressure() ? 1 : MaxRetainedVectorTiles;
     while (vectorTiles.size() > countLimit
-           || (!grid && vectorTiles.size() > 1 && retainedBytes() > MaxMultipleVectorTileBytes)) {
+           || (!grid && vectorTiles.size() > 1
+               && vectorRetainedRasterBytes() > MaxMultipleVectorTileBytes)) {
         int oldestIndex = 0;
         for (int index = 1; index < vectorTiles.size(); ++index) {
             if (vectorTiles.at(index).lastUse < vectorTiles.at(oldestIndex).lastUse) {
@@ -465,6 +451,7 @@ void QVGraphicsImageItem::retainVectorTile(VectorTile tile) const
 bool QVGraphicsImageItem::sameAsyncRequest(const AsyncTileRequest &lhs, const AsyncTileRequest &rhs)
 {
     return lhs.generation == rhs.generation && lhs.targetColorSpace == rhs.targetColorSpace
+            && lhs.solidBackground == rhs.solidBackground
             && lhs.pixelSize == rhs.pixelSize && scaleEquivalent(lhs.deviceScaleX, rhs.deviceScaleX)
             && scaleEquivalent(lhs.deviceScaleY, rhs.deviceScaleY) && lhs.svgFrame == rhs.svgFrame
             && lhs.sourceRect == rhs.sourceRect;
@@ -597,8 +584,6 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
                             prepareVectorDisplay(result.tile.image, request.targetColorSpace,
                                                  &result.preparedOnGuiThread);
                     result.tile.outputSpace = request.targetColorSpace;
-                    if (request.vectorImage.format == Qv::VectorImageFormat::Svg)
-                        result.tile.isOpaque = isOpaqueVectorTile(result.tile.outputImage);
                     // The immutable vector document remains authoritative. Free
                     // the large high-depth temporary on this worker, rather than
                     // retaining/freeing it during a GUI cache eviction.
@@ -606,9 +591,28 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
                     if (result.tile.outputImage.isNull())
                         result.errorString =
                                 QStringLiteral("Vector display color conversion failed");
+                    result.tile.isOpaque = isOpaqueVectorTile(result.tile.outputImage);
+                    if (result.tile.isOpaque)
+                        result.tile.outputImage.reinterpretAsFormat(QImage::Format_RGB32);
+                }
+                // Composite a solid background once for the exact pixel-copy
+                // path. Retain the original alpha for every other paint.
+                if (!result.tile.isOpaque && request.solidBackground.isValid()
+                    && !result.tile.outputImage.isNull() && !QvImage::underMemoryPressure()
+                    && result.tile.outputImage.sizeInBytes() <= MaxMultipleVectorTileBytes / 2) {
+                    QImage composited(request.pixelSize, QImage::Format_RGB32);
+                    if (!composited.isNull()) {
+                        composited.setColorSpace(request.targetColorSpace);
+                        composited.fill(request.solidBackground);
+                        QPainter painter(&composited);
+                        painter.drawImage(QPoint(), result.tile.outputImage);
+                        painter.end();
+                        result.tile.compositedImage = std::move(composited);
+                        result.tile.compositedBackground = request.solidBackground;
+                    }
                 }
                 if (resources && !result.tile.outputImage.isNull()) {
-                    resources->resize(quint64(result.tile.outputImage.sizeInBytes()));
+                    resources->resize(quint64(result.tile.retainedBytes()));
                     result.tile.resources = std::move(resources);
                 }
                 return result;
@@ -754,6 +758,10 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
             && deviceTransform.m11() > 0.0 && deviceTransform.m22() > 0.0;
     const QTransform deviceToSource =
             useVectorPixelGrid ? deviceTransform.inverted() : QTransform();
+    const QColor solidBackground = vectorBackgroundBrush.style() == Qt::SolidPattern
+                    && vectorBackgroundBrush.color().alpha() == 255
+            ? vectorBackgroundBrush.color()
+            : QColor();
     const auto makeRequest = [&](const QRectF &target, const QSize &pixels, bool grid = false) {
         return AsyncTileRequest{ vectorImage,
                                  pdfDocument,
@@ -764,6 +772,7 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
                                  svgRenderer ? svgRenderer->currentFrame() : 0,
                                  vectorSourceGeneration,
                                  displayColorSpace,
+                                 useVectorPixelGrid && !grid ? solidBackground : QColor(),
                                  grid };
     };
     const QSizeF visiblePixels(sourceRect.width() * deviceScaleX,
@@ -812,8 +821,16 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
         return;
     }
     const auto tileRequest = [&]() {
-        const int overscanPixels = vectorInteractionActive ? VectorTileInteractionOverscanPixels
-                                                           : VectorTilePanOverscanPixels;
+        const bool hasCurrentScaleTiles = std::any_of(
+                vectorTiles.cbegin(), vectorTiles.cend(), [&](const VectorTile &tile) {
+                    return scaleEquivalent(tile.deviceScaleX, deviceScaleX)
+                            && scaleEquivalent(tile.deviceScaleY, deviceScaleY);
+                });
+        // Larger margins pay off during a pan. A new zoom needs its first
+        // exact tile promptly, so leave the extra prefetch for that scale.
+        const int overscanPixels = vectorInteractionActive && hasCurrentScaleTiles
+                ? VectorTileInteractionOverscanPixels
+                : VectorTilePanOverscanPixels;
         const qreal overscanX = overscanPixels / deviceScaleX;
         const qreal overscanY = overscanPixels / deviceScaleY;
         QRectF renderedSourceRect =
@@ -913,22 +930,25 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
                                                tile.outputImage.size(), tile.sourceRect,
                                                tile.deviceScaleX, tile.deviceScaleY, deviceScaleX,
                                                deviceScaleY);
-    // SourceOver reduces to a plain copy for fully opaque pixels at unit
-    // opacity. With full coverage it also replaces the entire background.
-    const bool copyOpaqueTile = copyDevicePixels && tile.isOpaque && painter->opacity() == 1.0
+    const QRectF coverage = copyDevicePixels ? alignedSource : drawnSourceRect;
+    // A constant background can be composited before filtering. Keep the
+    // precomposited image inside the page so its padded pixels stay clear.
+    const bool hasCompositedBackground = useVectorPixelGrid && !tile.compositedImage.isNull()
+            && tile.compositedBackground == solidBackground && boundingRect().contains(coverage);
+    const bool replaceCoveredPixels = (tile.isOpaque || hasCompositedBackground)
+            && painter->opacity() == 1.0
             && painter->compositionMode() == QPainter::CompositionMode_SourceOver;
-    if (!copyOpaqueTile || !alignedSource.contains(exposedRect))
+    if (!replaceCoveredPixels || !coverage.contains(exposedRect))
         paintBackground();
 
     if (!drawnSourceRect.contains(exposedRect) && !rasterPixmap.isNull()) {
         // Transparent vector pixels expose the background in the retained tile.
         // Only fill the newly exposed region with the low-resolution preview.
-        const QRectF coverage =
-                (copyDevicePixels ? alignedSource : drawnSourceRect).intersected(exposedRect);
+        const QRectF coveredPreview = coverage.intersected(exposedRect);
         QPainterPath uncovered;
         uncovered.addRect(exposedRect);
-        if (!coverage.isEmpty())
-            uncovered.addRect(coverage);
+        if (!coveredPreview.isEmpty())
+            uncovered.addRect(coveredPreview);
         painter->save();
         painter->setClipPath(uncovered, Qt::IntersectClip);
         paintRasterFallback(painter);
@@ -951,15 +971,25 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
     // only the raster-engine fast format, never the retained 64/128-bit source.
     displayFormat = tile.outputImage.format();
     lastDisplaySpace = tile.outputSpace;
-    if (copyDevicePixels) {
-        // Pass integer device bounds to Qt's unscaled image blend. Leaving the
-        // large scene transform on the painter can still select a scaled draw.
+    const QImage &pixels = replaceCoveredPixels && hasCompositedBackground ? tile.compositedImage
+                                                                         : tile.outputImage;
+    if (useVectorPixelGrid || replaceCoveredPixels) {
         painter->save();
-        painter->resetTransform();
-        painter->setWorldTransform(painter->deviceTransform().inverted());
-        if (copyOpaqueTile)
+        if (replaceCoveredPixels)
             painter->setCompositionMode(QPainter::CompositionMode_Source);
-        painter->drawImage(deviceRect, tile.outputImage, alignedTilePixels.toRect());
+        if (useVectorPixelGrid) {
+            // Pass screen rectangles directly to the raster engine. This
+            // preserves the sampling grid and avoids a general image transform.
+            painter->resetTransform();
+            painter->setWorldTransform(painter->deviceTransform().inverted());
+            if (copyDevicePixels) {
+                painter->drawImage(deviceRect, pixels, alignedTilePixels.toRect());
+            } else {
+                painter->drawImage(deviceTransform.mapRect(drawnSourceRect), pixels, tilePixelRect);
+            }
+        } else {
+            painter->drawImage(drawnSourceRect, tile.outputImage, tilePixelRect);
+        }
         painter->restore();
     } else {
         painter->drawImage(drawnSourceRect, tile.outputImage, tilePixelRect);
@@ -976,7 +1006,8 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
                                                            : QStringLiteral("miss"))
                 << "sampling="
                 << (nearestSampling ? QStringLiteral("nearest") : QStringLiteral("smooth"))
-                << "opaque_copy=" << copyOpaqueTile << "deviceScale=" << deviceScaleX
+                << "opaque_copy=" << (copyDevicePixels && replaceCoveredPixels)
+                << "deviceScale=" << deviceScaleX
                 << deviceScaleY << "exposedRect=" << exposedRect << "sourceRect=" << tile.sourceRect
                 << "tilePixels=" << tile.outputImage.size();
     }

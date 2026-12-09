@@ -56,10 +56,11 @@ class VectorPerformanceContracts(unittest.TestCase):
         worker = worker.split("void QVGraphicsImageItem::asyncVectorTileFinished(")[0]
         self.assertIn("result.tile.isOpaque = isOpaqueVectorTile(result.tile.outputImage)", worker)
         paint = item.split("void QVGraphicsImageItem::paint(")[1]
-        self.assertIn("copyDevicePixels && tile.isOpaque", paint)
+        self.assertIn("tile.isOpaque || hasCompositedBackground", paint)
+        self.assertIn("tile.compositedBackground == solidBackground", paint)
         self.assertIn("painter->opacity() == 1.0", paint)
         self.assertIn("painter->compositionMode() == QPainter::CompositionMode_SourceOver", paint)
-        self.assertIn("!copyOpaqueTile || !alignedSource.contains(exposedRect)", paint)
+        self.assertIn("!replaceCoveredPixels || !coverage.contains(exposedRect)", paint)
 
     def test_registration(self):
         s=(ROOT/'tests/CMakeLists.txt').read_text()

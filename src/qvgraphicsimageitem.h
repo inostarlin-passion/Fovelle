@@ -71,7 +71,7 @@ public:
     {
         qsizetype bytes = 0;
         for (const auto &tile : vectorTiles)
-            bytes += tile.image.sizeInBytes() + tile.outputImage.sizeInBytes();
+            bytes += tile.retainedBytes();
         return bytes;
     }
     int vectorRequestDepth() const
@@ -88,6 +88,8 @@ private:
     {
         QImage image;
         QImage outputImage;
+        QImage compositedImage;
+        QColor compositedBackground;
         QColorSpace outputSpace;
         QRectF sourceRect;
         qreal deviceScaleX{ 0.0 };
@@ -96,6 +98,11 @@ private:
         QvImage::ResourceReservation resources;
         bool grid = false;
         bool isOpaque{ false };
+
+        qsizetype retainedBytes() const
+        {
+            return outputImage.sizeInBytes() + compositedImage.sizeInBytes();
+        }
     };
 
     struct AsyncTileRequest
@@ -109,6 +116,7 @@ private:
         int svgFrame{ 0 };
         quint64 generation{ 0 };
         QColorSpace targetColorSpace;
+        QColor solidBackground;
         bool grid = false;
     };
 

@@ -139,7 +139,7 @@ void ImageLoaderTests::testVectorPresentationFrameBudget()
         return sample->cpuMs;
     };
     for (int step = 0; step < 12; ++step) {
-        const double scale = (1.0 + .125 * (step % 6)) * pixelScale;
+        const double scale = (1.0 + .0625 * step) * pixelScale;
         const double x = 120 + (step % 3) * 30, y = 130;
         const quint64 before = item.vectorTileGenerationCount();
         cold.append(paint(scale, x, y, wallCold));
@@ -437,29 +437,34 @@ void ImageLoaderTests::testEpsPanPaintBudget()
 void ImageLoaderTests::testSvgPanOpaqueTile_data()
 {
     QTest::addColumn<qreal>("opacity");
-    QTest::newRow("fully-opaque") << qreal(1.0);
-    QTest::newRow("translucent-painter") << qreal(0.5);
+    QTest::addColumn<int>("artworkAlpha");
+    QTest::newRow("fully-opaque") << qreal(1.0) << 255;
+    QTest::newRow("translucent-painter") << qreal(0.5) << 255;
+    QTest::newRow("translucent-tile") << qreal(1.0) << 128;
+    QTest::newRow("translucent-tile-and-painter") << qreal(0.5) << 128;
 }
 
 void ImageLoaderTests::testSvgPanOpaqueTile()
 {
     QFETCH(qreal, opacity);
+    QFETCH(int, artworkAlpha);
     Qv::VectorImageData vector;
     vector.format = Qv::VectorImageFormat::Svg;
     vector.logicalSize = QSizeF(120, 40);
     vector.colorSpace = QColorSpace::SRgb;
     vector.encodedData = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='40'>"
-                         "<rect width='120' height='40' fill='red'/></svg>";
+                         "<rect width='120' height='40' fill='red' fill-opacity='"
+            + QByteArray::number(artworkAlpha / 255.0, 'f', 8) + "'/></svg>";
     QVGraphicsImageItem item;
     QVERIFY(item.setVectorImage(vector));
     item.setVectorBackgroundBrush(Qt::green);
 
     QImage canvas(600, 400, QImage::Format_ARGB32_Premultiplied);
-    const auto paint = [&]() {
+    const auto paint = [&](qreal scale = 23.75) {
         canvas.fill(Qt::blue);
         QPainter painter(&canvas);
         painter.setOpacity(opacity);
-        painter.scale(23.75, 23.75);
+        painter.scale(scale, scale);
         painter.translate(-10, -10);
         QStyleOptionGraphicsItem option;
         option.exposedRect =
@@ -472,16 +477,41 @@ void ImageLoaderTests::testSvgPanOpaqueTile()
     paint();
     QVERIFY(item.vectorRenderCount() > 0);
 
-    QImage reference(1, 1, canvas.format());
-    reference.fill(Qt::blue);
     QImage source(1, 1, canvas.format());
-    source.fill(Qt::red);
-    QPainter painter(&reference);
-    painter.setOpacity(opacity);
-    painter.setCompositionMode(QPainter::CompositionMode_Source);
-    painter.fillRect(reference.rect(), Qt::green);
-    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-    painter.drawImage(QPoint(), source);
-    painter.end();
-    QCOMPARE(canvas.pixelColor(300, 200), reference.pixelColor(0, 0));
+    source.fill(QColor(255, 0, 0, artworkAlpha));
+    const auto verifyBackground = [&](const QBrush &background) {
+        QImage reference(1, 1, canvas.format());
+        reference.fill(Qt::blue);
+        QPainter painter(&reference);
+        painter.setOpacity(opacity);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.fillRect(reference.rect(), background);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        painter.drawImage(QPoint(), source);
+        painter.end();
+        const QColor actual = canvas.pixelColor(300, 200);
+        const QColor expected = reference.pixelColor(0, 0);
+        const int difference = std::max({ qAbs(actual.red() - expected.red()),
+                                          qAbs(actual.green() - expected.green()),
+                                          qAbs(actual.blue() - expected.blue()) });
+        QVERIFY2(difference <= (opacity == 1.0 ? 1 : 2),
+                 qPrintable(actual.name() + " vs. " + expected.name()));
+        QVERIFY(qAbs(actual.alpha() - expected.alpha()) <= (opacity == 1.0 ? 0 : 1));
+    };
+    verifyBackground(QBrush(Qt::green));
+    // The worker has not delivered the new scale yet. Filtering the cached
+    // tile must agree with the same source-over result at this interior pixel.
+    paint(25.5);
+    verifyBackground(QBrush(Qt::green));
+
+    item.setVectorBackgroundBrush(Qt::yellow);
+    paint();
+    verifyBackground(QBrush(Qt::yellow));
+
+    QImage texture(2, 2, QImage::Format_RGB32);
+    texture.fill(Qt::yellow);
+    const QBrush texturedBackground(texture);
+    item.setVectorBackgroundBrush(texturedBackground);
+    paint();
+    verifyBackground(texturedBackground);
 }
