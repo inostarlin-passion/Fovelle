@@ -62,6 +62,11 @@ macx {
     ICON = "dist/mac/qView.icns"
     QMAKE_TARGET_DESCRIPTION = "Fovelle"
     QMAKE_TARGET_COPYRIGHT = "Copyright \\251 2018-2025 jurplel and qView contributors; Fovelle modifications \\251 2026 Fovelle contributors"
+
+    offscreen_platform.files = $$[QT_INSTALL_PLUGINS]/platforms/libqoffscreen.dylib
+    !exists($$offscreen_platform.files): error("The selected Qt must provide the offscreen platform plugin for conversion")
+    offscreen_platform.path = Contents/PlugIns/platforms
+    QMAKE_BUNDLE_DATA += offscreen_platform
 }
 
 # The following define makes your compiler emit warnings if you use

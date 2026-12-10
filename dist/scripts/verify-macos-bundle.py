@@ -9,9 +9,12 @@ def verify(app, sanitize=False):
     app=Path(app).resolve()
     main=app/'Contents/MacOS/Fovelle'
     frameworks=app/'Contents/Frameworks'
-    plugins=app/'Contents/PlugIns/platforms/libqcocoa.dylib'
-    if not main.is_file() or not plugins.is_file():
-        raise ValueError('Missing executable or Cocoa platform plugin')
+    platforms=app/'Contents/PlugIns/platforms'
+    if not main.is_file():
+        raise ValueError('Missing executable')
+    for plugin in ('libqcocoa.dylib', 'libqoffscreen.dylib'):
+        if not (platforms/plugin).is_file():
+            raise ValueError('Missing platform plugin: '+plugin)
     for framework in ('QtCore','QtGui','QtWidgets','QtNetwork','QtSvg','QtConcurrent'):
         if not (frameworks/(framework+'.framework')).is_dir(): raise ValueError('Missing '+framework)
     macho_magic={bytes.fromhex(x) for x in ('feedface','cefaedfe','feedfacf','cffaedfe','cafebabe','bebafeca','cafebabf','bfbafeca')}
@@ -87,4 +90,4 @@ if __name__=='__main__':
         if args.sign_adhoc: sign_adhoc(args.app)
     except (ValueError,subprocess.CalledProcessError) as error:
         print(error,file=sys.stderr);raise SystemExit(1)
-    print('Bundle dependencies and Cocoa plugin verified')
+    print('Bundle dependencies and Cocoa/offscreen plugins verified')

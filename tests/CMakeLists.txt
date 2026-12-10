@@ -33,6 +33,15 @@ option(FOVELLE_REQUIRE_PORTABLE_HDR "Require real portable HDR regressions (no s
 option(FOVELLE_EXTENDED_TESTS "Register the full historical regression matrix (long-running)" OFF)
 option(FOVELLE_REGRESSION_TESTS "Register the CI regression suite" OFF)
 
+add_test(NAME FovelleConversionDockStatic COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/conversion_dock_contract.py)
+add_test(NAME FovelleConversionDock COMMAND /usr/bin/xcrun swift
+    ${CMAKE_CURRENT_SOURCE_DIR}/conversion_dock_probe.swift $<TARGET_BUNDLE_DIR:Fovelle>)
+set_tests_properties(FovelleConversionDockStatic FovelleConversionDock
+    PROPERTIES LABELS "conversion;dock" TIMEOUT 0)
+set_tests_properties(FovelleConversionDock PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "FOVELLE_TEST_QT_CORE=$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Core>")
+
 add_test(NAME FovelleSvgCssStatic COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/svg_css_static.py)
 add_test(NAME FovelleSvgCssDynamic COMMAND fovelle_tests

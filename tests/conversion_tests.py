@@ -776,7 +776,7 @@ static const struct {
         self.assertIn("QvColor::prepareSvg(", loader)
         self.assertIn("canvas.setColorSpace(source.svgSpace)", codecs)
         self.assertIn("QGuiApplication", command)
-        self.assertIn("QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM", command)
+        self.assertIn('qputenv("QT_QPA_PLATFORM", "offscreen")', command)
         self.assertIn("monitorSupervisor()", command)
 
     def test_svg_theme_and_text(self):

@@ -75,6 +75,18 @@ fovelle_embed_sparkle(${PROJECT_NAME})
 set_target_properties(${PROJECT_NAME} PROPERTIES
     BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
 
+# macdeployqt skips offscreen when selecting plugins, so include it before deployment.
+set(offscreen_platform Qt${QT_VERSION_MAJOR}::QOffscreenIntegrationPlugin)
+if(NOT TARGET ${offscreen_platform})
+    message(FATAL_ERROR "The selected Qt must provide the offscreen platform plugin for conversion")
+endif()
+set(platform_plugins "$<TARGET_BUNDLE_DIR:${PROJECT_NAME}>/Contents/PlugIns/platforms")
+set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:${offscreen_platform}>")
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${platform_plugins}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${offscreen_platform}>" "${platform_plugins}"
+    VERBATIM)
+
 set(MACOSX_BUNDLE_ICON_FILE "qView.icns")
 set(app_icon_macos "${CMAKE_CURRENT_SOURCE_DIR}/dist/mac/${MACOSX_BUNDLE_ICON_FILE}")
 set_source_files_properties(${app_icon_macos} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")

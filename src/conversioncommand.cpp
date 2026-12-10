@@ -22,8 +22,8 @@ int runCommand(int argc, char *argv[])
     const bool workerMode = QByteArray(argv[1]) == "--conversion-worker";
     std::unique_ptr<QCoreApplication> app;
     if (workerMode) {
-        // Qt SVG needs the platform font database for static text.
-        qputenv("QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM", "1");
+        // Offscreen keeps CoreText available to Qt SVG without registering a Cocoa app.
+        qputenv("QT_QPA_PLATFORM", "offscreen");
         app = std::make_unique<QGuiApplication>(argc, argv);
     } else {
         app = std::make_unique<QCoreApplication>(argc, argv);
