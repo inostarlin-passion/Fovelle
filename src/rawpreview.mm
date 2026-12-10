@@ -60,8 +60,9 @@ CGImageRef copyEmbeddedRawJpeg(CFURLRef url)
 }
 
 namespace {
-CGImageRef developRaw(CFURLRef url, const bool halfSize, const bool kodakOnly,
-                      const bool highPrecision, bool (*canceled)())
+template <typename OpenRaw>
+CGImageRef developRaw(OpenRaw openRaw, bool halfSize, bool kodakOnly, bool highPrecision,
+                      bool (*canceled)())
 {
     constexpr uint64_t MaxRawPixels = 64 * 1000 * 1000;
     const auto isCanceled = [canceled] { return canceled && canceled(); };
@@ -70,9 +71,7 @@ CGImageRef developRaw(CFURLRef url, const bool halfSize, const bool kodakOnly,
 
     // LibRaw's decoder state exceeds the stack budget of thumbnail workers.
     const auto decoder = std::make_unique<LibRaw>();
-    NSURL *fileURL = (NSURL *)url;
-    if (!fileURL.isFileURL
-        || decoder->open_file(fileURL.fileSystemRepresentation) != LIBRAW_SUCCESS)
+    if (!openRaw(*decoder))
         return nullptr;
     const auto &size = decoder->imgdata.sizes;
     const auto &camera = decoder->imgdata.idata;
@@ -126,14 +125,35 @@ CGImageRef developRaw(CFURLRef url, const bool halfSize, const bool kodakOnly,
     CGDataProviderRelease(provider);
     return image;
 }
+
+CGImageRef developRawFile(CFURLRef url, bool halfSize, bool kodakOnly, bool highPrecision,
+                          bool (*canceled)())
+{
+    return developRaw(
+            [url](LibRaw &decoder) {
+                NSURL *fileURL = (NSURL *)url;
+                return fileURL.isFileURL
+                        && decoder.open_file(fileURL.fileSystemRepresentation) == LIBRAW_SUCCESS;
+            },
+            halfSize, kodakOnly, highPrecision, canceled);
+}
 } // namespace
 
 CGImageRef copyDevelopedKodakRaw(CFURLRef url, const bool halfSize, bool (*canceled)())
 {
-    return developRaw(url, halfSize, true, false, canceled);
+    return developRawFile(url, halfSize, true, false, canceled);
+}
+
+CGImageRef copyDevelopedKodakRaw(const void *bytes, size_t length)
+{
+    return developRaw(
+            [bytes, length](LibRaw &decoder) {
+                return decoder.open_buffer(bytes, length) == LIBRAW_SUCCESS;
+            },
+            false, true, true, nullptr);
 }
 
 CGImageRef copyDevelopedRaw(CFURLRef url, const bool kodakOnly, bool (*canceled)())
 {
-    return developRaw(url, false, kodakOnly, true, canceled);
+    return developRawFile(url, false, kodakOnly, true, canceled);
 }

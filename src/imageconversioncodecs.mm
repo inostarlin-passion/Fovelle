@@ -8,6 +8,9 @@
 #include "colorinformation.h"
 #include "fileversion.h"
 #include "cocoaimagedecoder.h"
+#include "heifsequence_p.h"
+#include "rawpreview.h"
+#include "svgcolor.h"
 
 #include <QBuffer>
 #include <QColorSpace>
@@ -24,6 +27,7 @@
 #include <QSvgRenderer>
 #include <QTemporaryFile>
 #include <QXmlStreamReader>
+#include <QXmlStreamWriter>
 #include <QtMath>
 #include <QtEndian>
 #include <algorithm>
@@ -132,39 +136,84 @@ QByteArray svgData(const uchar *bytes, qsizetype length)
     return svg;
 }
 
-bool allowedSvg(const QByteArray &data)
+bool usesOnlyLocalSvgUrls(const QString &value)
 {
+    static const QRegularExpression url(QStringLiteral(R"(\burl\s*\()"),
+                                        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression local(
+            QStringLiteral(R"css(\s*(?:#[a-z0-9_.:-]+|'#[a-z0-9_.:-]+'|"#[a-z0-9_.:-]+")\s*\))css"),
+            QRegularExpression::CaseInsensitiveOption);
+    auto urls = url.globalMatch(value);
+    while (urls.hasNext()) {
+        const auto match = urls.next();
+        const auto reference = local.match(value, match.capturedEnd());
+        if (reference.capturedStart() != match.capturedEnd())
+            return false;
+    }
+    return true;
+}
+
+bool prepareStaticStylesheet(QString &css)
+{
+    static const QRegularExpression comment(QStringLiteral(R"(/\*[\s\S]*?\*/)"));
+    static const QRegularExpression import(
+            QStringLiteral(
+                    R"css(@import\s+(?:url\s*\(\s*(?:"[^"]*"|'[^']*'|[^)"']*)\s*\)|"[^"]*"|'[^']*')[^;{}]*;)css"),
+            QRegularExpression::CaseInsensitiveOption);
+    css.remove(comment);
+    css.remove(import);
+    return !css.contains('@') && !css.contains('\\') && usesOnlyLocalSvgUrls(css);
+}
+
+QByteArray staticSvg(const QByteArray &data)
+{
+    constexpr qsizetype MaxAttributeOrStylesheet = 1024 * 1024;
     QXmlStreamReader reader(data);
+    QByteArray output;
+    QXmlStreamWriter writer(&output);
+    QString stylesheet;
     int nodes = 0;
     int depth = 0;
+    bool inStyle = false;
     while (!reader.atEnd()) {
         const auto type = reader.readNext();
         if (type == QXmlStreamReader::DTD || type == QXmlStreamReader::EntityReference
             || type == QXmlStreamReader::ProcessingInstruction)
-            return false;
-        if (type == QXmlStreamReader::EndElement)
+            return { };
+        if (type == QXmlStreamReader::EndElement) {
             --depth;
-        if (type != QXmlStreamReader::StartElement)
+            if (inStyle) {
+                if (!prepareStaticStylesheet(stylesheet))
+                    return { };
+                writer.writeCharacters(stylesheet);
+                stylesheet.clear();
+                inStyle = false;
+            }
+        } else if (type == QXmlStreamReader::StartElement) {
+            const QString name = reader.name().toString().toLower();
+            if ((++nodes == 1 && name != "svg") || nodes > 20000 || ++depth > 64 || inStyle
+                || name.startsWith("animate") || name == "set" || name == "script"
+                || name == "foreignobject" || name == "image" || name == "feimage")
+                return { };
+            for (const auto &attribute : reader.attributes()) {
+                const QString key = attribute.name().toString().toLower();
+                const QString value = attribute.value().toString().trimmed();
+                if (key.startsWith("on") || value.size() > MaxAttributeOrStylesheet
+                    || (key == "href" && !value.startsWith('#')) || value.contains('\\')
+                    || !usesOnlyLocalSvgUrls(value))
+                    return { };
+            }
+            inStyle = name == "style";
+        } else if (inStyle) {
+            if (type == QXmlStreamReader::Characters)
+                stylesheet += reader.text();
+            if (stylesheet.size() > MaxAttributeOrStylesheet)
+                return { };
             continue;
-        const QString name = reader.name().toString().toLower();
-        if ((++nodes == 1 && name != "svg") || nodes > 20000 || ++depth > 64
-            || name.startsWith("animate") || name == "set" || name == "script"
-            || name == "foreignobject" || name == "style" || name == "image" || name == "text"
-            || name == "tspan")
-            return false;
-        for (const auto &attribute : reader.attributes()) {
-            const QString key = attribute.name().toString().toLower();
-            const QString value = attribute.value().toString().trimmed().toLower();
-            if (key.startsWith("on") || key == "style" || value.size() > 1024 * 1024
-                || (key == "href" && !value.startsWith('#'))
-                || (value.contains("url")
-                    && !QRegularExpression(QStringLiteral("^url\\(#[a-z0-9_.:-]+\\)$"))
-                                .match(value)
-                                .hasMatch()))
-                return false;
         }
+        writer.writeCurrentToken(reader);
     }
-    return !reader.hasError() && nodes > 0;
+    return !reader.hasError() && nodes > 0 ? output : QByteArray();
 }
 
 bool pngAnimationOrHDR(const uchar *bytes, qsizetype length, bool *animated, bool *poster,
@@ -261,8 +310,11 @@ struct Source
     QByteArray normalizedPng;
     CFObject<CFDataRef> data;
     CFObject<CGImageSourceRef> image;
+    CFObject<CGImageRef> developedRaw;
     CFObject<CGImageRef> rawPreview;
+    std::unique_ptr<QvImage::AnimatedImage> avifSequence;
     QSvgRenderer svg;
+    QColorSpace svgSpace;
     Qv::VectorImageData pdf;
     CIRAWFilter *raw = nil;
     QList<QSize> sizes;
@@ -291,14 +343,25 @@ struct Source
 
     void loadSvg()
     {
-        const QByteArray markup = svgData(bytes, file.size());
-        if (markup.isEmpty() || !allowedSvg(markup) || !svg.load(markup) || svg.animated()) {
+        const auto markup = staticSvg(svgData(bytes, file.size()));
+        QString preparationError;
+        const auto prepared = markup.isEmpty()
+                ? QByteArray()
+                : QvColor::prepareSvg(markup, { }, &svgSpace, &preparationError);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+        svg.setOptions(QtSvg::NoOption);
+#endif
+        if (prepared.isEmpty() || !svg.load(prepared) || svg.animated()) {
             error = "vector-restricted";
             return;
         }
+        QSize size = svg.defaultSize();
+        if (size.isEmpty() && svg.viewBoxF().isValid())
+            size = svg.viewBoxF().size().toSize();
         type = "vector";
         alpha = true;
-        sizes.append(svg.defaultSize());
+        wide = svgSpace == QColorSpace(QColorSpace::DisplayP3);
+        sizes.append(size);
     }
 
     void loadEps()
@@ -318,6 +381,35 @@ struct Source
         alpha = true;
         wide = true;
         sizes.append(decoded.intrinsicSize);
+    }
+
+    void loadAvifSequence()
+    {
+        avifSequence = CocoaImageInternal::openHeifFrames(content(), image.get());
+        if (!avifSequence || !avifSequence->isTimed()) {
+            error = "animated-source";
+            return;
+        }
+        const int count = avifSequence->frameCount();
+        if (count < 1 || count > MaxFrames) {
+            error = "source-count";
+            return;
+        }
+        for (int index = 0; index < count; ++index) {
+            const auto frame = avifSequence->presentationFrame(index);
+            if (frame.image.isNull() || !frame.surface || frame.delay <= 0) {
+                error = "animated-source";
+                return;
+            }
+            sizes.append(frame.image.size());
+            delays.append(frame.delay);
+            hdr |= frame.surface->metadata().decodedToHDR;
+        }
+        const int loops = avifSequence->loopCount();
+        repeats = loops < 0 ? 0 : loops == 0 ? -1 : loops;
+        type = count > 1 ? "animation" : "still";
+        alpha = true;
+        wide = true;
     }
 
     void loadQtRaster(const QByteArray &suffix)
@@ -378,8 +470,6 @@ struct Source
                     [candidates addObject:hint];
             }
         }
-        if (!candidates.count)
-            return false;
         for (UTType *hint in candidates) {
             auto *filter = [CIRAWFilter filterWithImageData:(__bridge NSData *)data.get()
                                              identifierHint:hint.identifier];
@@ -399,6 +489,18 @@ struct Source
             sizes.append(QSize(qRound(extent.size.width), qRound(extent.size.height)));
             return true;
         }
+        if (suffix == "dcr" || [detected.identifier isEqualToString:@"com.kodak.raw-image"]) {
+            developedRaw.reset(copyDevelopedKodakRaw(bytes, size_t(file.size())));
+            if (developedRaw) {
+                type = "raw";
+                wide = highDepth = true;
+                sizes.append(QSize(int(CGImageGetWidth(developedRaw.get())),
+                                   int(CGImageGetHeight(developedRaw.get()))));
+                return true;
+            }
+        }
+        if (!candidates.count)
+            return false;
         const auto preview = [this](CGImageSourceRef source) {
             if (source && CGImageSourceGetCount(source))
                 rawPreview.reset(CGImageSourceCreateThumbnailAtIndex(
@@ -495,6 +597,11 @@ struct Source
         }
         image.reset(CGImageSourceCreateWithData(data.get(), nullptr));
         const CFStringRef identifier = image ? CGImageSourceGetType(image.get()) : nullptr;
+        // Image I/O recognizes this type even when the system has no matching UTType.
+        if (identifier && CFEqual(identifier, CFSTR("public.avis"))) {
+            loadAvifSequence();
+            return;
+        }
         UTType *nativeType =
                 identifier ? [UTType typeWithIdentifier:(__bridge NSString *)identifier] : nil;
         if (loadRaw(nativeType, suffix))
@@ -551,8 +658,7 @@ struct Source
             }
         }
         const bool animated = animatedPng || format == "org.webmproject.webp"
-                || format == "com.compuserve.gif" || format == "public.heics"
-                || format == "public.avis";
+                || format == "com.compuserve.gif" || format == "public.heics";
         type = !icon && count > 1 ? (animated ? "animation" : "pages") : "still";
         const CFStringRef animationDictionary = animatedPng ? kCGImagePropertyPNGDictionary
                 : format == "public.heics"                  ? kCGImagePropertyHEICSDictionary
@@ -895,6 +1001,8 @@ struct Frames
 
     QImage read(int index, QSize size)
     {
+        if (source.avifSequence)
+            return source.avifSequence->frame(index);
         if (source.type == "vector") {
             if (source.pdf.isValid())
                 return QVCocoaFunctions::renderPDFVectorTile(
@@ -907,7 +1015,7 @@ struct Frames
             QPainter painter(&canvas);
             source.svg.render(&painter, QRectF(QPointF(), QSizeF(size)));
             painter.end();
-            canvas.setColorSpace(QColorSpace(QColorSpace::SRgb));
+            canvas.setColorSpace(source.svgSpace);
             return canvas;
         }
         if (source.portableFloatmap || source.qtRaster) {
@@ -938,6 +1046,8 @@ struct Frames
                                                        : nullptr);
             return pixels(developed.get(), true);
         }
+        if (source.developedRaw)
+            return pixels(source.developedRaw.get(), true);
         if (source.rawPreview)
             return oriented(pixels(source.rawPreview.get(), false), source.rawPreviewOrientation);
         if (source.type == "animation" && (webp || gifBytes.isOpen())) {

@@ -40,6 +40,22 @@ add_test(NAME FovelleSvgCssDynamic COMMAND fovelle_tests
 set_tests_properties(FovelleSvgCssStatic FovelleSvgCssDynamic PROPERTIES LABELS svg TIMEOUT 0)
 set_tests_properties(FovelleSvgCssDynamic PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FOVELLE_TEST_SUITE=ImageLoaderTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+execute_process(COMMAND ${Python3_EXECUTABLE} -c "import PIL"
+    RESULT_VARIABLE FOVELLE_CONVERSION_PILLOW OUTPUT_QUIET ERROR_QUIET)
+if(FOVELLE_CONVERSION_PILLOW EQUAL 0)
+    add_test(NAME FovelleSvgConversion COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/conversion_tests.py $<TARGET_FILE:Fovelle>
+        ConversionTests.test_svg_static_contract ConversionTests.test_svg_theme_and_text
+        ConversionTests.test_svgz_size_alpha_and_icc ConversionTests.test_svg_external_content_and_limits
+        ConversionTests.test_svg_batch_publication)
+    set_tests_properties(FovelleSvgConversion PROPERTIES LABELS svg TIMEOUT 0
+        ENVIRONMENT "FOVELLE_TEST_QT_CORE=$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Core>")
+    add_test(NAME FovelleAvifSequenceConversion COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/conversion_tests.py $<TARGET_FILE:Fovelle>
+        ConversionTests.test_avif_sequence_conversion)
+    set_tests_properties(FovelleAvifSequenceConversion PROPERTIES LABELS conversion TIMEOUT 0
+        ENVIRONMENT "FOVELLE_TEST_QT_CORE=$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Core>")
+endif()
 
 function(fovelle_architecture_test component library)
     set(target fovelle_architecture_${component})
@@ -265,8 +281,6 @@ if(FOVELLE_REGRESSION_TESTS OR FOVELLE_EXTENDED_TESTS)
         set_tests_properties(FovellePortableHDR PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE LABELS "hdr;raw;real-fixtures;required;native-ui")
     endif()
 
-    execute_process(COMMAND ${Python3_EXECUTABLE} -c "import PIL"
-                    RESULT_VARIABLE FOVELLE_CONVERSION_PILLOW OUTPUT_QUIET ERROR_QUIET)
     if(FOVELLE_CONVERSION_PILLOW EQUAL 0)
         if(NOT FOVELLE_EXTENDED_TESTS)
             set(conversion_cases

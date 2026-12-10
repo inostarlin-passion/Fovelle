@@ -276,8 +276,9 @@ CGImageRef trackImage(heif_image *decoded)
 class HeifFrames final : public QvImage::AnimatedImage
 {
 public:
-    HeifFrames(QString path, CGImageSourceRef source)
+    HeifFrames(QString path, QByteArray data, CGImageSourceRef source)
         : path(std::move(path)),
+          data(std::move(data)),
           source(source),
           type(CGImageSourceGetType(source)),
           count(int(CGImageSourceGetCount(source))),
@@ -394,10 +395,13 @@ private:
         context = heif_context_alloc();
         lastIndex = -1;
         lastFrame = { };
-        if (!context
-            || heif_context_read_from_file(context, QFile::encodeName(path).constData(), nullptr)
-                            .code
-                    != heif_error_Ok)
+        if (!context)
+            return false;
+        const auto opened = data.isEmpty()
+                ? heif_context_read_from_file(context, QFile::encodeName(path).constData(), nullptr)
+                : heif_context_read_from_memory_without_copy(context, data.constData(),
+                                                             size_t(data.size()), nullptr);
+        if (opened.code != heif_error_Ok)
             return false;
         if (trackId != 0) {
             track = heif_context_get_track(context, trackId);
@@ -463,6 +467,7 @@ private:
     }
 
     QString path;
+    QByteArray data;
     CGImageSourceRef source;
     CFStringRef type;
     mutable int count;
@@ -476,16 +481,27 @@ private:
     mutable int lastIndex = -1;
     mutable QvImage::MovieFrame lastFrame;
 };
-} // namespace
-
-std::unique_ptr<QvImage::AnimatedImage> openHeifFrames(const QString &path, CGImageSourceRef source)
+std::unique_ptr<QvImage::AnimatedImage> openFrames(const QString &path, const QByteArray &data,
+                                                   CGImageSourceRef source)
 {
     if (!source || !isHeifContainer(CGImageSourceGetType(source))
         || CGImageSourceGetCount(source) > size_t(INT_MAX))
         return { };
-    auto frames = std::make_unique<HeifFrames>(path, source);
+    auto frames = std::make_unique<HeifFrames>(path, data, source);
     if (!frames->isValid())
         return { };
     return frames;
+}
+} // namespace
+
+std::unique_ptr<QvImage::AnimatedImage> openHeifFrames(const QString &path, CGImageSourceRef source)
+{
+    return openFrames(path, { }, source);
+}
+
+std::unique_ptr<QvImage::AnimatedImage> openHeifFrames(const QByteArray &data,
+                                                       CGImageSourceRef source)
+{
+    return data.isEmpty() ? nullptr : openFrames({ }, data, source);
 }
 } // namespace CocoaImageInternal

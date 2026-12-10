@@ -7,9 +7,11 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonDocument>
 #include <cstdio>
+#include <memory>
 #include <new>
 
 namespace ImageConversion {
@@ -17,8 +19,15 @@ int runCommand(int argc, char *argv[])
 {
     if (argc != 2)
         return 1;
-    QCoreApplication app(argc, argv);
     const bool workerMode = QByteArray(argv[1]) == "--conversion-worker";
+    std::unique_ptr<QCoreApplication> app;
+    if (workerMode) {
+        // Qt SVG needs the platform font database for static text.
+        qputenv("QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM", "1");
+        app = std::make_unique<QGuiApplication>(argc, argv);
+    } else {
+        app = std::make_unique<QCoreApplication>(argc, argv);
+    }
     QFile input;
     if (!input.open(stdin, QIODevice::ReadOnly))
         return 1;

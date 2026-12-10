@@ -767,6 +767,171 @@ static const struct {
         with Image.open(self.outputs(result)[0]) as decoded:
             self.assertEqual(decoded.size, (512, 512))
 
+    def test_svg_static_contract(self):
+        codecs = (ROOT / "src/imageconversioncodecs.mm").read_text()
+        loader = (ROOT / "src/qvimageloader.cpp").read_text()
+        command = (ROOT / "src/conversioncommand.cpp").read_text()
+        source = codecs.split("void loadSvg()", 1)[1].split("void loadEps()", 1)[0]
+        self.assertLess(source.index("staticSvg("), source.index("QvColor::prepareSvg("))
+        self.assertIn("QvColor::prepareSvg(", loader)
+        self.assertIn("canvas.setColorSpace(source.svgSpace)", codecs)
+        self.assertIn("QGuiApplication", command)
+        self.assertIn("QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM", command)
+        self.assertIn("monitorSupervisor()", command)
+
+    def test_svg_theme_and_text(self):
+        source = self.root / "styled.svg"
+        source.write_text("""<svg xmlns="http://www.w3.org/2000/svg" width="96" height="48"
+                style="--background:#ffffff; --foreground:#000000; background:var(--background)">
+            <style>@import url("https://example.invalid/font?a=1;b=2");
+              svg { --node:color-mix(in srgb, #ff0000 50%, #0000ff); }
+              .label { font-family:sans-serif; font-size:17px; fill:var(--foreground); }
+            </style>
+            <defs><linearGradient id="green"><stop stop-color="#00ff00"/></linearGradient></defs>
+            <rect x="2" y="2" width="18" height="14" style="fill:var(--node)"/>
+            <rect x="22" y="2" width="18" height="14" style="fill:url(#green)"/>
+            <text class="label" x="2" y="37">Label<tspan> text</tspan></text>
+        </svg>""")
+        probe = self.conversion([source], "png", probe=True)
+        self.assertEqual(probe["items"][0].get("dimensions"), [[96, 48]], probe)
+        self.assertIn("rasterize", probe["items"][0]["impacts"])
+        result = self.conversion([source], "png", approved=True)
+        self.assertEqual(len(self.outputs(result)), 1, result)
+        with Image.open(self.outputs(result)[0]) as decoded:
+            rgb = decoded.convert("RGB")
+            self.assertEqual(rgb.getpixel((95, 47)), (255, 255, 255))
+            self.assertEqual(rgb.getpixel((6, 6)), (128, 0, 128))
+            self.assertEqual(rgb.getpixel((25, 6)), (0, 255, 0))
+            self.assertLess(rgb.crop((2, 20, 88, 43)).getextrema()[0][0], 64)
+
+    def test_svgz_size_alpha_and_icc(self):
+        markup = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 16">'
+                  b'<rect width="12" height="16" style="fill:color(display-p3 1 0 0)"/></svg>')
+        images = []
+        for name, data in (("vector.svg", markup), ("vector.svgz", gzip.compress(markup))):
+            with self.subTest(source=name):
+                source = self.root / name
+                source.write_bytes(data)
+                probe = self.conversion([source], "png", probe=True, sizeMode="original")
+                self.assertEqual(probe["items"][0].get("dimensions"), [[24, 16]], probe)
+                result = self.conversion([source], "png", approved=True, name=name + "-export",
+                                         sizeMode="custom", width=48)
+                self.assertEqual(len(self.outputs(result)), 1, result)
+                with Image.open(self.outputs(result)[0]) as decoded:
+                    rgba = decoded.convert("RGBA")
+                    self.assertEqual(rgba.size, (48, 32))
+                    self.assertEqual(rgba.getpixel((5, 5)), (255, 0, 0, 255))
+                    self.assertEqual(rgba.getpixel((40, 5))[3], 0)
+                    profile = decoded.info["icc_profile"]
+                    cms = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+                    self.assertIn("P3", ImageCms.getProfileDescription(cms))
+                    images.append((rgba.tobytes(), profile))
+        self.assertEqual(len(images), 2)
+        self.assertEqual(images[0], images[1])
+
+    def test_svg_external_content_and_limits(self):
+        opening = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8">'
+        rect = '<rect width="12" height="8" fill="#ff0000"/>'
+        stylesheet = self.root / "canary.css"
+        stylesheet.write_text("rect { fill: blue !important; }")
+        source = self.root / "ignored-import.svg"
+        source.write_text(opening + f'<style>@import "{stylesheet.as_uri()}";</style>'
+                          + rect + "</svg>")
+        converted = self.conversion([source], "png", approved=True)
+        self.assertEqual(len(self.outputs(converted)), 1, converted)
+        with Image.open(self.outputs(converted)[0]) as decoded:
+            self.assertEqual(decoded.convert("RGB").getpixel((5, 5)), (255, 0, 0))
+        self.outputs(converted)[0].unlink()
+
+        forbidden = {
+            "external-image": (opening + '<image href="file:///example.png"/></svg>').encode(),
+            "external-use": (opening + '<use href="https://example.invalid/other.svg#x"/></svg>').encode(),
+            "external-style-url": (opening + '<style>rect { fill: url(https://example.invalid/x); }'
+                                   '</style>' + rect + '</svg>').encode(),
+            "external-inline-url": (opening + '<rect style="fill:url(file:///example.svg#x)"/>'
+                                    '</svg>').encode(),
+            "css-animation": (opening + '<style>@keyframes fade { to { opacity: 0; } }</style>'
+                              + rect + '</svg>').encode(),
+            "event": (opening + '<g onclick="handle()"/>' + rect + '</svg>').encode(),
+            "animation": (opening + '<animate attributeName="opacity" to="0" dur="1s"/>'
+                          + rect + '</svg>').encode(),
+            "foreign-object": (opening + '<foreignObject/>' + rect + '</svg>').encode(),
+            "script": (opening + '<script/>' + rect + '</svg>').encode(),
+            "processing-instruction": ('<?xml-stylesheet href="canary.css"?>' + opening
+                                       + rect + '</svg>').encode(),
+            "doctype": ('<!DOCTYPE svg [<!ENTITY test "unsafe">]>' + opening
+                        + '<text>&test;</text></svg>').encode(),
+            "malformed": (opening + rect).encode(),
+            "deep": (opening + '<g>' * 64 + '</g>' * 64 + '</svg>').encode(),
+            "oversized": gzip.compress(opening.encode() + b" " * (16 * 1024 * 1024)
+                                       + rect.encode() + b"</svg>"),
+            "trailing-gzip": gzip.compress((opening + rect + '</svg>').encode()) + b"extra",
+        }
+        for name, data in forbidden.items():
+            with self.subTest(source=name):
+                invalid = self.root / (name + (".svgz" if data.startswith(b"\x1f\x8b") else ".svg"))
+                invalid.write_bytes(data)
+                probe = self.conversion([invalid], "png", probe=True)
+                self.assertEqual(probe["items"][0].get("error"), "vector-restricted", probe)
+                result = self.conversion([invalid], "png", approved=True)
+                self.assertFalse(self.outputs(result), result)
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_svg_batch_publication(self):
+        markup = (b'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16">'
+                  b'<text x="2" y="12" style="fill:#123456">Text</text></svg>')
+        svg, svgz = self.root / "diagram.svg", self.root / "compressed.svgz"
+        svg.write_bytes(markup)
+        svgz.write_bytes(gzip.compress(markup))
+        sources = [svg, svgz, self.image()]
+        original = [hashlib.sha256(path.read_bytes()).digest() for path in sources]
+        options = dict(batch=True, approved=True, sizeMode="original")
+        plan = self.conversion(sources, "png", probe=True, **options)
+        self.assertEqual(plan["outputCount"], 3, plan)
+        result = self.conversion(sources, "png", **options)
+        outputs = self.outputs(result)
+        self.assertEqual({path.name for path in outputs},
+                         {"diagram-converted.png", "compressed-converted.png", "source-converted.png"},
+                         result)
+        for path, size in zip(outputs, ((24, 16), (24, 16), (8, 6)), strict=True):
+            with Image.open(path) as decoded:
+                self.assertEqual(decoded.size, size)
+            path.unlink()
+        self.assertEqual([hashlib.sha256(path.read_bytes()).digest() for path in sources], original)
+        svg.write_bytes(markup.replace(b"Text", b"Changed"))
+        result = self.conversion([svg], "png", expected=[plan["items"][0]["version"]], **options)
+        self.assertFalse(self.outputs(result), result)
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_avif_sequence_conversion(self):
+        folder = ROOT / "tests/data/heif-display"
+        for name, size in (("PQ.avifs", (96, 72)), ("PQ-rotated.avifs", (72, 96))):
+            source = folder / name
+            with self.subTest(source=name):
+                probe = self.conversion([source], "png", probe=True)
+                item = probe["items"][0]
+                self.assertEqual(item.get("type"), "animation", item)
+                self.assertEqual(item.get("sizes"), [list(size)] * 3, item)
+                self.assertEqual(item["sequence"], "first")
+                self.assertIn("hdr-to-sdr", item["impacts"])
+                exported = self.conversion([source], "png", approved=True)
+                self.assertEqual(len(self.outputs(exported)), 1, exported)
+                with Image.open(self.outputs(exported)[0]) as decoded:
+                    self.assertEqual(decoded.size, size)
+                    self.assertEqual(getattr(decoded, "n_frames", 1), 1)
+                    self.assertIsNotNone(decoded.convert("RGB").getbbox())
+                for target in ("gif", "webp"):
+                    result = self.conversion([source], target, approved=True, lossless=True)
+                    self.assertEqual(len(self.outputs(result)), 1, result)
+                    with Image.open(self.outputs(result)[0]) as decoded:
+                        self.assertEqual(decoded.size, size)
+                        self.assertEqual(decoded.n_frames, 3)
+                        self.assertEqual(decoded.info["loop"], 2 if target == "gif" else 3)
+                        for index, delay in enumerate((160, 440, 700)):
+                            decoded.seek(index)
+                            decoded.load()
+                            self.assertEqual(decoded.info["duration"], delay)
+
     def test_cv09_source_version(self):
         path = self.image()
         plan = self.conversion([path], "png", probe=True)

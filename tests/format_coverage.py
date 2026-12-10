@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -77,6 +79,8 @@ X11 Bitmap
 X11 Pixmap
 """.splitlines())
 OUTPUTS = {"bmp": "BMP", "gif": "GIF", "jpg": "JPEG", "png": "PNG", "tiff": "TIFF", "webp": "WEBP"}
+PLATFORM_FORMATS = ("Apple Texture", "AVC Still Image", "AVIF Image Sequence", "DICOM", "KTX 2 Textures")
+SVG_EXAMPLES = {"Mermaid SVG": (1724, 1358), "Styled Badge SVG": (119, 40)}
 
 
 def check_static():
@@ -84,12 +88,15 @@ def check_static():
     section = readme.split("## Supported Formats\n", 1)[1].split("\n## ", 1)[0]
     formats = [line[2:] for line in section.splitlines() if line.startswith("- ")]
     assert formats == sorted(FORMATS, key=str.casefold), formats
-    features = readme.split("## Key Features\n", 1)[1].split("\n## ", 1)[0]
-    assert "format conversion" in features.lower() and "batch" in features.lower(), features
+    features = readme.split("### Image Conversion\n", 1)[1].split("\n### ", 1)[0]
+    assert "single-image and batch conversion" in features.lower(), features
     for target in OUTPUTS.values():
         assert target in features or target.title() in features or (target == "WEBP" and "WebP" in features)
-    assert "the first frame" in features.lower() and "retain animation" in features.lower(), features
     src = ROOT / "src"
+    planning = (src / "conversionplanning.cpp").read_text()
+    target_list = planning.split("QStringList formats()", 1)[1].split("}", 1)[0]
+    assert set(re.findall(r'"([a-z]+)"', target_list)) == set(OUTPUTS)
+    assert set(PLATFORM_FORMATS).isdisjoint(FORMATS) and len(set(PLATFORM_FORMATS)) == len(PLATFORM_FORMATS)
     codecs = (src / "imageconversioncodecs.mm").read_text()
     assert 'const QStringList raster' not in codecs and 'return failure("hdr-unavailable")' not in codecs
     for contract in ("CGImageSourceCreateWithData", "QImageReader", "readPortableFloatmap",
@@ -105,6 +112,86 @@ def check_static():
     assert "-dSAFER" in (src / "cocoaimagedecoder.mm").read_text()
     assert "<string>pfm</string>" in (ROOT / "dist/mac/Info.plist.in").read_text()
     print("FCOV01–FCOV02 passed")
+
+
+def write_dicom(path):
+    """A synthetic explicit-VR monochrome image with an 8-bit grayscale ramp."""
+    def element(group, number, vr, value):
+        header = struct.pack("<HH2s", group, number, vr)
+        length = struct.pack("<HI", 0, len(value)) if vr in (b"OB", b"OW") else struct.pack("<H", len(value))
+        return header + length + value
+
+    def us(number):
+        return struct.pack("<H", number)
+
+    image_type = b"1.2.840.10008.5.1.4.1.1.7\0"
+    instance = b"1.2.826.0.1.3680043.10.1.1\0"
+    meta = b"".join((
+        element(2, 1, b"OB", b"\0\1"),
+        element(2, 2, b"UI", image_type),
+        element(2, 3, b"UI", instance),
+        element(2, 16, b"UI", b"1.2.840.10008.1.2.1\0"),
+        element(2, 18, b"UI", b"1.2.826.0.1.3680043.10.1\0"),
+    ))
+    body = b"".join((
+        element(8, 22, b"UI", image_type),
+        element(8, 24, b"UI", instance),
+        element(0x28, 2, b"US", us(1)),
+        element(0x28, 4, b"CS", b"MONOCHROME2 "),
+        element(0x28, 16, b"US", us(32)),
+        element(0x28, 17, b"US", us(32)),
+        element(0x28, 0x100, b"US", us(8)),
+        element(0x28, 0x101, b"US", us(8)),
+        element(0x28, 0x102, b"US", us(7)),
+        element(0x28, 0x103, b"US", us(0)),
+        element(0x7FE0, 0x10, b"OB", bytes(range(0, 256, 8)) * 32),
+    ))
+    path.write_bytes(bytes(128) + b"DICM" + element(2, 0, b"UL", struct.pack("<I", len(meta))) + meta + body)
+
+
+def write_avci(path):
+    """Wrap a single FFmpeg AVC sample as a HEIF primary image item."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return False
+    width = height = 64
+    encoded = subprocess.run(
+        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=orange:s=64x64",
+         "-frames:v", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mp4",
+         "-movflags", "frag_keyframe+empty_moov", "pipe:1"],
+        capture_output=True, timeout=30)
+    if encoded.returncode:
+        return False
+
+    def box(kind, payload):
+        return struct.pack(">I4s", len(payload) + 8, kind) + payload
+
+    def extract(kind):
+        start = encoded.stdout.index(kind) - 4
+        return encoded.stdout[start + 8:start + struct.unpack_from(">I", encoded.stdout, start)[0]]
+
+    try:
+        config = extract(b"avcC")
+        sample = extract(b"mdat")
+    except (ValueError, struct.error):
+        return False
+    zero = bytes(4)
+    ftyp = box(b"ftyp", b"avci" + zero + b"avcimif1")
+    hdlr = box(b"hdlr", zero * 2 + b"pict" + zero * 3 + b"\0")
+    pitm = box(b"pitm", zero + struct.pack(">H", 1))
+    infe = box(b"infe", b"\x02\0\0\0" + struct.pack(">HH", 1, 0) + b"avc1Still\0")
+    iinf = box(b"iinf", zero + struct.pack(">H", 1) + infe)
+    ispe = box(b"ispe", zero + struct.pack(">II", width, height))
+    ipco = box(b"ipco", ispe + box(b"avcC", config) + box(b"pixi", zero + b"\x03\x08\x08\x08"))
+    ipma = box(b"ipma", zero + struct.pack(">IHB", 1, 1, 3) + b"\x81\x82\x03")
+    iprp = box(b"iprp", ipco + ipma)
+
+    def meta(offset):
+        iloc = box(b"iloc", zero + struct.pack(">BBHHHHII", 0x44, 0, 1, 1, 0, 1, offset, len(sample)))
+        return box(b"meta", zero + hdlr + pitm + iloc + iinf + iprp)
+
+    path.write_bytes(ftyp + meta(len(ftyp) + len(meta(0)) + 8) + box(b"mdat", sample))
+    return True
 
 
 def fixtures(folder, image):
@@ -162,11 +249,21 @@ def fixtures(folder, image):
                            "--out", str(samples["HEIF"])], capture_output=True)
     if heif.returncode or not samples["HEIF"].is_file():
         samples.pop("HEIF")
+    for label, extension in (("Apple Texture", "atx"), ("KTX 2 Textures", "ktx2")):
+        path = fixture(label, f"sample.{extension}")
+        encoded = subprocess.run(["/usr/bin/sips", "-s", "format", extension, str(samples["PNG"]),
+                                  "--out", str(path)], capture_output=True)
+        if encoded.returncode or not path.is_file():
+            samples.pop(label)
+    write_dicom(fixture("DICOM", "sample.dcm"))
+    if not write_avci(fixture("AVC Still Image", "sample.avci")):
+        samples.pop("AVC Still Image")
+    samples["AVIF Image Sequence"] = ROOT / "tests/data/heif-display/PQ.avifs"
     external = os.environ.get("FOVELLE_FORMAT_SAMPLE_MANIFEST")
     if external:
         manifest = Path(external).resolve()
         for label, value in json.loads(manifest.read_text()).items():
-            assert label in FORMATS or label == "HDR JPEG", label
+            assert label in (*FORMATS, *PLATFORM_FORMATS, *SVG_EXAMPLES, "HDR JPEG"), label
             path = (manifest.parent / value).resolve()
             assert path.is_file(), (label, path)
             samples[label] = path
@@ -197,12 +294,12 @@ def run_matrix(app, test_app):
     with tempfile.TemporaryDirectory(prefix="fovelle-format-coverage-") as directory:
         root = Path(directory)
         samples = fixtures(root, Image)
-        missing = sorted(set(FORMATS) - samples.keys(), key=str.casefold)
+        missing = sorted(set(FORMATS + PLATFORM_FORMATS) - samples.keys(), key=str.casefold)
         errors = []
         output = root / "output"
         output.mkdir()
 
-        def checked_output(source, target, plan, result, expected_pixel=None):
+        def checked_output(source, target, plan, result, expected_pixel=None, source_label=None):
             outputs = [Path(row["path"]) for row in result.get("results", [])
                        if row.get("status") in ("published", "sync")]
             assert len(outputs) == 1, result
@@ -211,14 +308,21 @@ def run_matrix(app, test_app):
                 assert list(decoded.size) == plan["items"][0]["dimensions"][0], plan
                 decoded.load()
                 rgb = decoded.convert("RGB")
-                assert rgb.getbbox(), (source, target)
+                assert rgb.getbbox(), (source, target, rgb.getextrema())
                 if expected_pixel is not None:
                     assert getattr(decoded, "n_frames", 1) == 1, result
                     actual = rgb.getpixel((10, 10))
                     assert max(abs(a - b) for a, b in zip(actual, expected_pixel)) <= 4, (actual, expected_pixel)
+                if source_label == "Mermaid SVG" and target == "png":
+                    assert rgb.getpixel((2, 2)) == (255, 255, 255)
+                    assert (248, 250, 252) in rgb.getdata(), "missing Mermaid node theme"
+                    assert (30, 41, 59) in rgb.getdata(), "missing Mermaid foreground theme"
+                if source_label == "Styled Badge SVG" and target == "png":
+                    assert sum(pixel == (255, 255, 255) for pixel in rgb.getdata()) > 20
+                    assert rgb.getpixel((60, 35)) == (0, 0, 0)
             outputs[0].unlink()
 
-        for label, source in sorted(samples.items()):
+        for source_label, source in sorted(samples.items()):
             with source.open("rb") as stream:
                 before = hashlib.file_digest(stream, "sha256").digest()
             for target in OUTPUTS:
@@ -228,12 +332,17 @@ def run_matrix(app, test_app):
                         opts.update(sizeMode="percent", percent=20)
                     probe = conversion(source, output, target, probe=True, **opts)
                     assert not probe["items"][0].get("error"), probe["items"][0]
-                    if label in ("HDR JPEG", "Portable FloatMap"):
+                    if source_label in ("HDR JPEG", "Portable FloatMap", "AVIF Image Sequence"):
                         assert "hdr-to-sdr" in probe["items"][0]["impacts"], probe
-                    checked_output(source, target, probe, conversion(source, output, target, **opts))
-                    print(f"PASS export {label} → {target}", flush=True)
+                    if source_label == "Kodak RAW":
+                        assert "raw-develop" in probe["items"][0]["impacts"], probe
+                    if source_label in SVG_EXAMPLES:
+                        assert probe["items"][0]["dimensions"] == [list(SVG_EXAMPLES[source_label])], probe
+                    checked_output(source, target, probe, conversion(source, output, target, **opts),
+                                   source_label=source_label)
+                    print(f"PASS export {source_label} → {target}", flush=True)
                 except (AssertionError, OSError, KeyError, IndexError, subprocess.TimeoutExpired) as exc:
-                    errors.append(f"{label} → {target}: {exc}")
+                    errors.append(f"{source_label} → {target}: {exc}")
                     print(f"FAIL export {errors[-1]}", flush=True)
             with source.open("rb") as stream:
                 assert hashlib.file_digest(stream, "sha256").digest() == before, source
@@ -242,6 +351,11 @@ def run_matrix(app, test_app):
         first = Image.new("RGB", (40, 24), first_rgb)
         second = Image.new("RGB", first.size, second_rgb)
         poster = Image.new("RGB", first.size, (20, 30, 210))
+        animation_gif = root / "timeline.gif"
+        animation_apng = root / "timeline.apng"
+        for path, encoding in ((animation_gif, "GIF"), (animation_apng, "PNG")):
+            first.save(path, encoding, save_all=True, append_images=[second],
+                       duration=[80, 160], loop=0)
         poster_apng = root / "poster.apng"
         poster.save(poster_apng, "PNG", save_all=True, default_image=True,
                     append_images=[first, second], duration=[80, 160], loop=0)
@@ -270,7 +384,7 @@ def run_matrix(app, test_app):
         animation_webp = root / "animation.webp"
         first.save(animation_webp, save_all=True, append_images=[second], duration=[80, 160],
                    loop=0, lossless=True)
-        for source in (samples["GIF"], samples["APNG"], poster_apng, animation_webp):
+        for source in (animation_gif, animation_apng, poster_apng, animation_webp):
             for target in OUTPUTS:
                 representations = ({}, dict(sequence="selected", index=1, batch=True),
                                    dict(sequence="split", batch=True))

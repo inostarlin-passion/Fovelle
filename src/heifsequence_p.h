@@ -9,6 +9,9 @@ bool isHeifContainer(CFStringRef type);
 bool isHeifSequence(CFStringRef type);
 std::unique_ptr<QvImage::AnimatedImage> openHeifFrames(const QString &path,
                                                        CGImageSourceRef source);
+// A caller using QByteArray::fromRawData keeps the backing memory alive for the frame source.
+std::unique_ptr<QvImage::AnimatedImage> openHeifFrames(const QByteArray &data,
+                                                       CGImageSourceRef source);
 } // namespace CocoaImageInternal
 
 #endif

@@ -1281,9 +1281,15 @@ void WindowBehaviorTests::testConversionOpenOutput()
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
     const QDir root(temporary.path());
-    QVERIFY(!conversionRequest(root, root.path()).isEmpty());
+    QFile svg(root.filePath("styled.svg"));
+    QVERIFY(svg.open(QIODevice::WriteOnly));
+    const QByteArray markup = "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='24'>"
+                              "<rect width='32' height='24' style='fill:#cc4422'/>"
+                              "<text x='2' y='15' style='fill:white'>ABC</text></svg>";
+    QCOMPARE(svg.write(markup), markup.size());
+    svg.close();
     const auto closePanel = qScopeGuard([] { ConversionDialog::stopAndClose(); });
-    ConversionDialog::showSingle(root.filePath("first.png"), { });
+    ConversionDialog::showSingle(svg.fileName(), { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 
@@ -1298,6 +1304,8 @@ void WindowBehaviorTests::testConversionOpenOutput()
     QVERIFY(item);
     const QString path = item->data(Qt::UserRole).toString();
     QVERIFY(!path.isEmpty());
+    QCOMPARE(QImage(path).size(), QSize(32, 24));
+    QCOMPARE(QImage(path).pixelColor(30, 22), QColor("#cc4422"));
 
     UrlHandlerProbe handler;
     QDesktopServices::setUrlHandler("file", &handler, "capture");
