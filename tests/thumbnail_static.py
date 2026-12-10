@@ -26,7 +26,7 @@ class ThumbnailWiring(unittest.TestCase):
         self.assertIn("QvAsync::Lane::ThumbnailActivation", versioned)
         self.assertLess(versioned.index("readVersion(normalized)"),
                         versioned.index("request(normalized, false"))
-        self.assertIn("const bool changed = fileVersion(path) != initialVersion", loader)
+        self.assertIn("finalVersion != initialVersion", loader)
         self.assertIn("pendingRequest->expectedVersion != result.fileVersionStamp", loader)
 
     def test_native_preview_has_independent_admission(self):
@@ -138,8 +138,10 @@ class ThumbnailWiring(unittest.TestCase):
                       "kCGImagePropertyColorModelRGB", "kCGImagePropertyColorModelGray",
                       "kCGImagePropertyColorModelCMYK"):
             self.assertIn(guard, large)
-        strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
-        guards = ("thumbnailMayReadContent", "isQuickThumbnail(path, file.bytes)", "readThumbnail(",
+        strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text().split(
+            "if (!QVCocoaFunctions::thumbnailMayReadContent(path))", 1
+        )[1]
+        guards = ("isQuickThumbnail(path, file.bytes)", "readThumbnail(",
                   "QVImageLoader::fileVersion(path) != file.version")
         positions = [strip.index(guard) for guard in guards]
         self.assertEqual(positions, sorted(positions))

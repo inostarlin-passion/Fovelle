@@ -56,6 +56,12 @@ public:
         bool reachedEnd = false;
     };
 
+    struct ThumbnailSource
+    {
+        QvImage::ResourceReservation resources;
+        QImage image;
+    };
+
     explicit QVImageCore(QObject *parent = nullptr);
     using DisplayColorSpace = std::function<QColorSpace()>;
     explicit QVImageCore(const ImageCoreSettings &settings, QObject *parent = nullptr,
@@ -105,6 +111,7 @@ public:
     const std::shared_ptr<void> &getSourceLifetime() const { return loadedSourceLifetime; }
 
     const QPixmap &getLoadedPixmap() const { return loadedPixmap; }
+    const ThumbnailSource &getThumbnailSource() const { return loadedThumbnailSource; }
     const Qv::VectorImageData &getLoadedVectorImage() const { return loadedVectorImage; }
     const QvImage::SDRImagePtr &getLoadedSDRImage() const { return loadedSDRImage; }
     const QvImage::HDRImagePtr &getLoadedHDRImage() const { return loadedHDRImage; }
@@ -154,6 +161,7 @@ private:
     QTimer preloadDebounceTimer{ this };
 
     QPixmap loadedPixmap;
+    ThumbnailSource loadedThumbnailSource;
     Qv::VectorImageData loadedVectorImage;
     QvImage::SDRImagePtr loadedSDRImage;
     QvImage::HDRImagePtr loadedHDRImage;

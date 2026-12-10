@@ -802,7 +802,7 @@ void WindowBehaviorTests::testConversionBatchThumbnailRows()
         sources->setFont(font);
     }
     QVERIFY(dropConversionSources(panel, paths));
-    QCOMPARE(sources->topLevelItemCount(), paths.size());
+    QTRY_COMPARE(sources->topLevelItemCount(), paths.size());
     const int rowHeight = sources->visualItemRect(sources->topLevelItem(0)).height();
     QVERIFY2(rowHeight >= sources->iconSize().height() + 6,
              qPrintable(QString("placeholder row height %1, icon height %2")
@@ -866,16 +866,16 @@ void WindowBehaviorTests::testConversionBatchSourceIdentity()
     auto *submit = panel->findChild<QPushButton *>("submitConversion");
     QVERIFY(sources && submit);
     QVERIFY(dropConversionSources(panel, { first, symbolic, first, second, hard }));
-    QCOMPARE(sources->topLevelItemCount(), 2);
+    QTRY_COMPARE(sources->topLevelItemCount(), 2);
     QCOMPARE(sources->topLevelItem(0)->text(1), QString("first.png"));
     QCOMPARE(sources->topLevelItem(1)->text(1), QString("second.png"));
     QTRY_VERIFY(submit->isEnabled());
     auto *selected = sources->topLevelItem(1);
     sources->setCurrentItem(selected);
     QVERIFY(dropConversionSources(panel, { hard, second, symbolic }));
+    QTRY_VERIFY(submit->isEnabled());
     QCOMPARE(sources->topLevelItemCount(), 2);
     QCOMPARE(sources->currentItem(), selected);
-    QVERIFY(submit->isEnabled());
     QCOMPARE(submit->text(), QString("Convert 2 Images"));
 
     const QSize updatedSize(12, 9);
@@ -1013,7 +1013,8 @@ void WindowBehaviorTests::testConversionSharedLayout()
     QTRY_VERIFY(sources->height() > originalHeight);
 
     QVERIFY(dropConversionSources(panel, { other.filePath("first.png") }));
-    QTRY_VERIFY(directory->text().isEmpty() && !convert->isEnabled());
+    QTRY_VERIFY(directory->text().isEmpty() && !convert->isEnabled()
+                && sources->topLevelItemCount() == BatchSize + 1);
     sources->setCurrentItem(sources->topLevelItem(sources->topLevelItemCount() - 1));
     for (auto *button : panel->findChildren<QPushButton *>()) {
         if (button->text() == "Remove Selected Files")
@@ -1108,7 +1109,7 @@ void WindowBehaviorTests::testConversionCustomContext()
     QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("12 × 9"));
 
     ConversionDialog::showSingle(root.filePath("portrait.png"), { });
-    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("12 × 16"));
+    QTRY_VERIFY(sources->topLevelItem(0) && sources->topLevelItem(0)->text(2).contains("12 × 16"));
     QCOMPARE(height->placeholderText(), QString("16"));
 
     QImage landscape(16, 12, QImage::Format_RGB32);
@@ -1124,7 +1125,7 @@ void WindowBehaviorTests::testConversionCustomContext()
     width->setText("16");
     QCOMPARE(height->placeholderText(), QString("12"));
     QVERIFY(dropConversionSources(panel, { root.filePath("portrait.png") }));
-    QTRY_VERIFY(sources->topLevelItem(2)->text(2).contains("16 × 21"));
+    QTRY_VERIFY(sources->topLevelItem(2) && sources->topLevelItem(2)->text(2).contains("16 × 21"));
     QCOMPARE(height->placeholderText(), QString("Auto"));
     height->setText("12");
     QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("16 × 12"));

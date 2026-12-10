@@ -160,6 +160,7 @@ bool requiresConfirmation(const QString &impact)
 
 enum SourceColumn { ThumbnailColumn, NameColumn, SizeColumn, EstimateColumn };
 constexpr int SourceVersionRole = Qt::UserRole + 1;
+constexpr int SourceBytesRole = Qt::UserRole + 2;
 
 class SourceThumbnailDelegate final : public QStyledItemDelegate
 {
@@ -556,12 +557,15 @@ public:
             append(QFileDialog::getOpenFileNames(this, localized("Choose Images")));
         });
         connect(remove, &QPushButton::clicked, this, [this] {
-            for (auto *item : sourceList->selectedItems())
+            for (auto *item : sourceList->selectedItems()) {
+                sourceRows.remove(item->data(NameColumn, Qt::UserRole).toString());
                 delete item;
+            }
             sourcesChanged();
         });
-        connect(sourceList, &QTreeWidget::itemSelectionChanged, this,
-                [this] { remove->setEnabled(!sourceList->selectedItems().isEmpty()); });
+        connect(sourceList, &QTreeWidget::itemSelectionChanged, this, [this] {
+            remove->setEnabled(!sourceMetadataTicket && !sourceList->selectedItems().isEmpty());
+        });
         connect(browse, &QPushButton::clicked, this, [this] { chooseDirectory(); });
         connect(changeDestination, &QPushButton::clicked, this, [this] {
             showingResult = false;
@@ -700,6 +704,7 @@ public:
         probeCancelled->store(true);
         cancelSizeMeasurement();
         QvAsync::cancel(previewTicket);
+        cancelSourceProbe();
         cancelThumbnails();
         // Normal quit waits asynchronously for the running job's decision.
         // Forced destruction still lets an in-flight file publication finish.
@@ -730,7 +735,9 @@ public:
         losslessOnly = false;
         lifetime = std::move(token);
         ++thumbnailGeneration;
+        cancelSourceProbe();
         cancelThumbnails();
+        sourceRows.clear();
         sourceList->clear();
         singleThumbnail->clear();
         defaultName =
@@ -740,18 +747,11 @@ public:
             name->setText(defaultName);
         }
         chosenDirectory = path.isEmpty() || lifetime ? QString() : QFileInfo(path).absolutePath();
-        showDirectory(chosenDirectory);
+        sourcesChanged();
         if (!path.isEmpty())
             append({ path });
-        else
-            sourcesChanged();
-        if (singleOpening) {
-            const bool hasSource = sourceList->topLevelItemCount() > 0;
-            singleOpening->previewReady = !hasSource || invalidCustomDimensions();
-            singleOpening->thumbnailReady = !hasSource;
-            presentPreparedSingle();
+        if (singleOpening)
             return;
-        }
         if (!isVisible())
             prepareOpeningPlacement(owner);
         fitWindow();
@@ -811,6 +811,7 @@ protected:
     {
         singleOpening.reset();
         openingPlacement.reset();
+        cancelSourceProbe();
         cancelSizeMeasurement();
         if (running)
             backgroundJob = true;
@@ -977,14 +978,18 @@ private:
         const int edge = (single ? 54 : 24) * 2;
         thumbnailTickets.append(QvAsync::run(
                 *this,
-                [path, edge, token = lifetime] {
-                    Q_UNUSED(token);
-                    if (!QVCocoaFunctions::thumbnailMayReadContent(path))
+                [path, version, edge, token = lifetime] {
+                    Q_UNUSED(token)
+                    const auto file = QvFile::stamp(path);
+                    if (file.version != version || !QVCocoaFunctions::thumbnailMayReadContent(path))
                         return QImage();
                     bool fallback = false;
                     bool limited = false;
-                    return QVCocoaFunctions::readThumbnail(path, edge, QFileInfo(path).size(),
-                                                           fallback, limited);
+                    auto image = QVCocoaFunctions::readThumbnail(path, edge, file.bytes, fallback,
+                                                                 limited);
+                    if (QvAsync::isCanceled() || QvFile::version(path) != version)
+                        return QImage();
+                    return image;
                 },
                 [this, path, version, generation](QImage image) {
                     if (generation != thumbnailGeneration)
@@ -1005,12 +1010,9 @@ private:
                     }
                     if (pixmap.isNull())
                         return;
-                    for (int row = 0; row < sourceList->topLevelItemCount(); ++row) {
-                        auto *item = sourceList->topLevelItem(row);
-                        if (item->data(NameColumn, Qt::UserRole).toString() == path
-                            && item->data(NameColumn, SourceVersionRole).toByteArray() == version)
-                            item->setIcon(ThumbnailColumn, QIcon(pixmap));
-                    }
+                    auto *item = sourceRows.value(path);
+                    if (item && item->data(NameColumn, SourceVersionRole).toByteArray() == version)
+                        item->setIcon(ThumbnailColumn, QIcon(pixmap));
                 },
                 0, QvAsync::Lane::ConversionThumbnail));
     }
@@ -1181,51 +1183,115 @@ private:
         changed();
     }
 
+    using SourceStamp = std::pair<QString, QvFile::Stamp>;
+
     void append(const QStringList &paths)
     {
-        const int previousCount = sourceList->topLevelItemCount();
+        if (running || showingResult || paths.isEmpty())
+            return;
+        pendingSources.append(paths);
+        startSourceProbe();
+    }
+
+    void cancelSourceProbe()
+    {
+        QvAsync::cancel(sourceMetadataTicket);
+        sourceMetadataTicket.reset();
+        pendingSources.clear();
+    }
+
+    void startSourceProbe()
+    {
+        if (sourceMetadataTicket || pendingSources.isEmpty())
+            return;
+
+        QStringList previous;
+        for (int i = 0; i < sourceList->topLevelItemCount(); ++i)
+            previous.append(sourceList->topLevelItem(i)->data(NameColumn, Qt::UserRole).toString());
+        sourceMetadataTicket = QvAsync::run(
+                *this,
+                [previous = std::move(previous), paths = std::exchange(pendingSources, { }),
+                 token = lifetime] {
+                    Q_UNUSED(token)
+                    QList<SourceStamp> files;
+                    QSet<QByteArray> versions;
+                    QSet<QString> scanned;
+                    for (const auto &path : previous) {
+                        if (QvAsync::isCanceled())
+                            return files;
+                        auto stamp = QvFile::stamp(path);
+                        versions.insert(stamp.version);
+                        scanned.insert(path);
+                        files.append({ path, std::move(stamp) });
+                    }
+                    for (const auto &path : paths) {
+                        if (files.size() >= 500 || QvAsync::isCanceled())
+                            break;
+                        if (scanned.contains(path))
+                            continue;
+                        scanned.insert(path);
+                        auto stamp = QvFile::stamp(path);
+                        if (stamp.version.isEmpty() || versions.contains(stamp.version))
+                            continue;
+                        versions.insert(stamp.version);
+                        files.append({ path, std::move(stamp) });
+                    }
+                    return files;
+                },
+                [this](QList<SourceStamp> files) {
+                    sourceMetadataTicket.reset();
+                    applySourceProbe(files);
+                    startSourceProbe();
+                },
+                0, QvAsync::Lane::FileMetadata);
+        updateControls();
+    }
+
+    void applySourceProbe(const QList<SourceStamp> &files)
+    {
         const auto defaultIcon = style()->standardIcon(QStyle::SP_FileIcon);
-        QSet<QByteArray> versions;
         bool sourcesUpdated = false;
-        // Keep the queue consistent with the conversion plan's source identity.
-        for (int i = 0; i < previousCount; ++i) {
-            auto *item = sourceList->topLevelItem(i);
-            const auto path = item->data(NameColumn, Qt::UserRole).toString();
-            const auto version = QvFile::version(path);
-            versions.insert(version);
-            if (version == item->data(NameColumn, SourceVersionRole).toByteArray())
+        QList<QTreeWidgetItem *> additions;
+        for (const auto &[path, stamp] : files) {
+            auto *item = sourceRows.value(path);
+            if (item && stamp.version == item->data(NameColumn, SourceVersionRole).toByteArray())
                 continue;
-            item->setData(NameColumn, SourceVersionRole, version);
-            item->setIcon(ThumbnailColumn, defaultIcon);
-            if (!version.isEmpty())
-                requestThumbnail(path, version);
-            sourcesUpdated = true;
-        }
-        for (const auto &path : paths) {
-            if (sourceList->topLevelItemCount() >= 500)
-                break;
-            const auto version = QvFile::version(path);
-            if (version.isEmpty() || versions.contains(version))
-                continue;
-            versions.insert(version);
-            const QFileInfo file(path);
-            auto *item = new QTreeWidgetItem(sourceList);
-            item->setText(NameColumn, file.fileName());
-            item->setTextAlignment(NameColumn, Qt::AlignLeft | Qt::AlignVCenter);
-            item->setData(NameColumn, Qt::UserRole, path);
-            item->setData(NameColumn, SourceVersionRole, version);
-            item->setToolTip(NameColumn, path.toHtmlEscaped());
-            item->setIcon(ThumbnailColumn, defaultIcon);
-            if (single) {
-                singleThumbnail->setPixmap(defaultIcon.pixmap(36));
-                setShortText(sourceTitle, file.fileName(), 400);
-                sourceMetadata->setText(file.suffix().toUpper());
+            if (!item) {
+                const QFileInfo file(path);
+                item = new QTreeWidgetItem;
+                additions.append(item);
+                sourceRows.insert(path, item);
+                item->setText(NameColumn, file.fileName());
+                item->setTextAlignment(NameColumn, Qt::AlignLeft | Qt::AlignVCenter);
+                item->setData(NameColumn, Qt::UserRole, path);
+                item->setToolTip(NameColumn, path.toHtmlEscaped());
+                if (single) {
+                    singleThumbnail->setPixmap(defaultIcon.pixmap(36));
+                    setShortText(sourceTitle, file.fileName(), 400);
+                    sourceMetadata->setText(file.suffix().toUpper());
+                }
             }
-            requestThumbnail(path, version);
+            item->setData(NameColumn, SourceVersionRole, stamp.version);
+            item->setData(NameColumn, SourceBytesRole, stamp.bytes);
+            item->setIcon(ThumbnailColumn, defaultIcon);
+            if (!stamp.version.isEmpty())
+                requestThumbnail(path, stamp.version);
             sourcesUpdated = true;
         }
-        if (single || sourcesUpdated)
+        sourceList->addTopLevelItems(additions);
+        if (single || sourcesUpdated) {
             sourcesChanged();
+        } else {
+            updateControls();
+            if (plan.isEmpty() && !autoPreview.isActive())
+                startPreview();
+        }
+        if (singleOpening) {
+            const bool hasSource = sourceList->topLevelItemCount() > 0;
+            singleOpening->previewReady = !hasSource || invalidCustomDimensions();
+            singleOpening->thumbnailReady = !hasSource;
+            presentPreparedSingle();
+        }
     }
 
     void changed()
@@ -1333,7 +1399,7 @@ private:
     void startPreview()
     {
         if (running || showingResult || probing || !sourceList->topLevelItemCount()
-            || invalidCustomDimensions())
+            || sourceMetadataTicket || !pendingSources.isEmpty() || invalidCustomDimensions())
             return;
         probing = true;
         probeRevision = revision;
@@ -1431,7 +1497,7 @@ private:
                                         .arg(size.at(0).toInt())
                                         .arg(size.at(1).toInt());
                 }
-                const auto inputBytes = QFileInfo(path).size();
+                const auto inputBytes = row->data(NameColumn, SourceBytesRole).toLongLong();
                 if (inputBytes > 0)
                     metadata = localized("%1 · %2").arg(metadata,
                                                         locale.formattedDataSize(inputBytes, 1));
@@ -1643,6 +1709,8 @@ private:
         singleSource->setVisible(single);
         queue->setVisible(!single);
         const int sources = sourceList->topLevelItemCount();
+        remove->setEnabled(options && !sourceMetadataTicket && pendingSources.isEmpty()
+                           && !sourceList->selectedItems().isEmpty());
         queueTitle->setText(localized("Source Images (%1)").arg(sources));
         dropHint->setVisible(sources == 0);
         editor->setVisible(options);
@@ -1688,8 +1756,8 @@ private:
 
     bool canConvert() const
     {
-        return !plan.contains("error") && plan.value("outputCount").toInt() > 0 && namesCurrent()
-                && !invalidBatchNames();
+        return !sourceMetadataTicket && pendingSources.isEmpty() && !plan.contains("error")
+                && plan.value("outputCount").toInt() > 0 && namesCurrent() && !invalidBatchNames();
     }
 
     void confirm()
@@ -2036,6 +2104,9 @@ private:
     QThreadPool publicationPool;
     QFutureWatcher<QJsonObject> job;
     QvAsync::Ticket previewTicket, sizeMeasurementTicket;
+    QvAsync::Ticket sourceMetadataTicket;
+    QStringList pendingSources;
+    QHash<QString, QTreeWidgetItem *> sourceRows;
     QList<QvAsync::Ticket> thumbnailTickets;
     QJsonObject plan;
     QJsonArray records;

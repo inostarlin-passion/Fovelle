@@ -28,8 +28,8 @@ class FileIoContracts(unittest.TestCase):
     def test_IO07_caches_compare_strong_worker_versions(self):
         loader = source("qvimageloader.cpp")
         work = function(loader, "void QVImageLoader::startJob", "void QVImageLoader::jobFinished")
-        self.assertRegex(work, r"(?s)QvAsync::run\(.*?initialVersion.*?read\(.*?finalVersion")
-        self.assertRegex(loader, r"(?s)void QVImageLoader::queueCachedDelivery.*?QvAsync::run\(.*?fileVersion\(.*?deliverResult")
+        self.assertRegex(work, r"(?s)task->work =.*?initialVersion = readVersion\(path\).*?read\(.*?finalVersion.*?readVersion\(path\)")
+        self.assertRegex(loader, r"(?s)void QVImageLoader::queueCachedDelivery.*?QvAsync::run\(.*?readVersion\(path\).*?deliverResult")
         completed = function(loader, "void QVImageLoader::jobFinished", "\n}")
         self.assertRegex(completed, r"(?s)changedDuringRead.*?State::Queued.*?startReadyJobs\(\).*?return;.*?deliverResult")
         native = source("cocoaimagedecoder.mm")

@@ -111,13 +111,49 @@ void QVInfoDialog::setInfo(const QFileInfo fileInfo, const QSize imageSize, cons
     this->imageSize = imageSize;
     this->frameCount = frameCount;
     this->cameraModel = cameraModel.trimmed();
+    QvAsync::cancel(metadataTicket);
+    metadataTicket.reset();
+    fileMetadata = { };
 
-    // If the dialog is visible, defer updateInfo through the event queue so the font is ready
-    // before first use and the main window can repaint first, giving the appearance of better
-    // responsiveness. If the dialog is not visible, however, it means we're preparing to display
-    // for an image already opened. In this case there is no urgency to repaint the main window, and
-    // we need to process the updates here synchronously to avoid the caller showing the dialog
-    // before it's ready (i.e. to avoid showing outdated info or placeholder text).
+    const auto path = fileInfo.absoluteFilePath();
+    if (!path.isEmpty()) {
+        const bool needsFormat =
+                !colorInfoProvider || colorInfoProvider().source.properties.format.isEmpty();
+        metadataTicket = QvAsync::run(
+                *this,
+                [path, needsFormat] {
+                    const QFileInfo file(path);
+                    FileMetadata metadata;
+                    metadata.exists = file.exists();
+                    if (metadata.exists) {
+                        metadata.size = file.size();
+                        metadata.created = file.birthTime();
+                        metadata.modified = file.lastModified();
+                    }
+                    if (needsFormat && !QvAsync::isCanceled() && file.isFile()) {
+                        const auto mime =
+                                QMimeDatabase().mimeTypeForFile(path, QMimeDatabase::MatchContent);
+                        if (!mime.isDefault())
+                            metadata.format = mime.preferredSuffix().toUpper();
+                        if (metadata.format == "JPG")
+                            metadata.format = QStringLiteral("JPEG");
+                        if (metadata.format == "TIF")
+                            metadata.format = QStringLiteral("TIFF");
+                    }
+                    return metadata;
+                },
+                [this](FileMetadata metadata) {
+                    metadataTicket.reset();
+                    fileMetadata = std::move(metadata);
+                    updateFileMetadata();
+                    updateColorInfo(true);
+                    fitToContent();
+                },
+                0, QvAsync::Lane::FileMetadata);
+    }
+
+    // Show the new image's labels immediately on first display, and let the
+    // main view finish its own update when the inspector is already visible.
     if (isVisible())
         QTimer::singleShot(0, this, &QVInfoDialog::updateInfo);
     else
@@ -143,7 +179,6 @@ void QVInfoDialog::setSequencePosition(int index, int count, bool animation)
 
 void QVInfoDialog::updateInfo()
 {
-    const QLocale locale;
     const int width = imageSize.width();
     const int height = imageSize.height();
     const bool hasDimensions = width > 0 && height > 0;
@@ -151,18 +186,7 @@ void QVInfoDialog::updateInfo()
     const QString unknown = tr("Unknown");
     ui->nameLabel->setText(fileInfo.fileName().isEmpty() ? unknown : fileInfo.fileName());
     ui->locationLabel->setText(fileInfo.path().isEmpty() ? unknown : fileInfo.path());
-    const qint64 bytes = fileInfo.size();
-    const QString formattedBytes = formatBytes(bytes);
-    ui->sizeLabel->setText(
-            !fileInfo.exists() ? unknown
-                    : bytes < 1024
-                    ? formattedBytes
-                    : tr("%1 (%2 bytes)").arg(formattedBytes, locale.toString(bytes)));
-    const auto language = qvApp->getSettingsManager().getString(QStringLiteral("language"));
-    const auto created = formatModifiedDateTime(fileInfo.birthTime(), language);
-    ui->createdLabel->setText(created.isEmpty() ? unknown : created);
-    const auto modified = formatModifiedDateTime(fileInfo.lastModified(), language);
-    ui->modifiedLabel->setText(modified.isEmpty() ? unknown : modified);
+    updateFileMetadata();
     ui->dimensionsLabel->setText(hasDimensions ? tr("%1 × %2 (%3 MP)")
                                                          .arg(QString::number(width),
                                                               QString::number(height),
@@ -175,6 +199,23 @@ void QVInfoDialog::updateInfo()
     updateColorInfo(true);
     fitToContent();
     ui->fileInfoScrollArea->verticalScrollBar()->setValue(0);
+}
+
+void QVInfoDialog::updateFileMetadata()
+{
+    const QString unknown = tr("Unknown");
+    const qint64 bytes = fileMetadata.size;
+    const QString formattedBytes = formatBytes(bytes);
+    ui->sizeLabel->setText(
+            !fileMetadata.exists ? unknown
+                    : bytes < 1024
+                    ? formattedBytes
+                    : tr("%1 (%2 bytes)").arg(formattedBytes, QLocale().toString(bytes)));
+    const auto language = qvApp->getSettingsManager().getString(QStringLiteral("language"));
+    const auto created = formatModifiedDateTime(fileMetadata.created, language);
+    ui->createdLabel->setText(created.isEmpty() ? unknown : created);
+    const auto modified = formatModifiedDateTime(fileMetadata.modified, language);
+    ui->modifiedLabel->setText(modified.isEmpty() ? unknown : modified);
 }
 
 void QVInfoDialog::setColorInfoProvider(std::function<QvColor::Information()> provider)
@@ -263,17 +304,7 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
     };
 
     if (refreshMetadata) {
-        QString format = meta.format;
-        if (format.isEmpty() && fileInfo.isFile()) {
-            const auto mime = QMimeDatabase().mimeTypeForFile(fileInfo.absoluteFilePath(),
-                                                              QMimeDatabase::MatchContent);
-            if (!mime.isDefault())
-                format = mime.preferredSuffix().toUpper();
-            if (format == "JPG")
-                format = QStringLiteral("JPEG");
-            if (format == "TIF")
-                format = QStringLiteral("TIFF");
-        }
+        const QString &format = meta.format.isEmpty() ? fileMetadata.format : meta.format;
         assign(ui->typeLabel, format.isEmpty() ? unknown : format);
         assign(ui->bitDepthLabel, meta.depth > 0 ? tr("%1 bits/channel").arg(meta.depth) : unknown);
         assign(ui->colorModelLabel,

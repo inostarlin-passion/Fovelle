@@ -119,7 +119,8 @@ public:
 
     void addFileToRecentsList(const QFileInfo &file);
 
-    void auditRecentsList(const bool checkIfExists = false);
+    void auditRecentsList();
+    void auditMissingRecents(const QString &selectedPath = { });
 
     void clearRecentsList();
 
@@ -158,6 +159,7 @@ private:
     QMenu *windowMenu;
 
     QList<SRecent> recentsList;
+    quint64 recentsGeneration = 0;
 
     QTimer *recentsSaveTimer;
 

@@ -94,6 +94,18 @@ target_link_libraries(fovelle_imageloader_lifecycle_tests PRIVATE
 add_test(NAME FovelleImageLoaderLifecycle COMMAND fovelle_imageloader_lifecycle_tests)
 set_tests_properties(FovelleImageLoaderLifecycle PROPERTIES LABELS architecture TIMEOUT 0)
 
+add_test(NAME FovelleResponsiveUiStatic
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/responsive_ui_static.py)
+add_test(NAME FovelleResponsiveUi COMMAND fovelle_tests
+    testThumbnailPreviewKeepsGuiResponsive testThumbnailPreviewResizeRetainsDemand
+    testFileInfoKeepsGuiResponsive
+    testConversionSourceAdmissionKeepsGuiResponsive testFrameExportKeepsGuiResponsive
+    testRecentOpenKeepsGuiResponsive testRecentAuditIgnoresSupersededList -v1)
+set_tests_properties(FovelleResponsiveUiStatic FovelleResponsiveUi PROPERTIES
+    TIMEOUT 0 LABELS "responsiveness")
+set_tests_properties(FovelleResponsiveUi PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 add_test(NAME FovellePerformanceCatalog
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/interaction_performance.py --check-catalog)
 add_test(NAME FovellePerformanceContracts

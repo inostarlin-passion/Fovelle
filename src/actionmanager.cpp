@@ -1,4 +1,5 @@
 #include "actionmanager.h"
+#include "asyncwork.h"
 #include "iconcache.h"
 #include <QPointer>
 #include "conversiondialog.h"
@@ -437,6 +438,7 @@ void ActionManager::loadRecentsList()
 
     QVariantList variantListRecents = settings.value("recentFiles").toList();
     recentsList = variantListToRecentsList(variantListRecents);
+    ++recentsGeneration;
 
     auditRecentsList();
 }
@@ -454,11 +456,12 @@ void ActionManager::saveRecentsList()
 void ActionManager::addFileToRecentsList(const QFileInfo &file)
 {
     recentsList.prepend({ file.fileName(), file.filePath() });
+    ++recentsGeneration;
     auditRecentsList();
     recentsSaveTimer->start();
 }
 
-void ActionManager::auditRecentsList(const bool checkIfExists)
+void ActionManager::auditRecentsList()
 {
     // This function should be called whenever there is a change to recentsList,
     // and take care not to call any functions that call it.
@@ -473,13 +476,6 @@ void ActionManager::auditRecentsList(const bool checkIfExists)
     int i = 0;
     while (i < recentsList.length() && i < recentsListMaxLength) {
         const auto recent = recentsList.value(i);
-
-        // Ensure file exists
-        if (checkIfExists && !QFileInfo::exists(recent.filePath)) {
-            recentsList.removeAt(i);
-            changedList = true;
-            continue;
-        }
 
         // Check for duplicates
         for (int j = i + 1; j < recentsList.length(); j++) {
@@ -503,8 +499,42 @@ void ActionManager::auditRecentsList(const bool checkIfExists)
     }
 }
 
+void ActionManager::auditMissingRecents(const QString &selectedPath)
+{
+    if (recentsList.isEmpty())
+        return;
+    QvAsync::run(
+            *this,
+            [selectedPath, recents = recentsList] {
+                QSet<QString> missing;
+                if (!selectedPath.isEmpty() && QFileInfo::exists(selectedPath))
+                    return missing;
+                for (const auto &recent : recents) {
+                    if (QvAsync::isCanceled())
+                        break;
+                    if (recent.filePath == selectedPath || !QFileInfo::exists(recent.filePath))
+                        missing.insert(recent.filePath);
+                }
+                return missing;
+            },
+            [this, generation = recentsGeneration](const QSet<QString> &missing) {
+                if (generation != recentsGeneration || missing.isEmpty())
+                    return;
+                const auto end = std::remove_if(recentsList.begin(), recentsList.end(),
+                                                [&missing](const SRecent &recent) {
+                                                    return missing.contains(recent.filePath);
+                                                });
+                recentsList.erase(end, recentsList.end());
+                ++recentsGeneration;
+                updateRecentsMenu();
+                recentsSaveTimer->start();
+            },
+            0, QvAsync::Lane::FileMetadata);
+}
+
 void ActionManager::clearRecentsList()
 {
+    ++recentsGeneration;
     recentsList.clear();
     saveRecentsList();
     updateRecentsMenu();

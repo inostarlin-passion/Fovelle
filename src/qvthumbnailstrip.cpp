@@ -53,7 +53,14 @@ struct Preview
     QImage image;
     PreviewStatus status = PreviewStatus::Failed;
     bool needsSlowDecode = false;
+    bool currentProxy = false;
     QvImage::ResourceReservation resources;
+};
+
+struct PreviewSource
+{
+    QByteArray version;
+    QVImageCore::ThumbnailSource snapshot;
 };
 
 struct PreviewCache
@@ -98,7 +105,19 @@ bool isQuickThumbnail(const QString &path, qint64 fileBytes)
             <= QuickPreviewBytes;
 }
 
-Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache, bool slow)
+QImage preparePreviewImage(QImage image, const QSize &size)
+{
+    if (image.width() > size.width() || image.height() > size.height())
+        image = image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    if (image.colorSpace().isValid())
+        image.convertToColorSpace(QColorSpace::SRgb);
+    else
+        image.setColorSpace(QColorSpace::SRgb);
+    return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+}
+
+Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache, bool slow,
+                    const PreviewSource &source)
 {
     if (QvAsync::isCanceled())
         return { };
@@ -118,6 +137,21 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
 
     Preview result;
     result.version = file.version;
+    if (source.version == file.version && !source.snapshot.image.isNull()) {
+        const auto bytes = ImageDecoding::estimate(size, 32, 4).bytes;
+        result.resources = QvImage::reserveResources(bytes * 2, true);
+        if (result.resources)
+            result.image = preparePreviewImage(source.snapshot.image, size);
+        if (QvAsync::isCanceled() || QVImageLoader::fileVersion(path) != file.version)
+            return { };
+        if (!result.image.isNull()) {
+            result.resources->resize(quint64(result.image.sizeInBytes()) * 2);
+            result.status = PreviewStatus::Ready;
+            result.currentProxy = true;
+            return result;
+        }
+        result.resources.reset();
+    }
     if (!QVCocoaFunctions::thumbnailMayReadContent(path))
         return result;
     if (!slow && file.bytes > 0 && !isQuickThumbnail(path, file.bytes)) {
@@ -189,13 +223,7 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
     auto &image = result.image;
     result.status = PreviewStatus::Unavailable;
     if (!image.isNull()) {
-        if (image.width() > size.width() || image.height() > size.height())
-            image = image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        if (image.colorSpace().isValid())
-            image = image.convertedToColorSpace(QColorSpace::SRgb);
-        else
-            image.setColorSpace(QColorSpace::SRgb);
-        image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        image = preparePreviewImage(std::move(image), size);
         result.status = image.isNull() ? PreviewStatus::Failed : PreviewStatus::Ready;
     }
     if (result.resources)
@@ -228,10 +256,12 @@ public:
     using Callback = std::function<void(const Preview &)>;
 
     PreviewStatus request(QVThumbnailStrip *owner, const QString &path, const QSize &size,
-                          quint64 generation, int priority, Callback callback)
+                          quint64 generation, int priority, PreviewSource source, Callback callback)
     {
         for (auto &job : jobs) {
             if (job.path == path && job.size == size && !job.ticket->canceled.load()) {
+                if (!job.running && !source.snapshot.image.isNull())
+                    job.source = std::move(source);
                 job.subscribers.insert(owner, { generation, priority, std::move(callback) });
                 return job.status;
             }
@@ -240,7 +270,8 @@ public:
                       path,
                       size,
                       { { owner, { generation, priority, std::move(callback) } } },
-                      std::make_shared<QvAsync::State>() });
+                      std::make_shared<QvAsync::State>(),
+                      std::move(source) });
         return PreviewStatus::Queued;
     }
 
@@ -268,8 +299,12 @@ public:
         QList<Job> replacements;
         for (auto &job : jobs) {
             if (paths.contains(job.path) && !job.subscribers.isEmpty()) {
-                replacements.append({ ++nextId, job.path, job.size, std::move(job.subscribers),
-                                      std::make_shared<QvAsync::State>() });
+                replacements.append({ ++nextId,
+                                      job.path,
+                                      job.size,
+                                      std::move(job.subscribers),
+                                      std::make_shared<QvAsync::State>(),
+                                      { } });
                 job.subscribers.clear();
             }
         }
@@ -292,6 +327,7 @@ private:
         QSize size;
         QHash<QVThumbnailStrip *, Subscription> subscribers;
         QvAsync::Ticket ticket;
+        PreviewSource source;
         bool slow = false;
         bool running = false;
         PreviewStatus status = PreviewStatus::Queued;
@@ -363,14 +399,14 @@ private:
                 });
         return QvAsync::schedule(
                 [this, relay = relay, id, path = job->path, size = job->size, ticket = job->ticket,
-                 cache = cache, slow, completion] {
+                 source = std::exchange(job->source, { }), cache = cache, slow, completion] {
                     const auto previous = QvAsync::setCurrentTicket(ticket);
                     const auto restore = qScopeGuard([&] { QvAsync::setCurrentTicket(previous); });
                     if (QvAsync::isCanceled())
                         return;
                     emit relay->ready([this, id] { started(id); });
                     try {
-                        *completion = readPreview(path, size, *cache, slow);
+                        *completion = readPreview(path, size, *cache, slow, source);
                     } catch (const std::bad_alloc &) {
                         completion->status = PreviewStatus::Limited;
                     }
@@ -658,6 +694,13 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
         fullListingCheck = false;
         listingChanges.clear();
     });
+    previewRenderTimer.setSingleShot(true);
+    previewRenderTimer.setTimerType(Qt::PreciseTimer);
+    previewRenderTimer.setInterval(8);
+    connect(&previewRenderTimer, &QTimer::timeout, this, [this] {
+        if (targetOpacity > 0)
+            updateRendering(true, pendingPreviewDamage);
+    });
     for (auto *timer :
          { &enterTimer, &leaveTimer, &gestureTimer, &validationTimer, &wheelSequenceTimer })
         timer->setSingleShot(true);
@@ -802,6 +845,7 @@ void QVThumbnailStrip::filesChanged(bool rescan, const QSet<QString> &paths, boo
         cell.preview = { };
         cell.previewResources.reset();
         cell.version.clear();
+        cell.completedPreviewSize = { };
         cell.currentProxy = false;
         cell.status = PreviewStatus::NotRequested;
     }
@@ -1106,6 +1150,8 @@ void QVThumbnailStrip::hideImmediately(bool releaseContent)
     leaveTimer.stop();
     fade.stop();
     selectionFade.stop();
+    previewRenderTimer.stop();
+    pendingPreviewDamage = { };
     selectionProgress = 1;
     browsePosition = -1;
     ++previewGeneration;
@@ -1208,6 +1254,7 @@ bool QVThumbnailStrip::rebuild()
                 cell.currentProxy = old.currentProxy;
                 cell.status = old.status;
                 cell.requestedPreviewSize = old.requestedPreviewSize;
+                cell.completedPreviewSize = old.completedPreviewSize;
                 cell.tile = old.tile;
                 cell.tileResources = old.tileResources;
                 cell.tileSource = old.tileSource;
@@ -1267,39 +1314,20 @@ void QVThumbnailStrip::requestPreviews()
         return qAbs(visibleCells.at(a).rect.center().x() - panel.center().x())
                 < qAbs(visibleCells.at(b).rect.center().x() - panel.center().x());
     });
+    const auto &details = imageCore.getCurrentFileDetails();
     for (qsizetype rank = 0; rank < order.size(); ++rank) {
         auto &cell = visibleCells[order.at(rank)];
         const QSize size(qCeil(cell.rect.width() * scale), qCeil(cell.rect.height() * scale));
-        const auto &details = imageCore.getCurrentFileDetails();
-        const auto &pixmap = imageCore.getLoadedPixmap();
-        if (cell.index == currentIndex && !currentSourceChanged && details.imageIndex == 0
-            && !details.isMovieLoaded && !details.fileVersion.isEmpty() && !pixmap.isNull()
-            && qMax(pixmap.width(), pixmap.height()) <= 2048
-            && (cell.preview.isNull()
-                || (cell.currentProxy && cell.requestedPreviewSize != size))) {
-            auto image = pixmap.toImage();
-            if (image.width() > size.width() || image.height() > size.height())
-                image = image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            if (image.colorSpace().isValid())
-                image.convertToColorSpace(QColorSpace::SRgb);
-            else
-                image.setColorSpace(QColorSpace::SRgb);
-            if (!image.isNull()) {
-                cell.preview = std::move(image);
-                cell.previewResources =
-                        QvImage::reserveResources(quint64(cell.preview.sizeInBytes()), true);
-                cell.currentProxy = true;
-                cell.version = details.fileVersion;
-                cell.status = PreviewStatus::Ready;
-                cell.requestedPreviewSize = size;
-            }
-        }
-        if (!cell.version.isEmpty() && cell.requestedPreviewSize == size
+        if (!cell.version.isEmpty() && cell.completedPreviewSize == size
             && (cell.status == PreviewStatus::Ready || cell.status == PreviewStatus::Unavailable))
             continue;
+        PreviewSource source;
+        if (cell.index == currentIndex && !currentSourceChanged
+            && !imageCore.getThumbnailSource().image.isNull())
+            source = { details.fileVersion, imageCore.getThumbnailSource() };
         cell.requestedPreviewSize = size;
         const auto status = queue.request(
-                this, cell.path, size, generation, int(rank),
+                this, cell.path, size, generation, int(rank), std::move(source),
                 [this, generation, path = cell.path, size](const Preview &preview) {
                     if (generation != previewGeneration || targetOpacity <= 0)
                         return;
@@ -1318,17 +1346,25 @@ void QVThumbnailStrip::requestPreviews()
                     const auto status = mayReuseImage ? PreviewStatus::Ready : preview.status;
                     const auto version =
                             preview.version.isEmpty() ? bound->version : preview.version;
+                    if (preview.status == PreviewStatus::Ready
+                        || preview.status == PreviewStatus::Unavailable)
+                        bound->completedPreviewSize = size;
                     if (bound->status == status && bound->version == version
                         && (mayReuseImage || bound->preview.cacheKey() == preview.image.cacheKey()))
                         return;
+                    const auto previousImage = bound->preview.cacheKey();
+                    const auto previousStatus = bound->status;
                     if (!mayReuseImage) {
                         bound->preview = preview.image;
                         bound->previewResources = preview.resources;
-                        bound->currentProxy = false;
+                        bound->currentProxy = preview.currentProxy && bound->index == currentIndex;
                     }
                     bound->status = status;
                     bound->version = version;
-                    updateRendering(true, bound->rect.toAlignedRect());
+                    if (previousImage != bound->preview.cacheKey()
+                        || (previousStatus == PreviewStatus::Unavailable)
+                                != (status == PreviewStatus::Unavailable))
+                        queuePreviewRendering(bound->rect.toAlignedRect());
                 });
         if (cell.preview.isNull())
             cell.status = status;
@@ -1598,8 +1634,21 @@ void QVThumbnailStrip::drawContent(QPainter &painter) const
     painter.restore();
 }
 
-void QVThumbnailStrip::updateRendering(const bool contentChanged, const QRect &changedCell)
+void QVThumbnailStrip::queuePreviewRendering(const QRect &changedCell)
 {
+    pendingPreviewDamage |= changedCell;
+    if (!previewRenderTimer.isActive())
+        previewRenderTimer.start();
+}
+
+void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedCell)
+{
+    if (contentChanged && !pendingPreviewDamage.isNull()) {
+        if (!changedCell.isNull())
+            changedCell |= pendingPreviewDamage;
+        previewRenderTimer.stop();
+        pendingPreviewDamage = { };
+    }
     if (panel.isEmpty())
         return;
     const bool native = presentation.usesNativeHDRNavigationOverlay();
@@ -1645,8 +1694,8 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, const QRect &c
             if (cell.index == currentIndex && !focused)
                 selectionRect = cell.rect.adjusted(1, 1, -1, -1).translated(-panel.topLeft());
             const bool waiting = cell.path == waitingPath;
-            const int style =
-                    int(cell.status) * 8 + int(hovered) + 2 * int(focused) + 4 * int(waiting);
+            const int style = 8 * int(cell.status == PreviewStatus::Unavailable) + int(hovered)
+                    + 2 * int(focused) + 4 * int(waiting);
             const auto source = cell.preview.cacheKey();
             const QSize tilePixels(qCeil(cell.rect.width() * scale),
                                    qCeil(cell.rect.height() * scale));

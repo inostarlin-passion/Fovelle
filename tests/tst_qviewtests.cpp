@@ -666,6 +666,13 @@ private slots:
     void testThumbnailLoopDeduplication();
     void testThumbnailIncrementalDrawing();
     void testThumbnailIncrementalDrawing_data();
+    void testThumbnailPreviewKeepsGuiResponsive();
+    void testThumbnailPreviewResizeRetainsDemand();
+    void testFileInfoKeepsGuiResponsive();
+    void testConversionSourceAdmissionKeepsGuiResponsive();
+    void testFrameExportKeepsGuiResponsive();
+    void testRecentOpenKeepsGuiResponsive();
+    void testRecentAuditIgnoresSupersededList();
 
     void testDeleteConfirmationKeepsTarget();
     void testDeleteConfirmationRejectsReplacement();
@@ -5271,8 +5278,8 @@ void FeatureTests::testFileInfoModifiedUsesUiLanguageFormats()
         dialog.setInfo(fileInfo, QSize(32, 32), 0);
         auto *modifiedLabel = dialog.findChild<QLabel *>(QStringLiteral("modifiedLabel"));
         QVERIFY(modifiedLabel);
-        QCOMPARE(modifiedLabel->text(),
-                 QVInfoDialog::formatModifiedDateTime(fileInfo.lastModified(), language));
+        QTRY_COMPARE(modifiedLabel->text(),
+                     QVInfoDialog::formatModifiedDateTime(fileInfo.lastModified(), language));
         Q_UNUSED(expected)
     }
 }
@@ -17486,5 +17493,7 @@ int main(int argc, char *argv[])
 #include "performance_acceptance.inc"
 
 #include "conversion_acceptance.inc"
+
+#include "responsive_ui_acceptance.inc"
 
 #include "hdr_navigation_acceptance.inc"

@@ -74,7 +74,10 @@ public:
     };
 
     using ReadFunction = std::function<Result(const QString &, int, bool)>;
-    explicit QVImageLoader(QObject *parent = nullptr, ReadFunction read = { });
+    using VersionReader = std::function<QByteArray(const QString &)>;
+    static QByteArray fileVersion(const QString &path);
+    explicit QVImageLoader(QObject *parent = nullptr, ReadFunction read = { },
+                           VersionReader readVersion = fileVersion);
     ~QVImageLoader() override;
 
     void setLargestDimension(int value);
@@ -84,10 +87,8 @@ public:
 
     quint64 requestImage(const QString &absoluteFilePath, bool forceReload = false,
                          std::shared_ptr<void> sourceLifetime = { }, int imageIndex = -1);
-    static QByteArray fileVersion(const QString &path);
     static Result readComparisonImage(const QString &path);
     static Result readThumbnailFallback(const QString &path, int largestDimension);
-    using VersionReader = std::function<QByteArray(const QString &)>;
     quint64 requestVersionedImage(const QString &path, const QByteArray &version,
                                   VersionReader readVersion = fileVersion);
     void setDesiredImages(const QList<DesiredImage> &desiredImages);
@@ -129,6 +130,7 @@ private:
         QString key;
         QByteArray expectedVersion;
         bool validating = false;
+        bool revalidateAfterDecode = false;
     };
 
     static QString normalizePath(const QString &path);
@@ -151,6 +153,7 @@ private:
     QHash<QString, Entry> entries;
     std::optional<PendingRequest> pendingRequest;
     ReadFunction readFunction;
+    VersionReader versionReader;
     QString displayedPath;
     bool asyncWorkShutDown{ false };
 

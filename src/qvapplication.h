@@ -53,6 +53,7 @@ public:
     void recentsMenuUpdated();
 
     void invalidateFolderListings() { emit folderListingsInvalidated(); }
+    void saveAnimationFrame(const QImage &frame, const QString &fileName, QWidget *owner);
 
     void addToActiveWindows(MainWindow *window);
 
@@ -192,6 +193,8 @@ private:
 
     QStringList pendingFileOpenPaths;
     bool fileOpenDispatchScheduled{ false };
+    int pendingFrameExports = 0;
+    bool quitAfterFrameExports = false;
 };
 
 #endif // QVAPPLICATION_H

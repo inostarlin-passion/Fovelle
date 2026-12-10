@@ -16,6 +16,8 @@
 #include <QMessageBox>
 #include <QFontDatabase>
 #include <QIcon>
+#include <QImageWriter>
+#include <QSaveFile>
 #include <QStyleHints>
 #include <QUrl>
 #include <QElapsedTimer>
@@ -155,6 +157,11 @@ bool QVApplication::event(QEvent *event)
         else if (stateEvent->applicationState() == Qt::ApplicationInactive)
             emit applicationBecameInactive();
     } else if (event->type() == QEvent::Quit) {
+        if (pendingFrameExports > 0) {
+            quitAfterFrameExports = true;
+            event->ignore();
+            return true;
+        }
         if (ConversionDialog::deferExit([](bool proceed) {
                 if (proceed)
                     QTimer::singleShot(0, qApp, &QCoreApplication::quit);
@@ -172,6 +179,48 @@ bool QVApplication::event(QEvent *event)
         isSessionStateSaveRequested = result == SessionSaveDecision::Yes;
     }
     return QApplication::event(event);
+}
+
+void QVApplication::saveAnimationFrame(const QImage &frame, const QString &fileName, QWidget *owner)
+{
+    ++pendingFrameExports;
+    const auto ticket = QvAsync::run(
+            *this,
+            [frame, fileName]() -> QString {
+                const auto format = QFileInfo(fileName).suffix().toLatin1().toLower();
+                if (format.isEmpty() || !QImageWriter::supportedImageFormats().contains(format))
+                    return MainWindow::tr("Unsupported image format: %1")
+                            .arg(QString::fromLatin1(format));
+
+                QSaveFile output(fileName);
+                if (!output.open(QIODevice::WriteOnly))
+                    return output.errorString();
+                QImageWriter writer(&output, format);
+                writer.setQuality(100);
+                if (!writer.write(frame)) {
+                    output.cancelWriting();
+                    return writer.errorString();
+                }
+                return output.commit() ? QString() : output.errorString();
+            },
+            [this, fileName, owner = QPointer<QWidget>(owner)](const QString &error) {
+                --pendingFrameExports;
+                if (error.isEmpty()) {
+                    invalidateFolderListings();
+                } else {
+                    NativeDialogs::showMessage(QMessageBox::Critical,
+                                               MainWindow::tr("Could not save %1:\n%2")
+                                                       .arg(QFileInfo(fileName).fileName(), error),
+                                               { }, QMessageBox::Ok,
+                                               owner && owner->isVisible() ? owner.data()
+                                                                           : activeWindow());
+                }
+                if (pendingFrameExports == 0 && std::exchange(quitAfterFrameExports, false))
+                    QTimer::singleShot(0, this, &QCoreApplication::quit);
+            },
+            0, QvAsync::Lane::FrameExport);
+    if (ticket->canceled.load())
+        --pendingFrameExports;
 }
 
 void QVApplication::queueFileOpen(const QString &file)

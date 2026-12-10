@@ -24,14 +24,12 @@
 #include <QDesktopServices>
 #include <QContextMenuEvent>
 #include <QImageWriter>
-#include <QSaveFile>
 #include <sys/stat.h>
 #include <QImage>
 #include <QSettings>
 #include <QStyle>
 #include <QIcon>
 #include <QLocale>
-#include <QMimeDatabase>
 #include <QScreen>
 #include <QCursor>
 #include <QInputDialog>
@@ -1601,11 +1599,12 @@ void MainWindow::shortcutsUpdated()
 
 void MainWindow::openRecent(int i)
 {
-    const QString &filePath = qvApp->getActionManager().getRecentsList().value(i).filePath;
-    if (!QFile::exists(filePath)) {
-        qvApp->getActionManager().auditRecentsList(true);
-    }
+    auto &actions = qvApp->getActionManager();
+    const QString filePath = actions.getRecentsList().value(i).filePath;
+    if (filePath.isEmpty())
+        return;
     graphicsView->loadFile(filePath);
+    actions.auditMissingRecents(filePath);
     cancelSlideshow();
 }
 
@@ -2450,7 +2449,7 @@ void MainWindow::deleteTarget(const DeleteTarget &target, bool permanent)
         return;
     }
 
-    qvApp->getActionManager().auditRecentsList(true);
+    qvApp->getActionManager().auditMissingRecents();
     qvApp->invalidateFolderListings();
 
     auto afterDelete = qvApp->getSettingsManager().getEnum<Qv::AfterDelete>("afterdelete");
@@ -2734,37 +2733,6 @@ QStringList MainWindow::frameExportNameFilters()
     return { QVApplication::tr("Supported Images") + " (" + patterns.join(' ') + ')' };
 }
 
-bool MainWindow::saveFrameImage(const QImage &frame, const QString &fileName)
-{
-    const QByteArray format = QFileInfo(fileName).suffix().toLatin1().toLower();
-    QString error;
-    if (format.isEmpty() || !QImageWriter::supportedImageFormats().contains(format)) {
-        error = tr("Unsupported image format: %1").arg(QString::fromLatin1(format));
-    } else {
-        QSaveFile output(fileName);
-        if (!output.open(QIODevice::WriteOnly)) {
-            error = output.errorString();
-        } else {
-            QImageWriter writer(&output, format);
-            writer.setQuality(100);
-            if (!writer.write(frame)) {
-                error = writer.errorString();
-                output.cancelWriting();
-            } else if (!output.commit()) {
-                error = output.errorString();
-            } else {
-                qvApp->invalidateFolderListings();
-                return true;
-            }
-        }
-    }
-    NativeDialogs::showMessage(
-            QMessageBox::Critical,
-            tr("Could not save %1:\n%2").arg(QFileInfo(fileName).fileName(), error), { },
-            QMessageBox::Ok, this);
-    return false;
-}
-
 bool MainWindow::canConvertImage() const
 {
     const auto &details = activeImageView()->getCurrentFileDetails();
@@ -2803,8 +2771,9 @@ void MainWindow::saveFrameAs()
     saveDialog->setDefaultSuffix("png");
     saveDialog->setAcceptMode(QFileDialog::AcceptSave);
     NativeDialogs::applyTheme(saveDialog);
-    connect(saveDialog, &QFileDialog::fileSelected, this,
-            [this, frame](const QString &fileName) { saveFrameImage(frame, fileName); });
+    connect(saveDialog, &QFileDialog::fileSelected, this, [this, frame](const QString &fileName) {
+        qvApp->saveAnimationFrame(frame, fileName, this);
+    });
     if (resumeOnClose) {
         const auto resumePlayback = connect(saveDialog, &QFileDialog::finished, this, [this] {
             if (!isClosing && !isComparing()

@@ -39,6 +39,8 @@ private slots:
     void testPromotesRunningPreload();
     void testLargeJpegPublishesOnlyFullImage();
     void testSharesAcrossWindows();
+    void testSlowVersionProbeDoesNotBlockOrDecodeSuperseded();
+    void testSubscriberDuringFinalVersionProbeReadsReplacement();
     void testImageLoaderCacheAndAttachment();
     void testImageLoaderRetainedDuringDelivery();
     void testImageLoaderForegroundRequestPreservesCache();
@@ -210,6 +212,106 @@ void ImageLoaderLifecycleTests::testSharesAcrossWindows()
     QCOMPARE(ready.first().first().toULongLong(), id);
     QCOMPARE(firstStarted.size(), 1);
     QCOMPARE(secondStarted.size(), 0);
+}
+
+void ImageLoaderLifecycleTests::testSlowVersionProbeDoesNotBlockOrDecodeSuperseded()
+{
+    QTemporaryDir directory;
+    const auto first = createTestImage(directory, "slow-version", Qt::red);
+    const auto second = createTestImage(directory, "next-version", Qt::blue);
+    QVERIFY(!first.isEmpty() && !second.isEmpty());
+    auto entered = std::make_shared<QSemaphore>();
+    auto release = std::make_shared<QSemaphore>();
+    auto returned = std::make_shared<QSemaphore>();
+    auto firstReads = std::make_shared<std::atomic<int>>(0);
+    auto firstProbes = std::make_shared<std::atomic<int>>(0);
+    auto ranOnGui = std::make_shared<std::atomic<bool>>(false);
+    auto *guiThread = QThread::currentThread();
+    const auto unblock = qScopeGuard([release] { release->release(); });
+
+    QVImageLoader loader(
+            nullptr,
+            [first, firstReads](const QString &path, int, bool) {
+                if (path == first)
+                    ++*firstReads;
+                QVImageLoader::Result result;
+                result.absoluteFilePath = path;
+                result.image = QImage(path);
+                return result;
+            },
+            [=](const QString &path) {
+                if (QThread::currentThread() == guiThread) {
+                    *ranOnGui = true;
+                } else if (path == first && ++*firstProbes == 1) {
+                    entered->release();
+                    release->tryAcquire(1, 5000);
+                    returned->release();
+                }
+                return QVImageLoader::fileVersion(path);
+            });
+    QSignalSpy ready(&loader, &QVImageLoader::imageReady);
+    loader.requestImage(first);
+    QVERIFY(!ranOnGui->load());
+    QTRY_COMPARE(entered->available(), 1);
+    bool heartbeat = false;
+    QTimer::singleShot(0, &loader, [&] { heartbeat = true; });
+    QTRY_VERIFY(heartbeat);
+    QVERIFY(ready.isEmpty());
+
+    const auto latest = loader.requestImage(second);
+    release->release();
+    QTRY_COMPARE(ready.size(), 1);
+    QCOMPARE(ready.first().first().toULongLong(), latest);
+    const auto result = qvariant_cast<QVImageLoader::Result>(ready.first().last());
+    QCOMPARE(result.absoluteFilePath, second);
+    QVERIFY(!result.image.isNull());
+    QTRY_COMPARE(returned->available(), 1);
+    QVERIFY(QvAsync::drain(2000));
+    QCOMPARE(firstReads->load(), 0);
+    QCOMPARE(firstProbes->load(), 1);
+    QVERIFY(!ranOnGui->load());
+}
+
+void ImageLoaderLifecycleTests::testSubscriberDuringFinalVersionProbeReadsReplacement()
+{
+    QTemporaryDir directory;
+    const auto path = createTestImage(directory, "replaced", Qt::red);
+    QVERIFY(!path.isEmpty());
+    const auto original = QVImageLoader::fileVersion(path);
+    auto entered = std::make_shared<QSemaphore>();
+    auto release = std::make_shared<QSemaphore>();
+    auto probes = std::make_shared<std::atomic<int>>(0);
+    const auto unblock = qScopeGuard([release] { release->release(); });
+    QVImageLoader first(nullptr, { }, [=](const QString &source) {
+        const auto version = QVImageLoader::fileVersion(source);
+        if (++*probes == 2) {
+            entered->release();
+            release->tryAcquire(1, 5000);
+        }
+        return version;
+    });
+    QVImageLoader second;
+    QSignalSpy firstReady(&first, &QVImageLoader::imageReady);
+    QSignalSpy secondReady(&second, &QVImageLoader::imageReady);
+    first.requestImage(path);
+    QTRY_COMPARE(entered->available(), 1);
+    QImage replacement(120, 60, QImage::Format_RGB32);
+    replacement.fill(Qt::blue);
+    QVERIFY(replacement.save(path));
+    const auto updated = QVImageLoader::fileVersion(path);
+    QVERIFY(updated != original);
+    second.requestImage(path);
+    QTRY_COMPARE(secondReady.size(), 1);
+    QVERIFY(firstReady.isEmpty());
+    const auto latest = qvariant_cast<QVImageLoader::Result>(secondReady.first().last());
+    QCOMPARE(latest.fileVersionStamp, updated);
+    QCOMPARE(latest.image.pixelColor(latest.image.rect().center()), QColor(Qt::blue));
+
+    release->release();
+    QTRY_COMPARE(firstReady.size(), 1);
+    const auto earlier = qvariant_cast<QVImageLoader::Result>(firstReady.first().last());
+    QCOMPARE(earlier.fileVersionStamp, original);
+    QCOMPARE(earlier.image.pixelColor(earlier.image.rect().center()), QColor(Qt::red));
 }
 
 void ImageLoaderLifecycleTests::testImageLoaderPriorities()

@@ -168,7 +168,7 @@ void WindowBehaviorTests::testFrameExportRejected()
     auto *dialog = openFrameDialog(window);
     QVERIFY(dialog);
     chooseFrameFile(dialog, path);
-    QVERIFY(fixAlertVisible(window));
+    QTRY_VERIFY(fixAlertVisible(window));
     QFile file(path);
     QVERIFY(file.open(QIODevice::ReadOnly));
     QCOMPARE(file.readAll(), QByteArray("sentinel"));
@@ -180,8 +180,8 @@ void WindowBehaviorTests::testFrameExportRejected()
         QVERIFY(sentinel.open(QIODevice::WriteOnly));
         sentinel.write("sentinel");
     }
-    QVERIFY(!window.saveFrameImage(QImage(), emptyTarget));
-    QVERIFY(fixAlertVisible(window));
+    qvApp->saveAnimationFrame(QImage(), emptyTarget, &window);
+    QTRY_VERIFY(fixAlertVisible(window));
     QFile sentinel(emptyTarget);
     QVERIFY(sentinel.open(QIODevice::ReadOnly));
     QCOMPARE(sentinel.readAll(), QByteArray("sentinel"));
@@ -216,7 +216,7 @@ void WindowBehaviorTests::testFrameExportWrite()
     auto *dialog = openFrameDialog(window);
     QVERIFY(dialog);
     chooseFrameFile(dialog, targetDir);
-    QVERIFY(fixAlertVisible(window));
+    QTRY_VERIFY(fixAlertVisible(window));
     QFile sentinel(targetDir + "/sentinel");
     QVERIFY(sentinel.open(QIODevice::ReadOnly));
     QCOMPARE(sentinel.readAll(), QByteArray("unchanged"));
@@ -227,6 +227,7 @@ void WindowBehaviorTests::testFrameExportWrite()
     const QImage expected = window.graphicsView->getLoadedMovie().currentImage();
     const QString target = dir.filePath("frame.PNG");
     chooseFrameFile(dialog, target);
+    QTRY_VERIFY(QFile::exists(target));
     QVERIFY(!fixAlertVisible(window));
     QCOMPARE(QImage(target).convertToFormat(QImage::Format_RGBA8888),
              expected.convertToFormat(QImage::Format_RGBA8888));
@@ -258,6 +259,7 @@ void WindowBehaviorTests::testFrameExportSnapshot()
     QTRY_VERIFY(window.graphicsView->getLoadedMovie().currentImage() != expected);
     const QString target = dir.filePath("snapshot.png");
     chooseFrameFile(dialog, target);
+    QTRY_VERIFY(QFile::exists(target));
     QCOMPARE(QImage(target).convertToFormat(QImage::Format_RGBA8888),
              expected.convertToFormat(QImage::Format_RGBA8888));
 }

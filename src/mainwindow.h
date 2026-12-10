@@ -265,7 +265,6 @@ private:
     void deleteTarget(const DeleteTarget &target, bool permanent);
 
     static QStringList frameExportNameFilters();
-    bool saveFrameImage(const QImage &frame, const QString &fileName);
 
     qreal boundaryHintOpacity() const;
     void setBoundaryHintOpacity(qreal opacity);

@@ -13,11 +13,11 @@ class ConversionOpeningContract(unittest.TestCase):
         self.assertIn("!singleOpening->thumbnailReady", present)
         self.assertLess(present.index("fitWindow();"), present.index("presentEditor();"))
         self.assertNotIn("windowFit.start(", present)
-        preview = source.split("void finishPreview()", 1)[1].split("void updatePreviewFeedback()", 1)[0]
+        preview = source.split("void finishPreview(", 1)[1].split("void updatePreviewFeedback()", 1)[0]
         self.assertLess(preview.index("revision != probeRevision"), preview.index("plan = incoming"))
         thumb = source.split("void requestThumbnail(", 1)[1].split("QLineEdit *dimension(", 1)[0]
         self.assertLess(thumb.index("generation != thumbnailGeneration"), thumb.index("thumbnailReady = true"))
-        self.assertIn("QtConcurrent::run(&pool", source)
+        self.assertIn("QvAsync::Lane::ConversionPreview", source)
 
 
 if __name__ == "__main__":

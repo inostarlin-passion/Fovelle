@@ -400,6 +400,11 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
     }
 
     QImage readImage = readData.image;
+    loadedThumbnailSource = !readData.fileVersionStamp.isEmpty() && !readData.sourceLifetime
+                    && readData.imageIndex == 0 && !readData.playback.animated
+                    && !readImage.isNull() && qMax(readImage.width(), readImage.height()) <= 2048
+            ? ThumbnailSource{ displayedResources, readImage }
+            : ThumbnailSource{ };
     const QColorSpace targetColorSpace = getTargetColorSpace();
     if (!readImage.isNull()) {
         handleColorSpaceConversion(readImage, targetColorSpace);
@@ -520,6 +525,7 @@ void QVImageCore::closeImage(const bool stayInDir)
 void QVImageCore::loadEmptyPixmap()
 {
     loadedPixmap = QPixmap();
+    loadedThumbnailSource = { };
     loadedVectorImage = { };
     loadedSDRImage.reset();
     loadedHDRImage.reset();

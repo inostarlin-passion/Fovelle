@@ -3,6 +3,7 @@
 
 #include <QDialog>
 #include <functional>
+#include "asyncwork.h"
 #include "colorinformation.h"
 #include <QDateTime>
 #include <QFileInfo>
@@ -42,6 +43,16 @@ protected:
     void changeEvent(QEvent *event) override;
 
 private:
+    struct FileMetadata
+    {
+        bool exists = false;
+        qint64 size = 0;
+        QDateTime created;
+        QDateTime modified;
+        QString format;
+    };
+
+    void updateFileMetadata();
     void updateColorInfo(bool refreshMetadata = false);
     void fitToContent();
     std::function<QvColor::Information()> colorInfoProvider;
@@ -54,6 +65,8 @@ private:
     QLabel *sequencePosition;
 
     QFileInfo fileInfo;
+    FileMetadata fileMetadata;
+    QvAsync::Ticket metadataTicket;
     QSize imageSize;
     int frameCount{ 0 };
     QString cameraModel;

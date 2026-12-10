@@ -63,6 +63,26 @@ QThreadPool &thumbnailPool(QvAsync::Lane lane)
     return lane == QvAsync::Lane::ThumbnailDecode ? decode : metadata;
 }
 
+QThreadPool &fileMetadataPool()
+{
+    struct Pool : QThreadPool
+    {
+        Pool() { setMaxThreadCount(2); }
+    };
+    static Pool instance;
+    return instance;
+}
+
+QThreadPool &frameExportPool()
+{
+    struct Pool : QThreadPool
+    {
+        Pool() { setMaxThreadCount(1); }
+    };
+    static Pool instance;
+    return instance;
+}
+
 QThreadPool &conversionPool(QvAsync::Lane lane)
 {
     struct Pool : QThreadPool
@@ -91,6 +111,10 @@ QThreadPool &threadPool(QvAsync::Lane lane)
     case QvAsync::Lane::ThumbnailDecode:
     case QvAsync::Lane::ThumbnailActivation:
         return thumbnailPool(lane);
+    case QvAsync::Lane::FileMetadata:
+        return fileMetadataPool();
+    case QvAsync::Lane::FrameExport:
+        return frameExportPool();
     case QvAsync::Lane::ConversionPreview:
     case QvAsync::Lane::ConversionEstimate:
     case QvAsync::Lane::ConversionThumbnail:
@@ -191,6 +215,8 @@ bool drainPools(int timeoutMs, bool reopen)
                                    &comparisonPool(),
                                    &thumbnailPool(Lane::ThumbnailDecode),
                                    &thumbnailPool(Lane::ThumbnailActivation),
+                                   &fileMetadataPool(),
+                                   &frameExportPool(),
                                    &conversionPool(Lane::ConversionPreview),
                                    &conversionPool(Lane::ConversionEstimate),
                                    &conversionPool(Lane::ConversionThumbnail) };

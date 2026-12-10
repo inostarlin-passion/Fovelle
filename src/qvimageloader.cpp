@@ -50,6 +50,7 @@ struct QVImageLoader::DecodeTask
     QHash<QVImageLoader *, Callback> subscribers;
     std::atomic<int> priority{ 0 };
     std::atomic<bool> claimed{ false };
+    std::atomic<bool> finishing{ false };
     QvAsync::Ticket ticket = std::make_shared<QvAsync::State>();
     std::function<void()> work;
     QString identity;
@@ -85,8 +86,8 @@ struct QVImageLoader::DecodeTask
     }
 };
 
-QVImageLoader::QVImageLoader(QObject *parent, ReadFunction read)
-    : QObject(parent), readFunction(std::move(read))
+QVImageLoader::QVImageLoader(QObject *parent, ReadFunction read, VersionReader readVersion)
+    : QObject(parent), readFunction(std::move(read)), versionReader(std::move(readVersion))
 {
     auto *pressureTimer = new QTimer(this);
     pressureTimer->setInterval(250);
@@ -150,6 +151,7 @@ quint64 QVImageLoader::request(const QString &path, bool forceReload,
     pendingRequest = PendingRequest{ requestId, key, std::move(expectedVersion) };
     if (entry.state == State::Loading) {
         auto task = entry.task;
+        pendingRequest->revalidateAfterDecode = task->finishing.load();
         entry.reloadAfterFinish |= forceReload;
         if (task->priority.exchange(0) > 0 && !task->claimed)
             DecodeTask::schedule(task, 0);
@@ -604,7 +606,8 @@ void QVImageLoader::queueCachedDelivery(quint64 requestId, const QString &key)
     const auto path = entry->path;
     const auto version = entry->result->fileVersionStamp;
     foregroundValidationTicket = QvAsync::run(
-            *this, [path, version] { return fileVersion(path) == version; },
+            *this,
+            [path, version, readVersion = versionReader] { return readVersion(path) == version; },
             [this, requestId, key](bool matches) {
                 foregroundValidationTicket.reset();
                 if (!pendingRequest || pendingRequest->id != requestId)
@@ -708,15 +711,12 @@ void QVImageLoader::startJob(const QString &key)
     const int priority = entry->priority;
     const auto read = readFunction;
     const auto sourceLifetime = entry->sourceLifetime;
-    const auto initialVersion = fileVersion(path);
-    // The version includes device and inode as well as content change times.
-    // Keep the path in the key because orientation and fallback readers may
-    // dispatch on its suffix and the delivered result carries that path.
-    const auto identity = key + QChar(u'\0') + QString::fromLatin1(initialVersion)
-            + (read ? QString::number(quintptr(this)) : QString());
+    // The path, dimensions and page define shareable work. The worker samples
+    // the file's identity while it owns the read.
+    const auto identity = read ? key + QChar(u'\0') + QString::number(quintptr(this)) : key;
     auto &registry = DecodeTask::registry();
     auto task = registry.value(identity).lock();
-    const bool create = !task || task->ticket->canceled;
+    const bool create = !task || task->ticket->canceled || task->finishing.load();
     if (create) {
         task = std::make_shared<DecodeTask>();
         task->priority = priority;
@@ -724,13 +724,16 @@ void QVImageLoader::startJob(const QString &key)
         registry.insert(identity, task);
         const auto weak = std::weak_ptr<DecodeTask>(task);
         const auto relay = QvAsync::relayFor(DecodeTask::receiver());
-        task->work = [weak, read, path, dimension, imageIndex, initialVersion, sourceLifetime,
-                      identity, relay] {
+        task->work = [weak, read, readVersion = versionReader, path, dimension, imageIndex,
+                      sourceLifetime, identity, relay] {
             const auto active = weak.lock();
             if (!active)
                 return;
             const auto previous = QvAsync::setCurrentTicket(active->ticket);
             const auto restore = qScopeGuard([&] { QvAsync::setCurrentTicket(previous); });
+            if (QvAsync::isCanceled())
+                return;
+            const auto initialVersion = readVersion(path);
             Result result;
             if (!QvAsync::isCanceled()) {
                 try {
@@ -741,7 +744,13 @@ void QVImageLoader::startJob(const QString &key)
                     result.errorData = ErrorData{ 0, tr("Not enough memory to load this image.") };
                 }
             }
-            const bool changed = fileVersion(path) != initialVersion;
+            // Freeze subscriptions before the last observation, so a request
+            // arriving after it begins resolves the file on its own.
+            active->finishing.store(true);
+            if (QvAsync::isCanceled())
+                return;
+            const auto finalVersion = readVersion(path);
+            const bool changed = finalVersion != initialVersion;
             if (!changed)
                 result.fileVersionStamp = initialVersion;
             result.sourceLifetime = sourceLifetime;
@@ -808,7 +817,11 @@ void QVImageLoader::jobFinished(const QString &key, quint64 generation, Result r
 
     entry->state = State::Cached;
     entry->result = std::move(result);
-    if (visible)
-        deliverResult(pendingRequest->id, key);
+    if (visible) {
+        if (pendingRequest->revalidateAfterDecode && !entry->result->fileVersionStamp.isEmpty())
+            queueCachedDelivery(pendingRequest->id, key);
+        else
+            deliverResult(pendingRequest->id, key);
+    }
     startReadyJobs();
 }

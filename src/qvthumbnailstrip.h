@@ -46,6 +46,7 @@ public:
         QImage preview;
         PreviewStatus status = PreviewStatus::NotRequested;
         QSize requestedPreviewSize;
+        QSize completedPreviewSize;
         QImage tile;
         qint64 tileSource = 0;
         int tileStyle = -1;
@@ -112,7 +113,8 @@ private:
     void scrollBy(qreal slotDelta);
     bool shiftVisibleCells(qreal previous, qreal next);
     void requestPreviews();
-    void updateRendering(bool contentChanged, const QRect &changedCell = { });
+    void queuePreviewRendering(const QRect &changedCell);
+    void updateRendering(bool contentChanged, QRect changedCell = { });
     void drawContent(QPainter &painter) const;
     QString previewStatusText(PreviewStatus status) const;
     void syncWatch();
@@ -144,6 +146,8 @@ private:
     QTimer gestureTimer;
     QTimer validationTimer;
     QTimer directoryChangeTimer;
+    QTimer previewRenderTimer;
+    QRect pendingPreviewDamage;
     std::unique_ptr<ThumbnailWatch> watch;
     QTimer wheelSequenceTimer;
     QVariantAnimation fade;

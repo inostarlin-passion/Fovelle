@@ -22,28 +22,36 @@ class ImportantFixes(unittest.TestCase):
         self.assertIn('NAME FovelleImportantFixes', self.source('tests/CMakeLists.txt'))
 
     def test_static_l1(self):
-        self.assertIn('QvAsync::Ticket ticket;', self.source('src/qvimageloader.h'))
-        self.assertIn('cancelUnwantedJobs();', self.source('src/qvimageloader.cpp'))
+        source = self.source('src/qvimageloader.cpp')
+        self.assertIn('QvAsync::Ticket ticket = std::make_shared<QvAsync::State>()', source)
+        self.assertRegex(source, r'(?s)void QVImageLoader::cancelUnwantedJobs\(\).*?detach\(\*it\)')
         self.registered('testLoaderSupersessionCancellation')
 
     def test_static_l2(self):
-        self.assertIn('nextJobGeneration', self.source('src/qvimageloader.cpp'))
-        self.assertIn('QvAsync::cancel(it->ticket)', self.source('src/qvimageloader.cpp'))
+        source = self.source('src/qvimageloader.cpp')
+        self.assertIn('nextJobGeneration', source)
+        self.assertIn('entry->generation != generation', source)
+        self.assertRegex(source, r'(?s)task->subscribers.remove\(this\).*?task->subscribers.isEmpty\(\).*?QvAsync::cancel\(task->ticket\)')
         self.registered('testLoaderCancellationLifecycle')
 
     def test_static_l3(self):
         source = self.source('src/asyncwork.cpp')
-        self.assertIn('foregroundPool()', source)
-        self.assertIn('setMaxThreadCount(2)', source)
-        self.assertIn('foregroundPool().clear()', source)
-        self.assertIn('QElapsedTimer', source)
+        foreground = source.split('QThreadPool &foregroundPool()', 1)[1].split('QThreadPool &vectorPool()', 1)[0]
+        self.assertIn('setMaxThreadCount(2)', foreground)
+        self.assertIn('case QvAsync::Lane::Foreground:\n        return foregroundPool();', source)
+        self.assertIn('&foregroundPool()', source.split('bool drainPools(', 1)[1])
+        self.assertIn('priority > 0 ? QvAsync::Lane::Shared : QvAsync::Lane::Foreground',
+                      self.source('src/qvimageloader.cpp'))
         self.registered('testLoaderForegroundIsolation')
 
     def test_static_l4(self):
-        source = self.source('src/asyncwork.cpp')
-        self.assertIn('waitForPool(pool(), remaining())', source)
-        self.assertIn('waitForPool(foregroundPool(), remaining())', source)
-        self.assertIn('sharedComplete && foregroundComplete', source)
+        drain = self.source('src/asyncwork.cpp').split('bool drainPools(', 1)[1]
+        for pool in ('pool', 'foregroundPool', 'fileMetadataPool', 'frameExportPool'):
+            self.assertIn(f'&{pool}()', drain)
+        self.assertIn('lane->clear()', drain)
+        self.assertIn('timeoutMs - static_cast<int>(elapsed.elapsed())', drain)
+        self.assertIn('complete &= waitForPool(*lane, remaining())', drain)
+        self.assertIn('if (complete && reopen)', drain)
         self.registered('testLoaderPoolBoundAndDrain')
 
     def test_static_u1(self):
@@ -65,8 +73,9 @@ class ImportantFixes(unittest.TestCase):
         self.registered('testFrameExportFormats')
 
     def test_static_e2(self):
-        self.assertIn('Unsupported image format: %1', self.source('src/mainwindow.cpp'))
-        self.assertIn('Could not save %1:', self.source('src/mainwindow.cpp'))
+        self.assertIn('MainWindow::tr("Unsupported image format: %1")',
+                      self.source('src/qvapplication.cpp'))
+        self.assertIn('MainWindow::tr("Could not save %1:', self.source('src/qvapplication.cpp'))
         for path in (ROOT / 'i18n').glob('qview_*.ts'):
             messages = {m.findtext('source'): m.findtext('translation')
                         for c in ET.parse(path).getroot().findall('context')
@@ -80,10 +89,10 @@ class ImportantFixes(unittest.TestCase):
         self.registered('testFrameExportRejected')
 
     def test_static_e3(self):
-        source = self.source('src/mainwindow.cpp')
+        source = self.source('src/qvapplication.cpp')
         self.assertIn('QSaveFile', source)
         self.assertIn('output.commit()', source)
-        self.assertIn('[this, frame]', source)
+        self.assertIn('[this, frame]', self.source('src/mainwindow.cpp'))
         self.registered('testFrameExportWrite')
         self.registered('testFrameExportSnapshot')
 
