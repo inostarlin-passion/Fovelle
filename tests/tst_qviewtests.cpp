@@ -210,6 +210,13 @@ private slots:
     void testColorSvgWideGamut_data();
     void testColorSvgWideGamut();
     void testColorSvgMixedPaints();
+    void testSvgCssTheme_data();
+    void testSvgCssTheme();
+    void testSvgCssZoomTile();
+    void testSvgCssFallback_data();
+    void testSvgCssFallback();
+    void testSvgCssWideColor();
+    void testSvgCssOriginal();
     void testColorNetpbm_data();
     void testColorNetpbm();
     void testColorNativeMultiImage();
@@ -17301,6 +17308,7 @@ void WindowBehaviorTests::testViewportImageRemainsSharpAfterFocusLoss()
 
 #include "zoom_color_acceptance.inc"
 #include "color_rendering_acceptance.inc"
+#include "svg_css_acceptance.inc"
 #include "vector_performance_acceptance.inc"
 #include "vector_pipeline_acceptance.inc"
 #include "viewport_acceptance.inc"

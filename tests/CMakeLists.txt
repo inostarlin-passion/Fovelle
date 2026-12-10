@@ -33,6 +33,14 @@ option(FOVELLE_REQUIRE_PORTABLE_HDR "Require real portable HDR regressions (no s
 option(FOVELLE_EXTENDED_TESTS "Register the full historical regression matrix (long-running)" OFF)
 option(FOVELLE_REGRESSION_TESTS "Register the CI regression suite" OFF)
 
+add_test(NAME FovelleSvgCssStatic COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/svg_css_static.py)
+add_test(NAME FovelleSvgCssDynamic COMMAND fovelle_tests
+    testSvgCssTheme testSvgCssZoomTile testSvgCssFallback testSvgCssWideColor)
+set_tests_properties(FovelleSvgCssStatic FovelleSvgCssDynamic PROPERTIES LABELS svg TIMEOUT 0)
+set_tests_properties(FovelleSvgCssDynamic PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FOVELLE_TEST_SUITE=ImageLoaderTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 function(fovelle_architecture_test component library)
     set(target fovelle_architecture_${component})
     add_executable(${target} architecture_${component}.cpp)

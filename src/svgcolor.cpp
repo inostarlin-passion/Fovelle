@@ -4,7 +4,9 @@
 #include <QColorTransform>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QImage>
+#include <QRectF>
 #include <QRegularExpression>
 #include <QSet>
 #include <QCryptographicHash>
@@ -81,6 +83,288 @@ QColor parsePaint(const QString &value, QColorSpace *source)
     }
     return QColor(value);
 }
+
+QColor parseOpaqueCssColor(const QString &value, QColorSpace *space)
+{
+    // QColor and CSS order the components of eight-digit hex colors differently.
+    if (value.startsWith('#') && value.size() != 4 && value.size() != 7)
+        return { };
+    const QColor color = parsePaint(value, space);
+    return color.isValid() && color.alphaF() == 1.0 ? color : QColor();
+}
+
+// Split declarations and function arguments without splitting a nested var()
+// fallback, a quoted string or the contents of url().
+QList<QStringView> splitCss(QStringView text, QChar separator)
+{
+    QList<QStringView> parts;
+    qsizetype start = 0;
+    int depth = 0;
+    QChar quote;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar c = text[i];
+        if (c == '\\') {
+            ++i;
+        } else if (!quote.isNull()) {
+            if (c == quote)
+                quote = { };
+        } else if (c == '\'' || c == '"') {
+            quote = c;
+        } else if (c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            if (--depth < 0)
+                return { };
+        } else if (c == separator && depth == 0) {
+            parts.append(text.mid(start, i - start).trimmed());
+            start = i + 1;
+        }
+    }
+    if (depth != 0 || !quote.isNull())
+        return { };
+    parts.append(text.mid(start).trimmed());
+    return parts;
+}
+
+struct CssDeclaration
+{
+    QString value;
+    int priority = 0;
+};
+
+struct SvgTheme
+{
+    QHash<QString, CssDeclaration> properties;
+    CssDeclaration background;
+    QRectF canvas;
+};
+
+bool takeImportant(QString &value)
+{
+    static const QRegularExpression important("!\\s*important\\s*$",
+                                              QRegularExpression::CaseInsensitiveOption);
+    const auto match = important.match(value);
+    if (match.hasMatch())
+        value = value.left(match.capturedStart()).trimmed();
+    return match.hasMatch();
+}
+
+const QRegularExpression &cssComment()
+{
+    static const QRegularExpression pattern("/\\*.*?\\*/",
+                                            QRegularExpression::DotMatchesEverythingOption);
+    return pattern;
+}
+
+// Ranks use specificity within this subset: svg, :root, then inline style.
+// A rank of zero detects custom properties outside the supported root scope.
+bool readThemeDeclarations(const QString &css, int rank, SvgTheme &theme)
+{
+    QString clean = css;
+    clean.remove(cssComment());
+    const auto declarations = splitCss(clean, ';');
+    if (declarations.isEmpty())
+        return false;
+    for (const QStringView declaration : declarations) {
+        const auto colon = declaration.indexOf(':');
+        if (colon < 0)
+            continue;
+        const QString name = declaration.left(colon).trimmed().toString();
+        const bool custom = name.startsWith("--");
+        if (custom && rank == 0)
+            return false;
+        const bool background = rank == 3
+                && (name.compare("background", Qt::CaseInsensitive) == 0
+                    || name.compare("background-color", Qt::CaseInsensitive) == 0);
+        if (!custom && !background)
+            continue;
+        QString value = declaration.mid(colon + 1).trimmed().toString();
+        const int priority = rank + (takeImportant(value) ? 3 : 0);
+        auto &selected = custom ? theme.properties[name] : theme.background;
+        if (priority >= selected.priority)
+            selected = { value, priority };
+    }
+    return true;
+}
+
+bool readThemeStylesheet(QString css, SvgTheme &theme)
+{
+    css.remove(cssComment());
+    qsizetype offset = 0;
+    for (qsizetype open = css.indexOf('{'); open >= 0; open = css.indexOf('{', offset)) {
+        const qsizetype close = css.indexOf('}', open + 1);
+        const qsizetype nested = css.indexOf('{', open + 1);
+        if (close < 0 || (nested >= 0 && nested < close))
+            return false;
+        // Top-level statements such as @import precede a flat rule.
+        const auto prelude = splitCss(QStringView(css).mid(offset, open - offset), ';');
+        if (prelude.isEmpty())
+            return false;
+        const QStringView selector = prelude.constLast();
+        const int rank = selector == QLatin1String("svg") ? 1
+                : selector == QLatin1String(":root")      ? 2
+                                                          : 0;
+        if (!readThemeDeclarations(css.mid(open + 1, close - open - 1), rank, theme))
+            return false;
+        offset = close + 1;
+    }
+    return true;
+}
+
+QRectF svgCanvas(const QXmlStreamAttributes &attributes)
+{
+    const auto viewBox = attributes.value("viewBox").toString().trimmed().split(
+            QRegularExpression("[,\\s]+"), Qt::SkipEmptyParts);
+    if (viewBox.size() == 4) {
+        qreal coordinates[4];
+        for (int i = 0; i < 4; ++i) {
+            bool ok = false;
+            coordinates[i] = viewBox[i].toDouble(&ok);
+            if (!ok || !std::isfinite(coordinates[i]))
+                return { };
+        }
+        return QRectF(coordinates[0], coordinates[1], coordinates[2], coordinates[3]);
+    }
+    const auto length = [](QString value) {
+        if (value.endsWith("px"))
+            value.chop(2);
+        const double result = value.toDouble();
+        return std::isfinite(result) ? result : 0.0;
+    };
+    return QRectF(0, 0, length(attributes.value("width").toString().trimmed()),
+                  length(attributes.value("height").toString().trimmed()));
+}
+
+bool readSvgTheme(const QByteArray &xml, SvgTheme &theme)
+{
+    QXmlStreamReader reader(xml);
+    if (!reader.readNextStartElement() || reader.name() != QLatin1String("svg")
+        || (!reader.namespaceUri().isEmpty()
+            && reader.namespaceUri() != QLatin1String("http://www.w3.org/2000/svg")))
+        return false;
+    const QString rootStyle = reader.attributes().value("style").toString();
+    theme.canvas = svgCanvas(reader.attributes());
+    while (!reader.atEnd()) {
+        reader.readNext();
+        if (!reader.isStartElement())
+            continue;
+        const auto style = reader.attributes().value("style");
+        if (reader.name() == QLatin1String("svg")
+            || (style.contains(QLatin1String("--"))
+                && !readThemeDeclarations(style.toString(), 0, theme)))
+            return false;
+        if (reader.name() == QLatin1String("style")
+            && !readThemeStylesheet(reader.readElementText(), theme))
+            return false;
+    }
+    return !reader.hasError() && readThemeDeclarations(rootStyle, 3, theme);
+}
+
+bool cssFunction(const QString &value, const char *name)
+{
+    return value.startsWith(QLatin1String(name), Qt::CaseInsensitive) && value.endsWith(')');
+}
+
+QString resolveThemePaint(const QString &value, const SvgTheme &theme, QSet<QString> &active,
+                          int &budget, int depth, bool &unsupported);
+
+QString mixThemePaint(const QList<QStringView> &parts, const SvgTheme &theme, QSet<QString> &active,
+                      int &budget, int depth, bool &unsupported)
+{
+    static const QRegularExpression srgb("^in\\s+srgb$", QRegularExpression::CaseInsensitiveOption);
+    if (parts.size() != 3 || !srgb.match(parts[0].toString()).hasMatch())
+        return { };
+    QColor colors[2];
+    double weights[2] = { -1, -1 };
+    static const QRegularExpression percentage(
+            "(?:^|\\s)([+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+))%$");
+    for (int i = 0; i < 2; ++i) {
+        QString paint = parts[i + 1].toString();
+        const auto weight = percentage.match(paint);
+        if (weight.hasMatch()) {
+            weights[i] = weight.captured(1).toDouble() / 100.0;
+            if (weights[i] < 0 || weights[i] > 1)
+                return { };
+            paint = paint.left(weight.capturedStart()).trimmed();
+        }
+        QColorSpace space;
+        paint = resolveThemePaint(paint, theme, active, budget, depth + 1, unsupported);
+        colors[i] = parseOpaqueCssColor(paint, &space);
+        if (!colors[i].isValid() || space != QColorSpace::SRgb)
+            return { };
+    }
+    if (weights[0] < 0 && weights[1] < 0)
+        weights[0] = weights[1] = 0.5;
+    if (weights[0] < 0)
+        weights[0] = 1 - weights[1];
+    if (weights[1] < 0)
+        weights[1] = 1 - weights[0];
+    const double total = weights[0] + weights[1];
+    if (total < 1.0 - 1e-12)
+        return { };
+    const double fraction = weights[0] / total;
+    const auto mix = [&](double first, double second) {
+        return qRound(255 * (first * fraction + second * (1 - fraction)));
+    };
+    return QColor(mix(colors[0].redF(), colors[1].redF()),
+                  mix(colors[0].greenF(), colors[1].greenF()),
+                  mix(colors[0].blueF(), colors[1].blueF()))
+            .name();
+}
+
+QString resolveThemePaint(const QString &value, const SvgTheme &theme, QSet<QString> &active,
+                          int &budget, int depth, bool &unsupported)
+{
+    if (--budget < 0 || depth > 32) {
+        unsupported = true;
+        return { };
+    }
+    if (cssFunction(value, "var(")) {
+        const auto parts = splitCss(QStringView(value).mid(4, value.size() - 5), ',');
+        if (parts.isEmpty() || parts.size() > 2 || !parts[0].startsWith(QLatin1String("--"))) {
+            unsupported = true;
+            return { };
+        }
+        const QString name = parts[0].toString();
+        if (active.contains(name)) {
+            unsupported = true;
+            return { };
+        }
+        const auto variable = theme.properties.constFind(name);
+        if (variable != theme.properties.constEnd()) {
+            active.insert(name);
+            const QString paint = resolveThemePaint(variable->value, theme, active, budget,
+                                                    depth + 1, unsupported);
+            active.remove(name);
+            if (!paint.isEmpty() || unsupported)
+                return paint;
+        }
+        if (parts.size() == 2)
+            return resolveThemePaint(parts[1].toString(), theme, active, budget, depth + 1,
+                                     unsupported);
+        return { };
+    }
+    if (cssFunction(value, "color-mix(")) {
+        const auto parts = splitCss(QStringView(value).mid(10, value.size() - 11), ',');
+        const QString mixed = mixThemePaint(parts, theme, active, budget, depth, unsupported);
+        unsupported = unsupported || mixed.isEmpty();
+        return mixed;
+    }
+    return value;
+}
+
+QString resolveThemePaint(QString value, const SvgTheme &theme)
+{
+    const bool important = takeImportant(value);
+    QSet<QString> active;
+    int budget = 256;
+    bool unsupported = false;
+    QString paint = resolveThemePaint(value.trimmed(), theme, active, budget, 0, unsupported);
+    if (important && !paint.isEmpty())
+        paint += " !important";
+    return unsupported ? QString() : paint;
+}
+
 struct PaintServers
 {
     QVector<QColor> colors;
@@ -127,23 +411,73 @@ QString normalizePaint(QString value, QString *error, PaintServers *servers,
     }
     return color.name(QColor::HexRgb) + important;
 }
-QString normalizeStyle(const QString &css, QString *error, PaintServers *servers)
+
+const QRegularExpression &themeFunction()
+{
+    static const QRegularExpression pattern("\\b(?:var|color-mix)\\(",
+                                            QRegularExpression::CaseInsensitiveOption);
+    return pattern;
+}
+
+QString preparePaint(QString value, const QString &name, const SvgTheme *theme, bool wide,
+                     QString *error, PaintServers *servers)
+{
+    if (theme && value.contains(themeFunction())) {
+        const QString resolved = resolveThemePaint(value, *theme);
+        if (!resolved.isEmpty())
+            value = resolved;
+    }
+    return wide ? normalizePaint(value, error, servers, name) : value;
+}
+
+QString normalizeStyle(QString css, const SvgTheme *theme, bool wide, QString *error,
+                       PaintServers *servers)
 {
     static const QRegularExpression declarations("(^|[;{])([\\s\\w-]+):([^;{}]+)");
+    if (theme)
+        css.remove(cssComment());
     QString result;
     qsizetype offset = 0;
     auto matches = declarations.globalMatch(css);
     while (matches.hasNext()) {
         const auto match = matches.next();
-        result += css.mid(offset, match.capturedStart(3) - offset);
-        result += paintProperty(match.captured(2).trimmed())
-                ? normalizePaint(match.captured(3), error, servers,
-                                 match.captured(2).trimmed().toLower())
-                : match.captured(3);
+        const QString name = match.captured(2).trimmed().toLower();
+        // Qt's CSS parser can skip subsequent rules after encountering a
+        // custom property. Its value has already been collected from the source.
+        if (theme && name.startsWith("--")) {
+            result += css.mid(offset, match.capturedStart(2) - offset);
+        } else {
+            result += css.mid(offset, match.capturedStart(3) - offset);
+            result += paintProperty(name)
+                    ? preparePaint(match.captured(3), name, theme, wide, error, servers)
+                    : match.captured(3);
+        }
         offset = match.capturedEnd(3);
     }
     return result + css.mid(offset);
 }
+
+void writeThemeBackground(QXmlStreamWriter &writer, const SvgTheme &theme, const QString &prefix,
+                          bool wide)
+{
+    if (!theme.canvas.isValid() || theme.background.value.isEmpty())
+        return;
+    QColorSpace source;
+    const QColor paint =
+            parseOpaqueCssColor(resolveThemePaint(theme.background.value, theme), &source);
+    if (!paint.isValid() || (!wide && source != QColorSpace::SRgb))
+        return;
+    const QColor color =
+            wide ? source.transformationToColorSpace(QColorSpace::DisplayP3).map(paint) : paint;
+    writer.writeStartElement(prefix.isEmpty() ? QStringLiteral("rect") : prefix + ":rect");
+    writer.writeAttribute("x", QString::number(theme.canvas.x(), 'g', 17));
+    writer.writeAttribute("y", QString::number(theme.canvas.y(), 'g', 17));
+    writer.writeAttribute("width", QString::number(theme.canvas.width(), 'g', 17));
+    writer.writeAttribute("height", QString::number(theme.canvas.height(), 'g', 17));
+    writer.writeAttribute("style", "fill:" + color.name() + ";stroke:none");
+    writer.writeEndElement();
+}
+
 QString normalizeImage(const QString &href, const QString &path, QString *error)
 {
     if (href.startsWith('#'))
@@ -215,6 +549,7 @@ QByteArray prepareSvg(const QByteArray &encoded, const QString &sourcePath, QCol
                                          QRegularExpression::CaseInsensitiveOption);
     bool wide = text.contains(modernColor);
     bool images = text.contains("<image");
+    bool themeCss = text.contains(themeFunction());
     // XML permits UTF-16. Byte-oriented UTF-8 scanning cannot see its CSS
     // tokens; let the XML reader detect the encoding before choosing a path.
     if (xml.contains('\0')) {
@@ -223,18 +558,26 @@ QByteArray prepareSvg(const QByteArray &encoded, const QString &sourcePath, QCol
             scan.readNext();
             if (scan.isStartElement()) {
                 images = images || scan.name() == QLatin1String("image");
-                for (const auto &attribute : scan.attributes())
-                    wide = wide || attribute.value().toString().contains(modernColor);
-            } else if (scan.isCharacters())
-                wide = wide || scan.text().toString().contains(modernColor);
+                for (const auto &attribute : scan.attributes()) {
+                    const QString value = attribute.value().toString();
+                    wide = wide || value.contains(modernColor);
+                    themeCss = themeCss || value.contains(themeFunction());
+                }
+            } else if (scan.isCharacters()) {
+                const QString value = scan.text().toString();
+                wide = wide || value.contains(modernColor);
+                themeCss = themeCss || value.contains(themeFunction());
+            }
         }
         if (scan.hasError()) {
             *error = scan.errorString();
             return { };
         }
     }
-    if (!wide && !images)
-        return encoded.startsWith(QByteArray::fromHex("1f8b")) ? xml : encoded;
+    SvgTheme svgTheme;
+    const SvgTheme *theme = themeCss && readSvgTheme(xml, svgTheme) ? &svgTheme : nullptr;
+    if (!wide && !images && !theme)
+        return xml;
     if (wide)
         *space = QColorSpace::DisplayP3;
     QXmlStreamReader reader(xml);
@@ -264,10 +607,10 @@ QByteArray prepareSvg(const QByteArray &encoded, const QString &sourcePath, QCol
             for (const auto &attribute : reader.attributes()) {
                 const QString name = attribute.name().toString();
                 QString value = attribute.value().toString();
-                if (wide && paintProperty(name))
-                    value = normalizePaint(value, error, &servers, name);
-                else if (wide && name == "style")
-                    value = normalizeStyle(value, error, &servers);
+                if ((wide || theme) && paintProperty(name))
+                    value = preparePaint(value, name, theme, wide, error, &servers);
+                else if ((wide || theme) && name == "style")
+                    value = normalizeStyle(value, theme, wide, error, &servers);
                 else if (reader.name() == QLatin1String("image") && name == "href") {
                     if (wide)
                         value = normalizeImage(value, sourcePath, error);
@@ -283,8 +626,11 @@ QByteArray prepareSvg(const QByteArray &encoded, const QString &sourcePath, QCol
                 }
                 writer.writeAttribute(attribute.qualifiedName().toString(), value);
             }
-        } else if (wide && reader.isCharacters() && inStyle)
-            writer.writeCharacters(normalizeStyle(reader.text().toString(), error, &servers));
+            if (theme && depth == 1)
+                writeThemeBackground(writer, *theme, reader.prefix().toString(), wide);
+        } else if ((wide || theme) && reader.isCharacters() && inStyle)
+            writer.writeCharacters(
+                    normalizeStyle(reader.text().toString(), theme, wide, error, &servers));
         else {
             if (reader.isEndElement()) {
                 if (depth == 1 && !servers.colors.isEmpty()) {
