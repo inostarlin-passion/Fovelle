@@ -91,6 +91,7 @@ public:
     quint64 requestVersionedImage(const QString &path, const QByteArray &version,
                                   VersionReader readVersion = fileVersion);
     void setDesiredImages(const QList<DesiredImage> &desiredImages);
+    void discardPreloadsExcept(const QString &absoluteFilePath);
     void cancelPendingRequest();
     void clear();
 

@@ -2477,6 +2477,7 @@ QVCocoaFunctions::ImageProbe imageIOProbe(CGImageSourceRef source, int requested
     if (!type)
         return plan;
     plan.recognized = true;
+    plan.isSvg = CFEqual(type, CFSTR("public.svg-image"));
     const size_t count = CGImageSourceGetCount(source);
     const bool heif = isHeifContainer(type);
     const bool raw = isRawImageType(type);

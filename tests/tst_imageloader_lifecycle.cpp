@@ -4,6 +4,10 @@
 
 #include <QBuffer>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <array>
+#include <time.h>
 #include <QtEndian>
 #include <QSemaphore>
 #include <QtTest>
@@ -47,6 +51,10 @@ private slots:
     void testLoaderForegroundIsolation();
     void testLoaderPoolBoundAndDrain();
     void testUninterruptibleReadDoesNotBlockLatestRequest();
+    void testPreloadJumpCancellation();
+    void testPreloadAdmissionFallback();
+    void testPreloadScenario_data();
+    void testPreloadScenario();
 };
 
 void ImageLoaderLifecycleTests::testDecodeFootprintStates()
@@ -611,6 +619,8 @@ void ImageLoaderLifecycleTests::testUninterruptibleReadDoesNotBlockLatestRequest
     QCoreApplication::processEvents();
     QCOMPARE(ready.size(), 1);
 }
+
+#include "preload_performance_acceptance.inc"
 
 QTEST_GUILESS_MAIN(ImageLoaderLifecycleTests)
 #include "tst_imageloader_lifecycle.moc"

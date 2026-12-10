@@ -149,14 +149,16 @@ def write_dicom(path):
     path.write_bytes(bytes(128) + b"DICM" + element(2, 0, b"UL", struct.pack("<I", len(meta))) + meta + body)
 
 
-def write_avci(path):
+def write_avci(path, source=None):
     """Wrap a single FFmpeg AVC sample as a HEIF primary image item."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         return False
     width = height = 64
+    input_options = (["-i", str(source), "-vf", "scale=64:64"] if source
+                     else ["-f", "lavfi", "-i", "color=c=orange:s=64x64"])
     encoded = subprocess.run(
-        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=orange:s=64x64",
+        [ffmpeg, "-v", "error", *input_options,
          "-frames:v", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mp4",
          "-movflags", "frag_keyframe+empty_moov", "pipe:1"],
         capture_output=True, timeout=30)
@@ -194,7 +196,7 @@ def write_avci(path):
     return True
 
 
-def fixtures(folder, image):
+def fixtures(folder, image, size=(40, 24)):
     samples = {}
 
     def fixture(label, filename):
@@ -202,8 +204,11 @@ def fixtures(folder, image):
         samples[label] = path
         return path
 
-    solid = image.new("RGB", (40, 24), (190, 80, 30))
+    solid = image.new("RGB", size, (190, 80, 30))
     second = image.new("RGB", solid.size, (30, 190, 80))
+    if size != (40, 24):
+        solid.putdata([((x * 13 + y) % 256, (x + y // 3 * 31) % 256, (x ^ y) % 256)
+                       for y in range(size[1]) for x in range(size[0])])
     for label, ext, encoding in (("AVIF", "avif", "AVIF"), ("JPEG", "jpg", "JPEG"),
                                  ("JPEG 2000", "jp2", "JPEG2000"), ("PNG", "png", "PNG"),
                                  ("Silicon Graphics", "sgi", "SGI"), ("TGA", "tga", "TGA"),

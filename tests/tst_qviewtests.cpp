@@ -564,6 +564,9 @@ private slots:
     void testCompareLargeReference();
     void testCompareAnimatedCandidate();
     void testCompareAnimatedReference();
+    void testInteractionPerformance();
+    void testNavigationPreloadWindow();
+    void testPreloadVisibleLatency();
     void testCompareFormatCoverage_data();
     void testLargeNefxLoadsAsNativeTiles();
     void testCompareFormatCoverage();
@@ -17479,6 +17482,8 @@ int main(int argc, char *argv[])
 #include "file_io_acceptance.inc"
 
 #include "comparison_acceptance.inc"
+
+#include "performance_acceptance.inc"
 
 #include "conversion_acceptance.inc"
 

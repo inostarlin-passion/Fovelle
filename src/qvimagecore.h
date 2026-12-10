@@ -139,7 +139,8 @@ protected:
     static void handleColorSpaceConversion(QImage &image, const QColorSpace &targetColorSpace);
 
 private:
-    void beginImageLoad(const QString &path, bool forceReload, bool debouncePreloading);
+    void beginImageLoad(const QString &path, bool forceReload, bool debouncePreloading,
+                        int navigationDirection = 0);
     void cancelFileResolution();
     void resetImageWork();
     void stepPage(int direction);
@@ -168,6 +169,8 @@ private:
     quint64 pendingLoadRequestId = 0;
     int pendingNavigationIndex = -1;
     int browsingDirection = 0;
+    int pendingNavigationDirection = 0;
+    int consecutiveNavigationSteps = 0;
     int pendingPage = -1;
     bool loadInProgress{ false };
     bool pendingLoadDebouncesPreloading{ false };

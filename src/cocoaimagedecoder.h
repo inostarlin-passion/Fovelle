@@ -60,6 +60,7 @@ struct ImageProbe
     bool mayUseHDR = false;
     bool canDownsample = false;
     bool recognized = false;
+    bool isSvg = false;
 };
 ImageProbe probeImage(const QString &path, int imageIndex = -1);
 QImage readImageProxy(const QString &path, int largestDimension, quint64 availableBytes);

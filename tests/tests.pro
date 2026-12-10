@@ -1,6 +1,6 @@
 QT += core testlib gui network widgets svg concurrent
 
-macx:LIBS += -framework Cocoa -framework CoreGraphics -framework ImageIO -framework CoreImage -framework Metal -framework QuartzCore -framework ColorSync -framework CoreServices -framework UniformTypeIdentifiers
+macx:LIBS += -framework Cocoa -framework CoreGraphics -framework ImageIO -framework CoreImage -framework Metal -framework QuartzCore -framework ColorSync -framework CoreServices -framework UniformTypeIdentifiers -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo
 
 VERSION_FILE = $$clean_path($$PWD/../VERSION)
 !exists($$VERSION_FILE) {
@@ -21,7 +21,7 @@ CONFIG -= app_bundle
 
 TEMPLATE = app
 
-SOURCES += tst_qviewtests.cpp native_titlebar_probe.mm native_color_fixtures.mm
+SOURCES += tst_qviewtests.cpp native_titlebar_probe.mm native_color_fixtures.mm performance_display_probe.mm
 
 INCLUDEPATH += ../src
 include( ../src/src.pri )

@@ -236,18 +236,25 @@ QVImageLoader::preloadAdmissionForFile(const QString &absoluteFilePath, int imag
     PreloadAdmission admission;
     admission.fileSize = QFileInfo(absoluteFilePath).size();
     const auto native = QVCocoaFunctions::probeImage(absoluteFilePath, imageIndex);
-    ImageDecoding::Reader reader(absoluteFilePath, ImageDecoding::Orientation::Encoded);
-    const auto format = reader.qtReader().format();
-    const bool vector = format == "svg" || format == "svgz"
-            || absoluteFilePath.endsWith(QStringLiteral(".eps"), Qt::CaseInsensitive);
-
+    bool vector =
+            native.isSvg || absoluteFilePath.endsWith(QStringLiteral(".eps"), Qt::CaseInsensitive);
     admission.pixelSize = native.dimensions.oriented.isEmpty() ? native.dimensions.source
                                                                : native.dimensions.oriented;
-    if (ImageDecoding::estimate(admission.pixelSize, 1).state == ImageDecoding::SizeState::Unknown
-        && !native.mayUseHDR)
-        admission.pixelSize = reader.size();
-    const auto qtFormat = !native.recognized && !vector ? reader.qtReader().imageFormat()
-                                                        : QImage::Format_Invalid;
+    const bool needsFallbackSize = !native.mayUseHDR
+            && ImageDecoding::estimate(admission.pixelSize, 1).state
+                    == ImageDecoding::SizeState::Unknown;
+    auto qtFormat = QImage::Format_Invalid;
+    if (!native.recognized || needsFallbackSize) {
+        ImageDecoding::Reader reader(absoluteFilePath, ImageDecoding::Orientation::Encoded);
+        if (!native.recognized) {
+            const auto format = reader.qtReader().format();
+            vector |= format == "svg" || format == "svgz";
+            if (!vector)
+                qtFormat = reader.qtReader().imageFormat();
+        }
+        if (needsFallbackSize)
+            admission.pixelSize = reader.size();
+    }
     const quint64 qtBytes = qtFormat == QImage::Format_Invalid
             ? 0
             : (QImage::toPixelFormat(qtFormat).bitsPerPixel() + 7) / 8;
@@ -576,6 +583,19 @@ void QVImageLoader::setDesiredImages(const QList<DesiredImage> &desiredImages)
     }
     cancelUnwantedJobs();
     startReadyJobs();
+}
+
+void QVImageLoader::discardPreloadsExcept(const QString &absoluteFilePath)
+{
+    const QString target = entryKey(normalizePath(absoluteFilePath), largestDimension, -1);
+    for (auto it = entries.begin(); it != entries.end();) {
+        if (it->priority > 0 && it->imageIndex < 0 && it.key() != target) {
+            detach(*it);
+            it = entries.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 void QVImageLoader::queueCachedDelivery(quint64 requestId, const QString &key)

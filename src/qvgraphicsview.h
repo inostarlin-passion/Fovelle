@@ -372,7 +372,7 @@ private:
         std::optional<QPoint> requestedViewport;
         QRectF oldImageViewportRect;
         QRectF oldImageSceneRect;
-        QPointF plannedAnchorViewport;
+        QSize targetContentSize;
         QTransform oldViewportTransform;
         bool hasAnchor{ false };
     };

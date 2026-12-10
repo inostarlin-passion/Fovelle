@@ -9,11 +9,13 @@ add_executable(fovelle_tests
     about_update_tests.mm
     native_titlebar_probe.mm
     native_color_fixtures.mm
+    performance_display_probe.mm
     $<TARGET_OBJECTS:fovelle_resources>
 )
 target_link_libraries(fovelle_tests PRIVATE fovelle_ui Qt${QT_VERSION_MAJOR}::Test
     Qt${QT_VERSION_MAJOR}::Svg Qt${QT_VERSION_MAJOR}::Concurrent
-    "-framework Cocoa" "-framework ImageIO" "-framework CoreImage" "-framework ColorSync")
+    "-framework Cocoa" "-framework ImageIO" "-framework CoreImage" "-framework ColorSync"
+    "-framework ScreenCaptureKit" "-framework CoreMedia" "-framework CoreVideo")
 set_property(TARGET fovelle_tests APPEND PROPERTY BUILD_RPATH "${FOVELLE_SPARKLE_ROOT}")
 target_compile_definitions(fovelle_tests PRIVATE
     "FOVELLE_TEST_FIXTURE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\""
@@ -91,6 +93,24 @@ target_link_libraries(fovelle_imageloader_lifecycle_tests PRIVATE
     fovelle_core Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME FovelleImageLoaderLifecycle COMMAND fovelle_imageloader_lifecycle_tests)
 set_tests_properties(FovelleImageLoaderLifecycle PROPERTIES LABELS architecture TIMEOUT 0)
+
+add_test(NAME FovellePerformanceCatalog
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/interaction_performance.py --check-catalog)
+add_test(NAME FovellePerformanceContracts
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/performance_contract.py)
+add_test(NAME FovellePreloadScenarios COMMAND fovelle_imageloader_lifecycle_tests
+    testPreloadJumpCancellation testPreloadAdmissionFallback testPreloadScenario -v1)
+set_tests_properties(FovellePreloadScenarios PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME FovellePreloadWindow COMMAND fovelle_tests testNavigationPreloadWindow -v1)
+set_tests_properties(FovellePreloadWindow PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+add_test(NAME FovellePreloadVisible COMMAND fovelle_tests testPreloadVisibleLatency -v1)
+set_tests_properties(FovellePreloadVisible PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+add_test(NAME FovelleNativeZoomUpdateBudget COMMAND fovelle_tests testInteractionPerformance -v1)
+set_tests_properties(FovelleNativeZoomUpdateBudget PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1;FOVELLE_VERIFY_NATIVE_ZOOM_BUDGET=1")
 
 add_executable(fovelle_scrollhelper_tests tst_scrollhelper.cpp)
 target_link_libraries(fovelle_scrollhelper_tests PRIVATE fovelle_viewport Qt${QT_VERSION_MAJOR}::Test)

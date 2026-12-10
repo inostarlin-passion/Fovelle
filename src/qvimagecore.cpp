@@ -66,6 +66,20 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
                 const bool debouncePreloading = pendingLoadDebouncesPreloading;
                 pendingLoadRequestId = 0;
                 pendingNavigationIndex = -1;
+                const int navigationDirection = readData.errorData || readData.versionMismatch
+                        ? 0
+                        : pendingNavigationDirection;
+                if (pendingPage < 0) {
+                    if (navigationDirection == 0) {
+                        consecutiveNavigationSteps = 0;
+                    } else {
+                        consecutiveNavigationSteps = navigationDirection == browsingDirection
+                                ? qMin(consecutiveNavigationSteps + 1, 2)
+                                : 1;
+                    }
+                    browsingDirection = navigationDirection;
+                }
+                pendingNavigationDirection = 0;
                 pendingPage = -1;
                 thumbnailValidating = false;
                 loadInProgress = false;
@@ -86,9 +100,9 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
                     return;
                 }
 
-                refreshDesiredImages(!debouncePreloading);
                 if (debouncePreloading)
                     preloadDebounceTimer.start();
+                refreshDesiredImages(!debouncePreloading);
             });
 
     preloadDebounceTimer.setSingleShot(true);
@@ -135,6 +149,8 @@ void QVImageCore::loadFile(const QString &fileName, const bool isReloading, cons
     const QUrl fileUrl(fileName);
     const QFileInfo fileInfo(fileUrl.isLocalFile() ? fileUrl.toLocalFile() : fileName);
     const QString path = fileInfo.absoluteFilePath();
+    if (path != currentFileDetails.fileInfo.absoluteFilePath())
+        imageLoader.discardPreloadsExcept(path);
     if (!sourceLifetime && path == currentFileDetails.fileInfo.absoluteFilePath())
         sourceLifetime = loadedSourceLifetime;
     pendingSourceLifetime = std::move(sourceLifetime);
@@ -188,13 +204,15 @@ void QVImageCore::loadClipboardImage(const QImage &image)
     loadPixmap(data);
 }
 
-void QVImageCore::beginImageLoad(const QString &path, bool forceReload, bool debouncePreloading)
+void QVImageCore::beginImageLoad(const QString &path, bool forceReload, bool debouncePreloading,
+                                 int navigationDirection)
 {
     setPaused(true);
     fileOrLoadPending = true;
     preloadDebounceTimer.stop();
     loadInProgress = true;
     pendingLoadDebouncesPreloading = debouncePreloading;
+    pendingNavigationDirection = navigationDirection;
     pendingLoadRequestId = imageLoader.requestImage(path, forceReload, pendingSourceLifetime);
 }
 
@@ -289,8 +307,12 @@ bool QVImageCore::openThumbnail(const int index, const QString &path, const quin
         return false;
     }
 
+    const bool jump = qAbs(index - currentFileDetails.loadedIndexInFolder) > 1;
     preloadDebounceTimer.stop();
-    pendingLoadDebouncesPreloading = false;
+    pendingLoadDebouncesPreloading = jump;
+    pendingNavigationDirection = 0;
+    if (jump)
+        imageLoader.discardPreloadsExcept(path);
     loadInProgress = true;
     pendingLoadRequestId =
             imageLoader.requestVersionedImage(path, fileVersion, std::move(readVersion));
@@ -530,9 +552,9 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
         return result;
 
     const auto &fileList = currentFileDetails.folderFileInfoList;
-    const auto destination = FileNavigation::destination(
-            mode, navigationIndex(), index, fileList.size(),
-            fileEnumerator.getIsLoopFoldersEnabled());
+    const auto destination =
+            FileNavigation::destination(mode, navigationIndex(), index, fileList.size(),
+                                        fileEnumerator.getIsLoopFoldersEnabled());
     result.reachedEnd = destination.reachedEnd;
     const int newIndex = destination.index;
     const int searchDirection = destination.direction;
@@ -563,7 +585,16 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
     cancelFileResolution();
     loadInProgress = true;
     pendingNavigationIndex = newIndex;
-    browsingDirection = searchDirection;
+    const auto count = fileList.size();
+    const auto adjacent = [this, loadedIndex, count](Qv::GoToFileMode direction) {
+        return FileNavigation::destination(direction, loadedIndex, 0, count,
+                                           fileEnumerator.getIsLoopFoldersEnabled())
+                .index;
+    };
+    const bool isAdjacent = newIndex == adjacent(Qv::GoToFileMode::Next)
+            || newIndex == adjacent(Qv::GoToFileMode::Previous);
+    const bool sequential = mode == Qv::GoToFileMode::Next || mode == Qv::GoToFileMode::Previous;
+    const QString intendedPath = fileList.at(newIndex).absoluteFilePath;
     pendingLoadRequestId = 0;
     fileResolutionTicket = QvAsync::run(
             *this,
@@ -582,7 +613,8 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
                 }
                 return { };
             },
-            [this, mode](const QString &path) {
+            [this, mode, loadedIndex, isAdjacent, sequential, intendedPath,
+             searchDirection](const QString &path) {
                 fileResolutionTicket.reset();
                 if (path.isEmpty()) {
                     imageLoader.cancelPendingRequest();
@@ -599,7 +631,13 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
                 pendingSourceLifetime.reset();
                 if (folderInfoDirty)
                     updateFolderInfo();
-                beginImageLoad(path, false, mode == Qv::GoToFileMode::Random);
+                const bool landedOnAdjacent = isAdjacent && path == intendedPath;
+                const bool jump =
+                        mode == Qv::GoToFileMode::Random || (loadedIndex >= 0 && !landedOnAdjacent);
+                if (jump)
+                    imageLoader.discardPreloadsExcept(path);
+                beginImageLoad(path, false, jump,
+                               sequential && landedOnAdjacent ? searchDirection : 0);
             },
             0, QvAsync::Lane::Foreground);
     emit imageRequestStarted();
@@ -689,7 +727,9 @@ QList<QVImageLoader::DesiredImage> QVImageCore::getDesiredImages(const bool incl
     QList<QVImageLoader::DesiredImage> desiredImages{ { absoluteTargetPath, 0 } };
 
     const auto &fileList = currentFileDetails.folderFileInfoList;
-    if (!includePreloads || fileList.isEmpty())
+    static const bool preloadsDisabled =
+            qEnvironmentVariableIsSet("FOVELLE_DISABLE_IMAGE_PRELOADS");
+    if (!includePreloads || preloadsDisabled || fileList.isEmpty())
         return desiredImages;
 
     const int loadedIndex = currentFileDetails.loadedIndexInFolder;
@@ -697,11 +737,14 @@ QList<QVImageLoader::DesiredImage> QVImageCore::getDesiredImages(const bool incl
         return desiredImages;
 
     const int preloadDistance = Qv::AdjacentPreloadDistance;
-    const bool canLookAhead = browsingDirection != 0 && currentFileDetails.decodeMilliseconds < 250
+    const bool canLookAhead = consecutiveNavigationSteps >= 2
+            && currentFileDetails.decodeMilliseconds < 250
             && QvImage::speculativeHeadroom() > 512ULL * 1024 * 1024;
+    QSet<QString> seenPaths{ absoluteTargetPath };
     const bool loopFolders = fileEnumerator.getIsLoopFoldersEnabled();
+    const int firstDirection = browsingDirection == 0 ? -1 : browsingDirection;
     for (int distance = 1; distance <= preloadDistance + int(canLookAhead); ++distance) {
-        for (const int direction : { -1, 1 }) {
+        for (const int direction : { firstDirection, -firstDirection }) {
             if (distance > preloadDistance && direction != browsingDirection)
                 continue;
             int index = loadedIndex + (distance * direction);
@@ -710,8 +753,15 @@ QList<QVImageLoader::DesiredImage> QVImageCore::getDesiredImages(const bool incl
             else if (index < 0 || index >= fileList.size())
                 continue;
 
-            desiredImages.append({ fileList.at(index).absoluteFilePath,
-                                   distance * 2 - int(direction == browsingDirection) });
+            const auto &path = fileList.at(index).absoluteFilePath;
+            if (seenPaths.contains(path))
+                continue;
+            seenPaths.insert(path);
+            const int priority = distance > preloadDistance
+                            || (browsingDirection != 0 && direction != browsingDirection)
+                    ? 2
+                    : 1;
+            desiredImages.append({ path, priority });
         }
     }
 

@@ -1726,18 +1726,9 @@ QVGraphicsView::ZoomPlan QVGraphicsView::makeZoomPlan(const qreal targetZoom,
     plan.oldViewportTransform = viewportTransform();
     plan.oldImageViewportRect = imageViewportRect();
     plan.oldImageSceneRect = scene() ? scene()->itemsBoundingRect() : QRectF();
-
-    if (targetPos.has_value()) {
-        plan.hasAnchor = true;
-        plan.requestedViewport = targetPos;
-        const QSizeF targetImageSize = QSizeF(getContentRectForZoomLevel(plan.targetZoom).size());
-        // Preflight against the current viewport. The commit repeats the
-        // projection after Qt has materialized the target AsNeeded topology,
-        // because a cross-axis scrollbar changes the usable rectangle.
-        plan.plannedAnchorViewport = ZoomPolicy::projectZoomAnchorForTarget(
-                plan.oldImageViewportRect, targetImageSize, QRectF(getUsableViewportRect()),
-                QPointF(targetPos.value()), true);
-    }
+    plan.targetContentSize = getContentRectForZoomLevel(plan.targetZoom).size();
+    plan.requestedViewport = targetPos;
+    plan.hasAnchor = targetPos.has_value();
     return plan;
 }
 
@@ -1843,6 +1834,10 @@ void QVGraphicsView::settleTargetScrollAreaLayout()
 
 void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
 {
+    // The active native layer consumes the final transform independently.
+    // Re-enabling QWidget updates would invalidate its parked backing store.
+    const bool paintsQtImage = !presentation->hdrRendererActive
+            || !presentation->hdrActivationCompleted || viewportUpdateMode() != NoViewportUpdate;
     // A parent may temporarily suspend updates during a full-screen request.
     // Preserve explicit flags so inherited suspension cannot become permanent
     // when this nested zoom commit restores its children.
@@ -1852,6 +1847,19 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
             !horizontalScrollBar()->testAttribute(Qt::WA_ForceUpdatesDisabled);
     const bool verticalUpdatesEnabled =
             !verticalScrollBar()->testAttribute(Qt::WA_ForceUpdatesDisabled);
+    // When both axes already scroll and both image sizes exceed the
+    // scrollbar-free viewport, cross-axis layout cannot change bar visibility.
+    const QSize maximumViewport = maximumViewportSize();
+    const auto overflowsBothAxes = [&](const QSize &size) {
+        return size.width() > maximumViewport.width() + 1
+                && size.height() > maximumViewport.height() + 1;
+    };
+    const bool stableScrollLayout = !fullScreenPanPreservationActive
+            && appliedExpensiveScaleZoomLevel == 0.0 && !postLayoutZoomAnchorNeedsRestore
+            && horizontalScrollBar()->maximum() > horizontalScrollBar()->minimum()
+            && verticalScrollBar()->maximum() > verticalScrollBar()->minimum()
+            && overflowsBothAxes(plan.targetContentSize)
+            && overflowsBothAxes(getContentRect().size());
     QScopedValueRollback<bool> commitGuard(zoomCommitInProgress, true);
     cancelPostLayoutZoomAnchor();
 
@@ -1860,10 +1868,12 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
     constrainBoundsTimer->stop();
     verticalScrollBarGeometryTimer->stop();
     verticalScrollBarGeometryUpdatePending = false;
-    setUpdatesEnabled(false);
-    viewport()->setUpdatesEnabled(false);
-    horizontalScrollBar()->setUpdatesEnabled(false);
-    verticalScrollBar()->setUpdatesEnabled(false);
+    if (paintsQtImage) {
+        setUpdatesEnabled(false);
+        viewport()->setUpdatesEnabled(false);
+        horizontalScrollBar()->setUpdatesEnabled(false);
+        verticalScrollBar()->setUpdatesEnabled(false);
+    }
 
     // A high-resolution backing pixmap is a refinement, not a second zoom
     // writer. Rebase it before committing the target transform.
@@ -1875,7 +1885,8 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
     if (getCurrentFileDetails().isPixmapLoaded) {
         setTransformScale(zoomLevel * appliedDpiAdjustment);
         updateSceneRect();
-        settleTargetScrollAreaLayout();
+        if (!stableScrollLayout)
+            settleTargetScrollAreaLayout();
 
         if (plan.hasAnchor && plan.requestedViewport.has_value()) {
             const QRectF targetImage = imageViewportRect();
@@ -1906,9 +1917,11 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
             // QAbstractScrollArea can still clamp a bar when its private
             // container materializes a newly visible cross-axis bar. Keep the
             // semantic point until that one topology transition is observed.
-            postLayoutZoomAnchorScene = sceneAnchor;
-            postLayoutZoomAnchorViewport = targetAnchor;
-            postLayoutZoomAnchorNeedsRestore = false;
+            if (!stableScrollLayout) {
+                postLayoutZoomAnchorScene = sceneAnchor;
+                postLayoutZoomAnchorViewport = targetAnchor;
+                postLayoutZoomAnchorNeedsRestore = false;
+            }
         } else if (!loadIsFromSessionRestore) {
             centerImage();
         }
@@ -1928,15 +1941,17 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
             presentation->requestHDRRendererUpdate();
     }
 
-    setUpdatesEnabled(viewUpdatesEnabled);
-    viewport()->setUpdatesEnabled(viewportUpdatesEnabled);
-    horizontalScrollBar()->setUpdatesEnabled(horizontalUpdatesEnabled);
-    verticalScrollBar()->setUpdatesEnabled(verticalUpdatesEnabled);
+    if (paintsQtImage) {
+        setUpdatesEnabled(viewUpdatesEnabled);
+        viewport()->setUpdatesEnabled(viewportUpdatesEnabled);
+        horizontalScrollBar()->setUpdatesEnabled(horizontalUpdatesEnabled);
+        verticalScrollBar()->setUpdatesEnabled(verticalUpdatesEnabled);
+    }
     // Nested viewport resizes return early while this zoom transaction runs.
     // Its final anchor/constraint is now ready for the native image layer.
     if (fullScreenPanPreservationActive)
         presentation->synchronizeNativeImageGeometryForFullScreenTransition();
-    if (viewUpdatesEnabled || viewportUpdatesEnabled)
+    if (paintsQtImage && (viewUpdatesEnabled || viewportUpdatesEnabled))
         viewport()->update();
 }
 

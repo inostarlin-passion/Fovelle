@@ -2047,20 +2047,19 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     CIImage *tiledSDRImageForTexture(const NativeSDRGraph &nativeImage, const QSize &viewportSize,
                                      const QPolygonF &corners, const CGSize textureSize)
     {
+        if (CIImage *single = nativeImage.fullSingleCIImage()) {
+            state.usesSDRFullSingleImage = true;
+            state.sdrVisibleTileCount = 0;
+            return imageForTexture(single, viewportSize, corners, textureSize);
+        }
+        state.usesSDRFullSingleImage = false;
+
         const QSize sourceSize = nativeImage.pixelSize();
         const CGRect sourceExtent = CGRectMake(0, 0, sourceSize.width(), sourceSize.height());
         const auto transform =
                 sourceToTextureTransform(sourceExtent, viewportSize, corners, textureSize);
         if (!transform)
             return nil;
-
-        if (nativeImage.fullSingleCIImage()) {
-            state.usesSDRFullSingleImage = true;
-            state.sdrVisibleTileCount = 0;
-            return imageForTexture(nativeImage.fullSingleCIImage(), viewportSize, corners,
-                                   textureSize);
-        }
-        state.usesSDRFullSingleImage = false;
 
         const CGRect destinationBounds = CGRectMake(0, 0, textureSize.width, textureSize.height);
         const CGFloat scaleX = textureSize.width / viewportSize.width();

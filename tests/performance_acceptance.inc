@@ -1,0 +1,356 @@
+#include "performance_display_probe.h"
+#include <sys/resource.h>
+
+namespace {
+class InteractionPaintCounter final : public QObject
+{
+public:
+    int paints = 0;
+
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (event->type() == QEvent::Paint)
+            ++paints;
+        return QObject::eventFilter(object, event);
+    }
+};
+
+double interactionPercentile95(QList<double> samples)
+{
+    std::sort(samples.begin(), samples.end());
+    return samples.at(qCeil(samples.size() * 0.95) - 1);
+}
+
+template <typename Input>
+QJsonObject measureInteraction(QVGraphicsView &view, InteractionPaintCounter &counter,
+                               const PerformanceDisplayProbe &display, Input input)
+{
+    constexpr qint64 duration = 1000000000;
+    constexpr qint64 inputInterval = 3125000;
+    const auto presentation = [&view] {
+        return view.nativePresentation().nativeMetalRendererDiagnostics();
+    };
+    const auto before = presentation();
+    const int paintStart = counter.paints;
+    const auto displayStart = display.frameCount();
+    QElapsedTimer clock;
+    clock.start();
+    QList<double> inputMilliseconds;
+    int samples = 0;
+    for (int next = 0; clock.nsecsElapsed() < duration;) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
+        const qint64 now = clock.nsecsElapsed();
+        if (now < next * inputInterval) {
+            QThread::usleep(200);
+            continue;
+        }
+        next = int(now / inputInterval) + 1;
+        input(samples++);
+        inputMilliseconds.append((clock.nsecsElapsed() - now) / 1000000.0);
+    }
+    const double elapsed = clock.nsecsElapsed() / 1000000000.0;
+    const auto after = presentation();
+    const auto presentedFrames = after.presentedFrameCount - before.presentedFrameCount;
+    return { { "input_hz", samples / elapsed },
+             { "input_p95_ms", interactionPercentile95(inputMilliseconds) },
+             { "qt_paint_hz", (counter.paints - paintStart) / elapsed },
+             { "display_capture_fps",
+               display.available() ? QJsonValue((display.frameCount() - displayStart) / elapsed)
+                                   : QJsonValue() },
+             { "native_drawable_feedback_hz",
+               after.imageActive && !after.usesPersistentSDRTileSurface
+                       ? QJsonValue(presentedFrames / elapsed)
+                       : QJsonValue() },
+             { "compositor_submit_hz",
+               after.imageActive ? QJsonValue((after.compositorInteractiveSubmissionCount
+                                               - before.compositorInteractiveSubmissionCount)
+                                              / elapsed)
+                                 : QJsonValue() },
+             { "native_render_max_ms", after.maximumInteractiveRenderMilliseconds },
+             { "native_gpu_max_ms", after.maximumInteractiveGPUExecutionMilliseconds } };
+}
+} // namespace
+
+void WindowBehaviorTests::testInteractionPerformance()
+{
+    const bool verifyNativeBudget = qEnvironmentVariableIsSet("FOVELLE_VERIFY_NATIVE_ZOOM_BUDGET");
+    QTemporaryDir generated;
+    QString path = qEnvironmentVariable("FOVELLE_PERFORMANCE_IMAGE");
+    if (path.isEmpty() && verifyNativeBudget) {
+        QVERIFY(generated.isValid());
+        path = createTestImage(generated, "native-zoom", Qt::darkBlue, QSize(1800, 1200));
+        QVERIFY(!path.isEmpty());
+    }
+    if (path.isEmpty())
+        QSKIP("Provide an image through the performance matrix driver.");
+
+    ScopedOptionValues options({ { "thumbnailhoverenabled", false }, { "navresetszoom", true } });
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(960, 690);
+    window.show();
+    window.raise();
+    window.activateWindow();
+    auto *view = window.findChild<QVGraphicsView *>();
+    QVERIFY(view);
+    window.openFile(path);
+    QTRY_COMPARE_WITH_TIMEOUT(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), path,
+                              10000);
+    QVERIFY(view->getCurrentFileDetails().isPixmapLoaded);
+    view->setPaused(true);
+
+    const auto &details = view->getCurrentFileDetails();
+    const bool native = details.isNativeHDRLoaded || details.isNativeSDRLoaded;
+    if (native) {
+        QTRY_VERIFY_WITH_TIMEOUT(
+                view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented,
+                5000);
+    }
+    QVERIFY(window.windowHandle()->screen());
+    const double reportedDisplayHz = native ? view->nativePresentation()
+                                                      .nativeMetalRendererDiagnostics()
+                                                      .displayMaximumFramesPerSecond
+                                            : window.windowHandle()->screen()->refreshRate();
+    const double fit = view->getZoomLevel();
+    const qreal initialZoom =
+            qMin(0.87 * Qv::MaximumZoomLevel, QVGraphicsView::boundedZoomLevel(fit * 5));
+    const QPoint pivot = view->viewport()->rect().center();
+    view->zoomAbsolute(initialZoom, pivot);
+    QTest::qWait(160);
+
+    PerformanceDisplayProbe display(
+            QRect(view->viewport()->mapToGlobal(QPoint()), view->viewport()->size()));
+    QElapsedTimer probeDeadline;
+    probeDeadline.start();
+    while (!display.available() && probeDeadline.elapsed() < 700)
+        QTest::qWait(10);
+    const double displayHz = display.maximumFramesPerSecond() > 0 ? display.maximumFramesPerSecond()
+                                                                  : reportedDisplayHz;
+    InteractionPaintCounter counter;
+    view->viewport()->installEventFilter(&counter);
+    int zoomChanges = 0;
+    const auto zoom = measureInteraction(*view, counter, display, [&](int step) {
+        const auto factor = 1.0 + ((step % 48 < 24) ? (step % 24) : (23 - step % 24)) * 0.004;
+        const auto before = view->getZoomLevel();
+        view->zoomAbsolute(initialZoom * factor, pivot);
+        zoomChanges += before != view->getZoomLevel();
+    });
+    QVERIFY(zoomChanges > 10);
+    QTest::qWait(100);
+    auto *bar = view->horizontalScrollBar();
+    if (bar->maximum() <= bar->minimum())
+        bar = view->verticalScrollBar();
+    QVERIFY(bar->maximum() > bar->minimum());
+    const int panCenter = qBound(bar->minimum(), bar->value(), bar->maximum());
+    int moves = 0;
+    const auto pan = measureInteraction(*view, counter, display, [&](int step) {
+        const int before = bar->value();
+        const int offset = step % 64 < 32 ? step % 32 : 31 - step % 32;
+        const int sign = panCenter < (bar->maximum() + bar->minimum()) / 2 ? 1 : -1;
+        bar->setValue(panCenter + sign * offset * 2);
+        moves += bar->value() != before;
+    });
+    QVERIFY(moves > 10);
+    const QJsonObject metrics{ { "display_hz", displayHz },
+                               { "backend",
+                                 native ? (details.isNativeHDRLoaded ? "hdr" : "sdr")
+                                        : (details.isVectorLoaded ? "vector" : "qt") },
+                               { "zoom", zoom },
+                               { "pan", pan } };
+    qInfo().noquote() << "FOVELLE_INTERACTION_METRICS"
+                      << QJsonDocument(metrics).toJson(QJsonDocument::Compact);
+    if (verifyNativeBudget) {
+        QVERIFY(native);
+        if (metrics.value("backend") == "sdr")
+            QVERIFY(zoom.value("compositor_submit_hz").toDouble() > 0);
+        QVERIFY(view->viewportUpdateMode() == QGraphicsView::NoViewportUpdate);
+        QVERIFY(zoom.value("input_p95_ms").toDouble() <= 1000.0 / 240.0);
+    }
+    if (qEnvironmentVariableIsSet("FOVELLE_REQUIRE_240HZ")) {
+        QVERIFY2(displayHz >= 240.0, "240 Hz output is required for strict presentation gating");
+        QVERIFY2(display.available(), "Display capture is required for strict presentation gating");
+        QVERIFY(zoom.value("display_capture_fps").toDouble() >= 240.0);
+        QVERIFY(pan.value("display_capture_fps").toDouble() >= 240.0);
+    }
+}
+
+void WindowBehaviorTests::testNavigationPreloadWindow()
+{
+    ScopedOptionValues options(
+            { { "loopfoldersenabled", false }, { "thumbnailhoverenabled", false } });
+    QTemporaryDir directory;
+    QStringList paths;
+    for (int index = 0; index < 10; ++index) {
+        const auto path = createTestImage(directory, QString::number(index), Qt::blue);
+        QVERIFY(!path.isEmpty());
+        paths.append(path);
+    }
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(700, 500);
+    window.show();
+    auto *view = window.findChild<QVGraphicsView *>();
+    QVERIFY(view);
+    auto *loader = view->findChild<QVImageLoader *>();
+    QVERIFY(loader);
+    QSignalSpy starts(loader, &QVImageLoader::loadStarted);
+    const auto started = [&](int index, int priority) {
+        return starts.contains({ paths.at(index), priority });
+    };
+    const auto onFile = [&](int index) {
+        return view->getCurrentFileDetails().fileInfo.absoluteFilePath() == paths.at(index);
+    };
+
+    window.openFile(paths.at(0));
+    QTRY_VERIFY(onFile(0));
+    QTRY_VERIFY(started(1, 1));
+    QVERIFY(!started(2, 2));
+    view->goToFile(Qv::GoToFileMode::Next);
+    QTRY_VERIFY(onFile(1));
+    QTRY_VERIFY(started(2, 1));
+    QVERIFY(!started(3, 2));
+    view->goToFile(Qv::GoToFileMode::Next);
+    QTRY_VERIFY(onFile(2));
+    QTRY_VERIFY(started(3, 1));
+    QTRY_VERIFY(started(4, 2));
+
+    starts.clear();
+    view->goToFile(Qv::GoToFileMode::Constant, 8);
+    QTRY_VERIFY(onFile(8));
+    QVERIFY(started(8, 0));
+    QCOMPARE(starts.size(), 1);
+    QTRY_VERIFY(started(9, 1));
+    QTRY_VERIFY(started(7, 1));
+    QCOMPARE(starts.size(), 3);
+
+    view->goToFile(Qv::GoToFileMode::Previous);
+    QTRY_VERIFY(onFile(7));
+    QTRY_VERIFY(started(6, 1));
+    QVERIFY(!started(5, 2));
+
+    ScopedOptionValues loopOptions({ { "loopfoldersenabled", true } });
+    QTemporaryDir smallFolder;
+    const auto first = createTestImage(smallFolder, "0", Qt::red);
+    const auto second = createTestImage(smallFolder, "1", Qt::green);
+    QVERIFY(!first.isEmpty() && !second.isEmpty());
+    starts.clear();
+    window.openFile(first);
+    QTRY_COMPARE(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), first);
+    QTRY_VERIFY(starts.contains({ second, 1 }));
+    view->goToFile(Qv::GoToFileMode::Next);
+    QTRY_COMPARE(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), second);
+    view->goToFile(Qv::GoToFileMode::Next);
+    QTRY_COMPARE(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), first);
+    QCOMPARE(starts.size(), 2);
+}
+
+void WindowBehaviorTests::testPreloadVisibleLatency()
+{
+    const auto mode = qEnvironmentVariable("FOVELLE_PRELOAD_VISIBILITY_PROBE");
+    if (mode.isEmpty()) {
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        const auto &executable = QCoreApplication::applicationFilePath();
+        for (const auto &variant : { QString("off"), QString("on") }) {
+            environment.insert("FOVELLE_PRELOAD_VISIBILITY_PROBE", variant);
+            if (variant == "off")
+                environment.insert("FOVELLE_DISABLE_IMAGE_PRELOADS", "1");
+            else
+                environment.remove("FOVELLE_DISABLE_IMAGE_PRELOADS");
+            QProcess child;
+            child.setProcessEnvironment(environment);
+            child.setProcessChannelMode(QProcess::MergedChannels);
+            child.start(executable, { "testPreloadVisibleLatency", "-v1" });
+            QVERIFY(child.waitForStarted());
+            QVERIFY(child.waitForFinished(35000));
+            const QByteArray output = child.readAll();
+            qInfo().noquote() << output;
+            QCOMPARE(child.exitCode(), 0);
+        }
+        return;
+    }
+
+    ScopedOptionValues options(
+            { { "loopfoldersenabled", false }, { "thumbnailhoverenabled", false } });
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    QStringList paths;
+    QImage pattern(2600, 1600, QImage::Format_RGB32);
+    for (int y = 0; y < pattern.height(); ++y) {
+        auto *pixels = reinterpret_cast<QRgb *>(pattern.scanLine(y));
+        for (int x = 0; x < pattern.width(); ++x)
+            pixels[x] = qRgb((x * 19 + y) % 256, (x + y * 11) % 256, (x ^ y) % 256);
+    }
+    for (int i = 0; i < 8; ++i) {
+        const QString path = folder.filePath(QString::number(i) + ".jpg");
+        QVERIFY((i % 2 ? pattern.mirrored(true, false) : pattern).save(path, "JPEG", 90));
+        paths.append(path);
+    }
+
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(960, 690);
+    window.show();
+    window.raise();
+    window.activateWindow();
+    auto *view = window.findChild<QVGraphicsView *>();
+    QVERIFY(view);
+    auto *loader = view->findChild<QVImageLoader *>();
+    QVERIFY(loader);
+    QSignalSpy starts(loader, &QVImageLoader::loadStarted);
+
+    const auto waitForVisible = [&](const QString &path, const QElapsedTimer &clock) {
+        do {
+            QCoreApplication::processEvents(QEventLoop::AllEvents);
+            if (view->getCurrentFileDetails().fileInfo.absoluteFilePath() == path
+                && view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented)
+                return clock.nsecsElapsed() / 1000000.0;
+            QThread::usleep(500);
+        } while (clock.elapsed() < 5000);
+        return -1.0;
+    };
+    QList<double> visibilityTimes;
+    struct rusage initialUse = { };
+    QVERIFY(getrusage(RUSAGE_SELF, &initialUse) == 0);
+    QElapsedTimer first;
+    first.start();
+    window.openFile(paths.first());
+    const double firstVisible = waitForVisible(paths.first(), first);
+    QVERIFY(firstVisible >= 0.0);
+    QTRY_COMPARE(view->getCurrentFileDetails().folderFileInfoList.size(), paths.size());
+
+    int stalls = 0;
+    for (qsizetype i = 1; i < paths.size(); ++i) {
+        QTest::qWait(240);
+        QElapsedTimer navigation;
+        navigation.start();
+        view->goToFile(Qv::GoToFileMode::Next);
+        const double elapsed = waitForVisible(paths.at(i), navigation);
+        QVERIFY(elapsed >= 0.0);
+        visibilityTimes.append(elapsed);
+        stalls += elapsed > 50;
+    }
+    std::sort(visibilityTimes.begin(), visibilityTimes.end());
+    int preloadStarts = 0;
+    for (const auto &start : starts)
+        preloadStarts += start.at(1).toInt() > 0;
+    QCOMPARE(preloadStarts > 0, mode == "on");
+    struct rusage finalUse = { };
+    QVERIFY(getrusage(RUSAGE_SELF, &finalUse) == 0);
+    const auto cpuMilliseconds = [](const rusage &usage) {
+        const auto toMilliseconds = [](const timeval &time) {
+            return time.tv_sec * 1000.0 + time.tv_usec / 1000.0;
+        };
+        return toMilliseconds(usage.ru_utime) + toMilliseconds(usage.ru_stime);
+    };
+    const QJsonObject metrics{ { "mode", mode },
+                               { "first_ms", firstVisible },
+                               { "p50_ms", visibilityTimes.at(visibilityTimes.size() / 2) },
+                               { "p95_ms", interactionPercentile95(visibilityTimes) },
+                               { "stalls", stalls },
+                               { "preload_starts", preloadStarts },
+                               { "process_peak_rss_bytes", qint64(finalUse.ru_maxrss) },
+                               { "process_cpu_ms",
+                                 cpuMilliseconds(finalUse) - cpuMilliseconds(initialUse) } };
+    qInfo().noquote() << "FOVELLE_PRELOAD_VISIBLE"
+                      << QJsonDocument(metrics).toJson(QJsonDocument::Compact);
+}
