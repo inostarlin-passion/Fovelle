@@ -1667,6 +1667,52 @@ QString QVThumbnailStrip::previewStatusText(PreviewStatus status) const
     Q_UNREACHABLE();
 }
 
+QImage QVThumbnailStrip::placeholderLabel(const Cell &cell, qreal scale, const QColor &foreground)
+{
+    const auto extension = QFileInfo(cell.path).suffix().toUpper().left(6);
+    const PlaceholderLabel label{ extension + QLatin1Char('\n') + previewStatusText(cell.status),
+                                  cell.rect.size().toSize(), scale, foreground.rgba() };
+    if (const auto *cached = placeholderLabels.object(label))
+        return *cached;
+    if (pendingPlaceholderLabels.contains(label))
+        return { };
+
+    // SVG decoding can hold Qt's font database lock while resolving a missing
+    // font. Rasterize placeholder text off the GUI thread as well.
+    pendingPlaceholderLabels.insert(label);
+    QvAsync::run(
+            *this,
+            [label, font = QGuiApplication::font()] {
+                QImage image(QSize(qCeil(label.size.width() * label.scale),
+                                   qCeil(label.size.height() * label.scale)),
+                             QImage::Format_ARGB32_Premultiplied);
+                if (image.isNull())
+                    return image;
+                image.setDevicePixelRatio(label.scale);
+                image.setColorSpace(QColorSpace::SRgb);
+                image.fill(Qt::transparent);
+                QPainter painter(&image);
+                painter.setFont(font);
+                painter.setPen(QColor::fromRgba(label.color));
+                const QRectF rect(QPointF(), label.size);
+                painter.drawText(rect.adjusted(4, 3, -4, -3), Qt::AlignCenter | Qt::TextWordWrap,
+                                 label.text);
+                painter.end();
+                return image;
+            },
+            [this, label](QImage image) {
+                pendingPlaceholderLabels.remove(label);
+                if (image.isNull())
+                    return;
+                const qsizetype bytes = image.sizeInBytes();
+                if (placeholderLabels.insert(label, new QImage(std::move(image)), bytes)
+                    && targetOpacity > 0)
+                    queuePreviewRendering(cellClip().toAlignedRect());
+            },
+            -1);
+    return { };
+}
+
 void QVThumbnailStrip::drawContent(QPainter &painter) const
 {
     painter.drawImage(QPoint(), background);
@@ -1743,7 +1789,9 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
             const bool waiting = cell.path == waitingPath;
             const int style = 8 * int(cell.status == PreviewStatus::Unavailable) + int(hovered)
                     + 2 * int(focused) + 4 * int(waiting);
-            const auto source = cell.preview.cacheKey();
+            const auto label =
+                    cell.preview.isNull() ? placeholderLabel(cell, scale, foreground) : QImage();
+            const auto source = cell.preview.isNull() ? label.cacheKey() : cell.preview.cacheKey();
             const QSize tilePixels(qCeil(cell.rect.width() * scale),
                                    qCeil(cell.rect.height() * scale));
             if (!textColorChanged && cell.tileSource == source && cell.tileStyle == style
@@ -1776,13 +1824,8 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
                                 .scaled(rect.adjusted(3, 3, -3, -3).size(), Qt::KeepAspectRatio);
                 const QRectF dest(rect.center() - QPointF(size.width(), size.height()) / 2, size);
                 painter.drawImage(dest, cell.preview);
-            } else {
-                painter.setPen(foreground);
-                const auto extension = QFileInfo(cell.path).suffix().toUpper().left(6);
-                const auto label = rect.adjusted(4, 3, -4, -3);
-                painter.drawText(label, Qt::AlignCenter | Qt::TextWordWrap,
-                                 extension + QLatin1Char('\n') + previewStatusText(cell.status));
-            }
+            } else if (!label.isNull())
+                painter.drawImage(QPointF(), label);
             if (focused) {
                 painter.setBrush(Qt::NoBrush);
                 painter.setPen(QPen(focus, 2));

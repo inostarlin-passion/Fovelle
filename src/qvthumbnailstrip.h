@@ -6,6 +6,7 @@
 #include "qvnamespace.h"
 #include "thumbnailpresentation.h"
 
+#include <QCache>
 #include <QColor>
 #include <QImage>
 #include <QSet>
@@ -98,6 +99,25 @@ protected:
     void paintEvent(QPaintEvent *event) override;
 
 private:
+    struct PlaceholderLabel
+    {
+        QString text;
+        QSize size;
+        qreal scale;
+        QRgb color;
+
+        bool operator==(const PlaceholderLabel &other) const
+        {
+            return text == other.text && size == other.size && scale == other.scale
+                    && color == other.color;
+        }
+
+        friend size_t qHash(const PlaceholderLabel &label, size_t seed)
+        {
+            return qHashMulti(seed, label.text, label.size, label.scale, label.color);
+        }
+    };
+
     QRectF usableViewport() const;
     int slotAt(const QPoint &pos) const;
     void updatePointer(const QPoint &pos, bool canEnter);
@@ -118,6 +138,7 @@ private:
     void updateRendering(bool contentChanged, QRect changedCell = { });
     void drawContent(QPainter &painter) const;
     QString previewStatusText(PreviewStatus status) const;
+    QImage placeholderLabel(const Cell &cell, qreal scale, const QColor &foreground);
     void syncWatch();
     void filesChanged(bool rescan, const QSet<QString> &paths, bool all = false);
     void syncAccessibleButtons(const QRect &changedCell);
@@ -135,6 +156,8 @@ private:
     QList<Cell> visibleCells;
     QRect panel;
     QImage background;
+    QCache<PlaceholderLabel, QImage> placeholderLabels{ 4 * 1024 * 1024 };
+    QSet<PlaceholderLabel> pendingPlaceholderLabels;
     QColor panelForeground;
     QColor panelTint;
     QColor panelFocus;

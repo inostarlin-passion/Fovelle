@@ -4,6 +4,7 @@
 #include "nativedialogs.h"
 #include "settingsmanager.h"
 #include <QDateTime>
+#include <QKeyEvent>
 #include <QMimeDatabase>
 #include <QTimer>
 #include <QShowEvent>
@@ -491,6 +492,19 @@ QString QVInfoDialog::formatModifiedDateTime(const QDateTime &dateTime, const QS
     }
 
     return locale.toString(dateTime, format);
+}
+
+bool QVInfoDialog::event(QEvent *event)
+{
+    // Selectable QLabel text handles Copy on key press, but does not claim
+    // the shortcut before Qt looks for a matching menu action.
+    if (event->type() == QEvent::ShortcutOverride
+        && static_cast<QKeyEvent *>(event)->matches(QKeySequence::Copy)
+        && qobject_cast<QLabel *>(focusWidget())) {
+        event->accept();
+        return true;
+    }
+    return QDialog::event(event);
 }
 
 void QVInfoDialog::keyPressEvent(QKeyEvent *event)

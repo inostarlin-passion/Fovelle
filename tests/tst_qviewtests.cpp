@@ -5176,6 +5176,20 @@ void FeatureTests::testFileInfoInspector()
     QTRY_VERIFY(!label("fileInfoCaptureSection")->isVisible());
     QCOMPARE(label("alphaChannelLabel")->text(), QString("Yes"));
 
+    nativeActivateTestWindow(dialog->windowHandle());
+    QVERIFY(QTest::qWaitForWindowActive(dialog));
+    auto *name = label("nameLabel");
+    QTest::mouseClick(name, Qt::LeftButton, Qt::NoModifier, QPoint(3, name->height() / 2));
+    QVERIFY(name->hasFocus());
+    name->setSelection(0, 5);
+    QKeyEvent overrideEvent(QEvent::ShortcutOverride, Qt::Key_C, Qt::ControlModifier);
+    overrideEvent.ignore();
+    QApplication::sendEvent(name, &overrideEvent);
+    QVERIFY(overrideEvent.isAccepted());
+    QApplication::clipboard()->setText(QStringLiteral("before copy"));
+    QTest::keySequence(name, QKeySequence(QKeySequence::Copy));
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("alpha"));
+
     QvColor::Information state;
     state.source.spaceName = "Display P3";
     state.source.iccState = QvColor::ICCState::Embedded;

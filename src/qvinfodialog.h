@@ -39,6 +39,7 @@ signals:
     void frameRequested(int index);
 
 protected:
+    bool event(QEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void changeEvent(QEvent *event) override;
 

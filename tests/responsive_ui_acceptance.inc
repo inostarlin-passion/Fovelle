@@ -16,18 +16,27 @@ void WindowBehaviorTests::testThumbnailPreviewKeepsGuiResponsive()
     {
         ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, 3);
         QTRY_COMPARE(busy.entered->available(), 3);
-        fixture.strip->focusStrip();
-        bool heartbeat = false;
-        QTimer::singleShot(0, fixture.strip, [&] { heartbeat = true; });
-        QTRY_VERIFY(heartbeat);
-        QTRY_COMPARE(fixture.strip->opacity(), 1.0);
-        QCOMPARE(fixture.strip->previewCount(), 0);
-        QCOMPARE(thumbnailCell(fixture, current).status, Status::Queued);
-        for (const auto &cell : fixture.strip->cells()) {
-            if (!cell.path.isEmpty() && cell.status == Status::Queued)
-                paths.append(cell.path);
+        {
+            ThumbnailWorkerGate textBusy(QvAsync::Lane::Shared, 4);
+            QTRY_COMPARE(textBusy.entered->available(), 4);
+            fixture.strip->focusStrip();
+            bool heartbeat = false;
+            QTimer::singleShot(0, fixture.strip, [&] { heartbeat = true; });
+            QTRY_VERIFY(heartbeat);
+            QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+            QCOMPARE(fixture.strip->previewCount(), 0);
+            QCOMPARE(thumbnailCell(fixture, current).status, Status::Queued);
+            for (const auto &cell : fixture.strip->cells()) {
+                if (!cell.path.isEmpty() && !cell.tile.isNull() && cell.status == Status::Queued) {
+                    QCOMPARE(cell.tileSource, qint64(0));
+                    paths.append(cell.path);
+                }
+            }
+            QVERIFY(paths.size() >= 3);
         }
-        QVERIFY(paths.size() >= 3);
+        // Placeholder text can finish independently of the blocked decodes.
+        for (const auto &path : paths)
+            QTRY_VERIFY(thumbnailCell(fixture, path).tileSource != 0);
         placeholderRasters = fixture.strip->tileRasterCount();
     }
     for (const auto &path : paths) {
