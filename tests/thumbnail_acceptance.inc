@@ -647,6 +647,9 @@ void WindowBehaviorTests::testThumbnailWheelBrowse()
     QCOMPARE(fixture.view->getZoomLevel(), zoom);
     QCOMPARE(fixture.view->horizontalScrollBar()->value(), horizontal);
     QCOMPARE(fixture.view->verticalScrollBar()->value(), vertical);
+    QVERIFY(sendThumbnailWheel(fixture, pos, { }, QPoint(100, -120)));
+    QVERIFY(sendThumbnailWheel(fixture, pos, { }, QPoint(121, -120)));
+    QCOMPARE(fixture.strip->browseIndex(), 3.0);
 }
 
 void WindowBehaviorTests::testThumbnailScrollMomentum()
@@ -1981,6 +1984,9 @@ void WindowBehaviorTests::testThumbnailIncrementalDrawing()
 {
     QFETCH(bool, native);
     QFETCH(bool, scroll);
+    // Hover can request previews as soon as the fixture window opens.
+    auto busy = std::make_unique<ThumbnailWorkerGate>(QvAsync::Lane::ThumbnailDecode, 3);
+    QTRY_COMPARE(busy->entered->available(), 3);
     ThumbnailWindow fixture(5);
     QTRY_VERIFY(fixture.strip->available());
     const auto svg = fixture.dir.filePath("00.svg");
@@ -1996,17 +2002,13 @@ void WindowBehaviorTests::testThumbnailIncrementalDrawing()
     }
     QTRY_COMPARE(fixture.view->nativePresentation().usesNativeHDRNavigationOverlay(), native);
     QTRY_VERIFY(fixture.strip->available());
-    QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 1000));
     const auto changed = native ? fixture.next : fixture.first;
-    {
-        ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, 3);
-        QTRY_COMPARE(busy.entered->available(), 3);
-        QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 1000));
-        QTRY_VERIFY(fixture.strip->available());
-        fixture.strip->focusStrip();
-        QTRY_COMPARE(fixture.strip->opacity(), 1.0);
-        QVERIFY(thumbnailCell(fixture, changed).preview.isNull());
-    }
+    QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 1000));
+    QTRY_VERIFY(fixture.strip->available());
+    fixture.strip->focusStrip();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    QVERIFY(thumbnailCell(fixture, changed).preview.isNull());
+    busy.reset();
     QTRY_VERIFY(!thumbnailCell(fixture, changed).preview.isNull());
     QTRY_VERIFY(!thumbnailCell(fixture, fixture.next).preview.isNull());
     QTest::qWait(150);

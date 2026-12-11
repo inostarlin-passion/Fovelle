@@ -358,14 +358,14 @@ private:
     {
         if (QvAsync::isCanceled())
             return;
-        // Keep one slot available for either class while allowing two quick
-        // previews to finish in parallel when a new group comes into view.
+        // Give waiting slow jobs priority after one quick job. Let quick jobs
+        // fill the pool when no slow work is ready.
         while (fastRunning + slowRunning < 3) {
             if (fastRunning == 0 && start(false))
                 continue;
             if (slowRunning < 2 && start(true))
                 continue;
-            if (fastRunning >= 2 || !start(false))
+            if (!start(false))
                 break;
         }
 
@@ -1540,10 +1540,16 @@ bool QVThumbnailStrip::handleWheel(QWheelEvent *event)
         const bool pixel = !event->pixelDelta().isNull();
         const QPoint delta = pixel ? event->pixelDelta() : event->angleDelta();
         const auto dominantAxis = qAbs(delta.x()) >= qAbs(delta.y()) ? Qt::Horizontal : Qt::Vertical;
-        if (phase != Qt::NoScrollPhase && !wheelAxis && !delta.isNull())
+        if (phase == Qt::NoScrollPhase) {
+            // Unphased wheels can alternate the dominant component of a diagonal
+            // delta. Keep the axis for a burst, but honor a new single-axis tick.
+            if (!wheelSequenceTimer.isActive() || !delta.x() || !delta.y())
+                wheelAxis.reset();
+            wheelSequenceTimer.start(150);
+        }
+        if (!wheelAxis && !delta.isNull())
             wheelAxis = dominantAxis;
-        const auto axis =
-                phase == Qt::NoScrollPhase ? dominantAxis : wheelAxis.value_or(dominantAxis);
+        const auto axis = wheelAxis.value_or(dominantAxis);
         const qreal amount = axis == Qt::Horizontal ? delta.x() : delta.y();
         const qreal divisor = pixel ? visibleCells.first().rect.width() + Gap : 120.0;
         scrollBy(-amount / divisor);
@@ -1610,13 +1616,8 @@ void QVThumbnailStrip::scrollBy(const qreal slotDelta)
     finishTransition();
     pressedSlot = -1;
     const qreal previous = std::exchange(browsePosition, next);
-    if (shiftVisibleCells(previous, next) && !scrollPreviewsPending) {
+    if (shiftVisibleCells(previous, next))
         scrollPreviewsPending = true;
-        QTimer::singleShot(0, this, [this] {
-            if (std::exchange(scrollPreviewsPending, false) && targetOpacity > 0)
-                requestPreviews();
-        });
-    }
     hoverSlot = slotAt(lastPointer);
     // Apply input to the hit-test geometry immediately, then publish the latest
     // frame once per timer tick. Preview completions share the same render pass.
@@ -1687,6 +1688,8 @@ void QVThumbnailStrip::queuePreviewRendering(const QRect &changedCell)
 
 void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedCell)
 {
+    if (contentChanged && scrollPreviewsPending && targetOpacity > 0)
+        requestPreviews();
     if (contentChanged && !pendingPreviewDamage.isNull()) {
         if (!changedCell.isNull())
             changedCell |= pendingPreviewDamage;
