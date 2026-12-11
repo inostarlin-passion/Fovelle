@@ -1877,6 +1877,8 @@ QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdg
         const auto releaseSource = qScopeGuard([source] { CFRelease(source); });
 
         const CFStringRef type = CGImageSourceGetType(source);
+        if (type && CFEqual(type, CFSTR("public.svg-image")))
+            return { }; // Use the SVG renderer shared with the main view.
         const auto embeddedFallback = [&] {
             if (QvAsync::isCanceled())
                 return QImage();
@@ -2571,7 +2573,7 @@ QImage QVCocoaFunctions::readImageProxy(const QString &path, int largestDimensio
             return { };
         const auto release = qScopeGuard([source] { CFRelease(source); });
         const auto plan = imageIOProbe(source, imageIndex);
-        if (plan.dimensions.oriented.isEmpty() || QvAsync::isCanceled())
+        if (plan.isSvg || plan.dimensions.oriented.isEmpty() || QvAsync::isCanceled())
             return { };
         const auto size = plan.dimensions.oriented;
         const double aspect = double(size.width()) / size.height();

@@ -663,6 +663,11 @@ void WindowBehaviorTests::testThumbnailScrollMomentum()
     QVERIFY(sendThumbnailWheel(fixture, outside, { }, { }, Qt::ScrollEnd));
     QVERIFY(sendThumbnailWheel(fixture, outside, QPoint(-76, 0), { }, Qt::ScrollMomentum));
     QCOMPARE(fixture.strip->browseIndex(), 1.0);
+    QVERIFY(sendThumbnailWheel(fixture, outside, QPoint(0, 3), { }, Qt::ScrollMomentum));
+    QCOMPARE(fixture.strip->browseIndex(), 1.0);
+    const auto settled = fixture.nextCenter();
+    QTest::qWait(400);
+    QCOMPARE(fixture.nextCenter(), settled);
     QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), fixture.first);
 }
 
@@ -1582,6 +1587,7 @@ void WindowBehaviorTests::testThumbnailLiveListing_data()
 {
     QTest::addColumn<QString>("operation");
     QTest::newRow("add") << QStringLiteral("add");
+    QTest::newRow("add-while-browsing") << QStringLiteral("browse");
     QTest::newRow("remove") << QStringLiteral("remove");
     QTest::newRow("nested-add") << QStringLiteral("nested");
 }
@@ -1597,6 +1603,15 @@ void WindowBehaviorTests::testThumbnailLiveListing()
     if (operation == "add") {
         const auto added = createTestImage(fixture.dir, "00", Qt::cyan, QSize(120, 80));
         QTRY_VERIFY_WITH_TIMEOUT(!thumbnailCell(fixture, added).preview.isNull(), 4000);
+    } else if (operation == "browse") {
+        const auto pos = fixture.strip->panelRect().center();
+        QVERIFY(sendThumbnailWheel(fixture, pos, QPoint(-190, 0), { }));
+        const auto before = thumbnailCell(fixture, fixture.next).rect;
+        QVERIFY(!before.isEmpty());
+        const auto added = createTestImage(fixture.dir, "00", Qt::cyan);
+        QTRY_COMPARE(fixture.window.getCurrentFileDetails().folderFileInfoList.indexOfPath(
+                             QFileInfo(added)), 0);
+        QCOMPARE(thumbnailCell(fixture, fixture.next).rect, before);
     } else if (operation == "remove") {
         QVERIFY(!thumbnailCell(fixture, fixture.next).path.isEmpty());
         QVERIFY(QFile::remove(fixture.next));
@@ -1841,11 +1856,22 @@ void WindowBehaviorTests::testThumbnailPreviewStates()
 {
     using Status = QVThumbnailStrip::PreviewStatus;
     ThumbnailWindow fixture(1);
+    fixture.window.resize(1200, 600);
     const auto broken = fixture.dir.filePath("02.jpg");
     QFile jpg(broken);
     QVERIFY(jpg.open(QIODevice::WriteOnly));
     QVERIFY(jpg.write("unreadable jpg") > 0);
     jpg.close();
+    const auto styled = fixture.dir.filePath("04.svg");
+    QFile vector(styled);
+    QVERIFY(vector.open(QIODevice::WriteOnly));
+    QVERIFY(vector.write(
+                    "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='80' "
+                    "style='--bg:#e0f0ff;--fg:#ca382a;background:var(--bg)'>"
+                    "<style>.node { fill:var(--fg); }</style>"
+                    "<rect class='node' x='20' y='20' width='60' height='40'/></svg>")
+            > 0);
+    vector.close();
     const auto oversized = fixture.dir.filePath("03.svg");
     QFile svg(oversized);
     QVERIFY(svg.open(QIODevice::WriteOnly));
@@ -1868,6 +1894,10 @@ void WindowBehaviorTests::testThumbnailPreviewStates()
     QTRY_COMPARE(thumbnailCell(fixture, broken).status, Status::Unavailable);
     QTRY_COMPARE(thumbnailCell(fixture, oversized).status, Status::Ready);
     QVERIFY(!thumbnailCell(fixture, oversized).preview.isNull());
+    QTRY_COMPARE(thumbnailCell(fixture, styled).status, Status::Ready);
+    const auto cssPreview = thumbnailCell(fixture, styled).preview;
+    QCOMPARE(cssPreview.pixelColor(2, 2), QColor("#e0f0ff"));
+    QCOMPARE(cssPreview.pixelColor(cssPreview.rect().center()), QColor("#ca382a"));
     QTRY_COMPARE(fixture.strip->opacity(), 1.0);
     QTest::mouseClick(fixture.view->viewport(), Qt::LeftButton, { }, fixture.cellCenter(2));
     QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), oversized);

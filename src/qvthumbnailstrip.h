@@ -9,11 +9,12 @@
 #include <QColor>
 #include <QImage>
 #include <QSet>
-#include <memory>
 #include <QRectF>
 #include <QTimer>
 #include <QVariantAnimation>
 #include <QWidget>
+#include <memory>
+#include <optional>
 
 class QAbstractScrollArea;
 class QVImageCore;
@@ -159,6 +160,8 @@ private:
     quint64 previewGeneration = 0;
     quint64 listVersion = 0;
     int currentIndex = -1;
+    int listingSize = 0;
+    QString currentPath;
     int hoverSlot = -1;
     int pressedSlot = -1;
     int focusSlot = -1;
@@ -171,10 +174,11 @@ private:
     bool slideshowRunning = false;
     bool focusRequested = false;
     enum class ScrollOwner { None, Strip, Viewport };
+    std::optional<Qt::Orientation> wheelAxis;
     ScrollOwner wheelOwner = ScrollOwner::None;
     ScrollOwner nativeGestureOwner = ScrollOwner::None;
     bool nativeSurface = false;
-    bool scrollRenderPending = false;
+    bool scrollPreviewsPending = false;
     bool accessibilityActive = false;
     bool currentSourceChanged = false;
     bool watchNeedsCatchup = false;

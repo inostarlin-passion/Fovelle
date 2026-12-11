@@ -76,14 +76,14 @@ QImage readQtPreview(const QString &path, const QSize &size, quint64 workingBudg
     if (!reader.canRead())
         return { };
 
-    const QSize source = reader.size();
     const auto format = reader.format();
-    const bool vector = format == "svg" || format == "svgz";
+    // SVG needs the same CSS, color and background processing as the main view.
+    if (format == "svg" || format == "svgz")
+        return { };
+    const QSize source = reader.size();
     const auto footprint = ImageDecoding::estimate(source, 16, 64);
     if (footprint.state != ImageDecoding::SizeState::Known || QvAsync::isCanceled()
-        || (vector && !reader.supportsOption(QImageIOHandler::ScaledSize))
-        || (vector ? quint64(QFileInfo(path).size()) > workingBudget / 8
-                   : footprint.bytes > workingBudget))
+        || footprint.bytes > workingBudget)
         return { };
 
     const bool rotated = reader.transformation().testFlag(QImageIOHandler::TransformationRotate90);
@@ -96,6 +96,8 @@ QImage readQtPreview(const QString &path, const QSize &size, quint64 workingBudg
 bool isQuickThumbnail(const QString &path, qint64 fileBytes)
 {
     const auto suffix = QFileInfo(path).suffix().toLower();
+    if (suffix == "svg" && fileBytes <= MiB)
+        return true;
     if ((suffix == "jpg" || suffix == "jpeg") && fileBytes <= 8 * MiB)
         return true; // Image I/O has a bounded, subsampled JPEG decode.
     if (suffix != "png" || fileBytes > 8 * MiB)
@@ -163,40 +165,44 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
         return result;
     readable.close();
 
-    const auto headroom = QvImage::speculativeHeadroom();
-    const auto available = slow ? qMin(headroom / 2, PreferredPreviewBytes)
-                                : qMin(headroom / 3, QuickPreviewBytes);
-    // Visible cells have a bounded working allowance even when the displayed
-    // image consumes the entire speculative budget. The queue limits how many
-    // workers can use this allowance at once.
-    const auto allowance = slow ? 128 * MiB : QuickPreviewBytes;
-    auto budget = available;
-    if (budget >= allowance)
-        result.resources = QvImage::reserveResources(budget, false);
-    if (!result.resources) {
-        budget = allowance;
-        result.resources = QvImage::reserveResources(budget, true);
+    const auto suffix = QFileInfo(path).suffix().toLower();
+    const bool svg = suffix == "svg" || suffix == "svgz";
+    const int edge = qMax(size.width(), size.height());
+    bool limited = false, allowQtFallback = true;
+    if (!svg) {
+        const auto headroom = QvImage::speculativeHeadroom();
+        const auto available = slow ? qMin(headroom / 2, PreferredPreviewBytes)
+                                    : qMin(headroom / 3, QuickPreviewBytes);
+        // Visible cells have a bounded working allowance even when the displayed
+        // image consumes the entire speculative budget. The queue limits how many
+        // workers can use this allowance at once.
+        const auto allowance = slow ? 128 * MiB : QuickPreviewBytes;
+        auto budget = available;
+        if (budget >= allowance)
+            result.resources = QvImage::reserveResources(budget, false);
         if (!result.resources) {
-            result.status = PreviewStatus::Limited;
-            return result;
+            budget = allowance;
+            result.resources = QvImage::reserveResources(budget, true);
+            if (!result.resources) {
+                result.status = PreviewStatus::Limited;
+                return result;
+            }
+        }
+
+        if (file.bytes > 0 && !QvAsync::isCanceled()) {
+            // ImageIO's embedded and subsampled rendition keeps the source color
+            // profile and applies its orientation before scaling.
+            result.image = QVCocoaFunctions::readImageProxy(path, edge, budget);
+            if (result.image.isNull() && !QvAsync::isCanceled())
+                result.image = QVCocoaFunctions::readThumbnail(path, edge, file.bytes, allowQtFallback,
+                                                               limited, budget);
+            if (result.image.isNull() && allowQtFallback && !QvAsync::isCanceled())
+                result.image = readQtPreview(path, size, budget);
         }
     }
 
-    const int edge = qMax(size.width(), size.height());
-    bool limited = false, allowQtFallback = true;
-    if (file.bytes > 0 && !QvAsync::isCanceled()) {
-        // ImageIO's embedded and subsampled rendition keeps the source color
-        // profile and applies its orientation before scaling.
-        result.image = QVCocoaFunctions::readImageProxy(path, edge, budget);
-        if (result.image.isNull() && !QvAsync::isCanceled())
-            result.image = QVCocoaFunctions::readThumbnail(path, edge, file.bytes, allowQtFallback,
-                                                           limited, budget);
-        if (result.image.isNull() && allowQtFallback && !QvAsync::isCanceled())
-            result.image = readQtPreview(path, size, budget);
-    }
-
     if (result.image.isNull() && file.bytes > 0 && !QvAsync::isCanceled()) {
-        if (!slow) {
+        if (!slow && !svg) {
             result.needsSlowDecode = true;
             return result;
         }
@@ -352,9 +358,16 @@ private:
     {
         if (QvAsync::isCanceled())
             return;
-        if (fastRunning == 0)
-            start(false);
-        while (slowRunning < 2 && start(true)) { }
+        // Keep one slot available for either class while allowing two quick
+        // previews to finish in parallel when a new group comes into view.
+        while (fastRunning + slowRunning < 3) {
+            if (fastRunning == 0 && start(false))
+                continue;
+            if (slowRunning < 2 && start(true))
+                continue;
+            if (fastRunning >= 2 || !start(false))
+                break;
+        }
 
         const auto now = elapsed.elapsed();
         qint64 nextRetry = 0;
@@ -1152,6 +1165,7 @@ void QVThumbnailStrip::hideImmediately(bool releaseContent)
     selectionFade.stop();
     previewRenderTimer.stop();
     pendingPreviewDamage = { };
+    scrollPreviewsPending = false;
     selectionProgress = 1;
     browsePosition = -1;
     ++previewGeneration;
@@ -1196,11 +1210,35 @@ bool QVThumbnailStrip::rebuild()
         pressedSlot = -1;
     listVersion = core.thumbnailListVersion();
     const auto oldCells = std::move(visibleCells);
-    if (newListing || currentIndex != nextCurrent || browsePosition < 0)
-        browsePosition = nextCurrent;
-
     const int count = details.folderFileInfoList.size();
     const bool loop = core.thumbnailLoopEnabled();
+    const auto &nextPath = details.fileInfo.absoluteFilePath();
+    if (currentPath != nextPath || browsePosition < 0) {
+        browsePosition = nextCurrent;
+    } else if (newListing) {
+        // Keep the same files under the pointer when a directory scan inserts
+        // or removes neighbors while the strip is being browsed.
+        const auto center = QRectF(panel).center().x();
+        qreal nearest = panel.width();
+        qreal position = nextCurrent;
+        for (const auto &cell : oldCells) {
+            const qreal offset = center - cell.rect.center().x();
+            if (cell.path.isEmpty() || qAbs(offset) >= nearest)
+                continue;
+            const int index = details.folderFileInfoList.indexOfPath(QFileInfo(cell.path));
+            if (index >= 0) {
+                nearest = qAbs(offset);
+                qreal offsetInSlots = browsePosition - cell.index;
+                if (loop && listingSize > 0)
+                    offsetInSlots = std::remainder(offsetInSlots, qreal(listingSize));
+                position = index + offsetInSlots;
+            }
+        }
+        browsePosition = loop && count > 0 ? std::fmod(position + count, count)
+                                          : qBound(0.0, position, qreal(qMax(0, count - 1)));
+    }
+    currentPath = nextPath;
+    listingSize = count;
     // Anchor circular motion to the nearest slot, so a tiny move in either
     // direction keeps the same duplicate-free arrangement in a small folder.
     const int position = loop ? qRound(browsePosition) : qFloor(browsePosition);
@@ -1302,6 +1340,7 @@ bool QVThumbnailStrip::rebuild()
 
 void QVThumbnailStrip::requestPreviews()
 {
+    scrollPreviewsPending = false;
     const quint64 generation = ++previewGeneration;
     auto &queue = previewQueue();
     const qreal scale = view->viewport()->devicePixelRatioF();
@@ -1479,8 +1518,10 @@ bool QVThumbnailStrip::handleWheel(QWheelEvent *event)
     const bool inside = canBrowseAt(event->position());
     bool ownsEvent = inside;
     if (phase != Qt::NoScrollPhase) {
-        if (phase == Qt::ScrollBegin || wheelOwner == ScrollOwner::None)
+        if (phase == Qt::ScrollBegin || wheelOwner == ScrollOwner::None) {
             wheelOwner = inside ? ScrollOwner::Strip : ScrollOwner::Viewport;
+            wheelAxis.reset();
+        }
         if (phase == Qt::ScrollEnd || phase == Qt::ScrollMomentum)
             wheelSequenceTimer.start(350);
         else
@@ -1498,9 +1539,12 @@ bool QVThumbnailStrip::handleWheel(QWheelEvent *event)
             leaveTimer.stop();
         const bool pixel = !event->pixelDelta().isNull();
         const QPoint delta = pixel ? event->pixelDelta() : event->angleDelta();
-        const qreal x = delta.x();
-        const qreal y = delta.y();
-        const qreal amount = qAbs(x) >= qAbs(y) ? x : y;
+        const auto dominantAxis = qAbs(delta.x()) >= qAbs(delta.y()) ? Qt::Horizontal : Qt::Vertical;
+        if (phase != Qt::NoScrollPhase && !wheelAxis && !delta.isNull())
+            wheelAxis = dominantAxis;
+        const auto axis =
+                phase == Qt::NoScrollPhase ? dominantAxis : wheelAxis.value_or(dominantAxis);
+        const qreal amount = axis == Qt::Horizontal ? delta.x() : delta.y();
         const qreal divisor = pixel ? visibleCells.first().rect.width() + Gap : 120.0;
         scrollBy(-amount / divisor);
     }
@@ -1566,17 +1610,17 @@ void QVThumbnailStrip::scrollBy(const qreal slotDelta)
     finishTransition();
     pressedSlot = -1;
     const qreal previous = std::exchange(browsePosition, next);
-    if (shiftVisibleCells(previous, next))
-        requestPreviews();
-    hoverSlot = slotAt(lastPointer);
-    if (!scrollRenderPending) {
-        scrollRenderPending = true;
+    if (shiftVisibleCells(previous, next) && !scrollPreviewsPending) {
+        scrollPreviewsPending = true;
         QTimer::singleShot(0, this, [this] {
-            scrollRenderPending = false;
-            if (targetOpacity > 0)
-                updateRendering(true, cellClip().toAlignedRect());
+            if (std::exchange(scrollPreviewsPending, false) && targetOpacity > 0)
+                requestPreviews();
         });
     }
+    hoverSlot = slotAt(lastPointer);
+    // Apply input to the hit-test geometry immediately, then publish the latest
+    // frame once per timer tick. Preview completions share the same render pass.
+    queuePreviewRendering(cellClip().toAlignedRect());
 }
 
 bool QVThumbnailStrip::shiftVisibleCells(qreal previous, qreal next)

@@ -173,7 +173,8 @@ class ThumbnailRepairs(unittest.TestCase):
         self.assertIn("QVImageLoader::fileVersion(path) != file.version", self.strip)
 
     def test_decode_reserves_a_fast_slot_and_cancels_orphans(self):
-        self.assertIn("if (fastRunning == 0)", self.strip)
+        self.assertIn("fastRunning == 0 && start(false)", self.strip)
+        self.assertIn("fastRunning + slowRunning < 3", self.strip)
         self.assertIn("slowRunning < 2", self.strip)
         self.assertIn("QvAsync::Lane::ThumbnailDecode", self.strip)
         self.assertIn("QvAsync::cancel(job.ticket)", self.strip)
