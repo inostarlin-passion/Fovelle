@@ -1,6 +1,6 @@
 QT += core testlib gui network widgets svg concurrent
 
-macx:LIBS += -framework Cocoa -framework CoreGraphics -framework ImageIO -framework CoreImage -framework Metal -framework QuartzCore -framework ColorSync -framework CoreServices -framework UniformTypeIdentifiers -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo
+macx:LIBS += -framework Cocoa -framework CoreGraphics -framework ImageIO -framework CoreImage -framework Metal -framework QuartzCore -framework IOSurface -framework ColorSync -framework CoreServices -framework UniformTypeIdentifiers -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo
 
 VERSION_FILE = $$clean_path($$PWD/../VERSION)
 !exists($$VERSION_FILE) {

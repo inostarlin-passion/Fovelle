@@ -55,7 +55,7 @@ CONFIG(debug, debug|release) {
 
 # macOS specific stuff
 macx {
-    LIBS += -framework Cocoa -framework CoreGraphics -framework ImageIO -framework CoreImage -framework Metal -framework QuartzCore -framework ColorSync -framework CoreServices -framework UniformTypeIdentifiers
+    LIBS += -framework Cocoa -framework CoreGraphics -framework ImageIO -framework CoreImage -framework Metal -framework QuartzCore -framework IOSurface -framework ColorSync -framework CoreServices -framework UniformTypeIdentifiers
 
     QMAKE_TARGET_BUNDLE_PREFIX = "io.github.inostarlin-passion"
     QMAKE_INFO_PLIST = "dist/mac/Info.plist"

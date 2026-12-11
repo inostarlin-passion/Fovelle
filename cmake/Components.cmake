@@ -50,7 +50,7 @@ fovelle_component(fovelle_platform
 target_link_libraries(fovelle_platform
     PUBLIC fovelle_platform_imaging ${FOVELLE_QT}::Widgets
     PRIVATE "-framework Cocoa" "-framework CoreGraphics" "-framework CoreImage"
-        "-framework Metal" "-framework QuartzCore" "-framework CoreServices"
+        "-framework Metal" "-framework QuartzCore" "-framework IOSurface" "-framework CoreServices"
         "-framework UniformTypeIdentifiers"
 )
 

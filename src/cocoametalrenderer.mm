@@ -21,6 +21,7 @@
 #include <limits>
 
 #import <Cocoa/Cocoa.h>
+#import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -872,15 +873,57 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                           rect.height());
     }
 
+    // CALayer can display a BGRA IOSurface directly. Supplying a CGImage here
+    // makes the main thread render and color-convert new tiles at CA commit.
+    static IOSurfaceRef copyThumbnailSurface(const QImage &image)
+    {
+        if (image.format() != QImage::Format_ARGB32_Premultiplied
+            || image.colorSpace() != QColorSpace::SRgb)
+            return nullptr;
+        const auto surface = IOSurfaceCreate((CFDictionaryRef)@{
+            (id)kIOSurfaceWidth : @(image.width()),
+            (id)kIOSurfaceHeight : @(image.height()),
+            (id)kIOSurfaceBytesPerElement : @4,
+            (id)kIOSurfacePixelFormat : @(kCVPixelFormatType_32BGRA)
+        });
+        if (!surface)
+            return nullptr;
+        if (IOSurfaceLock(surface, 0, nullptr) != kIOReturnSuccess) {
+            CFRelease(surface);
+            return nullptr;
+        }
+        auto *row = static_cast<uchar *>(IOSurfaceGetBaseAddress(surface));
+        const size_t stride = IOSurfaceGetBytesPerRow(surface);
+        for (int y = 0; y < image.height(); ++y, row += stride)
+            std::memcpy(row, image.constScanLine(y), size_t(image.width()) * 4);
+        if (IOSurfaceUnlock(surface, 0, nullptr) != kIOReturnSuccess) {
+            CFRelease(surface);
+            return nullptr;
+        }
+
+        const auto srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        const auto profile = srgb ? CGColorSpaceCopyPropertyList(srgb) : nullptr;
+        CGColorSpaceRelease(srgb);
+        if (!profile) {
+            CFRelease(surface);
+            return nullptr;
+        }
+        IOSurfaceSetValue(surface, kIOSurfaceColorSpace, profile);
+        CFRelease(profile);
+        return surface;
+    }
+
     bool uploadThumbnailImage(CALayer *layer, const QImage &image)
     {
-        CGImageRef cgImage = createNativeImageCGImage(image);
-        if (!cgImage)
+        CFTypeRef contents = copyThumbnailSurface(image);
+        if (!contents)
+            contents = createNativeImageCGImage(image);
+        if (!contents)
             return false;
         layer.contentsScale = image.devicePixelRatioF();
-        layer.contents = (id)cgImage;
+        layer.contents = (id)contents;
         ++state.thumbnailUploadCount;
-        CGImageRelease(cgImage);
+        CFRelease(contents);
         return true;
     }
 
