@@ -32,4 +32,4 @@
 
 ## 1.6.0 发布复验中的 HDR 恢复
 
-正常渲染使用 CAMetalDisplayLink 提供的 drawable。可见 HDR 窗口连续 250 毫秒没有为待处理请求提交帧，且 GPU 无在途工作时，切到与同一原生视图绑定的 CADisplayLink。备用回调只在有工作时取 drawable，通过同一最新帧队列提交。两种来源遵守同一暂停状态，切换后主回调退出，避免重复提交。恢复复用已有几何和请求编号。若已调度的缓存表面交接没有完成，保留可见表面并重试。已有的图像和几何代际检查仍负责拒绝过期回调。窗口清空或销毁时暂停或注销回调。GitHub 的 ARM macOS 15 runner 上也记录过相似的 Metal 帧源长时间停顿。[Apple 的 Metal 显示回调说明](https://developer.apple.com/documentation/quartzcore/cametaldisplaylink) [相同 runner 上的公开报告](https://github.com/zed-industries/gpui/issues/222)
+正常渲染使用 CAMetalDisplayLink 提供的 drawable。可见 HDR 窗口连续 250 毫秒没有为待处理请求提交帧，且 GPU 无在途工作时，切到与同一原生视图绑定的 CADisplayLink。备用回调只在有工作时取 drawable，通过同一最新帧队列提交。两种来源遵守同一暂停状态，切换后主回调退出，避免重复提交。恢复复用已有几何和请求编号，并使用从未绑定 CAMetalDisplayLink 的独立图层获取 drawable。旧图层持续可见，直到新图层确认呈现匹配当前几何的帧。若已调度的缓存表面交接没有完成，保留可见表面并重试。已有的图像和几何代际检查仍负责拒绝过期回调。窗口清空或销毁时暂停或注销回调。GitHub 的 ARM macOS 15 runner 上也记录过相似的 Metal 帧源长时间停顿。[Apple 的 Metal 显示回调说明](https://developer.apple.com/documentation/quartzcore/cametaldisplaylink) [相同 runner 上的公开报告](https://github.com/zed-industries/gpui/issues/222)

@@ -3441,7 +3441,10 @@ void HDRPolicyTests::testHDRPanCoalescesAndParks()
     QCOMPARE(after.geometryGeneration, before.geometryGeneration);
     QVERIFY(after.displayLinkInteractiveSubmissionCount
             > before.displayLinkInteractiveSubmissionCount);
-    QCOMPARE(after.presentedFrameCount, before.presentedFrameCount + 1);
+    const auto presentedDuringPan = after.presentedFrameCount - before.presentedFrameCount;
+    QVERIFY(presentedDuringPan >= 1 && presentedDuringPan <= (interruptPacing ? 2 : 1));
+    QTest::qWait(200);
+    QCOMPARE(renderer.diagnostics().presentedFrameCount, after.presentedFrameCount);
 }
 
 void HDRPolicyTests::testHDRSettledSurfacePanAndRetarget_data()

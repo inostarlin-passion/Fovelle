@@ -586,7 +586,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 pendingRequestTimestamp = now;
                 lastDrawableProgress = now;
                 setDisplayLinkPaused(false);
-            } else if (!renderPending && presentationState->firstFramePresented
+            } else if (!renderPending && !recoveryLayerNeedsReveal
+                       && presentationState->firstFramePresented
                        && pendingRenderGeneration == frameFlow->presentedRenderGeneration.load()) {
                 scheduleSettledHDRSurface(frameFlow->presentedHeadroom.load(),
                                           frameFlow->presentedHDRBlend.load());
@@ -1635,16 +1636,16 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
     void configureDisplayLinkFrameRate(CAMetalDisplayLink *link)
     {
-        if (!link)
-            return;
-
         const int displayMaximum = maximumFramesPerSecondForCurrentDisplay();
         state.displayMaximumFramesPerSecond = displayMaximum;
         const auto policy = QVCocoaFunctions::displayFrameRatePolicy(displayMaximum);
-        link.preferredFrameRateRange = CAFrameRateRangeMake(static_cast<float>(policy.minimum),
-                                                            static_cast<float>(policy.maximum),
-                                                            static_cast<float>(policy.preferred));
-        recoveryDisplayLink.preferredFrameRateRange = link.preferredFrameRateRange;
+        const auto range = CAFrameRateRangeMake(static_cast<float>(policy.minimum),
+                                                static_cast<float>(policy.maximum),
+                                                static_cast<float>(policy.preferred));
+        if (recoveryDisplayLink)
+            recoveryDisplayLink.preferredFrameRateRange = range;
+        else
+            link.preferredFrameRateRange = range;
         state.requestedFrameRateMinimum = static_cast<float>(policy.minimum);
         state.requestedFrameRateMaximum = static_cast<float>(policy.maximum);
         state.requestedFrameRatePreferred = static_cast<float>(policy.preferred);
@@ -1659,8 +1660,38 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                                  selector:@selector(recoveryDisplayLinkDidFire:)] retain];
             if (!recoveryDisplayLink)
                 return;
-            setDisplayLinkPaused(true);
-            recoveryDisplayLink.preferredFrameRateRange = displayLink.preferredFrameRateRange;
+            recoveryDisplayLink.paused = YES;
+            displayLink.delegate = nil;
+            [displayLink invalidate];
+            [presentationState setMetalDisplayLink:nil];
+            [displayLink release];
+            displayLink = nil;
+
+            // AppKit forbids pulling drawables from a CAMetalDisplayLink layer.
+            // Keep its visible frame until a separately owned layer presents.
+            CAMetalLayer *replacement = createMetalLayer(state.wantsExtendedDynamicRangeContent);
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            replacement.frame = metalLayer.frame;
+            replacement.drawableSize = metalLayer.drawableSize;
+            replacement.contentsScale = metalLayer.contentsScale;
+            replacement.hidden = NO;
+            if (!retainedMetalLayer && !metalLayer.hidden && metalLayer.opacity >= 0.999F) {
+                retainedMetalLayer = metalLayer;
+                holdingPreviousFrame = true;
+            } else {
+                [metalLayer removeFromSuperlayer];
+                [metalLayer release];
+            }
+            metalLayer = replacement;
+            [presentationState setMetalLayer:metalLayer];
+            [presentationContainerLayer addSublayer:metalLayer];
+            updateDrawableHeadroom(state.targetHeadroom);
+            [CATransaction commit];
+            recoveryLayerNeedsReveal = presentationState->firstFramePresented;
+            if (!recoveryLayerNeedsReveal)
+                presentationState->firstFrameSubmitted = NO;
+            configureDisplayLinkFrameRate(nil);
             [recoveryDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
             state.usesRecoveryDisplayLink = true;
         }
@@ -1701,6 +1732,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
     bool rebuildDisplayLinkForDrawableResize(CAMetalLayer *layer)
     {
+        if (recoveryDisplayLink)
+            return true;
         if (!displayLink || !displayLinkDelegate)
             return false;
         if (@available(macOS 14.0, *)) {
@@ -1795,6 +1828,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     bool setImageGraph(const std::shared_ptr<const NativeMetalImageGraph> &nativeImage,
                        bool retainPrevious)
     {
+        recoveryLayerNeedsReveal = false;
         const bool canHoldPrevious = retainPrevious && image && nativeImage
                 && currentPresentationOpacity() >= 0.999F
                 && (presentationState->firstFramePresented || holdingPreviousFrame);
@@ -2211,31 +2245,34 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                                  const QPolygonF &corners)
     {
         const bool replacesCachedHDR = imageIsHDR && persistentSurfaceReady;
-        if ((!replacesCachedHDR && presentationState->firstFrameSubmitted)
-            || (replacesCachedHDR && settledHDRSurfaceHandoff) || !state.drawableGeometryMatches
+        const bool replacesRecoveryLayer = recoveryLayerNeedsReveal;
+        const bool replacesVisibleFrame = replacesCachedHDR || replacesRecoveryLayer;
+        if ((!replacesVisibleFrame && presentationState->firstFrameSubmitted)
+            || (replacesVisibleFrame && settledHDRSurfaceHandoff) || !state.drawableGeometryMatches
             || (imageIsHDR && !presentationState->hdrPrepared))
             return;
 
-        if (replacesCachedHDR)
+        if (replacesVisibleFrame)
             settledHDRSurfaceHandoff = true;
         else
             presentationState->firstFrameSubmitted = YES;
         const NSUInteger frameGeneration = presentationState->generation;
         QVHDRPresentationState *gate = presentationState;
+        CAMetalLayer *submittedLayer = metalLayer;
         const auto ownerGate = persistentSurfaceGate;
         const auto visibleFlow = frameFlow;
         const QSize submittedViewport = viewportSize;
         const QPolygonF submittedCorners = corners;
         void (^revealLayer)(void) = ^{
             auto *owner = static_cast<Impl *>(ownerGate->owner.load());
-            if (!owner || gate->generation != frameGeneration || !gate->metalLayer
-                || (!replacesCachedHDR && gate->firstFramePresented))
+            if (!owner || gate->generation != frameGeneration || submittedLayer != gate->metalLayer
+                || (!replacesVisibleFrame && gate->firstFramePresented))
                 return;
-            if (replacesCachedHDR)
+            if (replacesVisibleFrame)
                 owner->settledHDRSurfaceHandoff = false;
             if (owner->latestViewportSize != submittedViewport
                 || owner->latestCorners != submittedCorners) {
-                if (!replacesCachedHDR)
+                if (!replacesVisibleFrame)
                     gate->firstFrameSubmitted = NO;
                 owner->render(owner->latestViewportSize, owner->latestCorners, 1.0, false);
                 return;
@@ -2244,10 +2281,12 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             [CATransaction setDisableActions:YES];
             if (replacesCachedHDR)
                 owner->discardPersistentSurface(false);
+            if (replacesRecoveryLayer)
+                owner->recoveryLayerNeedsReveal = false;
             gate->metalLayer.hidden = NO;
             gate->metalLayer.opacity = 1.0F;
             gate->firstFramePresented = YES;
-            if (!replacesCachedHDR) {
+            if (!replacesVisibleFrame) {
                 owner->state.firstPresentedImageBounds = submittedCorners.boundingRect();
                 if (visibleFlow)
                     visibleFlow->firstVisibleFrameUsesFinalHeadroom.store(finalHeadroom);
@@ -2260,7 +2299,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             owner->clearRetainedSDRTileLayer();
             owner->showPresentationContainer();
             [CATransaction commit];
-            if (owner->imageIsHDR)
+            if (owner->imageIsHDR && !replacesRecoveryLayer)
                 owner->render(owner->latestViewportSize, owner->latestCorners, 1.0, false);
         };
 
@@ -2278,12 +2317,12 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             if (completedBuffer.status != MTLCommandBufferStatusError)
                 return;
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (gate->generation != frameGeneration
-                    || (!replacesCachedHDR && gate->firstFramePresented))
+                if (gate->generation != frameGeneration || submittedLayer != gate->metalLayer
+                    || (!replacesVisibleFrame && gate->firstFramePresented))
                     return;
                 auto *owner = static_cast<Impl *>(ownerGate->owner.load());
                 if (owner) {
-                    if (replacesCachedHDR)
+                    if (replacesVisibleFrame)
                         owner->settledHDRSurfaceHandoff = false;
                     else
                         gate->firstFrameSubmitted = NO;
@@ -2862,9 +2901,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             }];
             if ([drawable respondsToSelector:@selector(addPresentedHandler:)]) {
                 if (imageIsHDR && presentationActive && presentationState->firstFramePresented
-                    && !persistentSurfaceReady && !settledHDRSurfacePreparing
-                    && !settledHDRSurfaceUnavailable && !image->sequenceSurface() && finalHeadroom
-                    && !needsHDRBrightnessUpdate()) {
+                    && !recoveryLayerNeedsReveal && !persistentSurfaceReady
+                    && !settledHDRSurfacePreparing && !settledHDRSurfaceUnavailable
+                    && !image->sequenceSurface() && finalHeadroom && !needsHDRBrightnessUpdate()) {
                     const auto gate = persistentSurfaceGate;
                     const auto serial = gate->surfaceSerial.load();
                     [drawable addPresentedHandler:^(id<MTLDrawable>) {
@@ -3055,6 +3094,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     CAShapeLayer *navigationChevronLayers[2]{ nil, nil };
     CAMetalDisplayLink *displayLink{ nil };
     CADisplayLink *recoveryDisplayLink{ nil };
+    bool recoveryLayerNeedsReveal{ false };
     QVHDRDisplayLinkDelegate *displayLinkDelegate{ nil };
     id<MTLDevice> device{ nil };
     id<MTLCommandQueue> commandQueue{ nil };

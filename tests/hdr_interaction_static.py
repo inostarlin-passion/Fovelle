@@ -45,6 +45,12 @@ class HDRInteractionContracts(unittest.TestCase):
         self.assertIn("renderPending = true;", retry)
         self.assertIn("setDisplayLinkPaused(false);", retry)
         self.assertNotIn("render(", retry)
+        recovery = RENDERER.split("void startRecoveryDisplayLink()", 1)[1].split(
+            "void setDisplayLinkPaused(", 1
+        )[0]
+        self.assertIn("[displayLink invalidate]", recovery)
+        self.assertIn("createMetalLayer(", recovery)
+        self.assertIn("[presentationState setMetalLayer:metalLayer]", recovery)
         self.assertIn("gate->surfaceSerial.load() != serial", RENDERER)
         self.assertIn("gate->generation != frameGeneration", RENDERER)
 

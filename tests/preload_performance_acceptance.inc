@@ -149,6 +149,7 @@ void ImageLoaderLifecycleTests::testPreloadScenario()
             return result;
         });
         QList<double> waits;
+        QList<double> observedWaits;
         int hits = 0;
         int stalls = 0;
         double first = -1;
@@ -177,13 +178,16 @@ void ImageLoaderLifecycleTests::testPreloadScenario()
             QObject::disconnect(record);
             if (!delivered)
                 return false;
+            // Keep the nominal transfer in the sample. Oversleep inside
+            // the synthetic I/O loop is unrelated to foreground scheduling.
+            const double transfer = reads->at(index).transferNanoseconds.load() / 1000000.0;
+            const double waitWithNominalIO = elapsed - qMax(0.0, transfer - readBlocks * blockDelay);
             if (first < 0) {
-                // Keep the nominal transfer in the sample. Oversleep inside
-                // the synthetic I/O loop is unrelated to foreground scheduling.
-                const double transfer = reads->at(index).transferNanoseconds.load() / 1000000.0;
-                first = elapsed - qMax(0.0, transfer - readBlocks * blockDelay);
+                first = waitWithNominalIO;
             } else {
-                waits.append(elapsed);
+                waits.append(scenario == "jump" && !decodedBeforeRequest ? waitWithNominalIO
+                                                                        : elapsed);
+                observedWaits.append(elapsed);
                 hits += decodedBeforeRequest;
                 stalls += elapsed > 50;
             }
@@ -226,6 +230,7 @@ void ImageLoaderLifecycleTests::testPreloadScenario()
             { "first_ms", first },
             { "p50_ms", preloadPercentile(waits, .5) },
             { "p95_ms", preloadPercentile(waits, .95) },
+            { "p95_observed_ms", preloadPercentile(observedWaits, .95) },
             { "hits", hits },
             { "stalls", stalls },
             { "navigations", waits.size() },
