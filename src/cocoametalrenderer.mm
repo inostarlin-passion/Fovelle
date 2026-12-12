@@ -537,8 +537,28 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             if (!imageIsHDR)
                 return;
             refreshDisplayHeadroom();
+            const auto now = CACurrentMediaTime();
+            if (renderPending && viewport->isVisible() && !presentationState->hdrPreparationInFlight
+                && !settledHDRSurfaceHandoff && frameFlow->framesInFlight.load() == 0
+                && now - std::max(lastDisplayLinkUpdate, pendingRequestTimestamp) >= 0.25) {
+                // A drawable pool can stall during a focus or visibility change.
+                // Preserve the latest request while reconnecting the pacing source.
+                lastDisplayLinkUpdate = now;
+                if (rebuildDisplayLinkForDrawableResize(metalLayer))
+                    displayLink.paused = NO;
+            }
+            const bool lastDrawableWasDropped = !renderPending && !persistentSurfaceReady
+                    && presentationState->firstFramePresented && viewport->isVisible()
+                    && frameFlow->framesInFlight.load() == 0
+                    && (pendingRenderGeneration > frameFlow->presentedRenderGeneration.load()
+                        || state.transitionProgress > frameFlow->presentedBrightnessProgress.load()
+                        || std::abs(state.targetHeadroom - frameFlow->presentedHeadroom.load())
+                                >= HDRHeadroomTolerance
+                        || std::abs(metalHDRBlend.value - frameFlow->presentedHDRBlend.load())
+                                >= HDRHeadroomTolerance);
             if ((!renderPending && presentationState->firstFramePresented && presentationActive
                  && std::abs(displayTargetHeadroom() - metalHeadroom.to) >= HDRHeadroomTolerance)
+                || lastDrawableWasDropped
                 || maximumFramesPerSecondForCurrentDisplay() != state.displayMaximumFramesPerSecond)
                 render(latestViewportSize, latestCorners, 1.0, false);
         });
@@ -2526,7 +2546,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     void renderDisplayLinkUpdate(CAMetalDisplayLinkUpdate *update)
     {
         ++state.displayLinkCallbackCount;
-        const bool keepAlive = interactiveKeepAliveUntil > CACurrentMediaTime();
+        lastDisplayLinkUpdate = CACurrentMediaTime();
+        const bool keepAlive = interactiveKeepAliveUntil > lastDisplayLinkUpdate;
         if (!renderPending) {
             if (!keepAlive)
                 displayLink.paused = YES;
@@ -2546,15 +2567,15 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         const bool interactive = pendingInteractive;
         const CFTimeInterval requestTimestamp = pendingRequestTimestamp;
         const quint64 renderGeneration = pendingRenderGeneration;
-        const bool submitted =
-                renderToDrawable(update.drawable, viewportSize, corners, linearProgress,
-                                 renderGeneration, requestTimestamp, update.targetTimestamp,
-                                 update.targetPresentationTimestamp, interactive);
+        const bool submitted = renderToDrawable(update.drawable, viewportSize, corners,
+                                                linearProgress, renderGeneration, requestTimestamp,
+                                                update.targetTimestamp, interactive);
         if (submitted && pendingRenderGeneration == renderGeneration) {
             if (interactive)
                 ++state.displayLinkInteractiveSubmissionCount;
             renderPending = imageIsHDR && !persistentSurfaceReady
-                    && (needsHDRBrightnessUpdate() || candidateHeadroom);
+                    && (!presentationState->firstFramePresented || needsHDRBrightnessUpdate()
+                        || candidateHeadroom);
             if (renderPending)
                 pendingRequestTimestamp = CACurrentMediaTime();
             else if (!keepAlive)
@@ -2655,8 +2676,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     bool renderToDrawable(id<CAMetalDrawable> drawable, const QSize &viewportSize,
                           const QPolygonF &corners, const qreal linearProgress,
                           const quint64 renderGeneration, const CFTimeInterval requestTimestamp,
-                          const CFTimeInterval targetTimestamp,
-                          const CFTimeInterval targetPresentationTime, const bool interactive)
+                          const CFTimeInterval targetTimestamp, const bool interactive)
     {
         if (!state.rendererAvailable || !image || !drawable || viewportSize.isEmpty()
             || corners.size() < 4)
@@ -2710,9 +2730,10 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             if (!state.drawableGeometryMatches)
                 return false;
 
+            // Advance once per submitted frame using the host clock. Display
+            // link estimates can repeat or move backward on virtual screens.
             if (!persistentSurfaceReady)
-                updateMetalHeadroom(targetPresentationTime > 0.0 ? targetPresentationTime
-                                                                 : CACurrentMediaTime());
+                updateMetalHeadroom(CACurrentMediaTime());
             const float taggedHeadroom = state.targetHeadroom;
             if (state.layerContentsHeadroom != taggedHeadroom || persistentSurfaceReady) {
                 [CATransaction begin];
@@ -3014,6 +3035,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     qreal pendingLinearProgress{ 0.0 };
     bool pendingInteractive{ false };
     CFTimeInterval pendingRequestTimestamp{ 0.0 };
+    CFTimeInterval lastDisplayLinkUpdate{ 0.0 };
     CFTimeInterval interactiveKeepAliveUntil{ 0.0 };
     quint64 pendingRenderGeneration{ 0 };
     std::mutex telemetryMutex;

@@ -2462,7 +2462,12 @@ CGImageSourceRef openImageSource(const QString &path, CFURLRef url, int requeste
 {
     const auto source = CGImageSourceCreateWithURL(url, nullptr);
     const auto type = source ? CGImageSourceGetType(source) : nullptr;
-    if (type && CFEqual(type, CFSTR("public.mpo-image"))) {
+    // Older Image I/O versions may identify an MPO as its primary JPEG.
+    if (type
+        && (CFEqual(type, CFSTR("public.mpo-image"))
+            || (CFEqual(type, CFSTR("public.jpeg"))
+                && QFileInfo(path).suffix().compare(QStringLiteral("mpo"), Qt::CaseInsensitive)
+                        == 0))) {
         if (const auto jpeg = selectMpoJpeg(path, requested, mpoCount, mpoIndex)) {
             CFRelease(source);
             return jpeg;

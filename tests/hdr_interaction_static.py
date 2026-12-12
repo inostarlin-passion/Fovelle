@@ -30,10 +30,13 @@ class HDRInteractionContracts(unittest.TestCase):
     def test_brightness_clock_and_generation_guards(self):
         brightness = RENDERER.split("struct HDRBrightnessRamp", 1)[1].split("};\n};", 1)[0]
         self.assertIn("advanceHDRBrightnessClock", brightness)
+        self.assertIn("updateMetalHeadroom(CACurrentMediaTime())", RENDERER)
+        self.assertIn("!presentationState->firstFramePresented || needsHDRBrightnessUpdate()", RENDERER)
         monitor = RENDERER.split("QObject::connect(headroomMonitor", 1)[1].split(
             "headroomMonitor->start()", 1
         )[0]
         self.assertIn("displayTargetHeadroom() - metalHeadroom.to", monitor)
+        self.assertIn("pendingRenderGeneration > frameFlow->presentedRenderGeneration.load()", monitor)
         self.assertIn("gate->surfaceSerial.load() != serial", RENDERER)
         self.assertIn("gate->generation != frameGeneration", RENDERER)
 

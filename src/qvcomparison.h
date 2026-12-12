@@ -70,6 +70,7 @@ private:
     void applyCalculatedZoom(QVGraphicsView *view, Qv::CalculatedZoomMode mode);
     void zoomBoth(Qv::CalculatedZoomMode mode);
     void setStatus(const QString &text, bool announce = false);
+    void layoutStatus();
     void restoreLayout();
     void resetEqualWidths();
     void rememberCenter(QVGraphicsView *view);

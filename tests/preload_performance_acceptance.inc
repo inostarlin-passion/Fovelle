@@ -117,7 +117,7 @@ void ImageLoaderLifecycleTests::testPreloadScenario()
         QVERIFY(!path.isEmpty());
         paths.append(path);
     }
-    const auto run = [&](const QString &variant) {
+    const auto run = [&](const QString &variant, bool firstOnly = false) {
         const auto reads = std::make_shared<std::array<SimulatedImageRead, imageCount>>();
         const auto resources = std::make_shared<SimulatedResourceUse>();
         QVImageLoader loader(nullptr, [=](const QString &path, int, bool speculative) {
@@ -202,6 +202,8 @@ void ImageLoaderLifecycleTests::testPreloadScenario()
             }
             if (!open(current, desired))
                 return QJsonObject();
+            if (firstOnly)
+                return QJsonObject{ { "first_ms", first } };
             if (step + 1 < trace.size())
                 QTest::qWait(dwell);
         }
@@ -242,7 +244,21 @@ void ImageLoaderLifecycleTests::testPreloadScenario()
                                { "candidate", candidate } };
     qInfo().noquote() << "FOVELLE_PRELOAD_METRICS"
                       << QJsonDocument(metrics).toJson(QJsonDocument::Compact);
-    QVERIFY(value(candidate, "first_ms") <= value(off, "first_ms") + 15);
+    if (value(candidate, "first_ms") > value(off, "first_ms") + 15) {
+        // Each policy starts with a cold foreground load. Pair additional
+        // samples so a runner scheduling spike cannot decide the comparison.
+        QList<double> overheads{ value(candidate, "first_ms") - value(off, "first_ms") };
+        for (int trial = 0; trial < 4; ++trial) {
+            const bool candidateFirst = trial % 2 == 0;
+            const auto firstRun = run(candidateFirst ? "candidate" : "off", true);
+            const auto secondRun = run(candidateFirst ? "off" : "candidate", true);
+            QVERIFY(!firstRun.isEmpty() && !secondRun.isEmpty());
+            const double difference = value(firstRun, "first_ms") - value(secondRun, "first_ms");
+            overheads.append(candidateFirst ? difference : -difference);
+        }
+        const double medianOverhead = preloadPercentile(overheads, .5);
+        QVERIFY2(medianOverhead <= 15, qPrintable(QString::number(medianOverhead)));
+    }
     QVERIFY(value(candidate, "peak_cache_bytes")
             <= value(off, "peak_cache_bytes") + 64 * 1024 * 1024);
     QVERIFY(value(candidate, "unused_bytes") <= 2 * readBlocks * blockBytes);

@@ -32,7 +32,8 @@ class ComparisonSourceTests(unittest.TestCase):
     def test_candidate_feedback_does_not_drive_reference_layout(self):
         controls = (ROOT / "src/qvcomparison.cpp").read_text()
         self.assertIn("status = new QLabel(candidatePane);", controls)
-        self.assertIn("column->addWidget(status);", controls)
+        self.assertNotIn("column->addWidget(status);", controls)
+        self.assertIn("viewport->mapTo(candidatePane, QPoint())", controls)
         self.assertIn(
             "candidatePane->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);", controls
         )

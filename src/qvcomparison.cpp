@@ -338,15 +338,15 @@ void QVComparison::enter()
     status->setObjectName(QStringLiteral("comparisonStatus"));
     status->setTextFormat(Qt::PlainText);
     status->setContentsMargins(14, 0, 14, 3);
-    status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     status->setWordWrap(true);
+    status->setBackgroundRole(QPalette::Window);
+    status->setAutoFillBackground(true);
+    status->setAttribute(Qt::WA_TransparentForMouseEvents);
     status->hide();
     row->addStretch();
     row->addWidget(choose);
     row->addWidget(remove);
     column->addWidget(header);
-    // Candidate feedback can wrap without changing the shared header height.
-    column->addWidget(status);
     candidate = new QVGraphicsView(candidatePane);
     candidate->setObjectName(QStringLiteral("comparisonView"));
     candidate->setMinimumWidth(240);
@@ -540,13 +540,23 @@ void QVComparison::setStatus(const QString &message, bool announce)
     if (status->text() == message)
         return;
     status->setText(message);
+    layoutStatus();
     status->setVisible(!message.isEmpty());
+    status->raise();
     status->setToolTip(message);
     status->setAccessibleName(message.isEmpty() ? tr("Comparison image status") : message);
     if (announce && status->isVisible()) {
         QAccessibleEvent event(status, QAccessible::Alert);
         QAccessible::updateAccessibility(&event);
     }
+}
+
+void QVComparison::layoutStatus()
+{
+    auto *viewport = candidate->viewport();
+    const int width = viewport->width();
+    const int height = qBound(0, status->heightForWidth(width), viewport->height());
+    status->setGeometry(QRect(viewport->mapTo(candidatePane, QPoint()), QSize(width, height)));
 }
 
 void QVComparison::scheduleHeaderRefresh()
@@ -824,6 +834,7 @@ void QVComparison::restoreLayout()
         candidate->restoreComparisonCenter(candidateCenter);
     reference->refreshComparisonPresentation();
     candidate->refreshComparisonPresentation();
+    layoutStatus();
     refreshHeaders();
 }
 
