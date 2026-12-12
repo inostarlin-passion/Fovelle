@@ -8,6 +8,7 @@
 
 #include <QCache>
 #include <QColor>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QSet>
 #include <QRectF>
@@ -99,6 +100,15 @@ protected:
     void paintEvent(QPaintEvent *event) override;
 
 private:
+    struct WheelMotion
+    {
+        qreal filterDirection(qreal slotDelta, bool allowReversal);
+
+        std::optional<Qt::Orientation> axis;
+        qreal reverseDistance = 0;
+        int direction = 0;
+    };
+
     struct PlaceholderLabel
     {
         QString text;
@@ -197,7 +207,10 @@ private:
     bool slideshowRunning = false;
     bool focusRequested = false;
     enum class ScrollOwner { None, Strip, Viewport };
-    std::optional<Qt::Orientation> wheelAxis;
+    WheelMotion phasedWheelMotion;
+    WheelMotion unphasedWheelMotion;
+    QElapsedTimer unphasedWheelTime;
+    bool unphasedWheelIsPrecise = false;
     ScrollOwner wheelOwner = ScrollOwner::None;
     ScrollOwner nativeGestureOwner = ScrollOwner::None;
     bool nativeSurface = false;

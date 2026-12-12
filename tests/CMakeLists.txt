@@ -355,6 +355,7 @@ if(FOVELLE_REGRESSION_TESTS OR FOVELLE_EXTENDED_TESTS)
     if(NOT FOVELLE_EXTENDED_TESTS)
         add_test(NAME FovelleThumbnailDynamic COMMAND fovelle_tests
             testThumbnailLiveReplacement testThumbnailSupersededValidation
+            testThumbnailPhasedScrollDirection testThumbnailUnphasedScrollDirection
             testThumbnailPreviewStates testThumbnailUnderSpeculativeBudgetExhaustion testThumbnailLargeTiffRejected testThumbnailLargeWebp:lossy-vp8x)
         set_tests_properties(FovelleThumbnailDynamic PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
             ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
@@ -893,6 +894,7 @@ add_test(NAME FovelleThumbnailDynamic
         testThumbnailVersionedCacheReuse testThumbnailFocusRefreshesDirtyListing
         testThumbnailNativeHDR testThumbnailDragOwnership
         testThumbnailTransition testThumbnailWheelBrowse testThumbnailScrollMomentum
+        testThumbnailPhasedScrollDirection testThumbnailUnphasedScrollDirection
         testThumbnailWheelOutside testThumbnailScrollBounds testThumbnailClickAfterScroll
         testThumbnailNativeBrowse testThumbnailReopenRecenters
         testThumbnailTransitionResize testThumbnailTransitionRetarget

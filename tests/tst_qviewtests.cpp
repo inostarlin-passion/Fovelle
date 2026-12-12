@@ -591,6 +591,9 @@ private slots:
     void testThumbnailTransition();
     void testThumbnailWheelBrowse();
     void testThumbnailScrollMomentum();
+    void testThumbnailPhasedScrollDirection_data();
+    void testThumbnailPhasedScrollDirection();
+    void testThumbnailUnphasedScrollDirection();
     void testThumbnailWheelOutside();
     void testThumbnailScrollBounds();
     void testThumbnailClickAfterScroll();

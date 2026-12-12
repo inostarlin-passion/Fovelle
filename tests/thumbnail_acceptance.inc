@@ -66,11 +66,12 @@ struct ThumbnailWindow
     }
 };
 bool sendThumbnailWheel(ThumbnailWindow &fixture, const QPoint &pos, const QPoint &pixel,
-                        const QPoint &angle, const Qt::ScrollPhase phase = Qt::NoScrollPhase)
+                        const QPoint &angle, const Qt::ScrollPhase phase = Qt::NoScrollPhase,
+                        const QPointingDevice *device = QPointingDevice::primaryPointingDevice())
 {
     auto *viewport = fixture.view->viewport();
     QWheelEvent event(pos, viewport->mapToGlobal(pos), pixel, angle, Qt::NoButton, Qt::NoModifier,
-                      phase, false);
+                      phase, false, Qt::MouseEventNotSynthesized, device);
     event.ignore();
     QCoreApplication::sendEvent(viewport, &event);
     return event.isAccepted();
@@ -671,6 +672,121 @@ void WindowBehaviorTests::testThumbnailScrollMomentum()
     const auto settled = fixture.nextCenter();
     QTest::qWait(400);
     QCOMPARE(fixture.nextCenter(), settled);
+    QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), fixture.first);
+}
+
+void WindowBehaviorTests::testThumbnailPhasedScrollDirection_data()
+{
+    QTest::addColumn<QPoint>("forward");
+    QTest::addColumn<int>("direction");
+    QTest::newRow("horizontal-forward") << QPoint(-1, 0) << 1;
+    QTest::newRow("vertical-backward") << QPoint(0, 1) << -1;
+}
+
+void WindowBehaviorTests::testThumbnailPhasedScrollDirection()
+{
+    QFETCH(QPoint, forward);
+    QFETCH(int, direction);
+    ThumbnailWindow fixture(8);
+    QTRY_VERIFY(fixture.strip->available());
+    fixture.hover();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    const QPoint pos = fixture.strip->panelRect().center();
+    const QPoint outside(fixture.view->viewport()->width() / 2, 160);
+    const QPoint cross(-forward.y(), forward.x());
+    QVERIFY(sendThumbnailWheel(fixture, pos, { }, QPoint(0, -360)));
+    qreal expected = 3.0;
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+
+    QVERIFY(sendThumbnailWheel(fixture, pos, { }, { }, Qt::ScrollBegin));
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    QVERIFY(sendThumbnailWheel(fixture, pos, forward * 76, { }, Qt::ScrollUpdate));
+    expected += direction * 0.5;
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    QVERIFY(sendThumbnailWheel(fixture, pos, forward * -3, { }, Qt::ScrollUpdate));
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    QVERIFY(sendThumbnailWheel(fixture, pos, forward * 76, { }, Qt::ScrollUpdate));
+    expected += direction * 0.5;
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    QVERIFY(sendThumbnailWheel(fixture, pos, forward * -76, { }, Qt::ScrollUpdate));
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    QVERIFY(sendThumbnailWheel(fixture, pos, forward * 38, { }, Qt::ScrollUpdate));
+    expected += direction * 0.25;
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+
+    // Deliberate reversal needs multiple samples and enough cumulative distance.
+    QVERIFY(sendThumbnailWheel(fixture, pos, forward * -4, { }, Qt::ScrollUpdate));
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    QVERIFY(sendThumbnailWheel(fixture, pos, cross * 90, { }, Qt::ScrollUpdate));
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    QVERIFY(sendThumbnailWheel(fixture, pos, forward * -4, { }, Qt::ScrollUpdate));
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    QVERIFY(sendThumbnailWheel(fixture, pos, forward * -8, { }, Qt::ScrollUpdate));
+    expected -= direction * (8.0 / 152.0);
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+
+    QVERIFY(sendThumbnailWheel(fixture, outside, forward * 76, { }, Qt::ScrollEnd));
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    QVERIFY(sendThumbnailWheel(fixture, outside, forward * -76, { }, Qt::ScrollMomentum));
+    expected -= direction * 0.5;
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    for (int i = 0; i < 2; ++i) {
+        QVERIFY(sendThumbnailWheel(fixture, outside, forward * 76, { }, Qt::ScrollMomentum));
+        QCOMPARE(fixture.strip->browseIndex(), expected);
+    }
+
+    QVERIFY(sendThumbnailWheel(fixture, pos, { }, { }, Qt::ScrollBegin));
+    QVERIFY(sendThumbnailWheel(fixture, pos, forward * 76, { }, Qt::ScrollUpdate));
+    expected += direction * 0.5;
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    QVERIFY(sendThumbnailWheel(fixture, pos, { }, { }, Qt::ScrollEnd));
+    QCOMPARE(fixture.strip->browseIndex(), expected);
+    QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), fixture.first);
+}
+
+void WindowBehaviorTests::testThumbnailUnphasedScrollDirection()
+{
+    const QPointingDevice touchpad(
+            QStringLiteral("unphased touchpad"), 3, QInputDevice::DeviceType::TouchPad,
+            QPointingDevice::PointerType::Finger, QInputDevice::Capability::PixelScroll, 5, 0);
+    const QPointingDevice mouse(QStringLiteral("wheel mouse"), 4, QInputDevice::DeviceType::Mouse,
+                                QPointingDevice::PointerType::Generic,
+                                QInputDevice::Capability::Scroll, 1, 3);
+    ThumbnailWindow fixture(8);
+    QTRY_VERIFY(fixture.strip->available());
+    fixture.hover();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    const QPoint pos = fixture.strip->panelRect().center();
+    const auto sendPad = [&](const QPoint &pixel) {
+        return sendThumbnailWheel(fixture, pos, pixel, { }, Qt::NoScrollPhase, &touchpad);
+    };
+    const auto sendMouse = [&](const QPoint &pixel, const QPoint &angle) {
+        return sendThumbnailWheel(fixture, pos, pixel, angle, Qt::NoScrollPhase, &mouse);
+    };
+
+    QVERIFY(sendMouse({ }, QPoint(-360, 0)));
+    QCOMPARE(fixture.strip->browseIndex(), 3.0);
+    QVERIFY(sendPad(QPoint(-76, 30)));
+    QCOMPARE(fixture.strip->browseIndex(), 3.5);
+    QVERIFY(sendPad(QPoint(0, 19)));
+    QCOMPARE(fixture.strip->browseIndex(), 3.5);
+    QVERIFY(sendPad(QPoint(-38, 76)));
+    QCOMPARE(fixture.strip->browseIndex(), 3.75);
+    QVERIFY(sendPad(QPoint(3, 0)));
+    QCOMPARE(fixture.strip->browseIndex(), 3.75);
+    QVERIFY(sendPad(QPoint(-38, 0)));
+    QCOMPARE(fixture.strip->browseIndex(), 4.0);
+
+    QTest::qWait(180);
+    QVERIFY(sendPad(QPoint(30, 76)));
+    QCOMPARE(fixture.strip->browseIndex(), 3.5);
+    // Cocoa can attach estimated pixel deltas to ordinary wheel input.
+    QVERIFY(sendMouse(QPoint(-76, 30), QPoint(-120, 0)));
+    QCOMPARE(fixture.strip->browseIndex(), 4.0);
+    QVERIFY(sendMouse(QPoint(76, 0), QPoint(120, 0)));
+    QCOMPARE(fixture.strip->browseIndex(), 3.5);
+    QVERIFY(sendMouse(QPoint(0, -76), QPoint(0, -120)));
+    QCOMPARE(fixture.strip->browseIndex(), 4.0);
     QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), fixture.first);
 }
 

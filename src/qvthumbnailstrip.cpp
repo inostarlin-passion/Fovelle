@@ -44,6 +44,8 @@ constexpr quint64 PreferredPreviewBytes = 896 * MiB;
 constexpr int Gap = 8;
 constexpr int Padding = 8;
 constexpr int BottomMargin = 14;
+constexpr int UnphasedWheelInterval = 150;
+constexpr qreal WheelReversalDistance = 0.08;
 
 using PreviewStatus = QVThumbnailStrip::PreviewStatus;
 
@@ -1512,15 +1514,39 @@ bool QVThumbnailStrip::canBrowseAt(const QPointF &position) const
             && QRectF(panel).contains(position) && imageCore.thumbnailListingReady();
 }
 
+qreal QVThumbnailStrip::WheelMotion::filterDirection(qreal slotDelta, bool allowReversal)
+{
+    if (!allowReversal)
+        reverseDistance = 0;
+    if (slotDelta == 0)
+        return 0;
+
+    const int nextDirection = slotDelta > 0 ? 1 : -1;
+    if (direction && direction != nextDirection) {
+        if (!allowReversal)
+            return 0;
+        // Require sustained opposite input before changing direction. Apply
+        // the confirming sample without replaying earlier movement.
+        const bool hadOpposite = reverseDistance > 0;
+        reverseDistance += qAbs(slotDelta);
+        if (!hadOpposite || reverseDistance < WheelReversalDistance)
+            return 0;
+    }
+    direction = nextDirection;
+    reverseDistance = 0;
+    return slotDelta;
+}
+
 bool QVThumbnailStrip::handleWheel(QWheelEvent *event)
 {
     const auto phase = event->phase();
+    const bool unphased = phase == Qt::NoScrollPhase;
     const bool inside = canBrowseAt(event->position());
     bool ownsEvent = inside;
-    if (phase != Qt::NoScrollPhase) {
+    if (!unphased) {
         if (phase == Qt::ScrollBegin || wheelOwner == ScrollOwner::None) {
             wheelOwner = inside ? ScrollOwner::Strip : ScrollOwner::Viewport;
-            wheelAxis.reset();
+            phasedWheelMotion = { };
         }
         if (phase == Qt::ScrollEnd || phase == Qt::ScrollMomentum)
             wheelSequenceTimer.start(350);
@@ -1537,22 +1563,33 @@ bool QVThumbnailStrip::handleWheel(QWheelEvent *event)
         && !visibleCells.isEmpty()) {
         if (inside)
             leaveTimer.stop();
+        auto &motion = unphased ? unphasedWheelMotion : phasedWheelMotion;
+        const auto *device = event->device();
+        const bool precise = !unphased
+                || (device
+                    && (device->type() == QInputDevice::DeviceType::TouchPad
+                        || device->capabilities().testFlag(QInputDevice::Capability::PixelScroll)));
+        if (unphased) {
+            if (!unphasedWheelTime.isValid() || unphasedWheelTime.elapsed() >= UnphasedWheelInterval
+                || unphasedWheelIsPrecise != precise) {
+                motion = { };
+                unphasedWheelIsPrecise = precise;
+            }
+            unphasedWheelTime.start();
+        }
+
         const bool pixel = !event->pixelDelta().isNull();
         const QPoint delta = pixel ? event->pixelDelta() : event->angleDelta();
-        const auto dominantAxis = qAbs(delta.x()) >= qAbs(delta.y()) ? Qt::Horizontal : Qt::Vertical;
-        if (phase == Qt::NoScrollPhase) {
-            // Unphased wheels can alternate the dominant component of a diagonal
-            // delta. Keep the axis for a burst, but honor a new single-axis tick.
-            if (!wheelSequenceTimer.isActive() || !delta.x() || !delta.y())
-                wheelAxis.reset();
-            wheelSequenceTimer.start(150);
-        }
-        if (!wheelAxis && !delta.isNull())
-            wheelAxis = dominantAxis;
-        const auto axis = wheelAxis.value_or(dominantAxis);
-        const qreal amount = axis == Qt::Horizontal ? delta.x() : delta.y();
+        // Discrete wheels can start a new axis on any single-axis tick.
+        if (!precise && (!delta.x() || !delta.y()))
+            motion.axis.reset();
+        if (!motion.axis && !delta.isNull())
+            motion.axis = qAbs(delta.x()) >= qAbs(delta.y()) ? Qt::Horizontal : Qt::Vertical;
+        const qreal amount = motion.axis == Qt::Horizontal ? delta.x() : delta.y();
         const qreal divisor = pixel ? visibleCells.first().rect.width() + Gap : 120.0;
-        scrollBy(-amount / divisor);
+        const qreal slotDelta = -amount / divisor;
+        const bool allowReversal = phase != Qt::ScrollMomentum && phase != Qt::ScrollEnd;
+        scrollBy(precise ? motion.filterDirection(slotDelta, allowReversal) : slotDelta);
     }
     event->accept();
     return true;
@@ -1997,6 +2034,7 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
         wheelSequenceTimer.stop();
         gestureTimer.stop();
         wheelOwner = ScrollOwner::None;
+        unphasedWheelTime.invalidate();
         nativeGestureOwner = ScrollOwner::None;
         cancelActivation();
         hideImmediately(type == QEvent::Hide || type == QEvent::Close);
