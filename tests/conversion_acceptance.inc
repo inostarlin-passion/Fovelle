@@ -1594,6 +1594,23 @@ void WindowBehaviorTests::testUiCatalogsAtRuntime()
         QVERIFY(QTextDocumentFragment::fromHtml(about.findChild<QLabel *>("infoLabel2")->text())
                         .toPlainText().startsWith(language[3]));
         QCOMPARE(info.findChild<QLabel *>("fileInfoImageSection")->text(), language[2]);
+        info.setInfo({}, QSize(1500, 1000), 0);
+        QVERIFY(info.findChild<QLabel *>("dimensionsLabel")->text().contains(
+                QLocale().toString(1.5, 'f', 1)));
+        const auto urlPrompt = catalog.translate("MainWindow", "URL of a supported image file:");
+        QVERIFY(!urlPrompt.isEmpty());
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.pickUrl();
+        auto *url = window.findChild<QInputDialog *>();
+        QVERIFY(url && url->isVisible());
+        QCOMPARE(url->labelText(), urlPrompt);
+        QCOMPARE(url->windowTitle(), catalog.translate("MainWindow", "Open URL..."));
+        const auto *prompt = url->findChild<QLabel *>();
+        QVERIFY(prompt && prompt->width() >= prompt->sizeHint().width());
+        url->reject();
+        window.close();
         ConversionDialog::showBatch();
         auto *panel = visibleConversionPanel();
         QVERIFY(panel && panel->windowTitle() != "Batch Conversion");

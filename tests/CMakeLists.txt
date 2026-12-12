@@ -106,6 +106,23 @@ set_tests_properties(FovelleResponsiveUiStatic FovelleResponsiveUi PROPERTIES
 set_tests_properties(FovelleResponsiveUi PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
+add_test(NAME FovelleWindowInteractionAudit COMMAND fovelle_tests
+    testMaximizeRestoreAndResize testThumbnailScrollSubmission
+    testWebsiteHelpActionAndContextMenuContract testLanguageRestartAlertCentersOnSettings
+    testThemeAppliesNativeAppearanceAndViewportBackground)
+add_test(NAME FovelleFileInfoLocalizationAudit COMMAND fovelle_tests
+    testFileInfoUnbrokenValue testFileInfoModifiedUsesUiLanguageFormats)
+add_test(NAME FovelleOpenUrlAudit COMMAND fovelle_tests
+    testOpenUrlPrefersNewestValidRequest testDownloadValidatesAbsoluteImageUrl)
+set_tests_properties(FovelleWindowInteractionAudit FovelleFileInfoLocalizationAudit
+    FovelleOpenUrlAudit PROPERTIES RUN_SERIAL TRUE TIMEOUT 0)
+set_tests_properties(FovelleWindowInteractionAudit PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+set_tests_properties(FovelleFileInfoLocalizationAudit PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=FeatureTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+set_tests_properties(FovelleOpenUrlAudit PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=RemediationTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 add_test(NAME FovellePerformanceCatalog
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/interaction_performance.py --check-catalog)
 add_test(NAME FovellePerformanceContracts

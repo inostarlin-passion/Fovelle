@@ -38,6 +38,8 @@ public:
     const QHash<QString, SSetting> &getSettings() const { return settingsLibrary; }
 
     static QString languageCodeForLocale(const QLocale &locale);
+    QString activeLanguage() const { return loadedLanguage; }
+    QString activeLanguagePreference() const;
 
     bool isDefault(const QString &key) const;
 
@@ -59,6 +61,8 @@ private:
 
     QTranslator qtTranslator;
     QTranslator appTranslator;
+    QString loadedLanguage;
+    bool loadedSystemLanguage = false;
     QHash<QString, SSetting> settingsLibrary;
 };
 

@@ -364,7 +364,7 @@ private:
     QRect normalGeometryBeforeFullScreen;
     QElapsedTimer lastActivated;
 
-    QList<UrlDownload *> downloads;
+    UrlDownload *activeDownload{ nullptr };
 
     QStack<DeletedPaths> lastDeletedFiles;
 

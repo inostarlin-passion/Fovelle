@@ -37,6 +37,7 @@
 #include <dispatch/dispatch.h>
 
 namespace {
+constexpr int PreviewRenderIntervalMs = 8;
 constexpr int PreviewCacheBytes = 24 * 1024 * 1024;
 constexpr quint64 MiB = 1024 * 1024;
 constexpr quint64 QuickPreviewBytes = 64 * MiB;
@@ -711,7 +712,6 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
     });
     previewRenderTimer.setSingleShot(true);
     previewRenderTimer.setTimerType(Qt::PreciseTimer);
-    previewRenderTimer.setInterval(8);
     connect(&previewRenderTimer, &QTimer::timeout, this, [this] {
         if (targetOpacity > 0)
             updateRendering(true, pendingPreviewDamage);
@@ -1167,6 +1167,8 @@ void QVThumbnailStrip::hideImmediately(bool releaseContent)
     selectionFade.stop();
     previewRenderTimer.stop();
     pendingPreviewDamage = { };
+    lastScrollFrame.invalidate();
+    scrollFramePending = false;
     scrollPreviewsPending = false;
     selectionProgress = 1;
     browsePosition = -1;
@@ -1658,7 +1660,7 @@ void QVThumbnailStrip::scrollBy(const qreal slotDelta)
     hoverSlot = slotAt(lastPointer);
     // Apply input to the hit-test geometry immediately, then publish the latest
     // frame once per timer tick. Preview completions share the same render pass.
-    queuePreviewRendering(cellClip().toAlignedRect());
+    queuePreviewRendering(cellClip().toAlignedRect(), true);
 }
 
 bool QVThumbnailStrip::shiftVisibleCells(qreal previous, qreal next)
@@ -1762,11 +1764,21 @@ void QVThumbnailStrip::drawContent(QPainter &painter) const
     painter.restore();
 }
 
-void QVThumbnailStrip::queuePreviewRendering(const QRect &changedCell)
+void QVThumbnailStrip::queuePreviewRendering(const QRect &changedCell, const bool scrolling)
 {
     pendingPreviewDamage |= changedCell;
-    if (!previewRenderTimer.isActive())
-        previewRenderTimer.start();
+    if (scrolling) {
+        scrollFramePending = true;
+        // Pace continuous scrolling from the last render. An idle strip can
+        // submit on the next event-loop turn, even with a preview batch pending.
+        const auto elapsed = lastScrollFrame.isValid() ? lastScrollFrame.elapsed()
+                                                       : PreviewRenderIntervalMs;
+        const int delay = int(qMax<qint64>(0, PreviewRenderIntervalMs - elapsed));
+        if (!previewRenderTimer.isActive() || previewRenderTimer.remainingTime() > delay)
+            previewRenderTimer.start(delay);
+    } else if (!previewRenderTimer.isActive()) {
+        previewRenderTimer.start(PreviewRenderIntervalMs);
+    }
 }
 
 void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedCell)
@@ -1778,6 +1790,8 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
             changedCell |= pendingPreviewDamage;
         previewRenderTimer.stop();
         pendingPreviewDamage = { };
+        if (std::exchange(scrollFramePending, false))
+            lastScrollFrame.start();
     }
     if (panel.isEmpty())
         return;

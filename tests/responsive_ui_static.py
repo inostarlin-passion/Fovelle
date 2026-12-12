@@ -27,7 +27,8 @@ class ResponsiveUi(unittest.TestCase):
     def test_T2_preview_updates_are_coalesced_and_loading_style_is_shared(self):
         strip = (ROOT / "qvthumbnailstrip.cpp").read_text()
         self.assertIn("previewRenderTimer.setSingleShot(true)", strip)
-        self.assertIn("previewRenderTimer.setInterval(8)", strip)
+        self.assertIn("PreviewRenderIntervalMs = 8", strip)
+        self.assertIn("previewRenderTimer.start(PreviewRenderIntervalMs)", strip)
         delivery = section("qvthumbnailstrip.cpp", "[this, generation, path = cell.path, size]",
                            "void QVThumbnailStrip::moveFocus(")
         self.assertIn("queuePreviewRendering(", delivery)

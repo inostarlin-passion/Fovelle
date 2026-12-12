@@ -4,6 +4,7 @@
 #include <QColor>
 #include <QStringList>
 class QWindow;
+class QMenu;
 struct NativeTitlebarSnapshot
 {
     bool hidden;
@@ -48,6 +49,8 @@ bool nativeFullScreenUsesSystemAnimation(QWindow *window);
 void nativeToggleFullScreen(QWindow *window);
 
 #include <functional>
+bool nativeTracksContextMenu(QMenu *menu, const std::function<void()> &open);
+
 struct NativeSDRLayerGeometry
 {
     bool active{ false };

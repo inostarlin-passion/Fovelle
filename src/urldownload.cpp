@@ -36,13 +36,19 @@ UrlDownload::~UrlDownload()
     }
 }
 
+bool UrlDownload::isSupportedUrl(const QUrl &url)
+{
+    return url.isValid() && !url.host().isEmpty()
+            && (url.scheme() == QStringLiteral("http") || url.scheme() == QStringLiteral("https"));
+}
+
 void UrlDownload::start(const QUrl &url)
 {
     Q_ASSERT(QThread::currentThread() == thread());
     if (state != State::Idle)
         return;
     state = State::Active;
-    if (!url.isValid() || (url.scheme() != "http" && url.scheme() != "https")
+    if (!isSupportedUrl(url)
         || policy.maxBytes <= 0 || policy.idleTimeoutMs <= 0 || policy.totalTimeoutMs <= 0) {
         finish(State::Failed, tr("Invalid download URL or policy"));
         return;

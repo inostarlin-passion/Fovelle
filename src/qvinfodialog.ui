@@ -12,7 +12,6 @@
     <widget class="QScrollArea" name="fileInfoScrollArea">
      <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
      <property name="widgetResizable"><bool>true</bool></property>
-     <property name="horizontalScrollBarPolicy"><enum>Qt::ScrollBarAlwaysOff</enum></property>
      <widget class="QWidget" name="fileInfoContents">
       <layout class="QFormLayout" name="formLayout">
        <item row="0" column="0" colspan="2">

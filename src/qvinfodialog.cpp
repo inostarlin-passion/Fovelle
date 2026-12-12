@@ -46,9 +46,8 @@ QVInfoDialog::QVInfoDialog(QWidget *parent) : QDialog(parent), ui(new Ui::QVInfo
             auto *label = static_cast<QLabel *>(item->widget());
             label->setTextFormat(Qt::PlainText);
             label->setWordWrap(true);
-            auto policy = label->sizePolicy();
-            policy.setHorizontalPolicy(QSizePolicy::Ignored);
-            label->setSizePolicy(policy);
+            // Keep the width of the longest unbreakable word in the layout's
+            // minimum. The scroll area can expose that text without changing it.
             label->setTextInteractionFlags(Qt::TextSelectableByMouse
                                            | Qt::TextSelectableByKeyboard);
         }
@@ -184,14 +183,16 @@ void QVInfoDialog::updateInfo()
     const int height = imageSize.height();
     const bool hasDimensions = width > 0 && height > 0;
     const qreal megapixels = (qint64(width) * height) / 1000000.0;
+    QLocale numberLocale;
+    numberLocale.setNumberOptions(numberLocale.numberOptions() | QLocale::OmitGroupSeparator);
     const QString unknown = tr("Unknown");
     ui->nameLabel->setText(fileInfo.fileName().isEmpty() ? unknown : fileInfo.fileName());
     ui->locationLabel->setText(fileInfo.path().isEmpty() ? unknown : fileInfo.path());
     updateFileMetadata();
     ui->dimensionsLabel->setText(hasDimensions ? tr("%1 × %2 (%3 MP)")
-                                                         .arg(QString::number(width),
-                                                              QString::number(height),
-                                                              QString::number(megapixels, 'f', 1))
+                                                         .arg(numberLocale.toString(width),
+                                                              numberLocale.toString(height),
+                                                              numberLocale.toString(megapixels, 'f', 1))
                                                : tr("Unknown"));
     const int gcd = hasDimensions ? getGcd(width, height) : 1;
     ui->ratioLabel->setText(hasDimensions ? QString::number(width / gcd) + ":"
@@ -199,6 +200,7 @@ void QVInfoDialog::updateInfo()
                                           : tr("Unknown"));
     updateColorInfo(true);
     fitToContent();
+    ui->fileInfoScrollArea->horizontalScrollBar()->setValue(0);
     ui->fileInfoScrollArea->verticalScrollBar()->setValue(0);
 }
 
@@ -212,7 +214,7 @@ void QVInfoDialog::updateFileMetadata()
                     : bytes < 1024
                     ? formattedBytes
                     : tr("%1 (%2 bytes)").arg(formattedBytes, QLocale().toString(bytes)));
-    const auto language = qvApp->getSettingsManager().getString(QStringLiteral("language"));
+    const auto language = qvApp->getSettingsManager().activeLanguagePreference();
     const auto created = formatModifiedDateTime(fileMetadata.created, language);
     ui->createdLabel->setText(created.isEmpty() ? unknown : created);
     const auto modified = formatModifiedDateTime(fileMetadata.modified, language);
@@ -343,7 +345,7 @@ void QVInfoDialog::updateColorInfo(bool refreshMetadata)
             if (meta.dateTaken.size() == 19 && meta.dateTaken.at(10) == QLatin1Char(' '))
                 dateTaken = formatModifiedDateTime(
                         QDateTime(date, time, QTimeZone::utc()),
-                        qvApp->getSettingsManager().getString(QStringLiteral("language")));
+                        qvApp->getSettingsManager().activeLanguagePreference());
             if (dateTaken.isEmpty())
                 dateTaken = tr("Unreadable");
         }
@@ -444,20 +446,23 @@ void QVInfoDialog::fitToContent()
     const int contentWidth =
             display ? qMax(300, qMin(540, display->availableGeometry().width() - 32)) : 540;
     ui->formLayout->invalidate();
-    const auto contentHeight = [this](int width) {
-        return qMax(ui->formLayout->minimumSize().height(), ui->formLayout->heightForWidth(width));
+    const auto minimum = ui->formLayout->minimumSize();
+    const auto contentHeight = [this, minimum](int availableWidth) {
+        return qMax(minimum.height(),
+                    ui->formLayout->heightForWidth(qMax(availableWidth, minimum.width())));
     };
     const int unscrolled = contentHeight(contentWidth);
     const int scrollbar =
             style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, ui->fileInfoScrollArea);
     const int controlsHeight =
             sequenceControls->isHidden() ? 0 : sequenceControls->sizeHint().height();
-    ui->fileInfoContents->setMinimumHeight(unscrolled + controlsHeight > maxHeight
-                                                   ? contentHeight(contentWidth - scrollbar)
-                                                   : unscrolled);
+    const int horizontalBar = minimum.width() > contentWidth ? scrollbar : 0;
+    const int preferredHeight = unscrolled + controlsHeight + horizontalBar;
+    ui->fileInfoContents->setMinimumHeight(
+            preferredHeight > maxHeight ? contentHeight(contentWidth - scrollbar) : unscrolled);
     setMaximumHeight(maxHeight);
     setFixedWidth(contentWidth);
-    resize(contentWidth, qMin(maxHeight, unscrolled + controlsHeight));
+    resize(contentWidth, qMin(maxHeight, preferredHeight));
 }
 
 void QVInfoDialog::changeEvent(QEvent *event)
@@ -471,22 +476,21 @@ void QVInfoDialog::changeEvent(QEvent *event)
 
 QString QVInfoDialog::formatModifiedDateTime(const QDateTime &dateTime, const QString &languageCode)
 {
-    QString resolvedLanguage = languageCode;
-    if (resolvedLanguage == QStringLiteral("system"))
-        resolvedLanguage = SettingsManager::languageCodeForLocale(QLocale::system());
+    if (languageCode == QStringLiteral("system"))
+        return QLocale::system().toString(dateTime, QLocale::ShortFormat);
 
     QLocale locale(QStringLiteral("en_US"));
     QString format = QStringLiteral("MMM d, yyyy, h:mm AP");
-    if (resolvedLanguage == QStringLiteral("zh_Hans")) {
+    if (languageCode == QStringLiteral("zh_Hans")) {
         locale = QLocale(QStringLiteral("zh_CN"));
         format = QStringLiteral("yyyy年M月d日 HH:mm");
-    } else if (resolvedLanguage == QStringLiteral("zh_Hant")) {
+    } else if (languageCode == QStringLiteral("zh_Hant")) {
         locale = QLocale(QStringLiteral("zh_TW"));
         format = QStringLiteral("yyyy年M月d日 APh:mm");
-    } else if (resolvedLanguage == QStringLiteral("es")) {
+    } else if (languageCode == QStringLiteral("es")) {
         locale = QLocale(QStringLiteral("es_ES"));
         format = QStringLiteral("d MMM yyyy, HH:mm");
-    } else if (resolvedLanguage == QStringLiteral("ja")) {
+    } else if (languageCode == QStringLiteral("ja")) {
         locale = QLocale(QStringLiteral("ja_JP"));
         format = QStringLiteral("yyyy年M月d日 HH:mm");
     }

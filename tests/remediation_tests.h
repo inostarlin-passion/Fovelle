@@ -4,6 +4,7 @@
 #include "asyncwork.h"
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QBuffer>
 #include <QNetworkReply>
 #include <QCryptographicHash>
 #include <QSemaphore>
@@ -229,6 +230,68 @@ private slots:
         }
         QVERIFY(!QFile::exists(downloadedPath));
     }
+    void testOpenUrlPrefersNewestValidRequest()
+    {
+        RemediationHttpServer slow;
+        slow.stalled = true;
+        RemediationHttpServer fast;
+        RemediationHttpServer redirect;
+        redirect.status = "302 Found";
+        redirect.headers = "Location: " + fast.url().toEncoded() + "\r\n";
+        QBuffer bytes(&fast.body);
+        QVERIFY(bytes.open(QIODevice::WriteOnly));
+        QImage image(19, 27, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(&bytes, "PNG"));
+        bytes.close();
+
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.openUrl(slow.url());
+        auto *older = window.findChild<UrlDownload *>();
+        QVERIFY(older);
+        QSignalSpy oldCanceled(older, &UrlDownload::canceled);
+        QSignalSpy oldSucceeded(older, &UrlDownload::succeeded);
+        QTRY_VERIFY(slow.findChild<QTcpSocket *>());
+
+        window.openUrl(QUrl(QStringLiteral("https:/missing-host")));
+        const auto dismissAlert = [&] {
+            if (auto *alert = window.findChild<QMessageBox *>())
+                alert->close();
+        };
+        const auto cleanup = qScopeGuard(dismissAlert);
+        QVERIFY(window.findChild<QMessageBox *>());
+        dismissAlert();
+        QCOMPARE(window.findChildren<UrlDownload *>().size(), 1);
+        QCOMPARE(oldCanceled.count(), 0);
+
+        window.pickUrl();
+        auto *input = window.findChild<QInputDialog *>();
+        QVERIFY(input);
+        input->setTextValue(QStringLiteral("  ") + redirect.url().toString() + QStringLiteral("  "));
+        input->accept();
+        QCOMPARE(oldCanceled.count(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 4000);
+        QCOMPARE(window.getCurrentFileDetails().dimensions.source, image.size());
+        QCOMPARE(oldSucceeded.count(), 0);
+        QTRY_VERIFY(window.findChildren<UrlDownload *>().isEmpty());
+        window.close();
+    }
+
+    void testDownloadValidatesAbsoluteImageUrl()
+    {
+        for (const QString &text : { QStringLiteral("https:/missing-host"),
+                                     QStringLiteral("file:///tmp/image.png"),
+                                     QStringLiteral("example.com/image.png") }) {
+            UrlDownload download;
+            QSignalSpy failed(&download, &UrlDownload::failed);
+            download.start(QUrl(text));
+            QCOMPARE(failed.count(), 1);
+            QVERIFY(download.findChildren<QNetworkReply *>().isEmpty());
+        }
+    }
+
     void testDownloadCleanup()
     {
         QString path;

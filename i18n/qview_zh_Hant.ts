@@ -452,6 +452,10 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Enter a valid HTTP or HTTPS image URL.</source>
+        <translation>請輸入有效的 HTTP 或 HTTPS 影像網址。</translation>
+    </message>
+    <message>
         <location filename="../src/mainwindow.cpp" line="242"/>
         <source>Exit F&amp;ull Screen</source>
         <translation>離開全螢幕(&amp;U)</translation>

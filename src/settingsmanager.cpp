@@ -63,17 +63,18 @@ QString SettingsManager::languageCodeForLocale(const QLocale &locale)
 void SettingsManager::loadTranslations()
 {
     QString language = getString("language");
-    const bool followSystem = language == "system";
-    if (followSystem)
+    loadedSystemLanguage = language == "system";
+    if (loadedSystemLanguage)
         language = getSystemLanguage();
     if (language != "es" && language != "ja" && language != "zh_Hans" && language != "zh_Hant")
         language = "en";
+    loadedLanguage = language;
 
     const QLocale selected(language);
     const QLocale system = QLocale::system();
     const bool sameLanguage =
             system.language() == selected.language() && system.script() == selected.script();
-    QLocale::setDefault(followSystem && sameLanguage ? system : selected);
+    QLocale::setDefault(loadedSystemLanguage && sameLanguage ? system : selected);
 
     if (language == "en")
         return;
@@ -83,6 +84,11 @@ void SettingsManager::loadTranslations()
 
     if (appTranslator.load("qview_" + language + ".qm", ":/i18n"))
         QCoreApplication::installTranslator(&appTranslator);
+}
+
+QString SettingsManager::activeLanguagePreference() const
+{
+    return loadedSystemLanguage ? QStringLiteral("system") : loadedLanguage;
 }
 
 void SettingsManager::loadSettings()

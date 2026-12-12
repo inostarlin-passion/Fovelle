@@ -534,10 +534,8 @@ void MainWindow::shutdownBackgroundWork()
     QvAsync::cancel(openWithTicket);
     openWithTicket.reset();
 
-    const auto activeDownloads = downloads;
-    for (auto *download : activeDownloads)
-        download->cancel();
-    downloads.clear();
+    if (activeDownload)
+        activeDownload->cancel();
 
     if (comparison) {
         comparison->cancelPending();
@@ -1885,8 +1883,11 @@ void MainWindow::buildWindowTitle()
         const bool hasError = fileDetails.errorData.has_value();
         auto getFileName = [&]() { return fileDetails.fileInfo.fileName(); };
         auto getZoomLevel = [&]() {
-            return QString::number((hasError ? 1.0 : graphicsView->getZoomLevel()) * 100.0, 'f', 1)
-                    + "%";
+            QLocale numberLocale;
+            numberLocale.setNumberOptions(numberLocale.numberOptions() | QLocale::OmitGroupSeparator);
+            return numberLocale.toString((hasError ? 1.0 : graphicsView->getZoomLevel()) * 100.0,
+                                         'f', 1)
+                    + numberLocale.percent();
         };
         auto getImageIndex = [&]() { return QString::number(fileDetails.loadedIndexInFolder + 1); };
         auto getImageCount = [&]() {
@@ -2241,6 +2242,14 @@ void MainWindow::openUrl(const QUrl &url)
 {
     if (backgroundWorkShutDown)
         return;
+    if (!UrlDownload::isSupportedUrl(url)) {
+        NativeDialogs::showMessage(QMessageBox::Warning,
+                                   tr("Enter a valid HTTP or HTTPS image URL."), { },
+                                   QMessageBox::Ok, this);
+        return;
+    }
+    if (activeDownload)
+        activeDownload->cancel();
 
     auto *download = new UrlDownload(this);
     auto *progressDialog =
@@ -2250,9 +2259,10 @@ void MainWindow::openUrl(const QUrl &url)
     progressDialog->setAutoReset(false);
     progressDialog->setWindowTitle(tr("Open URL..."));
     NativeDialogs::applyTheme(progressDialog);
-    downloads.append(download);
+    activeDownload = download;
     const auto cleanup = [this, download, progressDialog] {
-        downloads.removeOne(download);
+        if (activeDownload == download)
+            activeDownload = nullptr;
         progressDialog->close();
         progressDialog->deleteLater();
         download->deleteLater();
@@ -2298,7 +2308,7 @@ void MainWindow::pickUrl()
     NativeDialogs::applyTheme(inputDialog);
     connect(inputDialog, &QInputDialog::finished, this, [inputDialog, this](int result) {
         if (result) {
-            const auto url = QUrl(inputDialog->textValue());
+            const auto url = QUrl(inputDialog->textValue().trimmed());
             openUrl(url);
         }
         inputDialog->deleteLater();
@@ -2503,9 +2513,9 @@ void MainWindow::paste()
 {
     const QMimeData *mimeData = QApplication::clipboard()->mimeData();
     if (mimeData && mimeData->hasText()) {
-        auto url = QUrl(mimeData->text());
+        const auto url = QUrl(mimeData->text().trimmed());
 
-        if (url.isValid() && (url.scheme() == "http" || url.scheme() == "https")) {
+        if (UrlDownload::isSupportedUrl(url)) {
             openUrl(url);
             return;
         }

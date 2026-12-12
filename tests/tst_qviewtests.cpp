@@ -27,6 +27,7 @@
 #include <QImageWriter>
 #include <QFileDialog>
 #include <QInputDialog>
+#include <QContextMenuEvent>
 #include <QLineF>
 #include <QFile>
 #include <QPainter>
@@ -283,6 +284,7 @@ private slots:
     void testCameraModelTranslations();
     void testFileInfoGroupedPresentation();
     void testFileInfoInspector();
+    void testFileInfoUnbrokenValue();
     void testFileInfoModifiedUsesUiLanguageFormats();
     void testAutoUpdateCheckLabelIsRenamed();
     void testSettingsRenamedLabelsAndRemovedMouseOptions();
@@ -600,6 +602,8 @@ private slots:
     void testThumbnailNativeBrowse();
     void testThumbnailReopenRecenters();
     void testThumbnailTransitionResize();
+    void testThumbnailScrollSubmission_data();
+    void testThumbnailScrollSubmission();
     void testThumbnailTransitionRetarget();
     void testThumbnailCenter();
     void testThumbnailCompact();
@@ -768,6 +772,7 @@ private slots:
     void testSettingsPopupEscapeClearsHighlight();
     void testNewWindowStartsMaximized_data();
     void testNewWindowStartsMaximized();
+    void testMaximizeRestoreAndResize();
     void testSystemThemeResolvesFromControlledAppearance();
     void testHelpMenuContract();
     void testWebsiteHelpActionAndContextMenuContract();
@@ -5139,6 +5144,25 @@ void FeatureTests::testFileInfoGroupedPresentation()
     QVERIFY(!frames->isVisible());
 }
 
+void FeatureTests::testFileInfoUnbrokenValue()
+{
+    QVInfoDialog dialog;
+    const QString value = QString(210, QLatin1Char('W')) + QStringLiteral("<end>");
+    dialog.setInfo(QFileInfo(QDir::temp().filePath(value)), QSize(16, 16), 0);
+    dialog.show();
+    auto *name = dialog.findChild<QLabel *>("nameLabel");
+    auto *area = dialog.findChild<QScrollArea *>("fileInfoScrollArea");
+    QVERIFY(name && area);
+    QCOMPARE(name->text(), value);
+    QTRY_VERIFY(area->horizontalScrollBar()->maximum() > 0);
+    area->horizontalScrollBar()->setValue(area->horizontalScrollBar()->maximum());
+    const int end = name->mapTo(area->viewport(), QPoint(name->width() - 1, 0)).x();
+    QVERIFY(end >= 0 && end < area->viewport()->width());
+    QVERIFY(dialog.width() <= 540);
+    name->setSelection(0, value.size());
+    QCOMPARE(name->selectedText(), value);
+}
+
 void FeatureTests::testFileInfoInspector()
 {
     SourceLanguageTranslator english;
@@ -5282,6 +5306,8 @@ void FeatureTests::testFileInfoModifiedUsesUiLanguageFormats()
     };
     for (const auto &[language, expected] : expectedFormats)
         QCOMPARE(QVInfoDialog::formatModifiedDateTime(referenceDateTime, language), expected);
+    QCOMPARE(QVInfoDialog::formatModifiedDateTime(referenceDateTime, QStringLiteral("system")),
+             QLocale::system().toString(referenceDateTime, QLocale::ShortFormat));
 
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -5289,6 +5315,7 @@ void FeatureTests::testFileInfoModifiedUsesUiLanguageFormats()
             createTestImage(directory, QStringLiteral("modified-format"), Qt::darkGray);
     QVERIFY(!imagePath.isEmpty());
     const QFileInfo fileInfo(imagePath);
+    const QString activeLanguage = qvApp->getSettingsManager().getString("language");
     for (const auto &[language, expected] : expectedFormats) {
         ScopedOptionValues options({ { QStringLiteral("language"), language } });
         QVInfoDialog dialog;
@@ -5296,7 +5323,7 @@ void FeatureTests::testFileInfoModifiedUsesUiLanguageFormats()
         auto *modifiedLabel = dialog.findChild<QLabel *>(QStringLiteral("modifiedLabel"));
         QVERIFY(modifiedLabel);
         QTRY_COMPARE(modifiedLabel->text(),
-                     QVInfoDialog::formatModifiedDateTime(fileInfo.lastModified(), language));
+                     QVInfoDialog::formatModifiedDateTime(fileInfo.lastModified(), activeLanguage));
         Q_UNUSED(expected)
     }
 }
@@ -12809,12 +12836,16 @@ void WindowBehaviorTests::testVerboseTitlebarTextUsesAllRequestedFields()
     auto *view = window.findChild<QVGraphicsView *>();
     QVERIFY(view);
     view->zoomAbsolute(1.25, Qv::CalculateViewportCenterPos);
-    window.buildWindowTitle();
-
-    const QString expected = QStringLiteral("01-verbose.png - 1/2 - 64x48 - ")
-            + QVInfoDialog::formatBytes(QFileInfo(targetPath).size()) + QStringLiteral(" - 125.0%");
-    QCOMPARE(window.windowTitle(), expected);
-    QVERIFY(!window.windowTitle().contains(QStringLiteral("Fovelle")));
+    const QLocale originalLocale;
+    const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(originalLocale); });
+    for (const auto &locale : { QLocale("en_US"), QLocale("es_ES") }) {
+        QLocale::setDefault(locale);
+        window.buildWindowTitle();
+        const QString expected = QStringLiteral("01-verbose.png - 1/2 - 64x48 - ")
+                + QVInfoDialog::formatBytes(QFileInfo(targetPath).size()) + QStringLiteral(" - ")
+                + locale.toString(125.0, 'f', 1) + locale.percent();
+        QCOMPARE(window.windowTitle(), expected);
+    }
     window.close();
 }
 
@@ -14608,13 +14639,6 @@ void WindowBehaviorTests::testMacMenuTranslationCatalogsAreComplete()
                      translator.translate("MAC_APPLICATION_MENU", "Services"));
             QCOMPARE(QCoreApplication::translate("MAC_APPLICATION_MENU", "Quit %1"),
                      translator.translate("MAC_APPLICATION_MENU", "Quit %1"));
-            QCOMPARE(QVCocoaFunctions::localizedWindowMenuTitle(QStringLiteral("Minimize")),
-                     translator.translate("MAC_WINDOW_MENU", "Minimize"));
-            QCOMPARE(QVCocoaFunctions::localizedWindowMenuTitle(QStringLiteral("Move & Resize"),
-                                                                true),
-                     translator.translate("MAC_WINDOW_MENU", "Move & Resize"));
-            QCOMPARE(QVCocoaFunctions::localizedWindowMenuTitle(QStringLiteral("Quarters"), true),
-                     translator.translate("MAC_WINDOW_MENU", "Quarters"));
             QCOMPARE(QVCocoaFunctions::localizedWindowMenuTitle(
                              QStringLiteral("A Dynamic Window Title")),
                      QStringLiteral("A Dynamic Window Title"));
@@ -15718,6 +15742,38 @@ void WindowBehaviorTests::testSmoothScalingDefaultIsBilinear()
              Qv::SmoothScalingMode::Bilinear);
 }
 
+void WindowBehaviorTests::testMaximizeRestoreAndResize()
+{
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) } });
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    const QRect workArea = window.screen()->availableGeometry();
+    window.setWindowState(Qt::WindowNoState);
+    window.setGeometry(QRect(workArea.topLeft() + QPoint(100, 90), QSize(680, 480)));
+    window.showNormal();
+    QVERIFY(QTest::qWaitForWindowExposed(window.windowHandle()));
+    auto *view = window.findChild<QVGraphicsView *>("graphicsView");
+    QVERIFY(view);
+    const QRect original = window.geometry();
+    const QSize originalViewport = view->viewport()->size();
+    for (int i = 0; i < 2; ++i) {
+        window.showMaximized();
+        QTRY_VERIFY(window.isMaximized() && view->viewport()->width() > originalViewport.width());
+        QVERIFY(!window.isFullScreen());
+        window.showNormal();
+        QTRY_VERIFY(!window.isMaximized() && !window.isFullScreen());
+        QTRY_COMPARE(window.geometry(), original);
+        QTRY_COMPARE(view->viewport()->size(), originalViewport);
+    }
+    for (const QSize change : { QSize(55, 36), QSize(10, 8), QSize(90, 60) }) {
+        window.resize(original.size() + change);
+        QTRY_COMPARE(view->viewport()->size(), originalViewport + change);
+        QVERIFY(!window.isMaximized() && !window.isFullScreen());
+    }
+    window.close();
+}
+
 // TC-WINDOW-MAXIMIZED
 // Check the requested state before native show and the actual frame when
 // the first show returns, before the window factory can change either one.
@@ -15898,6 +15954,14 @@ void WindowBehaviorTests::testWebsiteHelpActionAndContextMenuContract()
 
     QMenu *contextMenu = window.getContextMenuForTesting();
     QVERIFY(contextMenu);
+    const auto contextPosition = window.rect().center();
+    QContextMenuEvent contextEvent(QContextMenuEvent::Mouse, contextPosition,
+                                   window.mapToGlobal(contextPosition));
+    QVERIFY(nativeTracksContextMenu(contextMenu, [&] {
+        QCoreApplication::sendEvent(&window, &contextEvent);
+    }));
+    QVERIFY(contextEvent.isAccepted());
+    QVERIFY(QGuiApplication::mouseButtons() == Qt::NoButton);
     QMenu *contextHelp = nullptr;
     for (QAction *action : contextMenu->actions()) {
         if (action->data().toString() == QStringLiteral("help")) {
@@ -16205,12 +16269,17 @@ void WindowBehaviorTests::testLanguageRestartAlertCentersOnSettings()
 
     auto *language = settings.findChild<QComboBox *>("langComboBox");
     QVERIFY(language);
-    const int chinese = language->findData(QStringLiteral("zh_Hans"));
-    QVERIFY(chinese >= 0 && chinese != language->currentIndex());
+    const QString pendingLocale = qvApp->getSettingsManager().activeLanguage() == "ja"
+            ? QStringLiteral("zh_Hans")
+            : QStringLiteral("ja");
+    const int pendingIndex = language->findData(pendingLocale);
+    QVERIFY(pendingIndex >= 0 && pendingIndex != language->currentIndex());
+    const QString command = QStringLiteral("Minimize");
+    const auto previousTitle = QVCocoaFunctions::localizedWindowMenuTitle(command);
     // A regression to an app-modal alert must still leave the test able to exit.
     QTimer::singleShot(2500, &settings, [&settings] { nativeAcceptAlert(settings.windowHandle()); });
     const auto dismissAlert = qScopeGuard([&settings] { nativeAcceptAlert(settings.windowHandle()); });
-    language->setCurrentIndex(chinese);
+    language->setCurrentIndex(pendingIndex);
 
     const auto sheetFrame = [&settings] { return nativeAttachedSheetFrame(settings.windowHandle()); };
     QTRY_VERIFY_WITH_TIMEOUT(!sheetFrame().isEmpty(), 1500);
@@ -16218,6 +16287,8 @@ void WindowBehaviorTests::testLanguageRestartAlertCentersOnSettings()
     QTRY_VERIFY_WITH_TIMEOUT(qAbs(sheetFrame().center().x() - centerX) <= 1, 1500);
     QVERIFY(nativeAcceptAlert(settings.windowHandle()));
     QTRY_VERIFY_WITH_TIMEOUT(sheetFrame().isEmpty(), 1500);
+    QCOMPARE(QSettings().value("options/language").toString(), pendingLocale);
+    QCOMPARE(QVCocoaFunctions::localizedWindowMenuTitle(command), previousTitle);
 }
 
 // TC-OPEN-URL-THEME
@@ -16396,6 +16467,13 @@ void WindowBehaviorTests::testThemeAppliesNativeAppearanceAndViewportBackground(
     QTRY_COMPARE_WITH_TIMEOUT(nativeWindowBackground(window.windowHandle()),
                               Qv::viewportBackgroundColor(Qv::Theme::Light), 2000);
 
+    window.showFileInfo();
+    auto *info = window.findChild<QVInfoDialog *>();
+    QVERIFY(info && info->isVisible());
+    QTRY_COMPARE(QVCocoaFunctions::getWindowAppearanceName(info->windowHandle()),
+                 QStringLiteral("Aqua"));
+    QTRY_VERIFY(info->palette().color(QPalette::Window).lightness() >= 128);
+
     QSettings settings;
     settings.setValue("options/theme", static_cast<int>(Qv::Theme::Dark));
     settings.sync();
@@ -16406,6 +16484,10 @@ void WindowBehaviorTests::testThemeAppliesNativeAppearanceAndViewportBackground(
                              2000);
     QTRY_COMPARE_WITH_TIMEOUT(nativeWindowBackground(window.windowHandle()),
                               Qv::viewportBackgroundColor(Qv::Theme::Dark), 2000);
+    QTRY_COMPARE(QVCocoaFunctions::getWindowAppearanceName(info->windowHandle()),
+                 QStringLiteral("DarkAqua"));
+    QTRY_VERIFY(info->palette().color(QPalette::Window).lightness() < 128);
+    info->close();
 }
 
 // TC-THEME-CHECKERBOARD

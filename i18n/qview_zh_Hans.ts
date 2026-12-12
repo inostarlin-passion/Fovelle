@@ -382,6 +382,10 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Enter a valid HTTP or HTTPS image URL.</source>
+        <translation>请输入有效的 HTTP 或 HTTPS 图像网址。</translation>
+    </message>
+    <message>
         <source>Error occurred opening
 %3
 %2 (Error %1)</source>

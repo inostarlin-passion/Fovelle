@@ -57,11 +57,7 @@ ActionManager::ActionManager(QObject *parent) : QObject(parent)
     windowMenu = new QMenu(tr("Window"));
     QVCocoaFunctions::setWindowMenu(
             windowMenu, [manager = QPointer<SettingsManager>(&qvApp->getSettingsManager())] {
-                const auto language =
-                        manager ? manager->getString(QStringLiteral("language")) : QString();
-                return language == QStringLiteral("system")
-                        ? SettingsManager::languageCodeForLocale(QLocale::system())
-                        : language;
+                return manager ? manager->activeLanguage() : QString();
             });
     markConstruction("constructor-complete");
 }

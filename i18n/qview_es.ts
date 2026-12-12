@@ -110,7 +110,7 @@
     </message>
     <message>
         <source>Open &amp;URL...</source>
-        <translation>Abrir un URL...</translation>
+        <translation>Abrir &amp;URL...</translation>
     </message>
     <message>
         <source>Re&amp;load File</source>
@@ -382,6 +382,10 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Enter a valid HTTP or HTTPS image URL.</source>
+        <translation>Introduce una URL HTTP o HTTPS válida para la imagen.</translation>
+    </message>
+    <message>
         <source>Error occurred opening
 %3
 %2 (Error %1)</source>
@@ -435,7 +439,7 @@
     </message>
     <message>
         <source>Open URL...</source>
-        <translation>Abrir un URL...</translation>
+        <translation>Abrir URL...</translation>
     </message>
     <message>
         <source>Error </source>
@@ -1966,7 +1970,7 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     </message>
     <message>
         <source>Open URL</source>
-        <translation>Abrir un URL</translation>
+        <translation>Abrir URL</translation>
     </message>
     <message>
         <source>Reload File</source>

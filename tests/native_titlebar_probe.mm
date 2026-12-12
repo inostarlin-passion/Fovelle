@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#include <QMenu>
 #include <QWindow>
 #include "native_titlebar_probe.h"
 
@@ -30,6 +31,25 @@
     [super dealloc];
 }
 @end
+
+bool nativeTracksContextMenu(QMenu *menu, const std::function<void()> &open)
+{
+    NSMenu *native = menu->toNSMenu();
+    bool shown = false;
+    const auto observer = QObject::connect(menu, &QMenu::aboutToShow, menu,
+                                           [&shown] { shown = true; });
+    // Let AppKit enter its tracking loop before asking it to dismiss the menu.
+    NSTimer *dismiss = [NSTimer timerWithTimeInterval:0.1
+                                             repeats:YES
+                                               block:^(__unused NSTimer *timer) {
+                                                   [native cancelTrackingWithoutAnimation];
+                                               }];
+    [NSRunLoop.mainRunLoop addTimer:dismiss forMode:NSEventTrackingRunLoopMode];
+    open();
+    [dismiss invalidate];
+    QObject::disconnect(observer);
+    return shown;
+}
 
 NativeTitlebarSnapshot nativeTitlebarSnapshot(QWindow *window)
 {

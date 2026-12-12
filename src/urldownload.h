@@ -31,6 +31,7 @@ public:
     explicit UrlDownload(QObject *parent = nullptr);
     explicit UrlDownload(Policy policy, QObject *parent = nullptr);
     ~UrlDownload() override;
+    static bool isSupportedUrl(const QUrl &url);
     void start(const QUrl &url);
     void cancel();
     qint64 receivedBytes() const { return bytes; }

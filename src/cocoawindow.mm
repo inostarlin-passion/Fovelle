@@ -207,14 +207,12 @@ QString selectedMacMenuLocalization()
 QString appKitMenuCommandTranslation(const QString &sourceTitle, const QString &tableKey)
 {
     const QString localization = selectedMacMenuLocalization();
-    if (localization.isEmpty())
-        return sourceTitle;
 
     // macOS 15.4 introduced an explicit-localization lookup. It is important
     // here because Fovelle's chosen UI language can differ from AppleLanguages.
     if (@available(macOS 15.4, *)) {
         CFBundleRef appKitBundle = CFBundleGetBundleWithIdentifier(CFSTR("com.apple.AppKit"));
-        if (appKitBundle) {
+        if (appKitBundle && !localization.isEmpty()) {
             const auto key = static_cast<CFStringRef>(tableKey.toNSString());
             const auto fallback = static_cast<CFStringRef>(sourceTitle.toNSString());
             const auto locale = static_cast<CFStringRef>(localization.toNSString());

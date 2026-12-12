@@ -1,4 +1,5 @@
 #include "qvthumbnailstrip.h"
+#include "performance_display_probe.h"
 
 #include <QSaveFile>
 #include <QtEndian>
@@ -2094,6 +2095,93 @@ void WindowBehaviorTests::testThumbnailIncrementalDrawing_data()
     QTest::newRow("native-scroll") << true << true;
     QTest::newRow("qt-update") << false << false;
     QTest::newRow("native-update") << true << false;
+}
+
+void WindowBehaviorTests::testThumbnailScrollSubmission_data()
+{
+    QTest::addColumn<bool>("native");
+    QTest::newRow("qt") << false;
+    QTest::newRow("native") << true;
+}
+
+void WindowBehaviorTests::testThumbnailScrollSubmission()
+{
+    QFETCH(bool, native);
+    ScopedOptionValues options({ { "loopfoldersenabled", false } });
+    ThumbnailWindow fixture(8);
+    if (!native) {
+        QFile svg(fixture.dir.filePath("00.svg"));
+        QVERIFY(svg.open(QIODevice::WriteOnly));
+        QVERIFY(svg.write("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'/>") > 0);
+        svg.close();
+        fixture.window.openFile(svg.fileName());
+        QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(),
+                     svg.fileName());
+    }
+    QTRY_COMPARE(fixture.view->nativePresentation().usesNativeHDRNavigationOverlay(), native);
+    QTRY_VERIFY(fixture.strip->available());
+    fixture.hover();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    QTRY_VERIFY(!thumbnailCell(fixture, fixture.next).preview.isNull());
+    const auto buttons = fixture.strip->findChildren<QPushButton *>();
+    const auto found = std::find_if(buttons.cbegin(), buttons.cend(), [](const QPushButton *button) {
+        return button->isVisible() && button->accessibleName().startsWith("02.png,");
+    });
+    QVERIFY(found != buttons.cend());
+    auto *button = *found;
+    const auto input = fixture.strip->panelRect().center();
+    QList<qint64> samples;
+    for (int i = 0; i < 12; ++i) {
+        QTest::qWait(22);
+        const QPoint cellBefore = fixture.nextCenter();
+        const int committedBefore = button->x();
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QVERIFY(sendThumbnailWheel(fixture, input, QPoint(-1, 0), { }));
+        QVERIFY(sendThumbnailWheel(fixture, input, QPoint(-1, 0), { }));
+        QVERIFY(sendThumbnailWheel(fixture, input, QPoint(-1, 0), { }));
+        QCOMPARE(fixture.nextCenter(), cellBefore - QPoint(3, 0));
+        QCOMPARE(button->x(), committedBefore);
+        while (button->x() == committedBefore && elapsed.elapsed() < 100)
+            QCoreApplication::processEvents();
+        samples.append(elapsed.nsecsElapsed());
+        QCOMPARE(button->x(), committedBefore - 3);
+    }
+    std::sort(samples.begin(), samples.end());
+    qInfo() << "Thumbnail scroll application submit ms" << (native ? "native" : "qt")
+            << "p50" << samples.at(6) / 1e6 << "max" << samples.constLast() / 1e6;
+    if (qEnvironmentVariableIsSet("FOVELLE_THUMBNAIL_SCROLL_DISPLAY_PROBE")) {
+        const auto panel = fixture.strip->panelRect();
+        PerformanceDisplayProbe display(
+                QRect(fixture.view->viewport()->mapToGlobal(panel.topLeft()), panel.size()));
+        QTRY_VERIFY_WITH_TIMEOUT(display.available(), 3000);
+        QTest::qWait(100);
+        const auto initialFrames = display.frameCount();
+        int deliveries = 0;
+        bool allAccepted = true;
+        qint64 duration = 0;
+        QElapsedTimer elapsed;
+        QTimer cadence;
+        cadence.setTimerType(Qt::PreciseTimer);
+        cadence.setInterval(8);
+        connect(&cadence, &QTimer::timeout, &cadence, [&] {
+            allAccepted &= sendThumbnailWheel(fixture, input, QPoint(-3, 0), { });
+            if (++deliveries == 240) {
+                duration = elapsed.nsecsElapsed();
+                cadence.stop();
+            }
+        });
+        elapsed.start();
+        cadence.start();
+        QTRY_VERIFY_WITH_TIMEOUT(duration > 0, 5000);
+        QVERIFY(allAccepted);
+        const auto frameCount = display.frameCount() - initialFrames;
+        qInfo() << "Thumbnail sustained display updates" << (native ? "native" : "qt")
+                << "frames" << frameCount << "fps" << frameCount * 1e9 / duration
+                << "display maximum Hz" << display.maximumFramesPerSecond()
+                << "input events" << deliveries << "duration ms" << duration / 1e6;
+    }
+    QVERIFY2(samples.at(6) < 6000000, "Idle scroll still waits for a full batch interval");
 }
 
 void WindowBehaviorTests::testThumbnailIncrementalDrawing()

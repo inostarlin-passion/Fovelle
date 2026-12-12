@@ -144,7 +144,7 @@ private:
     void scrollBy(qreal slotDelta);
     bool shiftVisibleCells(qreal previous, qreal next);
     void requestPreviews();
-    void queuePreviewRendering(const QRect &changedCell);
+    void queuePreviewRendering(const QRect &changedCell, bool scrolling = false);
     void updateRendering(bool contentChanged, QRect changedCell = { });
     void drawContent(QPainter &painter) const;
     QString previewStatusText(PreviewStatus status) const;
@@ -214,6 +214,8 @@ private:
     ScrollOwner wheelOwner = ScrollOwner::None;
     ScrollOwner nativeGestureOwner = ScrollOwner::None;
     bool nativeSurface = false;
+    QElapsedTimer lastScrollFrame;
+    bool scrollFramePending = false;
     bool scrollPreviewsPending = false;
     bool accessibilityActive = false;
     bool currentSourceChanged = false;

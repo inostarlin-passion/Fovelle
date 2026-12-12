@@ -378,6 +378,10 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Enter a valid HTTP or HTTPS image URL.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Error occurred opening
 %3
 %2 (Error %1)</source>
