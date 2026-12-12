@@ -35,8 +35,16 @@ class HDRInteractionContracts(unittest.TestCase):
         monitor = RENDERER.split("QObject::connect(headroomMonitor", 1)[1].split(
             "headroomMonitor->start()", 1
         )[0]
-        self.assertIn("displayTargetHeadroom() - metalHeadroom.to", monitor)
+        update = RENDERER.split("bool needsHDRBrightnessUpdate() const", 1)[1].split(
+            "void scheduleSettledHDRSurface(", 1
+        )[0]
+        self.assertIn("displayTargetHeadroom() - metalHeadroom.to", update)
+        self.assertIn("needsHDRBrightnessUpdate()", monitor)
         self.assertIn("pendingRenderGeneration > frameFlow->presentedRenderGeneration.load()", monitor)
+        retry = monitor.split("else if (lastDrawableWasDropped)", 1)[1].split("} else", 1)[0]
+        self.assertIn("renderPending = true;", retry)
+        self.assertIn("displayLink.paused = NO;", retry)
+        self.assertNotIn("render(", retry)
         self.assertIn("gate->surfaceSerial.load() != serial", RENDERER)
         self.assertIn("gate->generation != frameGeneration", RENDERER)
 
