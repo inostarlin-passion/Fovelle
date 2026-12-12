@@ -31,3 +31,7 @@
 - 修复前重现了对比滚动结束后仍路由到原窗格、缩放标题每次同步更新、转换请求短读、单源 worker 帧超限、CLI 只加载一个窗口和设置刷新覆盖退出策略。基线主 CI 在 clang-format 阶段失败，构建未执行。[基线主 CI 日志](https://github.com/inostarlin-passion/Fovelle/actions/runs/48928489803)
 - 本地证据包括 [完整 CTest 执行](../build-audit-tidy/test-results/audit/ctest-verified.log)、[六项补测](../build-audit-tidy/test-results/audit/ctest-followup.log)、[矢量绘制与 CPU 预算](../build-audit-tidy/test-results/audit/vector-final.log)、[性能原始采样](../build-thumbnail-release/test-results/audit/performance.json)、[DMG 两架构验证](../build-audit-package-final/installed-contract.json) 和 [已安装应用烟测](../build-audit-package-final/smoke/smoke.json)。
 - Universal 包在 ARM64 上运行验证，x86_64 完成编译和 Mach-O 切片检查。正式 GitHub runner、Apple Developer ID 签名、公证和 macOS 15 实机安装属于发布环境验证，当前结果来自本机 SDK 27.2 和临时签名产物。
+
+## 1.6.0 发布复验补充
+
+原标签提交 `ed20eda` 的本机 47 项 CTest 全部通过。GitHub Release 首次运行在签名前由预加载与 HDR 测试挡住。独立的 `33dec0c` 恢复候选加入了活动窗口夹具、显示回调中断和亮度过渡内的可重复暂停。在相同 Qt 6.11.2 本机环境重新构建后，7 项重点验证及完整 47 项 CTest 均通过。完整执行用时 219.26 秒，包含实际便携 HDR 样本和更新安装测试。两组平移都保持同一请求编号，只呈现最后一组几何，随后停下显示链。中断组从备用显示链恢复。[首次 Release 证据](https://github.com/inostarlin-passion/Fovelle/actions/runs/48939630064/attempts/1)
