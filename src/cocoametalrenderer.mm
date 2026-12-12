@@ -546,8 +546,14 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 return;
             refreshDisplayHeadroom();
             const auto now = CACurrentMediaTime();
+            if (!renderPending && !settledHDRSurfaceHandoff && now >= interactiveKeepAliveUntil)
+                setDisplayLinkPaused(true);
             const bool canRetry = viewport->isVisible() && !latestViewportSize.isEmpty()
                     && frameFlow->framesInFlight.load() == 0 && now - lastDrawableProgress >= 0.25;
+            if (canRetry && settledHDRSurfaceHandoff) {
+                settledHDRSurfaceHandoff = false;
+                renderPending = true;
+            }
             if (renderPending && canRetry && !recoveryDisplayLink && !state.hdrPreparationFailed
                 && !presentationState->hdrPreparationInFlight && !settledHDRSurfaceHandoff) {
                 // The Metal link can stop vending drawables after a visibility
@@ -558,6 +564,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 startRecoveryDisplayLink();
                 if (recoveryDisplayLink || rebuildDisplayLinkForDrawableResize(metalLayer))
                     setDisplayLinkPaused(false);
+            } else if (renderPending && canRetry && recoveryDisplayLink
+                       && !presentationState->hdrPreparationInFlight) {
+                setDisplayLinkPaused(false);
             }
             const bool lastDrawableWasDropped = canRetry && !renderPending
                     && !persistentSurfaceReady && presentationState->firstFramePresented
@@ -2787,6 +2796,13 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             // link estimates can repeat or move backward on virtual screens.
             if (!persistentSurfaceReady)
                 updateMetalHeadroom(CACurrentMediaTime());
+#ifdef FOVELLE_HDR_SURFACE_TESTING
+            if (state.transitionProgress > 0.0F && state.transitionProgress < 1.0F
+                && qEnvironmentVariableIsSet("FOVELLE_TEST_STALL_HDR_RAMP")) {
+                qunsetenv("FOVELLE_TEST_STALL_HDR_RAMP");
+                QThread::msleep(150);
+            }
+#endif
             const float taggedHeadroom = state.targetHeadroom;
             if (state.layerContentsHeadroom != taggedHeadroom || persistentSurfaceReady) {
                 [CATransaction begin];

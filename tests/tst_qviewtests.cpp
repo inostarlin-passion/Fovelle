@@ -3319,6 +3319,16 @@ void HDRPolicyTests::testTransitionCurveIsBoundedAndMonotonic()
 }
 
 // Exercise the actual display-link pipeline, cancellation and EDR retargeting.
+namespace {
+bool showActiveHDRTestViewport(QWidget &viewport)
+{
+    viewport.show();
+    viewport.raise();
+    viewport.activateWindow();
+    return QTest::qWaitForWindowActive(&viewport) && QTest::qWaitForWindowExposed(&viewport);
+}
+} // namespace
+
 void HDRPolicyTests::testHDRBrightnessNativePresentation()
 {
     const auto sample = qEnvironmentVariable("FOVELLE_HDR_JPEG_SAMPLE");
@@ -3334,8 +3344,7 @@ void HDRPolicyTests::testHDRBrightnessNativePresentation()
     ScopedHDRTestDisplay display(3.0F);
     QWidget viewport;
     viewport.resize(320, 160);
-    viewport.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&viewport));
+    QVERIFY(showActiveHDRTestViewport(viewport));
     QVCocoaFunctions::HDRRenderer renderer(&viewport);
     QVERIFY(renderer.isAvailable());
     const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 160), QPointF(0, 160) };
@@ -3400,8 +3409,7 @@ void HDRPolicyTests::testHDRPanCoalescesAndParks()
     QVERIFY(decoded.hdrImage);
     QWidget viewport;
     viewport.resize(320, 160);
-    viewport.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&viewport));
+    QVERIFY(showActiveHDRTestViewport(viewport));
     QVCocoaFunctions::HDRRenderer renderer(&viewport);
     const QPolygonF image{ QPointF(-100, -60), QPointF(540, -60), QPointF(540, 260),
                            QPointF(-100, 260) };
@@ -3452,8 +3460,7 @@ void HDRPolicyTests::testHDRSettledSurfacePanAndRetarget()
     QVERIFY(decoded.hdrImage);
     QWidget viewport;
     viewport.resize(320, 160);
-    viewport.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&viewport));
+    QVERIFY(showActiveHDRTestViewport(viewport));
     QVCocoaFunctions::HDRRenderer renderer(&viewport);
     if (expensive)
         renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Expensive);
@@ -3499,10 +3506,7 @@ void HDRPolicyTests::testHDRSettledSurfaceMatchesMetalPixels()
     QVERIFY(decoded.hdrImage);
     QWidget viewport;
     viewport.resize(320, 160);
-    viewport.show();
-    viewport.raise();
-    viewport.activateWindow();
-    QVERIFY(QTest::qWaitForWindowActive(&viewport));
+    QVERIFY(showActiveHDRTestViewport(viewport));
     QVCocoaFunctions::HDRRenderer renderer(&viewport);
     renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Disabled);
     const QPolygonF corners{ QPointF(-48, -28), QPointF(336, -28), QPointF(336, 164),
@@ -3574,8 +3578,7 @@ void HDRPolicyTests::testHDRSettledSurfaceReusesTextureBudget()
     QVERIFY(decoded.hdrImage);
     QWidget viewport;
     viewport.resize(320, 160);
-    viewport.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&viewport));
+    QVERIFY(showActiveHDRTestViewport(viewport));
     QVCocoaFunctions::HDRRenderer renderer(&viewport);
     const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 160), QPointF(0, 160) };
     QVERIFY(renderer.setImage(decoded.hdrImage));
@@ -3630,8 +3633,7 @@ void HDRPolicyTests::testHDRBrightnessWaitsForStableHeadroom()
     QVERIFY(decoded.hdrImage);
     QWidget viewport;
     viewport.resize(320, 160);
-    viewport.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&viewport));
+    QVERIFY(showActiveHDRTestViewport(viewport));
     QVCocoaFunctions::HDRRenderer renderer(&viewport);
     const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 160), QPointF(0, 160) };
     const auto redraw = [&] { renderer.render(viewport.size(), corners, 1.0); };
@@ -3673,23 +3675,21 @@ void HDRPolicyTests::testHDRBrightnessRepeatsAfterStall()
     QVERIFY(endpoint > 1.01F);
     QWidget viewport;
     viewport.resize(320, 160);
-    viewport.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&viewport));
+    QVERIFY(showActiveHDRTestViewport(viewport));
     QVCocoaFunctions::HDRRenderer renderer(&viewport);
     const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 160), QPointF(0, 160) };
+    constexpr char stallRequest[] = "FOVELLE_TEST_STALL_HDR_RAMP";
+    ScopedEnvironmentValue injectStall(stallRequest);
     for (bool stall : { false, true }) {
         QVERIFY(renderer.setImage(decoded.hdrImage));
+        if (stall)
+            qputenv(stallRequest, "1");
         renderer.render(viewport.size(), corners, 1.0);
         QEventLoop playback;
         QTimer sample;
         sample.setInterval(4);
-        bool stalled = false;
         connect(&sample, &QTimer::timeout, &playback, [&] {
             const auto progress = renderer.diagnostics().presentedBrightnessProgress;
-            if (stall && !stalled && progress > 0.0F && progress < 1.0F) {
-                stalled = true;
-                QThread::msleep(150);
-            }
             if (progress == 1.0F)
                 playback.quit();
         });
@@ -3700,7 +3700,7 @@ void HDRPolicyTests::testHDRBrightnessRepeatsAfterStall()
         qInfo() << "HDR_REOPEN" << stall << final.firstPresentedHeadroom << final.presentedHeadroom
                 << final.presentedIntermediateBrightnessFrames
                 << final.maximumPresentedBrightnessStep;
-        QCOMPARE(stalled, stall);
+        QVERIFY(!qEnvironmentVariableIsSet(stallRequest));
         QCOMPARE(final.firstPresentedHeadroom, 1.0F);
         QCOMPARE(final.presentedHeadroom, endpoint);
         QCOMPARE(final.presentedBrightnessProgress, 1.0F);

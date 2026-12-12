@@ -492,22 +492,21 @@ def main() -> int:
         renderer, "bool renderToDrawable", "HDRRendererDiagnostics diagnostics"
     )
     case("ST-HDR-DISPLAYLINK-LATEST-ONLY", {
-        "display_link_is_the_only_drawable_source": (
+        "drawable_comes_from_the_active_display_link_path": (
             "CAMetalDisplayLink" in renderer
             and "renderDisplayLinkUpdate(CAMetalDisplayLinkUpdate *update)" in renderer
-            and "update.drawable, viewportSize" in renderer
-            and "nextDrawable" not in renderer
+            and "if (update && recoveryDisplayLink)" in display_link_entry
+            and "update ? update.drawable : [metalLayer nextDrawable]" in display_link_entry
         ),
         "display_link_stays_attached_and_is_unpaused_by_requests": (
-            "if (displayLink && displayLink.paused)" in render_entry
-            and "displayLink.paused = NO" in render_entry
+            "setDisplayLinkPaused(false);" in render_entry
             and "detachDisplayLink" not in renderer
             and "invalidate]" not in render_entry
             and "const bool keepAlive" in display_link_entry
             and "if (!renderPending && !keepAlive)" in display_link_entry
-            and "displayLink.paused = YES" in display_link_entry
+            and "setDisplayLinkPaused(true);" in display_link_entry
             and "interactiveKeepAliveUntil" in display_link_entry
-            and "pendingRequestTimestamp = CACurrentMediaTime()" in display_link_entry
+            and "pendingRequestTimestamp = lastDrawableProgress" in display_link_entry
         ),
         "drawable_resize_precedes_display_link_callback": (
             "metalLayer.drawableSize = requestedSize" in render_entry
@@ -567,7 +566,7 @@ def main() -> int:
             "if (persistentSurfaceReady)" in render_entry
             and "updatePersistentSurfaceGeometry(viewportSize, corners)" in render_entry
             and "persistentImageLayer.affineTransform = transform" in renderer
-            and "displayLink.paused = YES" in render_entry
+            and "setDisplayLinkPaused(true);" in render_entry
         ),
         "metal_fallback_is_hidden_atomically": (
             "persistentImageLayer.contents = reinterpret_cast<id>(surface)" in renderer

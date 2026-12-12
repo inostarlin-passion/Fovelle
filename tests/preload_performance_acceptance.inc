@@ -54,6 +54,7 @@ namespace {
 struct SimulatedImageRead
 {
     std::atomic<qint64> speculativeBytes{ 0 };
+    std::atomic<qint64> transferNanoseconds{ 0 };
     std::atomic<int> completions{ 0 };
 };
 
@@ -133,6 +134,7 @@ void ImageLoaderLifecycleTests::testPreloadScenario()
                 if (speculative)
                     stats.speculativeBytes += blockBytes;
             }
+            stats.transferNanoseconds = transferClock.nsecsElapsed();
             const auto cpuStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
             auto *frame = new SimulatedFrame(resources);
             QImage image(
@@ -176,7 +178,10 @@ void ImageLoaderLifecycleTests::testPreloadScenario()
             if (!delivered)
                 return false;
             if (first < 0) {
-                first = elapsed;
+                // Keep the nominal transfer in the sample. Oversleep inside
+                // the synthetic I/O loop is unrelated to foreground scheduling.
+                const double transfer = reads->at(index).transferNanoseconds.load() / 1000000.0;
+                first = elapsed - qMax(0.0, transfer - readBlocks * blockDelay);
             } else {
                 waits.append(elapsed);
                 hits += decodedBeforeRequest;
