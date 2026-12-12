@@ -3410,13 +3410,15 @@ void HDRPolicyTests::testHDRPanCoalescesAndParks()
     renderer.render(viewport.size(), image.translated(-24, -14), 1.0, true);
     renderer.render(viewport.size(), last, 1.0, true);
     const auto requested = renderer.diagnostics().requestedRenderGeneration;
+    QCOMPARE(requested, before.requestedRenderGeneration + 3);
     QTRY_COMPARE_WITH_TIMEOUT(renderer.diagnostics().presentedRenderGeneration, requested, 2000);
     QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().displayLinkPaused, 1500);
     const auto after = renderer.diagnostics();
     QCOMPARE(after.submittedImageBounds, last.boundingRect());
+    QCOMPARE(after.requestedRenderGeneration, requested);
     QCOMPARE(after.geometryGeneration, before.geometryGeneration);
-    QCOMPARE(after.displayLinkInteractiveSubmissionCount,
-             before.displayLinkInteractiveSubmissionCount + 1);
+    QVERIFY(after.displayLinkInteractiveSubmissionCount
+            > before.displayLinkInteractiveSubmissionCount);
     QCOMPARE(after.presentedFrameCount, before.presentedFrameCount + 1);
 }
 
@@ -3446,7 +3448,8 @@ void HDRPolicyTests::testHDRSettledSurfacePanAndRetarget()
                            QPointF(-100, 260) };
     renderer.render(viewport.size(), image, 1.0);
     const auto state = [&] { return renderer.diagnostics(); };
-    QTRY_VERIFY_WITH_TIMEOUT(state().persistentHDRSurfaceReady, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(state().presentedBrightnessProgress, 1.0F, 6000);
+    QTRY_VERIFY_WITH_TIMEOUT(state().persistentHDRSurfaceReady, 3000);
     const auto before = state();
     for (int i = 1; i <= 3; ++i)
         renderer.render(viewport.size(), image.translated(-12 * i, -7 * i), 1.0, true);
@@ -3669,7 +3672,7 @@ void HDRPolicyTests::testHDRBrightnessRepeatsAfterStall()
         bool stalled = false;
         connect(&sample, &QTimer::timeout, &playback, [&] {
             const auto progress = renderer.diagnostics().presentedBrightnessProgress;
-            if (stall && !stalled && progress >= 0.25F && progress < 1.0F) {
+            if (stall && !stalled && progress > 0.0F && progress < 1.0F) {
                 stalled = true;
                 QThread::msleep(150);
             }

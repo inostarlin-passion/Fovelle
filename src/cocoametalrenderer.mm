@@ -538,29 +538,39 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 return;
             refreshDisplayHeadroom();
             const auto now = CACurrentMediaTime();
-            if (renderPending && viewport->isVisible() && !presentationState->hdrPreparationInFlight
-                && !settledHDRSurfaceHandoff && frameFlow->framesInFlight.load() == 0
-                && now - std::max(lastDisplayLinkUpdate, pendingRequestTimestamp) >= 0.25) {
+            const bool canRetry = viewport->isVisible() && !latestViewportSize.isEmpty()
+                    && frameFlow->framesInFlight.load() == 0
+                    && now - pendingRequestTimestamp >= 0.25;
+            if (renderPending && canRetry && !presentationState->hdrPreparationInFlight
+                && !settledHDRSurfaceHandoff && now - lastDisplayLinkUpdate >= 0.25) {
                 // A drawable pool can stall during a focus or visibility change.
                 // Preserve the latest request while reconnecting the pacing source.
                 lastDisplayLinkUpdate = now;
                 if (rebuildDisplayLinkForDrawableResize(metalLayer))
                     displayLink.paused = NO;
             }
-            const bool lastDrawableWasDropped = !renderPending && !persistentSurfaceReady
-                    && presentationState->firstFramePresented && viewport->isVisible()
-                    && frameFlow->framesInFlight.load() == 0
+            const bool lastDrawableWasDropped = canRetry && !renderPending
+                    && !persistentSurfaceReady && presentationState->firstFramePresented
                     && (pendingRenderGeneration > frameFlow->presentedRenderGeneration.load()
                         || state.transitionProgress > frameFlow->presentedBrightnessProgress.load()
                         || std::abs(state.targetHeadroom - frameFlow->presentedHeadroom.load())
                                 >= HDRHeadroomTolerance
                         || std::abs(metalHDRBlend.value - frameFlow->presentedHDRBlend.load())
                                 >= HDRHeadroomTolerance);
-            if ((!renderPending && presentationState->firstFramePresented && presentationActive
-                 && std::abs(displayTargetHeadroom() - metalHeadroom.to) >= HDRHeadroomTolerance)
-                || lastDrawableWasDropped
+            if ((!renderPending && presentationState->firstFramePresented
+                 && needsHDRBrightnessUpdate())
                 || maximumFramesPerSecondForCurrentDisplay() != state.displayMaximumFramesPerSecond)
                 render(latestViewportSize, latestCorners, 1.0, false);
+            else if (lastDrawableWasDropped) {
+                // Retry the same logical request if its drawable was discarded.
+                renderPending = true;
+                pendingRequestTimestamp = now;
+                displayLink.paused = NO;
+            } else if (!renderPending && presentationState->firstFramePresented
+                       && pendingRenderGeneration == frameFlow->presentedRenderGeneration.load()) {
+                scheduleSettledHDRSurface(frameFlow->presentedHeadroom.load(),
+                                          frameFlow->presentedHDRBlend.load());
+            }
         });
         headroomMonitor->start();
         setBackgroundColor(backgroundColor);
@@ -2576,9 +2586,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             renderPending = imageIsHDR && !persistentSurfaceReady
                     && (!presentationState->firstFramePresented || needsHDRBrightnessUpdate()
                         || candidateHeadroom);
-            if (renderPending)
-                pendingRequestTimestamp = CACurrentMediaTime();
-            else if (!keepAlive)
+            pendingRequestTimestamp = CACurrentMediaTime();
+            if (!renderPending && !keepAlive)
                 displayLink.paused = YES;
         }
     }
