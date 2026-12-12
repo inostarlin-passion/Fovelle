@@ -309,7 +309,8 @@ set_tests_properties(FovelleFileOperationRegressions PROPERTIES
     RUN_SERIAL TRUE TIMEOUT 0)
 add_test(NAME FovelleGoToolsRegressions COMMAND fovelle_tests
     testGoMenuNavigationAvailability testSlideshowNeedsTarget testAnimationMenuStepping
-    testAnimationSpeedMenu testAnimationPauseMenuAfterFinish testFrameExportFormats)
+    testAnimationInfoSeekResumeKeepsZoom testAnimationSpeedMenu testAnimationPauseMenuAfterFinish
+    testFrameExportFormats)
 set_tests_properties(FovelleGoToolsRegressions PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
     RUN_SERIAL TRUE TIMEOUT 0)

@@ -160,6 +160,137 @@ void WindowBehaviorTests::testAnimationMenuStepping()
     QTRY_COMPARE(movie.currentFrameNumber(), 5);
 }
 
+void WindowBehaviorTests::testAnimationInfoSeekResumeKeepsZoom_data()
+{
+    QTest::addColumn<bool>("expensive");
+    QTest::addColumn<bool>("fit");
+    QTest::newRow("expensive-manual") << true << false;
+    QTest::newRow("expensive-fit") << true << true;
+    QTest::newRow("bilinear-manual") << false << false;
+}
+
+void WindowBehaviorTests::testAnimationInfoSeekResumeKeepsZoom()
+{
+    QFETCH(bool, expensive);
+    QFETCH(bool, fit);
+    ScopedOptionValues options({ { "windowresizemode", int(Qv::WindowResizeMode::Never) },
+                                 { "calculatedzoommode", int(Qv::CalculatedZoomMode::ZoomToFit) },
+                                 { "smallimageoneone", false },
+                                 { "fitzoomlimitenabled", true },
+                                 { "fitzoomlimitpercent", 200 },
+                                 { "onetoonepixelsizing", true },
+                                 { "smoothscalinglimitenabled", false },
+                                 { "smoothscalingmode",
+                                   int(expensive ? Qv::SmoothScalingMode::Expensive
+                                                 : Qv::SmoothScalingMode::Bilinear) } });
+    const QString path = QFINDTESTDATA("data/remediation.gif");
+    QVERIFY(!path.isEmpty());
+    MainWindow window;
+    ReviewWindowScope scope(window);
+    window.resize(640, 480);
+    window.show();
+    window.openFile(path);
+    auto *view = window.graphicsView;
+    const auto &movie = view->getLoadedMovie();
+    QTRY_VERIFY(window.getIsMovieLoaded() && movie.currentFrameNumber() >= 0);
+    QCOMPARE(movie.state(), QVMovie::Running);
+    QCOMPARE(movie.frameCount(), 4);
+    view->setSpeed(Qv::MinimumAnimationSpeed);
+    const qreal zoom = fit ? 2.0 : 0.5;
+    if (!fit)
+        view->zoomAbsolute(zoom);
+    QCOMPARE(view->getZoomLevel(), zoom);
+    const auto mode = view->getCalculatedZoomMode();
+    QCOMPARE(mode.has_value(), fit);
+
+    const auto items = view->scene()->items();
+    QCOMPARE(items.size(), 1);
+    auto *item = dynamic_cast<QVGraphicsImageItem *>(items.front());
+    QVERIFY(item);
+    const QSize sourceSize = movie.currentImage().size();
+    const QSizeF expectedSize = QSizeF(sourceSize) * zoom;
+    const auto displayedSize = [&] {
+        return view->viewportTransform().mapRect(item->sceneBoundingRect()).size()
+                * view->devicePixelRatioF();
+    };
+    const auto sizeMatchesZoom = [&](const QSizeF &size) {
+        return qAbs(size.width() - expectedSize.width()) <= 1
+                && qAbs(size.height() - expectedSize.height()) <= 1;
+    };
+    QCOMPARE(item->pixmap().size(), sourceSize);
+    QVERIFY(sizeMatchesZoom(displayedSize()));
+
+    window.showFileInfo();
+    auto *dialog = window.findChild<QVInfoDialog *>();
+    QVERIFY(dialog && dialog->isVisible());
+    auto *slider = dialog->findChild<QSlider *>();
+    auto *zoomLabel = dialog->findChild<QLabel *>("zoomLevelLabel");
+    QVERIFY(slider && slider->isVisible() && zoomLabel);
+    QTRY_VERIFY(!zoomLabel->text().isEmpty());
+    const QString zoomText = zoomLabel->text();
+    const int start = slider->value();
+    const int target = start == slider->minimum() ? slider->maximum() : slider->minimum();
+    const auto handlePosition = [slider](int value) {
+        QStyleOptionSlider option;
+        option.initFrom(slider);
+        option.orientation = slider->orientation();
+        option.minimum = slider->minimum();
+        option.maximum = slider->maximum();
+        option.sliderPosition = option.sliderValue = value;
+        return slider->style()
+                ->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, slider)
+                .center();
+    };
+    const QPoint end = handlePosition(target);
+    QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, handlePosition(start));
+    const bool dragging = slider->isSliderDown();
+    QMouseEvent drag(QEvent::MouseMove, QPointF(end), QPointF(slider->mapToGlobal(end)),
+                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(slider, &drag);
+    QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, end);
+    QVERIFY(dragging);
+    QCOMPARE(slider->value(), target);
+    QCOMPARE(movie.state(), QVMovie::Paused);
+    QTRY_COMPARE(movie.currentFrameNumber(), target);
+    QCOMPARE(item->pixmap().size(), expensive ? expectedSize.toSize() : sourceSize);
+    QVERIFY(sizeMatchesZoom(displayedSize()));
+    QCOMPARE(view->getZoomLevel(), zoom);
+    QCOMPARE(view->getCalculatedZoomMode(), mode);
+    QCOMPARE(zoomLabel->text(), zoomText);
+
+    struct DisplayedFrame
+    {
+        int frame;
+        int sliderValue;
+        QSizeF size;
+    };
+    QList<DisplayedFrame> resumedFrames;
+    const auto connection = connect(&movie, &QVMovie::frameChanged, this, [&](int frame) {
+        resumedFrames.append({ frame, slider->value(), displayedSize() });
+    });
+    const auto disconnectFrame = qScopeGuard([&] { disconnect(connection); });
+    auto *resume = windowMenuAction(window, "pause");
+    QVERIFY(resume && resume->isEnabled());
+    resume->trigger();
+    QCOMPARE(movie.state(), QVMovie::Running);
+    QTRY_VERIFY_WITH_TIMEOUT(resumedFrames.size() >= 2, 3000);
+    QCOMPARE(view->getZoomLevel(), zoom);
+    QCOMPARE(view->getCalculatedZoomMode(), mode);
+    QCOMPARE(zoomLabel->text(), zoomText);
+    for (int i = 0; i < 2; ++i) {
+        const auto &frame = resumedFrames.at(i);
+        QCOMPARE(frame.frame, (target + i + 1) % movie.frameCount());
+        QCOMPARE(frame.sliderValue, frame.frame);
+        QVERIFY2(sizeMatchesZoom(frame.size),
+                 qPrintable(QStringLiteral("Resumed frame %1 was %2 × %3 px, expected %4 × %5 px")
+                                    .arg(frame.frame)
+                                    .arg(frame.size.width())
+                                    .arg(frame.size.height())
+                                    .arg(expectedSize.width())
+                                    .arg(expectedSize.height())));
+    }
+}
+
 void WindowBehaviorTests::testAnimationSpeedMenu()
 {
     QTemporaryDir dir;

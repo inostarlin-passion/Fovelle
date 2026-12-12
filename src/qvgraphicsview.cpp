@@ -2157,6 +2157,9 @@ void QVGraphicsView::animatedFrameChanged(QRect rect)
     }
     if (isExpensiveScalingRequested()) {
         applyExpensiveScaling();
+    } else if (appliedExpensiveScaleZoomLevel != 0.0) {
+        // A raw playback frame needs the view's zoom transform restored along with its pixmap.
+        removeExpensiveScaling();
     } else {
         loadedPixmapItem->setPixmap(imageCore.getLoadedPixmap());
         updateSceneRect();

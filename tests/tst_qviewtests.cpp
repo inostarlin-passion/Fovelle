@@ -717,6 +717,8 @@ private slots:
     void testGoMenuNavigationAvailability();
     void testSlideshowNeedsTarget();
     void testAnimationMenuStepping();
+    void testAnimationInfoSeekResumeKeepsZoom_data();
+    void testAnimationInfoSeekResumeKeepsZoom();
     void testAnimationSpeedMenu();
     void testAnimationPauseMenuAfterFinish();
     void testStartupMenusReadyBeforeEvents();

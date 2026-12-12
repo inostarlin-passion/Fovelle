@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QFileIconProvider>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QPointer>
 #include <QStyleHints>
