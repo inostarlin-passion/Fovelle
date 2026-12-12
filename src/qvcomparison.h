@@ -65,6 +65,7 @@ private:
     QVGraphicsView *linkedView(QVGraphicsView *source, bool enabled) const;
     void chooseFile();
     void startPending();
+    void scheduleHeaderRefresh();
     void refreshHeaders();
     void applyCalculatedZoom(QVGraphicsView *view, Qv::CalculatedZoomMode mode);
     void zoomBoth(Qv::CalculatedZoomMode mode);
@@ -109,6 +110,7 @@ private:
     QCheckBox *panLink = nullptr;
     QSplitter *splitter;
     QTimer *layoutTimer;
+    bool headerRefreshPending = false;
     QJsonObject referenceSession;
     bool resumeReferenceAnimation = false;
     QPointF referenceInitialCenter;

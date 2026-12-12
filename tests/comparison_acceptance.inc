@@ -937,6 +937,9 @@ void WindowBehaviorTests::testHdrHeifNativePlayback()
 {
     ScopedHDRTestDisplay display;
     CompareFixture fixture;
+    fixture.window.raise();
+    fixture.window.activateWindow();
+    QTRY_VERIFY(fixture.window.isActiveWindow());
     auto *view = fixture.reference();
     const auto path = QStringLiteral(FOVELLE_TEST_FIXTURE_DIR) + "/heif-display/PQ.avifs";
     fixture.window.openFile(path);
@@ -954,8 +957,10 @@ void WindowBehaviorTests::testHdrHeifNativePlayback()
     QTRY_COMPARE(movie.currentFrameNumber(), 2);
     QTRY_VERIFY(renderState().presentedRenderGeneration > before.presentedRenderGeneration);
     QCOMPARE(renderState().geometryGeneration, before.geometryGeneration);
-    QTRY_COMPARE(renderState().presentedBrightnessProgress, 1.0F);
-    QVERIFY(renderState().presentedHeadroom > 1.0F);
+    QTRY_VERIFY([&] {
+        const auto state = renderState();
+        return state.presentedBrightnessProgress == 1.0F && state.presentedHeadroom > 1.0F;
+    }());
     QVERIFY(!renderState().holdingPreviousFrame);
 
     const auto collection = QStringLiteral(FOVELLE_TEST_FIXTURE_DIR)
@@ -1073,6 +1078,51 @@ void WindowBehaviorTests::testCompareGestureOwnership()
     QVERIFY(sendNativeGesture(b, Qt::EndNativeGesture, QPoint(10, 10)));
     QCOMPARE(a->getZoomLevel(), 1.25);
     QCOMPARE(b->getZoomLevel(), 1.5);
+}
+
+void WindowBehaviorTests::testCompareWheelOwnershipEnds()
+{
+    CompareFixture fixture;
+    PREPARE_PAIR(fixture);
+    auto *reference = fixture.reference();
+    auto *candidate = fixture.candidate();
+    auto *comparison = fixture.window.findChild<QVComparison *>();
+    QVERIFY(comparison);
+
+    QCOMPARE(comparison->wheelTarget(reference, Qt::ScrollBegin), reference);
+    QCOMPARE(comparison->wheelTarget(candidate, Qt::ScrollUpdate), reference);
+    QCOMPARE(comparison->wheelTarget(candidate, Qt::ScrollMomentum), reference);
+    QCOMPARE(comparison->wheelTarget(candidate, Qt::ScrollEnd), reference);
+    QCOMPARE(comparison->wheelTarget(candidate, Qt::ScrollUpdate), candidate);
+    comparison->cancelInput();
+    QCOMPARE(comparison->wheelTarget(reference, Qt::ScrollMomentum), nullptr);
+    QCOMPARE(comparison->wheelTarget(reference, Qt::ScrollEnd), nullptr);
+    QCOMPARE(comparison->wheelTarget(reference, Qt::ScrollUpdate), reference);
+    QCOMPARE(comparison->wheelTarget(candidate, Qt::NoScrollPhase), candidate);
+}
+
+void WindowBehaviorTests::testCompareZoomHeadersCoalesce()
+{
+    CompareFixture fixture;
+    PREPARE_PAIR(fixture);
+    auto *reference = fixture.reference();
+    auto *candidate = fixture.candidate();
+    reference->zoomAbsolute(1.0);
+    candidate->zoomAbsolute(1.0);
+    const auto percent = [](qreal level) {
+        return QLocale().toString(level * 100.0, 'f', 1) + QLatin1Char('%');
+    };
+    QTRY_VERIFY(reference->accessibleName().contains(percent(1.0)));
+    QTRY_VERIFY(candidate->accessibleName().contains(percent(1.0)));
+    const QString before = reference->accessibleName();
+
+    for (int step = 0; step < 4; ++step)
+        reference->zoomRelative(1.25);
+    QCOMPARE(reference->getZoomLevel(), 2.44140625);
+    QCOMPARE(candidate->getZoomLevel(), reference->getZoomLevel());
+    QCOMPARE(reference->accessibleName(), before);
+    QTRY_VERIFY(reference->accessibleName().contains(percent(reference->getZoomLevel())));
+    QTRY_VERIFY(candidate->accessibleName().contains(percent(candidate->getZoomLevel())));
 }
 
 void WindowBehaviorTests::testCompareZoomCommands()

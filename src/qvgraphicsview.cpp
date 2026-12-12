@@ -219,12 +219,6 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
         if (presentation->hdrActivationCompleted)
             presentation->hdrScrollInteractionClock.restart();
         presentation->requestHDRRendererUpdate();
-        if (getCurrentFileDetails().isVectorLoaded) {
-            // Every pan source eventually changes a scrollbar: mouse drag,
-            // wheel/trackpad, keyboard, scrollbar thumb, and constraint
-            // updates. Prefetch the next device-density tile during the burst.
-            setVectorInteractionPresentation(true);
-        }
     };
     // Slider user actions are emitted before Qt propagates sliderPosition to value.
     for (auto *bar : { horizontalScrollBar(), verticalScrollBar() }) {
@@ -391,7 +385,8 @@ void QVGraphicsView::paintEvent(QPaintEvent *event)
     handleDpiAdjustmentChange();
 
     QGraphicsView::paintEvent(event);
-    const double paintMilliseconds = logSDRPerformance ? paintTimer.nsecsElapsed() / 1000000.0 : 0.0;
+    const double paintMilliseconds =
+            logSDRPerformance ? paintTimer.nsecsElapsed() / 1000000.0 : 0.0;
 
     if (qEnvironmentVariableIsSet("FOVELLE_VECTOR_PAINT_LOG")
         && getCurrentFileDetails().isVectorLoaded) {
@@ -453,7 +448,7 @@ void QVGraphicsView::drawBackground(QPainter *painter, const QRectF &rect)
             const int left = qCeil(covered.left());
             const int top = qCeil(covered.top());
             coveredViewport = QRect(left, top, qFloor(covered.right()) - left,
-                                   qFloor(covered.bottom()) - top);
+                                    qFloor(covered.bottom()) - top);
         }
     }
 
@@ -505,11 +500,15 @@ void QVGraphicsView::setVectorInteractionPresentation(const bool active)
         // optimization. It is scoped to the vector interaction burst; the
         // idle path below restores MinimalViewportUpdate for bounded tile
         // refinement and ordinary static painting.
-        setViewportUpdateMode(QGraphicsView::FullViewportUpdate);
+        if (viewportUpdateMode() != QGraphicsView::FullViewportUpdate) {
+            setViewportUpdateMode(QGraphicsView::FullViewportUpdate);
+            if (qEnvironmentVariableIsSet("FOVELLE_VECTOR_PRESENTATION_LOG"))
+                qInfo().noquote() << "FOVELLE_VECTOR_PRESENTATION active=true update_mode=full";
+        }
+        // Reloading the item's backing can reset refinement during the same
+        // full-viewport update burst.
         loadedPixmapItem->setVectorInteractionActive(true);
         vectorRefineTimer->start();
-        if (qEnvironmentVariableIsSet("FOVELLE_VECTOR_PRESENTATION_LOG"))
-            qInfo().noquote() << "FOVELLE_VECTOR_PRESENTATION active=true update_mode=full";
         return;
     }
 
@@ -1420,7 +1419,8 @@ void QVGraphicsView::postLoad()
         && !fileDetails.fileInfo.filePath().isEmpty() && !fileDetails.errorData.has_value())
         qvApp->getActionManager().addFileToRecentsList(fileDetails.fileInfo);
 
-    const bool closedImage = !fileDetails.isPixmapLoaded && fileDetails.fileInfo.filePath().isEmpty();
+    const bool closedImage =
+            !fileDetails.isPixmapLoaded && fileDetails.fileInfo.filePath().isEmpty();
     if (closedImage) {
         lastSuccessfulZoom.reset();
         preservedLoadZoom.reset();
@@ -1723,9 +1723,11 @@ QVGraphicsView::ZoomPlan QVGraphicsView::makeZoomPlan(const qreal targetZoom,
 {
     ZoomPlan plan;
     plan.targetZoom = boundedViewZoom(targetZoom);
-    plan.oldViewportTransform = viewportTransform();
-    plan.oldImageViewportRect = imageViewportRect();
-    plan.oldImageSceneRect = scene() ? scene()->itemsBoundingRect() : QRectF();
+    if (targetPos.has_value()) {
+        plan.oldViewportTransform = viewportTransform();
+        plan.oldImageSceneRect = loadedPixmapItem->sceneBoundingRect();
+        plan.oldImageViewportRect = plan.oldViewportTransform.mapRect(plan.oldImageSceneRect);
+    }
     plan.targetContentSize = getContentRectForZoomLevel(plan.targetZoom).size();
     plan.requestedViewport = targetPos;
     plan.hasAnchor = targetPos.has_value();
@@ -1734,9 +1736,8 @@ QVGraphicsView::ZoomPlan QVGraphicsView::makeZoomPlan(const qreal targetZoom,
 
 QRectF QVGraphicsView::imageViewportRect() const
 {
-    if (!scene() || scene()->itemsBoundingRect().isEmpty())
-        return { };
-    return viewportTransform().mapRect(scene()->itemsBoundingRect());
+    const QRectF image = loadedPixmapItem->sceneBoundingRect();
+    return image.isEmpty() ? QRectF() : viewportTransform().mapRect(image);
 }
 
 QPointF QVGraphicsView::mapViewportPointToScene(const QTransform &sourceViewportTransform,
@@ -1894,7 +1895,7 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
                     plan.oldImageViewportRect, targetImage.size(), QRectF(getUsableViewportRect()),
                     QPointF(plan.requestedViewport.value()), true);
             const QPointF sceneAnchor = [&]() {
-                const QRectF targetSceneRect = scene()->itemsBoundingRect();
+                const QRectF targetSceneRect = loadedPixmapItem->sceneBoundingRect();
                 if (plan.oldImageSceneRect.isEmpty() || plan.oldImageViewportRect.isEmpty())
                     return mapViewportPointToScene(plan.oldViewportTransform, targetAnchor);
 
@@ -2658,7 +2659,8 @@ QRect QVGraphicsView::getScrollContentRect() const
 
 QPoint QVGraphicsView::zoomAnchorViewportPoint(const QPoint &requestedPoint) const
 {
-    const QRect imageViewportRect = mapFromScene(scene()->itemsBoundingRect()).boundingRect();
+    const QRect imageViewportRect =
+            mapFromScene(loadedPixmapItem->sceneBoundingRect()).boundingRect();
     const QPointF projected =
             ZoomPolicy::projectZoomAnchor(QRectF(imageViewportRect), requestedPoint);
     return QPoint(qRound(projected.x()), qRound(projected.y()));

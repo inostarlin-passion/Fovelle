@@ -880,7 +880,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         if (image.format() != QImage::Format_ARGB32_Premultiplied
             || image.colorSpace() != QColorSpace::SRgb)
             return nullptr;
-        const auto surface = IOSurfaceCreate((CFDictionaryRef)@{
+        const auto surface = IOSurfaceCreate((CFDictionaryRef) @{
             (id)kIOSurfaceWidth : @(image.width()),
             (id)kIOSurfaceHeight : @(image.height()),
             (id)kIOSurfaceBytesPerElement : @4,

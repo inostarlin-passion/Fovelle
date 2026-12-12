@@ -3,6 +3,10 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 # Explicit zero disables CTest execution timeouts, including inherited defaults.
 # QtTest retains its own framework watchdog; functional timing assertions remain.
+function(fovelle_set_test_timeouts)
+    get_property(registered_tests DIRECTORY PROPERTY TESTS)
+    set_tests_properties(${registered_tests} PROPERTIES TIMEOUT 0)
+endfunction()
 
 add_executable(fovelle_tests
     tst_qviewtests.cpp
@@ -210,7 +214,7 @@ set_tests_properties(FovelleConversionOpening PROPERTIES RUN_SERIAL TRUE TIMEOUT
 
 add_test(NAME FovelleComparisonStability COMMAND fovelle_tests
     testCompareFirstLoadKeepsReference testCompareReplacementKeepsReference
-    testCompareDividerRefitsReference)
+    testCompareDividerRefitsReference testCompareWheelOwnershipEnds testCompareZoomHeadersCoalesce)
 set_tests_properties(FovelleComparisonStability PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     LABELS "compare;dynamic"
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
@@ -231,6 +235,20 @@ add_test(NAME FovelleLocalWindows COMMAND fovelle_tests
     testStartupMenusReadyBeforeEvents testNewWindowStartsMaximized testThumbnailContent:jpeg)
 set_tests_properties(FovelleLocalWindows PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
+add_test(NAME FovelleApplicationEvents COMMAND fovelle_tests)
+set_tests_properties(FovelleApplicationEvents PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=ApplicationEventTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+add_test(NAME FovelleApplicationCliStartup COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/application_startup_regression.py $<TARGET_FILE:Fovelle>)
+set_tests_properties(FovelleApplicationCliStartup PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "FOVELLE_TEST_QT_CORE=$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Core>")
+if(CMAKE_GENERATOR STREQUAL "Ninja")
+    add_test(NAME FovelleOffscreenIncrementalBuild COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/offscreen_incremental_build.py ${CMAKE_COMMAND}
+        ${PROJECT_BINARY_DIR} $<TARGET_BUNDLE_DIR:Fovelle>)
+    set_tests_properties(FovelleOffscreenIncrementalBuild PROPERTIES RUN_SERIAL TRUE)
+endif()
 
 add_test(NAME FovelleRawSamples COMMAND fovelle_tests testSampleRawThumbnails)
 set_tests_properties(FovelleRawSamples PROPERTIES RUN_SERIAL TRUE
@@ -275,6 +293,7 @@ add_test(NAME FovelleViewportInteraction COMMAND fovelle_tests
     testSmallImageOneToOnePolicyUsesViewportAndWindowMode
     testSmallImageOneToOneAppliedWhenOpeningAndBrowsingImages testInitialPresentationWaitsForLayout
     testScrollBarsMatchTheme
+    testVectorFormatsUseDocumentSceneItem
     testTouchpadPanUsesPixelsWithoutChangingZoom testTouchpadWheelRespectsConfiguredZoomWithScrollBars
     testNativePinchZoomChangesScaleAtGesturePosition testNativePanChangesViewport)
 set_tests_properties(FovelleViewportInteraction PROPERTIES RUN_SERIAL TRUE
@@ -316,6 +335,7 @@ if(FOVELLE_ENABLE_UPDATE_INSTALL_TESTS)
     add_test(NAME FovelleUpdateInstall
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/update_acceptance.py
             --build-dir ${CMAKE_BINARY_DIR}
+            --sparkle-root "${FOVELLE_SPARKLE_ROOT}"
             --output ${CMAKE_BINARY_DIR}/test-results/update-install)
     set_tests_properties(FovelleUpdateInstall PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE LABELS "macos;update;native-ui;installer")
 endif()
@@ -357,6 +377,8 @@ if(FOVELLE_REGRESSION_TESTS OR FOVELLE_EXTENDED_TESTS)
                 test_cw03_single_play_and_loop_limit
                 test_cw06_measured_output_bytes
                 test_cw07_estimate_limit_is_nonfatal)
+            list(APPEND conversion_cases test_worker_payload_excludes_batch_publication_state
+                test_command_reads_complete_bounded_pipe)
             list(TRANSFORM conversion_cases PREPEND "ConversionTests.")
         endif()
         add_test(NAME FovelleConversion
@@ -386,6 +408,7 @@ if(FOVELLE_REGRESSION_TESTS OR FOVELLE_EXTENDED_TESTS)
 endif()
 
 if(NOT FOVELLE_EXTENDED_TESTS)
+    fovelle_set_test_timeouts()
     return()
 endif()
 
@@ -1002,7 +1025,4 @@ if(FOVELLE_BUILD_TRANSLATIONS)
         ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 endif()
 
-# Include registrations without their own property block (for example static
-# lifecycle checks). Override inherited CTEST_TEST_TIMEOUT for every test.
-get_property(FOVELLE_REGISTERED_TESTS DIRECTORY PROPERTY TESTS)
-set_tests_properties(${FOVELLE_REGISTERED_TESTS} PROPERTIES TIMEOUT 0)
+fovelle_set_test_timeouts()

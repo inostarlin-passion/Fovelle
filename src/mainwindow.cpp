@@ -1273,7 +1273,8 @@ void MainWindow::ensureInfoDialog()
                 return { };
 
             QLocale numberLocale;
-            numberLocale.setNumberOptions(numberLocale.numberOptions() | QLocale::OmitGroupSeparator);
+            numberLocale.setNumberOptions(numberLocale.numberOptions()
+                                          | QLocale::OmitGroupSeparator);
             const int decimals = zoomPercentDecimals(activeView->minimumViewZoom() * 100.0);
             return numberLocale.toString(activeView->getZoomLevel() * 100.0, 'f', decimals)
                     + numberLocale.percent();
@@ -1523,9 +1524,9 @@ void MainWindow::pauseChanged()
 {
     const auto state = graphicsView->getLoadedMovie().state();
     const bool canPlay = getIsMovieLoaded() && state != QVMovie::Running;
-    const QString label = !canPlay ? tr("Pa&use")
-                         : state == QVMovie::Paused ? tr("Res&ume")
-                                                   : tr("Re&play");
+    const QString label = !canPlay     ? tr("Pa&use")
+            : state == QVMovie::Paused ? tr("Res&ume")
+                                       : tr("Re&play");
     syncStatefulAction("pause", label,
                        canPlay ? Qv::MaterialIcon::PlayArrow : Qv::MaterialIcon::Pause);
 }
@@ -1717,16 +1718,17 @@ void MainWindow::disableActions()
                             && (key == "nextframe" || key == "previousframe");
                     const bool speedAvailable =
                             (key != "decreasespeed" || movie.speed() > Qv::MinimumAnimationSpeed)
-                            && (key != "increasespeed" || movie.speed() < Qv::MaximumAnimationSpeed);
+                            && (key != "increasespeed"
+                                || movie.speed() < Qv::MaximumAnimationSpeed);
                     if (key == "nextframe")
                         clone->setText(pages ? tr("Next Image in File") : action->text());
                     else if (key == "previousframe")
                         clone->setText(pages ? tr("Previous Image in File") : action->text());
-                    clone->setEnabled(!isComparing()
-                                      && (pages
-                                          || (getIsMovieLoaded()
-                                              && (!needsTimeline || movie.isTimed())
-                                              && speedAvailable)));
+                    clone->setEnabled(
+                            !isComparing()
+                            && (pages
+                                || (getIsMovieLoaded() && (!needsTimeline || movie.isTimed())
+                                    && speedAvailable)));
                 } else if (cloneData.last() == "undodisable") {
                     clone->setEnabled(!lastDeletedFiles.isEmpty()
                                       && !lastDeletedFiles.top().pathInTrash.isEmpty());
@@ -1740,7 +1742,8 @@ void MainWindow::disableActions()
 
     auto &actions = qvApp->getActionManager();
     const bool comparing = isComparing();
-    const auto setAction = [this, &actions](const QString &key, bool enabled, bool checked = false) {
+    const auto setAction = [this, &actions](const QString &key, bool enabled,
+                                            bool checked = false) {
         for (auto *clone : actions.getAllClonesOfAction(key, this)) {
             clone->setEnabled(enabled);
             if (clone->isCheckable())
@@ -1762,10 +1765,10 @@ void MainWindow::disableActions()
     for (const auto &key : { "rename", "delete", "deletepermanent" })
         setAction(key, hasFile && !comparing);
     if (comparing) {
-        static const QStringList singleImageActions{
-            "undo", "rotateright", "rotateleft", "mirror", "flip", "resettransformation",
-            "matchimagesize"
-        };
+        static const QStringList singleImageActions{ "undo",          "rotateright",
+                                                     "rotateleft",    "mirror",
+                                                     "flip",          "resettransformation",
+                                                     "matchimagesize" };
         for (const auto &key : singleImageActions)
             for (auto *clone : actions.getAllClonesOfAction(key, this))
                 clone->setEnabled(false);
@@ -1884,7 +1887,8 @@ void MainWindow::buildWindowTitle()
         auto getFileName = [&]() { return fileDetails.fileInfo.fileName(); };
         auto getZoomLevel = [&]() {
             QLocale numberLocale;
-            numberLocale.setNumberOptions(numberLocale.numberOptions() | QLocale::OmitGroupSeparator);
+            numberLocale.setNumberOptions(numberLocale.numberOptions()
+                                          | QLocale::OmitGroupSeparator);
             return numberLocale.toString((hasError ? 1.0 : graphicsView->getZoomLevel()) * 100.0,
                                          'f', 1)
                     + numberLocale.percent();
@@ -2387,8 +2391,8 @@ void MainWindow::askDeleteFile(bool permanent)
     const auto target = FileOperations::captureDeleteTarget(fileInfo.absoluteFilePath());
 
     if (!target) {
-        NativeDialogs::showMessage(QMessageBox::Critical, tr("Can't delete %1.").arg(fileName),
-                                   { }, QMessageBox::Ok, this);
+        NativeDialogs::showMessage(QMessageBox::Critical, tr("Can't delete %1.").arg(fileName), { },
+                                   QMessageBox::Ok, this);
         return;
     }
 
@@ -2627,10 +2631,10 @@ void MainWindow::zoomCustom()
     const int decimals = zoomPercentDecimals(minimum);
     const double precision = std::pow(10.0, decimals);
     bool ok;
-    const double newValue = NativeDialogs::getDouble(
-            this, tr("Set Zoom Level"), tr("Zoom Level (%):"), oldValue,
-            std::floor(minimum * precision) / precision, Qv::MaximumZoomLevel * 100.0, decimals,
-            &ok);
+    const double newValue =
+            NativeDialogs::getDouble(this, tr("Set Zoom Level"), tr("Zoom Level (%):"), oldValue,
+                                     std::floor(minimum * precision) / precision,
+                                     Qv::MaximumZoomLevel * 100.0, decimals, &ok);
     if (!ok || !view || view != activeImageView()
         || qRound64(newValue * precision) == qRound64(oldValue * precision))
         return;
@@ -2656,8 +2660,8 @@ void MainWindow::toggleFitAnd100()
 
 void MainWindow::setFillWindow(const bool value)
 {
-    const auto mode = value ? Qv::CalculatedZoomMode::FillWindow
-                            : Qv::CalculatedZoomMode::ZoomToFit;
+    const auto mode =
+            value ? Qv::CalculatedZoomMode::FillWindow : Qv::CalculatedZoomMode::ZoomToFit;
     if (isComparing()) {
         comparison->calculatedZoom(activeImageView(), mode);
         return;
@@ -2776,8 +2780,7 @@ void MainWindow::saveFrameAs()
     saveDialog->setDirectory(settings.value("lastFileDialogDir", QDir::homePath()).toString());
     saveDialog->setNameFilters(frameExportNameFilters());
     saveDialog->selectFile(getCurrentFileDetails().fileInfo.baseName() + "-"
-                           + QString::number(movie.currentFrameNumber())
-                           + ".png");
+                           + QString::number(movie.currentFrameNumber()) + ".png");
     saveDialog->setDefaultSuffix("png");
     saveDialog->setAcceptMode(QFileDialog::AcceptSave);
     NativeDialogs::applyTheme(saveDialog);

@@ -32,6 +32,12 @@ jobs:
       - name: Validate CI configuration
         run: python tests/ci_runner_policy_tests.py
 
+      - name: Validate release upgrade smoke policy
+        run: >-
+          python tests/release_pipeline_tests.py
+          ReleaseTests.test_previous_release_smoke_checks_startup_and_decode
+          ReleaseTests.test_only_previous_install_uses_the_upgrade_baseline
+
       - name: Run clang-format
         run: python .github/scripts/check_format.py
 

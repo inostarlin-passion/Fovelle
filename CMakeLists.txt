@@ -81,8 +81,13 @@ if(NOT TARGET ${offscreen_platform})
     message(FATAL_ERROR "The selected Qt must provide the offscreen platform plugin for conversion")
 endif()
 set(platform_plugins "$<TARGET_BUNDLE_DIR:${PROJECT_NAME}>/Contents/PlugIns/platforms")
+set(bundle_output "${CMAKE_CURRENT_BINARY_DIR}")
+if(CMAKE_CONFIGURATION_TYPES)
+    string(APPEND bundle_output "/$<CONFIG>")
+endif()
 set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:${offscreen_platform}>")
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    BYPRODUCTS "${bundle_output}/Fovelle.app/Contents/PlugIns/platforms/libqoffscreen.dylib"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${platform_plugins}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${offscreen_platform}>" "${platform_plugins}"
     VERBATIM)

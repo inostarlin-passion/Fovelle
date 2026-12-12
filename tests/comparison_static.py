@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def comparison_loader():
     return (ROOT / "src/qvimageloader.cpp").read_text().split(
         "QVImageLoader::readComparisonImage", 1
-    )[1].split("QVImageLoader::readFile", 1)[0]
+    )[1].split("\nQVImageLoader::Result ", 1)[0]
 
 
 class ComparisonSourceTests(unittest.TestCase):
@@ -90,7 +90,7 @@ class ComparisonSourceTests(unittest.TestCase):
             loader,
             r"(?s)const QByteArray version = fileVersion\(path\).*?"
             r"QvAsync::isCanceled\(\) \|\| "
-            r"fileVersion\(path\) != version.*?readFile\(path, 2048, false\).*?"
+            r"fileVersion\(path\) != version.*?readFile\(path, 2048, -1, 0\).*?"
             r"QvAsync::isCanceled\(\) \|\| fileVersion\(path\) != version.*?"
             r"if \(result.errorData.*?return reject\(tr\(\"Unable to display this image\.\"\)\)"
             r".*?result.fileVersionStamp = version",

@@ -451,8 +451,8 @@ void QVGraphicsImageItem::retainVectorTile(VectorTile tile) const
 bool QVGraphicsImageItem::sameAsyncRequest(const AsyncTileRequest &lhs, const AsyncTileRequest &rhs)
 {
     return lhs.generation == rhs.generation && lhs.targetColorSpace == rhs.targetColorSpace
-            && lhs.solidBackground == rhs.solidBackground
-            && lhs.pixelSize == rhs.pixelSize && scaleEquivalent(lhs.deviceScaleX, rhs.deviceScaleX)
+            && lhs.solidBackground == rhs.solidBackground && lhs.pixelSize == rhs.pixelSize
+            && scaleEquivalent(lhs.deviceScaleX, rhs.deviceScaleX)
             && scaleEquivalent(lhs.deviceScaleY, rhs.deviceScaleY) && lhs.svgFrame == rhs.svgFrame
             && lhs.sourceRect == rhs.sourceRect;
 }
@@ -821,8 +821,8 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
         return;
     }
     const auto tileRequest = [&]() {
-        const bool hasCurrentScaleTiles = std::any_of(
-                vectorTiles.cbegin(), vectorTiles.cend(), [&](const VectorTile &tile) {
+        const bool hasCurrentScaleTiles =
+                std::any_of(vectorTiles.cbegin(), vectorTiles.cend(), [&](const VectorTile &tile) {
                     return scaleEquivalent(tile.deviceScaleX, deviceScaleX)
                             && scaleEquivalent(tile.deviceScaleY, deviceScaleY);
                 });
@@ -972,7 +972,7 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
     displayFormat = tile.outputImage.format();
     lastDisplaySpace = tile.outputSpace;
     const QImage &pixels = replaceCoveredPixels && hasCompositedBackground ? tile.compositedImage
-                                                                         : tile.outputImage;
+                                                                           : tile.outputImage;
     if (useVectorPixelGrid || replaceCoveredPixels) {
         painter->save();
         if (replaceCoveredPixels)
@@ -1007,8 +1007,7 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
                 << "sampling="
                 << (nearestSampling ? QStringLiteral("nearest") : QStringLiteral("smooth"))
                 << "opaque_copy=" << (copyDevicePixels && replaceCoveredPixels)
-                << "deviceScale=" << deviceScaleX
-                << deviceScaleY << "exposedRect=" << exposedRect << "sourceRect=" << tile.sourceRect
-                << "tilePixels=" << tile.outputImage.size();
+                << "deviceScale=" << deviceScaleX << deviceScaleY << "exposedRect=" << exposedRect
+                << "sourceRect=" << tile.sourceRect << "tilePixels=" << tile.outputImage.size();
     }
 }

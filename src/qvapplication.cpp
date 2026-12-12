@@ -448,8 +448,6 @@ void QVApplication::settingsUpdated()
     // window or dialog asks Qt's Cocoa platform theme for its palette.
     QVCocoaFunctions::setApplicationTheme(settingsManager.getEnum<Qv::Theme>("theme"));
 
-    setQuitOnLastWindowClosed(true);
-
     // Image-format and MIME discovery walks the Qt/Image I/O registries. It
     // is only needed by a file dialog or folder enumeration, so invalidate the
     // cache here and defer the scan until one of those consumers asks for it.

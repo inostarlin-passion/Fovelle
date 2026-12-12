@@ -197,8 +197,8 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
             // profile and applies its orientation before scaling.
             result.image = QVCocoaFunctions::readImageProxy(path, edge, budget);
             if (result.image.isNull() && !QvAsync::isCanceled())
-                result.image = QVCocoaFunctions::readThumbnail(path, edge, file.bytes, allowQtFallback,
-                                                               limited, budget);
+                result.image = QVCocoaFunctions::readThumbnail(path, edge, file.bytes,
+                                                               allowQtFallback, limited, budget);
             if (result.image.isNull() && allowQtFallback && !QvAsync::isCanceled())
                 result.image = readQtPreview(path, size, budget);
         }
@@ -1239,7 +1239,7 @@ bool QVThumbnailStrip::rebuild()
             }
         }
         browsePosition = loop && count > 0 ? std::fmod(position + count, count)
-                                          : qBound(0.0, position, qreal(qMax(0, count - 1)));
+                                           : qBound(0.0, position, qreal(qMax(0, count - 1)));
     }
     currentPath = nextPath;
     listingSize = count;
@@ -1771,8 +1771,8 @@ void QVThumbnailStrip::queuePreviewRendering(const QRect &changedCell, const boo
         scrollFramePending = true;
         // Pace continuous scrolling from the last render. An idle strip can
         // submit on the next event-loop turn, even with a preview batch pending.
-        const auto elapsed = lastScrollFrame.isValid() ? lastScrollFrame.elapsed()
-                                                       : PreviewRenderIntervalMs;
+        const auto elapsed =
+                lastScrollFrame.isValid() ? lastScrollFrame.elapsed() : PreviewRenderIntervalMs;
         const int delay = int(qMax<qint64>(0, PreviewRenderIntervalMs - elapsed));
         if (!previewRenderTimer.isActive() || previewRenderTimer.remainingTime() > delay)
             previewRenderTimer.start(delay);

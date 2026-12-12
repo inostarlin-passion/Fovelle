@@ -269,7 +269,8 @@ private slots:
         window.pickUrl();
         auto *input = window.findChild<QInputDialog *>();
         QVERIFY(input);
-        input->setTextValue(QStringLiteral("  ") + redirect.url().toString() + QStringLiteral("  "));
+        input->setTextValue(QStringLiteral("  ") + redirect.url().toString()
+                            + QStringLiteral("  "));
         input->accept();
         QCOMPARE(oldCanceled.count(), 1);
         QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 4000);
@@ -281,9 +282,9 @@ private slots:
 
     void testDownloadValidatesAbsoluteImageUrl()
     {
-        for (const QString &text : { QStringLiteral("https:/missing-host"),
-                                     QStringLiteral("file:///tmp/image.png"),
-                                     QStringLiteral("example.com/image.png") }) {
+        for (const QString &text :
+             { QStringLiteral("https:/missing-host"), QStringLiteral("file:///tmp/image.png"),
+               QStringLiteral("example.com/image.png") }) {
             UrlDownload download;
             QSignalSpy failed(&download, &UrlDownload::failed);
             download.start(QUrl(text));

@@ -1,7 +1,10 @@
 .DS_Store
 .directory
 # Generated reports and test evidence
-reports/
+reports/*
+!reports/design_doc.md
+!reports/test_plan.md
+!reports/test_completion_report.md
 
 # C++ objects and libs
 

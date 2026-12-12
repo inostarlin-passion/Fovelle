@@ -60,8 +60,9 @@ def app_info(app, expected):
     return info['CFBundleIdentifier']
 
 
-def smoke(app, output):
-    run(sys.executable, SCRIPTS / 'smoke-release-artifact.py', app, '--output', output)
+def smoke(app, output, *, upgrade_baseline=False):
+    flags = ['--upgrade-baseline'] if upgrade_baseline else []
+    run(sys.executable, SCRIPTS / 'smoke-release-artifact.py', app, '--output', output, *flags)
 
 
 def accept(candidate, tag, feed, output, repository):
@@ -99,7 +100,7 @@ def accept(candidate, tag, feed, output, repository):
             run('/usr/bin/ditto', '-x', '-k', previous, applications)
         if app_info(app, previous_tag) != identifier:
             raise ValueError('Previous release has a different bundle identifier')
-        smoke(app, output / 'previous-release')
+        smoke(app, output / 'previous-release', upgrade_baseline=True)
         app.rename(root / 'replaced.app')
         install(downloaded, app, signed=True)
         if app_info(app, tag) != identifier:

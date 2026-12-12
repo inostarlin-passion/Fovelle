@@ -48,8 +48,8 @@ void UrlDownload::start(const QUrl &url)
     if (state != State::Idle)
         return;
     state = State::Active;
-    if (!isSupportedUrl(url)
-        || policy.maxBytes <= 0 || policy.idleTimeoutMs <= 0 || policy.totalTimeoutMs <= 0) {
+    if (!isSupportedUrl(url) || policy.maxBytes <= 0 || policy.idleTimeoutMs <= 0
+        || policy.totalTimeoutMs <= 0) {
         finish(State::Failed, tr("Invalid download URL or policy"));
         return;
     }

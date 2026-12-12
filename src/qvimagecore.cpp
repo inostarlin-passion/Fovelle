@@ -881,8 +881,8 @@ void QVImageCore::setPaused(bool desiredState)
 void QVImageCore::setSpeed(int desiredSpeed)
 {
     if (currentFileDetails.isMovieLoaded)
-        loadedMovie.setSpeed(std::clamp(desiredSpeed, Qv::MinimumAnimationSpeed,
-                                        Qv::MaximumAnimationSpeed));
+        loadedMovie.setSpeed(
+                std::clamp(desiredSpeed, Qv::MinimumAnimationSpeed, Qv::MaximumAnimationSpeed));
 }
 
 QImage QVImageCore::clipboardImage() const

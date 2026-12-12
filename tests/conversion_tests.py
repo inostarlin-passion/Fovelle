@@ -31,10 +31,15 @@ class ConversionTests(unittest.TestCase):
         self.output = self.root / "out"
         self.output.mkdir()
 
-    def conversion(self, sources, target, environment=None, **options):
+    def conversion(self, sources, target, environment=None, *, file_input=False, **options):
         request = dict(sources=[str(path) for path in sources], target=target,
                        directory=str(self.output))
         request.update(options)
+        result = self.run_conversion(json.dumps(request), environment, file_input=file_input)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def run_conversion(self, payload, environment=None, *, file_input=False):
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen", **(environment or {}))
         if qt_core := env.pop("FOVELLE_TEST_QT_CORE", None):
             library = Path(qt_core)
@@ -44,12 +49,14 @@ class ConversionTests(unittest.TestCase):
                 env["DYLD_LIBRARY_PATH"] = str(library.parent)
             else:
                 env["DYLD_FRAMEWORK_PATH"] = str(framework.parent)
-        result = subprocess.run(
-            [str(APP), "--conversion-run"], input=json.dumps(request), text=True,
-            env=env, capture_output=True, timeout=40,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        arguments = dict(text=True, env=env, capture_output=True, timeout=40)
+        command = [str(APP), "--conversion-run"]
+        if not file_input:
+            return subprocess.run(command, input=payload, **arguments)
+        with tempfile.TemporaryFile(mode="w+") as stream:
+            stream.write(payload)
+            stream.seek(0)
+            return subprocess.run(command, stdin=stream, **arguments)
 
     def image(self, name="source.png", size=(8, 6), mode="RGB", color=(100, 20, 40)):
         path = self.root / name
@@ -59,6 +66,33 @@ class ConversionTests(unittest.TestCase):
     def outputs(self, result):
         return [Path(entry["path"]) for entry in result.get("results", [])
                 if entry["status"] in ("published", "sync")]
+
+    def test_worker_payload_excludes_batch_publication_state(self):
+        source = self.image()
+        original = source.read_bytes()
+        # This parent-only field fits the command frame. The worker envelope
+        # with duplicate source metadata would exceed the worker frame limit.
+        request = dict(sources=[str(source)], target="png", directory=str(self.output),
+                       approved=True, published={"history": ""})
+        request["published"]["history"] = "x" * (8 * 1024 * 1024 - len(json.dumps(request)))
+        result = self.conversion([source], "png", approved=True, published=request["published"],
+                                 file_input=True)
+        outputs = self.outputs(result)
+        self.assertEqual(len(outputs), 1, str(result)[:2048])
+        with Image.open(outputs[0]) as image:
+            self.assertEqual(image.size, (8, 6))
+            self.assertEqual(image.convert("RGB").getpixel((0, 0)), (100, 20, 40))
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_command_reads_complete_bounded_pipe(self):
+        source = self.image()
+        result = self.conversion([source], "png", approved=True, padding="x" * (64 * 1024))
+        self.assertEqual(len(self.outputs(result)), 1, result)
+        request = dict(sources=[str(source)], target="png", directory=str(self.output), probe=True)
+        payload = json.dumps(request).ljust(8 * 1024 * 1024 + 1)
+        rejected = self.run_conversion(payload)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertEqual(rejected.stdout, "")
 
     def test_cv01_wiring(self):
         actions = (ROOT / "src/actionmanager.cpp").read_text()

@@ -21,6 +21,22 @@
 namespace ImageConversion {
 using namespace Internal;
 
+namespace {
+QJsonObject codecOptions(const QJsonObject &options)
+{
+    // Batch naming, conflict review and publication history belong to the parent.
+    QJsonObject result;
+    for (const char *key :
+         { "background", "compression", "depth", "exif", "gps", "icc", "lossless", "method",
+           "quality", "sequence", "sizeMode", "target", "uncompressed", "unit" }) {
+        const auto value = options.constFind(QLatin1String(key));
+        if (value != options.constEnd())
+            result.insert(value.key(), value.value());
+    }
+    return result;
+}
+} // namespace
+
 QJsonObject callWorker(QJsonObject request, const std::atomic_bool &cancel, int stage, int lease,
                        qint64 timeLimit, const QString &workerExecutable)
 {
@@ -31,6 +47,7 @@ QJsonObject callWorker(QJsonObject request, const std::atomic_bool &cancel, int 
     struct stat sourceInfo{ };
     if (source.fd < 0 || fstat(source.fd, &sourceInfo) != 0 || !S_ISREG(sourceInfo.st_mode))
         return failure("source-unreadable");
+    request.insert("options", codecOptions(request.value("options").toObject()));
     const auto payload = Protocol::encode(std::move(request));
     if (payload.isEmpty())
         return failure("message-limit");

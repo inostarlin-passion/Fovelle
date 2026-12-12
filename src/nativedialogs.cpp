@@ -85,9 +85,11 @@ void showInformationSheet(QWidget *parent, const QString &messageText,
                           const QString &informativeText)
 {
     if (!QVCocoaFunctions::showInformationSheet(
-                parent->windowHandle(), plainAlertText(messageText), plainAlertText(informativeText),
+                parent->windowHandle(), plainAlertText(messageText),
+                plainAlertText(informativeText),
                 QCoreApplication::translate("QPlatformTheme", "OK"))) {
-        showMessage(QMessageBox::Information, messageText, informativeText, QMessageBox::Ok, parent);
+        showMessage(QMessageBox::Information, messageText, informativeText, QMessageBox::Ok,
+                    parent);
     }
 }
 

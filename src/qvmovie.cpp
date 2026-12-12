@@ -1161,8 +1161,8 @@ void QVMovie::setSpeed(int percentSpeed)
             d->nextDelay = withNewSpeed(d->nextDelay);
             if (d->nextImageTimer->isActive()) {
                 const int remaining = withNewSpeed(d->nextImageTimer->remainingTime());
-                d->nextLoadTime = std::chrono::steady_clock::now()
-                        + std::chrono::milliseconds(remaining);
+                d->nextLoadTime =
+                        std::chrono::steady_clock::now() + std::chrono::milliseconds(remaining);
                 d->nextImageTimer->start(remaining);
             }
         }

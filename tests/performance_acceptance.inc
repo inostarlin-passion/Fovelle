@@ -280,9 +280,14 @@ void WindowBehaviorTests::testPreloadVisibleLatency()
         for (int x = 0; x < pattern.width(); ++x)
             pixels[x] = qRgb((x * 19 + y) % 256, (x + y * 11) % 256, (x ^ y) % 256);
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    const QImage flipped = pattern.flipped(Qt::Horizontal);
+#else
+    const QImage flipped = pattern.mirrored(true, false);
+#endif
     for (int i = 0; i < 8; ++i) {
         const QString path = folder.filePath(QString::number(i) + ".jpg");
-        QVERIFY((i % 2 ? pattern.mirrored(true, false) : pattern).save(path, "JPEG", 90));
+        QVERIFY((i % 2 ? flipped : pattern).save(path, "JPEG", 90));
         paths.append(path);
     }
 

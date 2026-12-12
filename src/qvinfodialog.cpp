@@ -189,11 +189,12 @@ void QVInfoDialog::updateInfo()
     ui->nameLabel->setText(fileInfo.fileName().isEmpty() ? unknown : fileInfo.fileName());
     ui->locationLabel->setText(fileInfo.path().isEmpty() ? unknown : fileInfo.path());
     updateFileMetadata();
-    ui->dimensionsLabel->setText(hasDimensions ? tr("%1 × %2 (%3 MP)")
-                                                         .arg(numberLocale.toString(width),
-                                                              numberLocale.toString(height),
-                                                              numberLocale.toString(megapixels, 'f', 1))
-                                               : tr("Unknown"));
+    ui->dimensionsLabel->setText(hasDimensions
+                                         ? tr("%1 × %2 (%3 MP)")
+                                                   .arg(numberLocale.toString(width),
+                                                        numberLocale.toString(height),
+                                                        numberLocale.toString(megapixels, 'f', 1))
+                                         : tr("Unknown"));
     const int gcd = hasDimensions ? getGcd(width, height) : 1;
     ui->ratioLabel->setText(hasDimensions ? QString::number(width / gcd) + ":"
                                             + QString::number(height / gcd)

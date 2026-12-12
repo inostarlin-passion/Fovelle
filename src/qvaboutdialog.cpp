@@ -39,8 +39,8 @@ void QVAboutDialog::retranslateContent()
             "GNU General Public License, version 3 (GPLv3)");
     const auto text = palette().color(QPalette::WindowText);
     const auto background = palette().color(QPalette::Window);
-    const auto linkColor = background.lightnessF() < 0.5 ? QStringLiteral("#8abfff")
-                                                        : QStringLiteral("#0059b3");
+    const auto linkColor =
+            background.lightnessF() < 0.5 ? QStringLiteral("#8abfff") : QStringLiteral("#0059b3");
     constexpr qreal emphasis = 0.72;
     const auto blend = [](qreal foreground, qreal back) {
         return back + (foreground - back) * emphasis;
@@ -57,9 +57,9 @@ void QVAboutDialog::retranslateContent()
                 .arg(color);
     };
     information.replace(QStringLiteral("<br><br>"), QStringLiteral("</p>") + paragraph(12));
-    information.replace(QStringLiteral("<a href="),
-                        QStringLiteral("<a style='color:%1; text-decoration:underline' href=")
-                                .arg(linkColor));
+    information.replace(
+            QStringLiteral("<a href="),
+            QStringLiteral("<a style='color:%1; text-decoration:underline' href=").arg(linkColor));
     ui->infoLabel2->setText(paragraph(0) + information + QStringLiteral("</p>"));
     setFixedHeight(layout()->totalHeightForWidth(width()));
 }
@@ -82,7 +82,8 @@ void QVAboutDialog::changeEvent(QEvent *event)
     if (event->type() == QEvent::LanguageChange) {
         ui->retranslateUi(this);
         retranslateContent();
-    } else if (event->type() == QEvent::PaletteChange || event->type() == QEvent::LayoutDirectionChange
+    } else if (event->type() == QEvent::PaletteChange
+               || event->type() == QEvent::LayoutDirectionChange
                || event->type() == QEvent::FontChange) {
         retranslateContent();
     }

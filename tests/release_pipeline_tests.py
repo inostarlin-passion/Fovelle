@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Failure-path regressions for release identities, architecture slices and workflow gates."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -17,17 +19,61 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), ROOT / 'dist/scripts' / (name + '.py'))
+    scripts = ROOT / 'dist/scripts'
+    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), scripts / (name + '.py'))
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with mock.patch.object(sys, 'path', [str(scripts), *sys.path]):
+        spec.loader.exec_module(module)
     return module
 
 
 identity = load('validate-release')
 contract = load('verify-release-artifact')
+artifact_smoke = load('smoke-release-artifact')
+installation = load('verify-dmg-install')
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_previous_release_smoke_checks_startup_and_decode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app = root / 'Fovelle.app'
+            executable = app / 'Contents/MacOS/Fovelle'
+            executable.parent.mkdir(parents=True)
+            executable.write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = "--version" ]; then exit 0; fi\n'
+                'if [ -f "$FOVELLE_ARTIFACT_IMAGE" ]; then\n'
+                '  echo FOVELLE_ARTIFACT_DECODE_OK\n'
+                '  exit 0\n'
+                'fi\n'
+                'exit 1\n')
+            executable.chmod(0o755)
+            output = root / 'evidence'
+            artifact_smoke.smoke(app, output, upgrade_baseline=True)
+            checks = json.loads((output / 'smoke.json').read_text())['checks']
+            self.assertEqual([check['name'] for check in checks], ['startup', 'png'])
+            with self.assertRaises(FileNotFoundError):
+                artifact_smoke.smoke(app, root / 'strict')
+
+    def test_only_previous_install_uses_the_upgrade_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            candidate = root / 'Fovelle-v1.5.3-macOS-universal.dmg'
+            candidate.write_bytes(b'candidate')
+            output = root / 'evidence'
+            with mock.patch.object(installation, 'prior_asset',
+                                   return_value=('v1.5.2', 'Fovelle-v1.5.2-macOS-universal.dmg')), \
+                    mock.patch.object(installation, 'urlopen', return_value=io.BytesIO(b'previous')), \
+                    mock.patch.object(installation, 'install', side_effect=lambda image, app, **kw: app.mkdir()), \
+                    mock.patch.object(installation, 'run'), \
+                    mock.patch.object(installation, 'app_info', return_value='io.example.Fovelle'), \
+                    mock.patch.object(installation, 'smoke') as smoke:
+                installation.accept(candidate, 'v1.5.3', root / 'appcast.xml', output, 'org/repo')
+            self.assertEqual([(call.args[1].name, call.kwargs) for call in smoke.call_args_list],
+                             [('fresh-install', {}), ('previous-release', {'upgrade_baseline': True}),
+                              ('replaced-install', {})])
+
     def test_unstable_and_mismatched_tags_are_rejected(self):
         for tag in ('v1.3.5', 'v1.3.4-rc.1', 'version', 'v.1.3.4', '1.3.4'):
             with self.assertRaises(ValueError):

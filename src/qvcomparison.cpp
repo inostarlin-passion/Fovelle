@@ -175,7 +175,8 @@ QVComparison::QVComparison(QVGraphicsView *view, QWidget *parent)
     layoutTimer->setSingleShot(true);
     connect(layoutTimer, &QTimer::timeout, this, &QVComparison::restoreLayout);
     connect(splitter, &QSplitter::splitterMoved, this, [this] { restoreLayout(); });
-    connect(reference, &QVGraphicsView::zoomLevelChanged, this, &QVComparison::refreshHeaders);
+    connect(reference, &QVGraphicsView::zoomLevelChanged, this,
+            &QVComparison::scheduleHeaderRefresh);
     reference->viewport()->installEventFilter(this);
     connect(&reference->thumbnailImageCore(), &QVImageCore::imageRequestStarted, this,
             &QVComparison::stateChanged);
@@ -379,7 +380,8 @@ void QVComparison::enter()
     }
     connect(choose, &QPushButton::clicked, this, &QVComparison::chooseFile);
     connect(remove, &QPushButton::clicked, this, &QVComparison::removeCandidate);
-    connect(candidate, &QVGraphicsView::zoomLevelChanged, this, &QVComparison::refreshHeaders);
+    connect(candidate, &QVGraphicsView::zoomLevelChanged, this,
+            &QVComparison::scheduleHeaderRefresh);
     connect(candidate, &QVGraphicsView::calculatedZoomModeChanged, this,
             &QVComparison::stateChanged);
     reference->setFocus();
@@ -545,6 +547,17 @@ void QVComparison::setStatus(const QString &message, bool announce)
         QAccessibleEvent event(status, QAccessible::Alert);
         QAccessible::updateAccessibility(&event);
     }
+}
+
+void QVComparison::scheduleHeaderRefresh()
+{
+    if (!isActive() || headerRefreshPending)
+        return;
+    headerRefreshPending = true;
+    QTimer::singleShot(0, this, [this] {
+        headerRefreshPending = false;
+        refreshHeaders();
+    });
 }
 
 void QVComparison::refreshHeaders()
@@ -737,7 +750,12 @@ QVGraphicsView *QVComparison::wheelTarget(QVGraphicsView *receiver, Qt::ScrollPh
 {
     if (phase == Qt::NoScrollPhase || phase == Qt::ScrollBegin)
         activate(receiver);
-    return phase == Qt::NoScrollPhase ? receiver : wheel.target(receiver, phase == Qt::ScrollBegin);
+    if (phase == Qt::NoScrollPhase)
+        return receiver;
+    auto *view = wheel.target(receiver, phase == Qt::ScrollBegin);
+    if (phase == Qt::ScrollEnd)
+        wheel = { };
+    return view;
 }
 
 QVGraphicsView *QVComparison::gestureTarget(QVGraphicsView *receiver, Qt::NativeGestureType type)

@@ -110,9 +110,10 @@ int main(int argc, char *argv[])
         return QApplication::exec();
     }
 
-    if (!parser.positionalArguments().isEmpty()) {
-        QVApplication::openFile(QVApplication::newWindow(),
-                                parser.positionalArguments().constFirst(), true);
+    const QStringList files = parser.positionalArguments();
+    if (!files.isEmpty()) {
+        for (const auto &file : files)
+            QVApplication::openFile(file, true);
     } else if (systemProbe || settingsSystemProbe || !QVApplication::tryRestoreLastSession()) {
         QVApplication::newWindow();
     }
@@ -218,19 +219,23 @@ int main(int argc, char *argv[])
         QTimer::singleShot(probeDelay, &app, [&app, &startupTrace]() {
             startupTrace.mark("system-probe");
             int mainWindowCount = 0;
+            int loadedWindowCount = 0;
             bool allWindowsMaximized = true;
             for (QWidget *widget : app.topLevelWidgets()) {
                 auto *window = qobject_cast<MainWindow *>(widget);
                 if (!window)
                     continue;
                 ++mainWindowCount;
+                loadedWindowCount += window->getIsPixmapLoaded();
                 allWindowsMaximized =
                         allWindowsMaximized && window->windowState().testFlag(Qt::WindowMaximized);
             }
-            qInfo().noquote() << QStringLiteral("FOVELLE_SYSTEM_PROBE windows=%1 maximized=%2")
+            qInfo().noquote() << QStringLiteral(
+                                         "FOVELLE_SYSTEM_PROBE windows=%1 maximized=%2 loaded=%3")
                                          .arg(mainWindowCount)
                                          .arg(allWindowsMaximized ? QStringLiteral("true")
-                                                                  : QStringLiteral("false"));
+                                                                  : QStringLiteral("false"))
+                                         .arg(loadedWindowCount);
             app.onSystemInitiatedQuit();
             app.quit();
             startupTrace.mark("quit-requested");

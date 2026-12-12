@@ -330,10 +330,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--static-only', action='store_true')
     parser.add_argument('--build-dir', type=Path, default=BUILD)
+    parser.add_argument('--sparkle-root', type=Path)
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     BUILD = args.build_dir.resolve()
-    SPARKLE = BUILD / '_deps/sparkle'
+    SPARKLE = args.sparkle_root.resolve() if args.sparkle_root else BUILD / '_deps/sparkle'
     suite = unittest.TestLoader().loadTestsFromTestCase(StaticTests)
     if not args.static_only: suite.addTests(unittest.TestLoader().loadTestsFromTestCase(DynamicTests))
     result = unittest.TextTestRunner(verbosity=2).run(suite)

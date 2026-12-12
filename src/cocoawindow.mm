@@ -647,8 +647,8 @@ QString QVCocoaFunctions::getActiveModalWindowAppearanceName()
 }
 
 bool QVCocoaFunctions::showInformationSheet(QWindow *parent, const QString &messageText,
-                                           const QString &informativeText,
-                                           const QString &buttonText)
+                                            const QString &informativeText,
+                                            const QString &buttonText)
 {
     if (!parent || QGuiApplication::platformName() != QStringLiteral("cocoa"))
         return false;
@@ -663,9 +663,8 @@ bool QVCocoaFunctions::showInformationSheet(QWindow *parent, const QString &mess
     sheet.messageText = messageText.toNSString();
     sheet.informativeText = informativeText.toNSString();
     [sheet addButtonWithTitle:buttonText.toNSString()];
-    [sheet beginSheetModalForWindow:window completionHandler:^(NSModalResponse) {
-        [sheet release];
-    }];
+    [sheet beginSheetModalForWindow:window
+                  completionHandler:^(NSModalResponse) { [sheet release]; }];
     return true;
 }
 

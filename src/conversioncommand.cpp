@@ -6,15 +6,38 @@
 #include "conversionworker.h"
 
 #include <QCoreApplication>
-#include <QFile>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonDocument>
+#include <cerrno>
 #include <cstdio>
 #include <memory>
 #include <new>
+#include <unistd.h>
 
 namespace ImageConversion {
+namespace {
+QByteArray readRequest()
+{
+    QByteArray payload;
+    char buffer[16384];
+    // A pipe or socket can return a prefix while its sender is still writing.
+    // Both callers close their write end after sending the request.
+    while (payload.size() <= Protocol::MaxMessage) {
+        const auto remaining = Protocol::MaxMessage + 1 - payload.size();
+        const auto count = read(STDIN_FILENO, buffer, qMin(remaining, qsizetype(sizeof(buffer))));
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count < 0)
+            return { };
+        if (count == 0)
+            break;
+        payload.append(buffer, count);
+    }
+    return payload;
+}
+} // namespace
+
 int runCommand(int argc, char *argv[])
 {
     if (argc != 2)
@@ -28,10 +51,7 @@ int runCommand(int argc, char *argv[])
     } else {
         app = std::make_unique<QCoreApplication>(argc, argv);
     }
-    QFile input;
-    if (!input.open(stdin, QIODevice::ReadOnly))
-        return 1;
-    const QByteArray payload = input.read(Protocol::MaxMessage + 1);
+    const QByteArray payload = readRequest();
     const auto request = workerMode ? Protocol::decode(payload) : Protocol::decodeCommand(payload);
     if (request.isEmpty())
         return 1;
