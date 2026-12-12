@@ -3366,12 +3366,13 @@ void HDRPolicyTests::testHDRBrightnessNativePresentation()
     QVERIFY(state().firstFramePresented);
     QCOMPARE(state().layerOpacity, 1.0F);
 
-    // Change current EDR both during a ramp and when the image is idle.
+    // Record actual intermediate frames even when a virtual display
+    // delivers them all between two samples taken by the Qt test thread.
+    const auto initialRamp = state().presentedIntermediateBrightnessFrames;
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1.1");
     redraw();
     QTRY_VERIFY_WITH_TIMEOUT(state().presentedHeadroom < 2.8F, 3000);
-    const float retargetFrom = state().presentedHeadroom;
-    QVERIFY(retargetFrom > 1.1F);
+    QVERIFY(state().presentedIntermediateBrightnessFrames > initialRamp);
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "2");
     redraw();
     QTRY_COMPARE_WITH_TIMEOUT(state().presentedHeadroom, 2.0F, 3000);
@@ -3439,12 +3440,14 @@ void HDRPolicyTests::testHDRPanCoalescesAndParks()
     QCOMPARE(after.submittedImageBounds, last.boundingRect());
     QCOMPARE(after.requestedRenderGeneration, requested);
     QCOMPARE(after.geometryGeneration, before.geometryGeneration);
-    QVERIFY(after.displayLinkInteractiveSubmissionCount
-            > before.displayLinkInteractiveSubmissionCount);
-    const auto presentedDuringPan = after.presentedFrameCount - before.presentedFrameCount;
-    QVERIFY(presentedDuringPan >= 1 && presentedDuringPan <= (interruptPacing ? 2 : 1));
+    QCOMPARE(after.coalescedRenderRequestCount, before.coalescedRenderRequestCount + 2);
+    const auto submissions = after.displayLinkInteractiveSubmissionCount
+            - before.displayLinkInteractiveSubmissionCount;
+    QVERIFY(submissions >= 1 && submissions <= 2);
     QTest::qWait(200);
-    QCOMPARE(renderer.diagnostics().presentedFrameCount, after.presentedFrameCount);
+    const auto parked = renderer.diagnostics();
+    QCOMPARE(parked.presentedRenderGeneration, requested);
+    QCOMPARE(parked.renderCount, after.renderCount);
 }
 
 void HDRPolicyTests::testHDRSettledSurfacePanAndRetarget_data()
@@ -3481,7 +3484,8 @@ void HDRPolicyTests::testHDRSettledSurfacePanAndRetarget()
     const auto panned = state();
     QCOMPARE(panned.submittedImageBounds, image.translated(-36, -21).boundingRect());
     QCOMPARE(panned.compositorGeometryUpdateCount, before.compositorGeometryUpdateCount + 3);
-    QCOMPARE(panned.presentedFrameCount, before.presentedFrameCount);
+    QCOMPARE(panned.displayLinkInteractiveSubmissionCount,
+             before.displayLinkInteractiveSubmissionCount);
     QVERIFY(panned.displayLinkPaused);
 
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "2");

@@ -35,3 +35,5 @@
 ## 1.6.0 发布复验补充
 
 原标签提交 `ed20eda` 的本机 47 项 CTest 全部通过。GitHub Release 首次运行在签名前由预加载与 HDR 测试挡住。独立的 `33dec0c` 恢复候选加入了活动窗口夹具、显示回调中断和亮度过渡内的可重复暂停。在相同 Qt 6.11.2 本机环境重新构建后，7 项重点验证及完整 47 项 CTest 均通过。完整执行用时 219.26 秒，包含实际便携 HDR 样本和更新安装测试。两组平移都保持同一请求编号，只呈现最后一组几何，随后停下显示链。中断组从备用显示链恢复。[首次 Release 证据](https://github.com/inostarlin-passion/Fovelle/actions/runs/48939630064/attempts/1)
+
+独立图层恢复提交在本机通过完整 47 项测试，并通过 GitHub 主 CI。正式 Release 的 macOS 15 测试通过 46/47 项，独立 SDK 15 复验也记录了同一个平移用例的迟到呈现回报。该用例改为记录本次交互的实际提交数、最终呈现的请求编号和暂停后的渲染次数。持久表面用例继续检查三次几何更新，并用交互期间 GPU 提交数不变证明平移只走合成器。调整后的两组 HDR 套件在本机通过。[GitHub 主 CI](https://github.com/inostarlin-passion/Fovelle/actions/runs/48943335406) [macOS 15 Release 试跑](https://github.com/inostarlin-passion/Fovelle/actions/runs/48943335713)
