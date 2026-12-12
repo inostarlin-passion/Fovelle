@@ -23,7 +23,7 @@ class HDRInteractionContracts(unittest.TestCase):
         idle = callback.split("if (!renderPending)", 1)[1].split(
             "const int maximumFramesInFlight", 1
         )[0]
-        self.assertIn("displayLink.paused = YES;", idle)
+        self.assertIn("setDisplayLinkPaused(true);", idle)
         self.assertIn("return;", idle)
         self.assertLess(callback.index("if (!renderPending)"), callback.index("renderToDrawable("))
 
@@ -43,7 +43,7 @@ class HDRInteractionContracts(unittest.TestCase):
         self.assertIn("pendingRenderGeneration > frameFlow->presentedRenderGeneration.load()", monitor)
         retry = monitor.split("else if (lastDrawableWasDropped)", 1)[1].split("} else", 1)[0]
         self.assertIn("renderPending = true;", retry)
-        self.assertIn("displayLink.paused = NO;", retry)
+        self.assertIn("setDisplayLinkPaused(false);", retry)
         self.assertNotIn("render(", retry)
         self.assertIn("gate->surfaceSerial.load() != serial", RENDERER)
         self.assertIn("gate->generation != frameGeneration", RENDERER)

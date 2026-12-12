@@ -155,6 +155,7 @@ static CGImageRef createNativeImageCGImage(const QImage &source)
 }
 
 - (instancetype)initWithUpdateHandler:(void (^)(CAMetalDisplayLinkUpdate *update))handler;
+- (void)recoveryDisplayLinkDidFire:(CADisplayLink *)link;
 - (void)invalidate;
 @end
 
@@ -173,6 +174,13 @@ static CGImageRef createNativeImageCGImage(const QImage &source)
     Q_UNUSED(link);
     if (updateHandler)
         updateHandler(update);
+}
+
+- (void)recoveryDisplayLinkDidFire:(CADisplayLink *)link
+{
+    Q_UNUSED(link);
+    if (updateHandler)
+        updateHandler(nil);
 }
 
 - (void)invalidate
@@ -539,15 +547,17 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             refreshDisplayHeadroom();
             const auto now = CACurrentMediaTime();
             const bool canRetry = viewport->isVisible() && !latestViewportSize.isEmpty()
-                    && frameFlow->framesInFlight.load() == 0
-                    && now - pendingRequestTimestamp >= 0.25;
-            if (renderPending && canRetry && !presentationState->hdrPreparationInFlight
-                && !settledHDRSurfaceHandoff && now - lastDisplayLinkUpdate >= 0.25) {
-                // A drawable pool can stall during a focus or visibility change.
-                // Preserve the latest request while reconnecting the pacing source.
-                lastDisplayLinkUpdate = now;
-                if (rebuildDisplayLinkForDrawableResize(metalLayer))
-                    displayLink.paused = NO;
+                    && frameFlow->framesInFlight.load() == 0 && now - lastDrawableProgress >= 0.25;
+            if (renderPending && canRetry && !recoveryDisplayLink && !state.hdrPreparationFailed
+                && !presentationState->hdrPreparationInFlight && !settledHDRSurfaceHandoff) {
+                // The Metal link can stop vending drawables after a visibility
+                // or focus change. Keep this renderer display-paced on recovery.
+                if (!presentationState->firstFramePresented
+                    && frameFlow->presentedFrameCount.load() == 0)
+                    presentationState->firstFrameSubmitted = NO;
+                startRecoveryDisplayLink();
+                if (recoveryDisplayLink || rebuildDisplayLinkForDrawableResize(metalLayer))
+                    setDisplayLinkPaused(false);
             }
             const bool lastDrawableWasDropped = canRetry && !renderPending
                     && !persistentSurfaceReady && presentationState->firstFramePresented
@@ -565,7 +575,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 // Retry the same logical request if its drawable was discarded.
                 renderPending = true;
                 pendingRequestTimestamp = now;
-                displayLink.paused = NO;
+                lastDrawableProgress = now;
+                setDisplayLinkPaused(false);
             } else if (!renderPending && presentationState->firstFramePresented
                        && pendingRenderGeneration == frameFlow->presentedRenderGeneration.load()) {
                 scheduleSettledHDRSurface(frameFlow->presentedHeadroom.load(),
@@ -581,6 +592,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         delete headroomMonitor;
         persistentSurfaceGate->owner.store(nullptr);
         ++persistentSurfaceGate->surfaceSerial;
+        [recoveryDisplayLink invalidate];
+        [recoveryDisplayLink release];
         if (displayLink) {
             displayLink.paused = YES;
             displayLink.delegate = nil;
@@ -1308,8 +1321,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.drawableGeometryMatches = true;
         if (firstReveal)
             showPresentationContainer();
-        if (displayLink)
-            displayLink.paused = YES;
+        setDisplayLinkPaused(true);
     }
 
     void discardPersistentSurface(const bool keepVisible)
@@ -1463,7 +1475,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
         [CATransaction commit];
         renderPending = false;
-        displayLink.paused = YES;
+        setDisplayLinkPaused(true);
     }
 
     void installPersistentSurface(CGImageRef surface, const double preparationMilliseconds,
@@ -1623,10 +1635,35 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         link.preferredFrameRateRange = CAFrameRateRangeMake(static_cast<float>(policy.minimum),
                                                             static_cast<float>(policy.maximum),
                                                             static_cast<float>(policy.preferred));
+        recoveryDisplayLink.preferredFrameRateRange = link.preferredFrameRateRange;
         state.requestedFrameRateMinimum = static_cast<float>(policy.minimum);
         state.requestedFrameRateMaximum = static_cast<float>(policy.maximum);
         state.requestedFrameRatePreferred = static_cast<float>(policy.preferred);
         state.displayCanPresent240FPS = policy.displayCanPresent240FPS;
+    }
+
+    void startRecoveryDisplayLink()
+    {
+        if (@available(macOS 14.0, *)) {
+            recoveryDisplayLink = [[nativeView
+                    displayLinkWithTarget:displayLinkDelegate
+                                 selector:@selector(recoveryDisplayLinkDidFire:)] retain];
+            if (!recoveryDisplayLink)
+                return;
+            setDisplayLinkPaused(true);
+            recoveryDisplayLink.preferredFrameRateRange = displayLink.preferredFrameRateRange;
+            [recoveryDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+            state.usesRecoveryDisplayLink = true;
+        }
+    }
+
+    void setDisplayLinkPaused(const bool paused)
+    {
+        const bool pauseMetal = paused || recoveryDisplayLink;
+        if (displayLink.paused != pauseMetal)
+            displayLink.paused = pauseMetal;
+        if (recoveryDisplayLink.paused != paused)
+            recoveryDisplayLink.paused = paused;
     }
 
     CAMetalLayer *createMetalLayer(const bool edrEnabled)
@@ -1762,8 +1799,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                         && persistentSDRTileLayer.opacity >= 0.999F));
         const bool previousEDR = state.wantsExtendedDynamicRangeContent;
         holdingPreviousFrame = keepMetal || keepPersistent || keepTiles;
-        if (displayLink)
-            displayLink.paused = YES;
+        setDisplayLinkPaused(true);
         renderPending = false;
         pendingViewportSize = { };
         pendingCorners.clear();
@@ -1913,8 +1949,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         latestViewportSize = { };
         latestCorners.clear();
         renderPending = false;
-        if (displayLink)
-            displayLink.paused = YES;
+        setDisplayLinkPaused(true);
     }
 
     void clearPreparedImages()
@@ -1952,7 +1987,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 frameFlow && frameFlow->firstVisibleFrameUsesFinalHeadroom.load();
         state.sdrAuthoritativePresentedFrameCount =
                 frameFlow ? frameFlow->sdrAuthoritativePresentedFrameCount.load() : 0;
-        state.displayLinkPaused = displayLink ? displayLink.paused : true;
+        state.displayLinkPaused = recoveryDisplayLink ? recoveryDisplayLink.paused
+                                                      : (!displayLink || displayLink.paused);
         NSWindow *window = nativeView.window;
         state.nativeWindowNumber = window ? static_cast<int>(window.windowNumber) : 0;
         if (window) {
@@ -2183,7 +2219,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         const QPolygonF submittedCorners = corners;
         void (^revealLayer)(void) = ^{
             auto *owner = static_cast<Impl *>(ownerGate->owner.load());
-            if (!owner || gate->generation != frameGeneration || !gate->metalLayer)
+            if (!owner || gate->generation != frameGeneration || !gate->metalLayer
+                || (!replacesCachedHDR && gate->firstFramePresented))
                 return;
             if (replacesCachedHDR)
                 owner->settledHDRSurfaceHandoff = false;
@@ -2275,8 +2312,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             if (!target || !command) {
                 [target release];
                 state.hdrPreparationFailed = true;
-                if (displayLink)
-                    displayLink.paused = YES;
+                setDisplayLinkPaused(true);
                 return;
             }
 
@@ -2454,8 +2490,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             renderPending = false;
             pendingInteractive = interactive;
             interactiveKeepAliveUntil = 0.0;
-            if (displayLink)
-                displayLink.paused = YES;
+            setDisplayLinkPaused(true);
             syncPresentationDiagnostics();
             return;
         }
@@ -2483,8 +2518,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 renderPending = false;
                 pendingInteractive = interactive;
                 interactiveKeepAliveUntil = 0.0;
-                if (displayLink)
-                    displayLink.paused = YES;
+                setDisplayLinkPaused(true);
                 return;
             }
         }
@@ -2535,6 +2569,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         ++state.renderRequestCount;
         if (renderPending)
             ++state.coalescedRenderRequestCount;
+        else
+            lastDrawableProgress = CACurrentMediaTime();
         renderPending = true;
         pendingViewportSize = viewportSize;
         pendingCorners = corners;
@@ -2549,18 +2585,23 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         // after the final sample, so idle images still use one-shot rendering.
         interactiveKeepAliveUntil = interactive ? pendingRequestTimestamp + 0.16 : 0.0;
         pendingRenderGeneration = ++state.requestedRenderGeneration;
-        if (displayLink && displayLink.paused)
-            displayLink.paused = NO;
+        setDisplayLinkPaused(false);
     }
 
     void renderDisplayLinkUpdate(CAMetalDisplayLinkUpdate *update)
     {
+        if (update && recoveryDisplayLink)
+            return;
+#ifdef FOVELLE_HDR_SURFACE_TESTING
+        if (update && qEnvironmentVariableIsSet("FOVELLE_TEST_INTERRUPT_HDR_DISPLAY_LINK"))
+            return;
+#endif
         ++state.displayLinkCallbackCount;
         lastDisplayLinkUpdate = CACurrentMediaTime();
         const bool keepAlive = interactiveKeepAliveUntil > lastDisplayLinkUpdate;
         if (!renderPending) {
             if (!keepAlive)
-                displayLink.paused = YES;
+                setDisplayLinkPaused(true);
             return;
         }
         // Keep geometry latest-only. The HDR graph can use a full viewport of
@@ -2577,18 +2618,21 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         const bool interactive = pendingInteractive;
         const CFTimeInterval requestTimestamp = pendingRequestTimestamp;
         const quint64 renderGeneration = pendingRenderGeneration;
-        const bool submitted = renderToDrawable(update.drawable, viewportSize, corners,
-                                                linearProgress, renderGeneration, requestTimestamp,
-                                                update.targetTimestamp, interactive);
+        id<CAMetalDrawable> drawable = update ? update.drawable : [metalLayer nextDrawable];
+        const bool submitted =
+                renderToDrawable(drawable, viewportSize, corners, linearProgress, renderGeneration,
+                                 requestTimestamp, update.targetTimestamp, interactive);
         if (submitted && pendingRenderGeneration == renderGeneration) {
             if (interactive)
                 ++state.displayLinkInteractiveSubmissionCount;
             renderPending = imageIsHDR && !persistentSurfaceReady
                     && (!presentationState->firstFramePresented || needsHDRBrightnessUpdate()
                         || candidateHeadroom);
-            pendingRequestTimestamp = CACurrentMediaTime();
+            lastDrawableProgress = CACurrentMediaTime();
+            if (renderPending)
+                pendingRequestTimestamp = lastDrawableProgress;
             if (!renderPending && !keepAlive)
-                displayLink.paused = YES;
+                setDisplayLinkPaused(true);
         }
     }
 
@@ -2693,7 +2737,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
         @autoreleasepool {
             if (presentationState->hdrPreparationInFlight) {
-                displayLink.paused = YES;
+                setDisplayLinkPaused(true);
                 return false;
             }
 
@@ -2721,8 +2765,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
             if (imageIsHDR && !presentationState->hdrPrepared) {
                 scheduleHDRPreparation(viewportSize, corners, requestedSize);
-                displayLink.paused =
-                        presentationState->hdrPreparationInFlight || state.hdrPreparationFailed;
+                setDisplayLinkPaused(presentationState->hdrPreparationInFlight
+                                     || state.hdrPreparationFailed);
                 return false;
             }
             if (!imageIsHDR)
@@ -2994,6 +3038,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     CAShapeLayer *navigationBackgroundLayers[2]{ nil, nil };
     CAShapeLayer *navigationChevronLayers[2]{ nil, nil };
     CAMetalDisplayLink *displayLink{ nil };
+    CADisplayLink *recoveryDisplayLink{ nil };
     QVHDRDisplayLinkDelegate *displayLinkDelegate{ nil };
     id<MTLDevice> device{ nil };
     id<MTLCommandQueue> commandQueue{ nil };
@@ -3044,6 +3089,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     qreal pendingLinearProgress{ 0.0 };
     bool pendingInteractive{ false };
     CFTimeInterval pendingRequestTimestamp{ 0.0 };
+    CFTimeInterval lastDrawableProgress{ 0.0 };
     CFTimeInterval lastDisplayLinkUpdate{ 0.0 };
     CFTimeInterval interactiveKeepAliveUntil{ 0.0 };
     quint64 pendingRenderGeneration{ 0 };

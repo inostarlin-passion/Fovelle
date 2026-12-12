@@ -314,6 +314,7 @@ private slots:
     void testHDRBrightnessPreservesEndpointColors();
     void testHDRBrightnessLinearLightPixels();
     void testHDRBrightnessNativePresentation();
+    void testHDRPanCoalescesAndParks_data();
     void testHDRPanCoalescesAndParks();
     void testHDRSettledSurfacePanAndRetarget_data();
     void testHDRSettledSurfacePanAndRetarget();
@@ -3380,10 +3381,19 @@ void HDRPolicyTests::testHDRBrightnessNativePresentation()
     QVERIFY(!state().imageActive);
 }
 
+void HDRPolicyTests::testHDRPanCoalescesAndParks_data()
+{
+    QTest::addColumn<bool>("interruptPacing");
+    QTest::newRow("display-link") << false;
+    QTest::newRow("recover-display-link") << true;
+}
+
 void HDRPolicyTests::testHDRPanCoalescesAndParks()
 {
+    QFETCH(bool, interruptPacing);
     ScopedHDRTestDisplay display(3.0F);
     ScopedEnvironmentValue forceMetal("FOVELLE_TEST_HDR_FORCE_METAL");
+    ScopedEnvironmentValue interruptMetal("FOVELLE_TEST_INTERRUPT_HDR_DISPLAY_LINK");
     qputenv("FOVELLE_TEST_HDR_FORCE_METAL", "1");
     const auto decoded = QVCocoaFunctions::readImageWithImageIO(
             QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg"), 512);
@@ -3406,6 +3416,8 @@ void HDRPolicyTests::testHDRPanCoalescesAndParks()
 
     QPolygonF last = image;
     last.translate(-36, -21);
+    if (interruptPacing)
+        qputenv("FOVELLE_TEST_INTERRUPT_HDR_DISPLAY_LINK", "1");
     renderer.render(viewport.size(), image.translated(-12, -7), 1.0, true);
     renderer.render(viewport.size(), image.translated(-24, -14), 1.0, true);
     renderer.render(viewport.size(), last, 1.0, true);
@@ -3414,6 +3426,8 @@ void HDRPolicyTests::testHDRPanCoalescesAndParks()
     QTRY_COMPARE_WITH_TIMEOUT(renderer.diagnostics().presentedRenderGeneration, requested, 2000);
     QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().displayLinkPaused, 1500);
     const auto after = renderer.diagnostics();
+    if (interruptPacing)
+        QVERIFY(after.usesRecoveryDisplayLink);
     QCOMPARE(after.submittedImageBounds, last.boundingRect());
     QCOMPARE(after.requestedRenderGeneration, requested);
     QCOMPARE(after.geometryGeneration, before.geometryGeneration);

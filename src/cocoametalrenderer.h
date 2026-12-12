@@ -49,6 +49,7 @@ struct HDRRendererDiagnostics
     bool cachesIntermediates{ false };
     bool usesLayerContentsHeadroomTag{ false };
     bool usesCAMetalDisplayLink{ false };
+    bool usesRecoveryDisplayLink{ false };
     bool displayLinkPaused{ true };
     bool encodesMetalOffMainThread{ false };
     bool frameInFlight{ false };
