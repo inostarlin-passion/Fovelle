@@ -1,10 +1,14 @@
 #ifndef URLDOWNLOAD_H
 #define URLDOWNLOAD_H
 
+#include "asyncwork.h"
+
 #include <QObject>
 #include <QFile>
 #include <QNetworkAccessManager>
 #include <QPointer>
+#include <QSet>
+#include <QUrl>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <memory>
@@ -43,12 +47,20 @@ signals:
 
 private:
     enum class State { Idle, Active, Succeeded, Failed, Canceled };
+    void request(const QUrl &url);
+    bool checkHeaders();
     void consume();
+    void validateFile();
+    void releaseReply();
     void finish(State terminal, const QString &message = { });
     Policy policy;
     State state = State::Idle;
     QNetworkAccessManager manager;
     QPointer<QNetworkReply> reply;
+    QUrl requestedUrl;
+    QSet<QUrl> visited;
+    QvAsync::Ticket validation;
+    qint64 declaredBytes = -1;
     QTimer idleTimer;
     QTimer totalTimer;
     Artifact artifact;

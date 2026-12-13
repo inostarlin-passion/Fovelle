@@ -107,6 +107,12 @@ protected:
     void paintEvent(QPaintEvent *event) override;
 
 private:
+    struct CachedFramePreview
+    {
+        QImage image;
+        QvImage::ResourceReservation resources;
+    };
+
     struct WheelMotion
     {
         qreal filterDirection(qreal slotDelta, bool allowReversal);
@@ -182,6 +188,7 @@ private:
     const bool frameStrip;
     QPointer<QVThumbnailStrip> peer;
     QvAsync::Ticket framePreviewTicket;
+    QCache<QPair<int, QSize>, CachedFramePreview> framePreviews{ 24 * 1024 * 1024 };
     bool resumePlayback = false;
     bool cursorHeld = false;
     Qv::Theme theme = Qv::Theme::System;

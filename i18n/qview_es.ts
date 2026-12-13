@@ -2450,6 +2450,18 @@ Puedes volver a activarla en Configuración.</translation>
 <context>
     <name>UrlDownload</name>
     <message>
+        <source>Invalid HTTP image response</source>
+        <translation>Respuesta HTTP de imagen no válida</translation>
+    </message>
+    <message>
+        <source>Invalid or unsafe image redirect</source>
+        <translation>Redirección de imagen no válida o insegura</translation>
+    </message>
+    <message>
+        <source>Unsupported or oversized remote image</source>
+        <translation>Imagen remota incompatible o demasiado grande</translation>
+    </message>
+    <message>
         <source>Download idle timeout</source>
         <translation>Tiempo de espera de descarga agotado</translation>
     </message>

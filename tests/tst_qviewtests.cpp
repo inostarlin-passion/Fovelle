@@ -615,6 +615,11 @@ private slots:
     void testThumbnailLoop();
     void testThumbnailHover();
     void testThumbnailOrdinals();
+    void testThumbnailFocusGeometry_data();
+    void testThumbnailFocusGeometry();
+    void testThumbnailPreviewReuse_data();
+    void testThumbnailPreviewReuse();
+    void testTitlebarOrdinalSuffix();
     void testFrameThumbnailsPlayback_data();
     void testFrameThumbnailsPlayback();
     void testFrameThumbnailsFormats_data();
@@ -12898,7 +12903,7 @@ void WindowBehaviorTests::testPracticalTitlebarTextUsesFilenameAndSequence()
 
 // TC-TITLE-VERBOSE
 // Test purpose: verify Verbose title text contains the requested fields in the
-// specified order: filename, sequence, resolution, file size, zoom.
+// specified order: filename, resolution, file size, zoom, sequence.
 // Preconditions: Titlebar text is Verbose and a 64x48 image is loaded.
 // Input data: two PNGs and an explicit 125% zoom.
 // Steps: open the first image, set zoom to 125%, and rebuild the title.
@@ -12935,9 +12940,9 @@ void WindowBehaviorTests::testVerboseTitlebarTextUsesAllRequestedFields()
     for (const auto &locale : { QLocale("en_US"), QLocale("es_ES") }) {
         QLocale::setDefault(locale);
         window.buildWindowTitle();
-        const QString expected = QStringLiteral("01-verbose.png - 1/2 - 64x48 - ")
+        const QString expected = QStringLiteral("01-verbose.png - 64x48 - ")
                 + QVInfoDialog::formatBytes(QFileInfo(targetPath).size()) + QStringLiteral(" - ")
-                + locale.toString(125.0, 'f', 1) + locale.percent();
+                + locale.toString(125.0, 'f', 1) + locale.percent() + QStringLiteral(" - 1/2");
         QCOMPARE(window.windowTitle(), expected);
     }
     window.close();

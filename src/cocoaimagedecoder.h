@@ -63,6 +63,7 @@ struct ImageProbe
     bool isSvg = false;
 };
 ImageProbe probeImage(const QString &path, int imageIndex = -1);
+QString admittedRemoteRasterSuffix(const QString &path);
 QImage readImageProxy(const QString &path, int largestDimension, quint64 availableBytes);
 
 // Reads only Image I/O properties; it never materializes the image pixels.

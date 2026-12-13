@@ -328,6 +328,16 @@ void WindowBehaviorTests::testDownloadUsesFinalImageFormat()
     RemediationHttpServer alias;
     alias.status = "302 Found";
     alias.headers = "Location: " + endpoint.url("png").toEncoded() + "\r\n";
+    if (eps) {
+        UrlDownload download;
+        QSignalSpy failed(&download, &UrlDownload::failed);
+        QSignalSpy delivered(&download, &UrlDownload::succeeded);
+        download.start(endpoint.url("eps"));
+        QTRY_COMPARE(failed.size(), 1);
+        QVERIFY(delivered.isEmpty());
+        return;
+    }
+
     QString path;
     {
         MainWindow window;
@@ -340,8 +350,8 @@ void WindowBehaviorTests::testDownloadUsesFinalImageFormat()
         const auto &details = window.getCurrentFileDetails();
         QVERIFY2(!details.errorData,
                  details.errorData ? qPrintable(details.errorData->errorString) : "");
-        QCOMPARE(details.isVectorLoaded, eps);
-        QCOMPARE(details.fileInfo.suffix(), eps ? QString("eps") : QString("png"));
+        QVERIFY(!details.isVectorLoaded);
+        QCOMPARE(details.fileInfo.suffix(), QString("png"));
         path = details.fileInfo.absoluteFilePath();
         QFile source(path);
         QVERIFY(source.open(QIODevice::ReadOnly));

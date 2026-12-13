@@ -2564,6 +2564,118 @@ QVCocoaFunctions::ImageProbe QVCocoaFunctions::probeImage(const QString &path, i
     }
 }
 
+QString QVCocoaFunctions::admittedRemoteRasterSuffix(const QString &path)
+{
+    constexpr double MaxSide = 16384;
+    constexpr quint64 MaxFramePixels = 16000000;
+    constexpr quint64 MaxTotalPixels = 256000000;
+    constexpr size_t MaxFrames = 1024;
+
+    @autoreleasepool {
+        const auto url = (CFURLRef)QUrl::fromLocalFile(path).toNSURL();
+        const auto source = CGImageSourceCreateWithURL(url, nullptr);
+        if (!source)
+            return { };
+        const auto release = qScopeGuard([source] { CFRelease(source); });
+        const auto type = CGImageSourceGetType(source);
+        if (!type || CGImageSourceGetStatus(source) != kCGImageStatusComplete)
+            return { };
+
+        const auto matchingSuffix = [type] {
+            for (const auto &[identifier, suffix] :
+                 { std::pair{ CFSTR("public.png"), "png" },
+                   std::pair{ CFSTR("public.jpeg"), "jpg" },
+                   std::pair{ CFSTR("com.compuserve.gif"), "gif" },
+                   std::pair{ CFSTR("org.webmproject.webp"), "webp" },
+                   std::pair{ CFSTR("public.tiff"), "tiff" },
+                   std::pair{ CFSTR("com.microsoft.bmp"), "bmp" },
+                   std::pair{ CFSTR("com.microsoft.ico"), "ico" },
+                   std::pair{ CFSTR("com.apple.icns"), "icns" },
+                   std::pair{ CFSTR("public.jpeg-2000"), "jp2" },
+                   std::pair{ CFSTR("public.avif"), "avif" },
+                   std::pair{ CFSTR("public.avis"), "avifs" },
+                   std::pair{ CFSTR("public.heic"), "heic" },
+                   std::pair{ CFSTR("public.heics"), "heics" },
+                   std::pair{ CFSTR("public.heif"), "heif" },
+                   std::pair{ CFSTR("com.adobe.raw-image"), "dng" } }) {
+                if (CFEqual(type, identifier))
+                    return QString::fromLatin1(suffix);
+            }
+            return QString();
+        }();
+        if (matchingSuffix.isEmpty())
+            return { };
+
+        const size_t count = CGImageSourceGetCount(source);
+        if (count == 0 || count > MaxFrames)
+            return { };
+        if (isHeifSequence(type)) {
+            const auto movie = createAnimatedImage(path);
+            if (!movie || !movie->isTimed() || movie->frameCount() != int(count))
+                return { };
+        }
+
+        quint64 total = 0;
+        for (size_t index = 0; index < count; ++index) {
+            if (QvAsync::isCanceled()
+                || CGImageSourceGetStatusAtIndex(source, index) != kCGImageStatusComplete)
+                return { };
+            const auto properties = CGImageSourceCopyPropertiesAtIndex(source, index, nullptr);
+            if (!properties)
+                return { };
+            const auto releaseProperties = qScopeGuard([properties] { CFRelease(properties); });
+            double width = 0, height = 0;
+            if (!numberFromDictionary(properties, kCGImagePropertyPixelWidth, width)
+                || !numberFromDictionary(properties, kCGImagePropertyPixelHeight, height)
+                || !(width >= 1 && width <= MaxSide && height >= 1 && height <= MaxSide))
+                return { };
+            const quint64 pixels = quint64(std::ceil(width)) * quint64(std::ceil(height));
+            if (pixels > MaxFramePixels || pixels > MaxTotalPixels - total)
+                return { };
+            total += pixels;
+        }
+
+        // Some animated containers expose sub-rectangles through frame metadata.
+        // Playback still composites those frames onto the full canvas.
+        quint32 canvasWidth = 0;
+        quint32 canvasHeight = 0;
+        if (matchingSuffix == "png") {
+            const auto header = probePngHeader(path);
+            if (!header)
+                return { };
+            canvasWidth = header->width;
+            canvasHeight = header->height;
+        } else if (matchingSuffix == "gif" || matchingSuffix == "webp") {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly))
+                return { };
+            if (matchingSuffix == "gif") {
+                const auto header = file.read(10);
+                if (header.size() != 10)
+                    return { };
+                canvasWidth = qFromLittleEndian<quint16>(header.constData() + 6);
+                canvasHeight = qFromLittleEndian<quint16>(header.constData() + 8);
+            } else {
+                const auto header = file.read(64 * 1024);
+                WebPBitstreamFeatures features{ };
+                if (WebPGetFeatures(reinterpret_cast<const uint8_t *>(header.constData()),
+                                    size_t(header.size()), &features)
+                    != VP8_STATUS_OK)
+                    return { };
+                canvasWidth = features.width;
+                canvasHeight = features.height;
+            }
+        } else {
+            return matchingSuffix;
+        }
+        const quint64 canvas = quint64(canvasWidth) * canvasHeight;
+        if (!canvas || canvasWidth > MaxSide || canvasHeight > MaxSide || canvas > MaxFramePixels
+            || canvas * count > MaxTotalPixels)
+            return { };
+        return matchingSuffix;
+    }
+}
+
 QImage QVCocoaFunctions::readImageProxy(const QString &path, int largestDimension,
                                         quint64 availableBytes)
 {

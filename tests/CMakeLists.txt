@@ -318,6 +318,13 @@ set_tests_properties(FovelleGoToolsRegressions PROPERTIES
 add_test(NAME FovelleFrameThumbnails COMMAND fovelle_tests
     testThumbnailOrdinals testFrameThumbnailsPlayback testFrameThumbnailsFormats
     testFrameThumbnailMenus testThumbnailStripHandoff)
+add_test(NAME FovelleThumbnailTitleCorrections COMMAND fovelle_tests
+    testThumbnailFocusGeometry testThumbnailPreviewReuse testTitlebarOrdinalSuffix
+    testPracticalTitlebarTextUsesFilenameAndSequence testDefaultTitlebarTextIsPractical
+    testVerboseTitlebarTextUsesAllRequestedFields testDownloadUsesFinalImageFormat)
+set_tests_properties(FovelleThumbnailTitleCorrections PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
+    LABELS "thumbnail;network;regression" RUN_SERIAL TRUE TIMEOUT 0)
 set_tests_properties(FovelleFrameThumbnails PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
     LABELS "thumbnail;animation;regression" RUN_SERIAL TRUE TIMEOUT 0)

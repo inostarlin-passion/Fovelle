@@ -8,6 +8,8 @@
 #include <QNetworkReply>
 #include <QCryptographicHash>
 #include <QSemaphore>
+#include <QSslKey>
+#include <QSslServer>
 
 class RemediationHttpServer : public QTcpServer
 {
@@ -15,6 +17,8 @@ public:
     QByteArray body;
     QByteArray status = "200 OK";
     QByteArray headers;
+    QHash<QByteArray, QByteArray> redirectTargets;
+    int requests = 0;
     bool stalled = false;
     bool dripping = false;
     bool chunked = false;
@@ -25,10 +29,24 @@ public:
                 auto *socket = nextPendingConnection();
                 socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
                 connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
-                    socket->readAll();
+                    auto request =
+                            socket->property("requestData").toByteArray() + socket->readAll();
                     if (socket->property("answered").toBool())
                         return;
+                    if (!request.contains("\r\n\r\n")) {
+                        socket->setProperty("requestData", request);
+                        return;
+                    }
                     socket->setProperty("answered", true);
+                    ++requests;
+                    const auto target = request.split(' ').value(1);
+                    if (redirectTargets.contains(target)) {
+                        socket->write("HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: "
+                                      + redirectTargets.value(target)
+                                      + "\r\nContent-Length: 0\r\n\r\n");
+                        socket->disconnectFromHost();
+                        return;
+                    }
                     if (stalled)
                         return;
                     socket->write("HTTP/1.1 " + status + "\r\nConnection: close\r\n" + headers
@@ -118,6 +136,28 @@ public:
     }
 };
 
+inline QByteArray remediationPng(const QSize &size = QSize(4, 4))
+{
+    QImage image(size, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    QByteArray encoded;
+    QBuffer buffer(&encoded);
+    buffer.open(QIODevice::WriteOnly);
+    if (!image.save(&buffer, "PNG"))
+        return { };
+    return encoded;
+}
+
+inline QByteArray remediationGif(int count)
+{
+    const auto original =
+            QByteArray::fromBase64("R0lGODlhAQABAIABAAAAAP///yH5BAEKAAEALAAAAAABAAEAAAICRAEAOw==");
+    const auto firstFrame = original.indexOf(QByteArray::fromHex("21f9"));
+    return original.left(firstFrame)
+            + original.mid(firstFrame, original.size() - firstFrame - 1).repeated(count)
+            + original.right(1);
+}
+
 class RemediationTests : public QObject
 {
     Q_OBJECT
@@ -125,7 +165,7 @@ private slots:
     void testDownloadThreadAffinity()
     {
         RemediationHttpServer server;
-        server.body = "original bytes";
+        server.body = remediationPng();
         UrlDownload download;
         QSignalSpy done(&download, &UrlDownload::succeeded);
         connect(&download, &UrlDownload::progress, &download, [&] {
@@ -298,7 +338,7 @@ private slots:
         QString path;
         for (int i = 0; i < 10; ++i) {
             RemediationHttpServer server;
-            server.body = "bytes";
+            server.body = remediationPng();
             UrlDownload download;
             QSignalSpy done(&download, &UrlDownload::succeeded);
             download.start(server.url());
@@ -450,12 +490,222 @@ private slots:
         QCOMPARE(failed.at(0).at(0).toString(),
                  QCoreApplication::translate("UrlDownload", "Download total timeout"));
     }
+    void testDownloadRedirectAdmission()
+    {
+        RemediationHttpServer server;
+        server.body = remediationPng();
+        const auto run = [&](const QString &suffix, bool accepted, const QString &message = { }) {
+            UrlDownload download;
+            QSignalSpy done(&download, &UrlDownload::succeeded);
+            QSignalSpy failed(&download, &UrlDownload::failed);
+            download.start(server.url(suffix));
+            QTRY_COMPARE_WITH_TIMEOUT(done.size() + failed.size(), 1, 3000);
+            QCOMPARE(done.size(), accepted ? 1 : 0);
+            if (accepted) {
+                const auto artifact = qvariant_cast<UrlDownload::Artifact>(done.first().first());
+                QCOMPARE(QFileInfo(artifact.path).suffix(), QStringLiteral("png"));
+                QFile file(artifact.path);
+                QVERIFY(file.open(QIODevice::ReadOnly));
+                QCOMPARE(file.readAll(), server.body);
+            } else if (!message.isEmpty()) {
+                QVERIFY2(failed.first().first().toString().contains(message, Qt::CaseInsensitive),
+                         qPrintable(failed.first().first().toString()));
+            }
+        };
+
+        server.redirectTargets.insert("/image.move", "actual.eps");
+        run("move", true);
+        QCOMPARE(server.requests, 2);
+        server.redirectTargets.insert("/image.local-file", "file:///tmp/Fovelle-thumbnail.png");
+        run("local-file", false);
+        QCOMPARE(server.requests, 3);
+        server.redirectTargets.insert("/image.credentials",
+                                      "http://name:secret@127.0.0.1:"
+                                              + QByteArray::number(server.serverPort())
+                                              + "/actual");
+        run("credentials", false);
+        QCOMPARE(server.requests, 4);
+        server.redirectTargets.insert("/image.loop", "/loop-2");
+        server.redirectTargets.insert("/loop-2", "/image.loop#other-fragment");
+        run("loop", false, "redirect");
+        QCOMPARE(server.requests, 6);
+        server.redirectTargets.insert("/image.chain", "/hop-1");
+        for (int hop = 1; hop <= 5; ++hop)
+            server.redirectTargets.insert("/hop-" + QByteArray::number(hop),
+                                          "/hop-" + QByteArray::number(hop + 1));
+        run("chain", false, "redirect");
+        QCOMPARE(server.requests, 12);
+        server.redirectTargets.insert("/image.malformed", "http://[invalid-address");
+        run("malformed", false, "redirect");
+        QCOMPARE(server.requests, 13);
+        server.status = "302 Found";
+        run("missing-location", false, "redirect");
+    }
+
+    void testDownloadRejectsHttpsDowngrade()
+    {
+        QTemporaryDir identity;
+        QVERIFY(identity.isValid());
+        QFile keyFile(identity.filePath("key.pem"));
+        QFile certificateFile(identity.filePath("certificate.pem"));
+        QFile authorityFile(identity.filePath("ca.pem"));
+        const QString authorityKey = identity.filePath("ca.key");
+        const QString request = identity.filePath("request.pem");
+        QFile extensions(identity.filePath("server.ext"));
+        QVERIFY(extensions.open(QIODevice::WriteOnly));
+        QVERIFY(extensions.write("basicConstraints=critical,CA:FALSE\n"
+                                 "keyUsage=critical,digitalSignature,keyEncipherment\n"
+                                 "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n")
+                > 0);
+        extensions.close();
+        const auto openssl = [](const QStringList &arguments) {
+            QProcess process;
+            process.start("/usr/bin/openssl", arguments);
+            return process.waitForFinished(5000) && process.exitStatus() == QProcess::NormalExit
+                    && process.exitCode() == 0;
+        };
+        QVERIFY(openssl({ "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj",
+                          "/CN=Fovelle test CA", "-addext", "basicConstraints=critical,CA:TRUE",
+                          "-addext", "keyUsage=keyCertSign", "-keyout", authorityKey, "-out",
+                          authorityFile.fileName() }));
+        QVERIFY(openssl({ "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
+                          "-keyout", keyFile.fileName(), "-out", request }));
+        QVERIFY(openssl({ "x509", "-req", "-in", request, "-CA", authorityFile.fileName(), "-CAkey",
+                          authorityKey, "-set_serial", "1", "-days", "1", "-extfile",
+                          extensions.fileName(), "-out", certificateFile.fileName() }));
+        QVERIFY(keyFile.open(QIODevice::ReadOnly));
+        QVERIFY(certificateFile.open(QIODevice::ReadOnly));
+        QVERIFY(authorityFile.open(QIODevice::ReadOnly));
+        const QSslCertificate certificate(&certificateFile);
+        const QSslCertificate authority(&authorityFile);
+        const QSslKey key(&keyFile, QSsl::Rsa);
+        QVERIFY(!certificate.isNull() && !authority.isNull() && !key.isNull());
+
+        const auto saved = QSslConfiguration::defaultConfiguration();
+        auto trust = saved;
+        trust.setCaCertificates({ authority });
+        QSslConfiguration::setDefaultConfiguration(trust);
+        const auto restore =
+                qScopeGuard([&] { QSslConfiguration::setDefaultConfiguration(saved); });
+
+        auto tls = saved;
+        tls.setLocalCertificate(certificate);
+        tls.setPrivateKey(key);
+        tls.setPeerVerifyMode(
+                QSslSocket::VerifyNone); // Server does not require a client certificate.
+        QSslServer secure;
+        secure.setSslConfiguration(tls);
+        QVERIFY(secure.listen(QHostAddress::LocalHost));
+        RemediationHttpServer cleartext;
+        cleartext.body = remediationPng();
+        int secureRequests = 0;
+        connect(&secure, &QTcpServer::pendingConnectionAvailable, &secure, [&] {
+            auto *socket = secure.nextPendingConnection();
+            QVERIFY(socket);
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                const auto request = socket->peek(8192);
+                if (!request.contains("\r\n\r\n"))
+                    return;
+                socket->read(request.size());
+                ++secureRequests;
+                if (request.startsWith("GET /valid ")) {
+                    socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
+                                  + QByteArray::number(cleartext.body.size()) + "\r\n\r\n"
+                                  + cleartext.body);
+                } else {
+                    socket->write("HTTP/1.1 302 Found\r\nConnection: close\r\nContent-Length: "
+                                  "0\r\nLocation: "
+                                  + cleartext.url().toEncoded() + "\r\n\r\n");
+                }
+                socket->disconnectFromHost();
+            });
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        });
+        const auto url = [&](const QString &path) {
+            return QUrl(
+                    QStringLiteral("https://127.0.0.1:%1/%2").arg(secure.serverPort()).arg(path));
+        };
+
+        UrlDownload valid;
+        QSignalSpy accepted(&valid, &UrlDownload::succeeded);
+        QSignalSpy firstFailure(&valid, &UrlDownload::failed);
+        valid.start(url("valid"));
+        QTRY_COMPARE_WITH_TIMEOUT(accepted.size() + firstFailure.size(), 1, 5000);
+        QVERIFY2(firstFailure.isEmpty(), qPrintable(firstFailure.value(0).value(0).toString()));
+        UrlDownload downgrade;
+        QSignalSpy delivered(&downgrade, &UrlDownload::succeeded);
+        QSignalSpy denied(&downgrade, &UrlDownload::failed);
+        downgrade.start(url("downgrade"));
+        QTRY_COMPARE_WITH_TIMEOUT(denied.size(), 1, 5000);
+        QVERIFY(denied.first().first().toString().contains("redirect", Qt::CaseInsensitive));
+        QCOMPARE(secureRequests, 2);
+        QCOMPARE(cleartext.requests, 0);
+        QVERIFY(delivered.isEmpty());
+    }
+
+    void testDownloadRejectsUnsafeContent_data()
+    {
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<QByteArray>("headers");
+        QTest::addColumn<QByteArray>("status");
+        QTest::newRow("html") << QByteArray("<html>not a picture</html>")
+                              << QByteArray("Content-Type: image/png\r\n") << QByteArray("200 OK");
+        QTest::newRow("empty") << QByteArray() << QByteArray("Content-Length: 0\r\n")
+                               << QByteArray("200 OK");
+        QTest::newRow("oversized-dimensions")
+                << remediationPng(QSize(4100, 4100)) << QByteArray() << QByteArray("200 OK");
+        QTest::newRow("too-many-frames")
+                << remediationGif(1025) << QByteArray() << QByteArray("200 OK");
+        QTest::newRow("partial-response")
+                << remediationPng() << QByteArray("Content-Range: bytes 0-19/100\r\n")
+                << QByteArray("206 Partial Content");
+        QTest::newRow("ambiguous-length")
+                << remediationPng() << QByteArray("Content-Length: 18446744073709551615\r\n")
+                << QByteArray("200 OK");
+        QTest::newRow("encoding") << qCompress(remediationPng()).mid(4)
+                                  << QByteArray("Content-Encoding: deflate\r\n")
+                                  << QByteArray("200 OK");
+        QTest::newRow("svg-external")
+                << QByteArray("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'>"
+                              "<image href='https://example.invalid/example.png'/></svg>")
+                << QByteArray() << QByteArray("200 OK");
+        QTest::newRow("svg-dtd") << QByteArray(
+                "<!DOCTYPE svg><svg xmlns='http://www.w3.org/2000/svg' "
+                "width='20' height='10'/>")
+                                 << QByteArray() << QByteArray("200 OK");
+    }
+
+    void testDownloadRejectsUnsafeContent()
+    {
+        QFETCH(QByteArray, body);
+        QFETCH(QByteArray, headers);
+        QFETCH(QByteArray, status);
+        const auto temporaries = [] {
+            return QDir(QDir::tempPath()).entryList({ "FovelleDownload-*" }, QDir::Dirs);
+        };
+        const auto baseline = temporaries();
+        RemediationHttpServer server;
+        server.body = body;
+        server.headers = headers;
+        server.status = status;
+        UrlDownload download;
+        QSignalSpy delivered(&download, &UrlDownload::succeeded);
+        QSignalSpy failed(&download, &UrlDownload::failed);
+        download.start(server.url());
+        QTRY_COMPARE_WITH_TIMEOUT(delivered.size() + failed.size(), 1, 3000);
+        QVERIFY(delivered.isEmpty());
+        QCOMPARE(failed.size(), 1);
+        QTRY_COMPARE(temporaries(), baseline);
+    }
+
     void testDownloadLimits()
     {
         for (bool chunked : { false, true })
             for (int length : { 1024, 1025 }) {
                 RemediationHttpServer server;
-                server.body = QByteArray(length, 'x');
+                server.body = remediationPng();
+                QVERIFY(!server.body.isEmpty() && server.body.size() < length);
+                server.body.resize(length, '\0');
                 server.chunked = chunked;
                 UrlDownload::Policy policy;
                 policy.maxBytes = 1024;

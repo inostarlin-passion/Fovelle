@@ -2843,3 +2843,190 @@ void WindowBehaviorTests::testThumbnailStripHandoff()
     QVERIFY(!frames->hitTest(frameItem));
     QCOMPARE(movie.state(), QVMovie::Paused);
 }
+
+void WindowBehaviorTests::testThumbnailFocusGeometry_data()
+{
+    QTest::addColumn<bool>("frames");
+    QTest::addColumn<bool>("native");
+    QTest::newRow("files-qt") << false << false;
+    QTest::newRow("files-native") << false << true;
+    QTest::newRow("frames-qt") << true << false;
+    QTest::newRow("frames-native") << true << true;
+}
+
+void WindowBehaviorTests::testThumbnailFocusGeometry()
+{
+    QFETCH(bool, frames);
+    QFETCH(bool, native);
+    ScopedHDRTestDisplay display;
+    ScopedOptionValues options({ { "theme", int(Qv::Theme::Dark) },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    ThumbnailWindow fixture(2);
+    auto *view = fixture.view;
+    auto *strip = fixture.strip;
+    int index = 0;
+    if (frames) {
+        const auto path = native ? QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/heif-display/PQ.heics")
+                                 : createBase64Image(fixture.dir, "movie", "gif", loopedMenuGif);
+        fixture.window.openFile(path);
+        QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), path);
+        view->setPaused(true);
+        QTRY_VERIFY(view->getLoadedMovie().currentFrameNumber() >= 0);
+        index = view->getLoadedMovie().currentFrameNumber();
+        strip = fixture.window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+        QVERIFY(strip);
+    } else if (!native) {
+        QFile svg(fixture.dir.filePath("00.svg"));
+        QVERIFY(svg.open(QIODevice::WriteOnly));
+        QVERIFY(svg.write("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'/>") > 0);
+        svg.close();
+        fixture.window.openFile(svg.fileName());
+        QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(),
+                     svg.fileName());
+    }
+    QTRY_COMPARE(view->nativePresentation().usesNativeHDRNavigationOverlay(), native);
+    QTRY_VERIFY(strip->available());
+    QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 3000));
+    if (frames)
+        moveToFrameThumbnailBand(fixture.window, *view);
+    else
+        fixture.hover();
+    QTRY_COMPARE(strip->opacity(), 1.0);
+
+    const auto selected = [&] {
+        for (const auto &cell : strip->cells())
+            if (cell.index == index)
+                return cell;
+        return QVThumbnailStrip::Cell();
+    };
+    QVERIFY(!selected().rect.isEmpty());
+    const QRectF preview = selected().rect;
+    const auto borderAtEnds = [&] {
+        const QPixmap capture = native ? fixture.window.screen()->grabWindow(fixture.window.winId())
+                                       : strip->grab();
+        const auto image = capture.toImage();
+        const qreal scale = capture.devicePixelRatio();
+        const QPoint origin = native ? view->viewport()->mapTo(&fixture.window, QPoint())
+                                     : -strip->panelRect().topLeft();
+        const QRectF bounds = preview.translated(origin);
+        const auto hasBrightLine = [&](qreal y) {
+            for (int row = qRound((y - 2) * scale); row <= qRound((y + 2) * scale); ++row) {
+                int bright = 0;
+                for (int x = qRound((bounds.left() + 7) * scale);
+                     x < qRound((bounds.left() + 22) * scale); ++x) {
+                    if (!image.rect().contains(x, row))
+                        return false;
+                    const auto color = image.pixelColor(x, row);
+                    bright += color.red() > 170 && color.green() > 170 && color.blue() > 170;
+                }
+                if (bright > 10 * scale)
+                    return true;
+            }
+            return false;
+        };
+        return hasBrightLine(bounds.top() + 1) && hasBrightLine(bounds.bottom() - 1)
+                && !hasBrightLine(bounds.bottom() + 12);
+    };
+    QTRY_VERIFY(borderAtEnds());
+    strip->focusStrip();
+    QTRY_VERIFY((selected().tileStyle & 2) != 0);
+    const auto focused = selected();
+    const qreal dpr = focused.tile.devicePixelRatio();
+    const QPoint focusEdge(qRound(dpr), qRound(focused.rect.height() / 2 * dpr));
+    QVERIFY(focused.tile.pixelColor(focusEdge).alpha() > 150);
+    const auto caption = thumbnailCaption(focused);
+    QVERIFY(!caption.isNull());
+    QCOMPARE(qAlpha(caption.pixel(qRound(dpr), caption.height() / 2)), 0);
+}
+
+void WindowBehaviorTests::testThumbnailPreviewReuse_data()
+{
+    QTest::addColumn<bool>("frames");
+    QTest::newRow("folder") << false;
+    QTest::newRow("frames") << true;
+}
+
+void WindowBehaviorTests::testThumbnailPreviewReuse()
+{
+    QFETCH(bool, frames);
+    ScopedOptionValues options({ { "thumbnailhoverenabled", false },
+                                 { "framethumbnailhoverenabled", false },
+                                 { "loopfoldersenabled", false },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    ThumbnailWindow fixture(7);
+    fixture.window.resize(760, 485);
+    auto *strip = fixture.strip;
+    if (frames) {
+        const QString path = createBase64Image(fixture.dir, "movie", "gif", loopedMenuGif);
+        fixture.window.openFile(path);
+        QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), path);
+        fixture.view->seekFrame(0);
+        QTRY_COMPARE(fixture.view->getLoadedMovie().currentFrameNumber(), 0);
+        strip = fixture.window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+        QVERIFY(strip);
+    }
+    QTRY_VERIFY(strip->available());
+    QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 3000));
+    const auto key = [&] {
+        for (const auto &cell : strip->cells())
+            if (cell.index == 1 && !cell.preview.isNull())
+                return cell.preview.cacheKey();
+        return qint64(0);
+    };
+    strip->focusStrip();
+    QTRY_VERIFY(key() != 0);
+    const qint64 initial = key();
+    QVERIFY(strip->dismissFocus());
+    strip->focusStrip();
+    QTRY_VERIFY(key() != 0);
+    QCOMPARE(key(), initial);
+    QTRY_COMPARE(strip->opacity(), 1.0);
+    auto *viewport = fixture.view->viewport();
+    const auto scroll = [&](int delta) {
+        const QPoint pos = strip->panelRect().center();
+        QWheelEvent event(pos, viewport->mapToGlobal(pos), { delta, 0 }, { }, Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(viewport, &event);
+    };
+    scroll(-5000);
+    QCOMPARE(key(), 0);
+    scroll(5000);
+    QTRY_VERIFY(key() != 0);
+    QCOMPARE(key(), initial);
+    if (frames) {
+        fixture.window.resize(445, 485);
+        QTRY_VERIFY(key() != 0 && key() != initial);
+        fixture.window.resize(760, 485);
+        QTRY_COMPARE(key(), initial);
+        const auto next =
+                createBase64Image(fixture.dir, "next-animation", "png", tinyAnimatedPngBase64);
+        fixture.window.openFile(next);
+        QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), next);
+        QTRY_VERIFY(strip->available());
+        strip->focusStrip();
+        QTRY_VERIFY(key() != 0 && key() != initial);
+    }
+}
+
+void WindowBehaviorTests::testTitlebarOrdinalSuffix()
+{
+    ScopedOptionValues options({ { "titlebarmode", int(Qv::TitleBarText::Minimal) },
+                                 { "customtitlebartext", "%n - %i/%c" },
+                                 { "sortmode", int(Qv::SortMode::Name) },
+                                 { "sortdescending", false } });
+    ThumbnailWindow fixture(5);
+    QTRY_COMPARE(fixture.window.windowTitle(), QStringLiteral("01.png - 1/5"));
+    fixture.window.openFile(fixture.dir.filePath("05.png"));
+    QTRY_COMPARE(fixture.window.windowTitle(), QStringLiteral("05.png - 5/5"));
+    for (const auto mode : { Qv::TitleBarText::Basic, Qv::TitleBarText::Custom,
+                             Qv::TitleBarText::Practical, Qv::TitleBarText::Verbose }) {
+        ScopedOptionValues format({ { "titlebarmode", int(mode) } });
+        QTRY_VERIFY(fixture.window.windowTitle().endsWith(" - 5/5"));
+        QCOMPARE(fixture.window.windowTitle().count(" - 5/5"), 1);
+    }
+    QTemporaryDir single;
+    const auto path = createTestImage(single, "single", Qt::cyan);
+    QVERIFY(!path.isEmpty());
+    fixture.window.openFile(path);
+    QTRY_COMPARE(fixture.window.windowTitle(), QStringLiteral("single.png - 1/1"));
+}

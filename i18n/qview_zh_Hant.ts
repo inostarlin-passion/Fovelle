@@ -2690,6 +2690,18 @@ You can reenable it in Preferences.</source>
 <context>
     <name>UrlDownload</name>
     <message>
+        <source>Invalid HTTP image response</source>
+        <translation>無效的 HTTP 圖片回應</translation>
+    </message>
+    <message>
+        <source>Invalid or unsafe image redirect</source>
+        <translation>圖片重新導向無效或不安全</translation>
+    </message>
+    <message>
+        <source>Unsupported or oversized remote image</source>
+        <translation>遠端圖片格式不受支援或超出限制</translation>
+    </message>
+    <message>
         <source>Download idle timeout</source>
         <translation>下載等待資料逾時</translation>
     </message>

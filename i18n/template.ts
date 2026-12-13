@@ -3366,6 +3366,18 @@ You can reenable them in the options dialog.</source>
 <context>
     <name>UrlDownload</name>
     <message>
+        <source>Invalid HTTP image response</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Invalid or unsafe image redirect</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Unsupported or oversized remote image</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Cannot create download file</source>
         <translation type="unfinished"></translation>
     </message>

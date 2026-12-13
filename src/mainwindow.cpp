@@ -1944,13 +1944,12 @@ void MainWindow::buildWindowTitle()
             break;
         }
         case Qv::TitleBarText::Practical: {
-            newString = getFileName() + " - " + getImageIndex() + "/" + getImageCount();
+            newString = getFileName();
             break;
         }
         case Qv::TitleBarText::Verbose: {
-            newString = getFileName() + " - " + getImageIndex() + "/" + getImageCount() + " - "
-                    + getImageWidth() + "x" + getImageHeight() + " - " + getFileSize() + " - "
-                    + getZoomLevel();
+            newString = getFileName() + " - " + getImageWidth() + "x" + getImageHeight() + " - "
+                    + getFileSize() + " - " + getZoomLevel();
             break;
         }
         case Qv::TitleBarText::Custom: {
@@ -1991,6 +1990,17 @@ void MainWindow::buildWindowTitle()
             newString += tr(" — Image %1 of %2")
                                  .arg(fileDetails.imageIndex + 1)
                                  .arg(fileDetails.imageCount);
+        QString ordinal;
+        if (graphicsView->thumbnailImageCore().getSourceLifetime() && fileDetails.isPixmapLoaded)
+            ordinal = QStringLiteral("1/1");
+        else if (fileDetails.loadedIndexInFolder >= 0
+                 && fileDetails.loadedIndexInFolder < fileDetails.folderFileInfoList.size())
+            ordinal = getImageIndex() + QLatin1Char('/') + getImageCount();
+        if (!ordinal.isEmpty()) {
+            const QString suffix = QStringLiteral(" - ") + ordinal;
+            if (!newString.endsWith(suffix))
+                newString += suffix;
+        }
     }
 
     const bool titleChanged = newString != windowTitle();

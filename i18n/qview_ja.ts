@@ -2450,6 +2450,18 @@ You can reenable it in Preferences.</source>
 <context>
     <name>UrlDownload</name>
     <message>
+        <source>Invalid HTTP image response</source>
+        <translation>無効な HTTP 画像応答</translation>
+    </message>
+    <message>
+        <source>Invalid or unsafe image redirect</source>
+        <translation>画像のリダイレクトが無効または安全ではありません</translation>
+    </message>
+    <message>
+        <source>Unsupported or oversized remote image</source>
+        <translation>リモート画像の形式が未対応か、上限を超えています</translation>
+    </message>
+    <message>
         <source>Download idle timeout</source>
         <translation>ダウンロードのデータ待機がタイムアウトしました</translation>
     </message>

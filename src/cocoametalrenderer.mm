@@ -1009,7 +1009,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 [thumbnailCellsLayer addSublayer:layer];
                 thumbnailCellLayers.insert(key, layer);
             }
-            layer.frame = thumbnailFrame(tile.rect.translated(-clip.topLeft()), clip.height());
+            // Both visual elements use the flipped cells layer's local coordinates.
+            layer.frame = tile.rect.translated(-clip.topLeft()).toCGRect();
         }
         for (auto it = thumbnailCellLayers.begin(); it != thumbnailCellLayers.end();) {
             if (visible.contains(it.key())) {
@@ -1039,7 +1040,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         const auto clip = thumbnailCellsLayer.frame;
         const qreal panelHeight = CGRectGetHeight(thumbnailLayer.bounds);
         const QPointF clipOrigin(clip.origin.x, panelHeight - CGRectGetMaxY(clip));
-        const auto frame = thumbnailFrame(rect.translated(-clipOrigin), clip.size.height);
+        const auto frame = rect.translated(-clipOrigin).toCGRect();
         if (!CGRectEqualToRect(thumbnailSelectionLayer.frame, frame))
             thumbnailSelectionLayer.frame = frame;
         thumbnailSelectionLayer.hidden = rect.isEmpty();
