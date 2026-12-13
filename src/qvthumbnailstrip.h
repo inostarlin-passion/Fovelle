@@ -10,6 +10,7 @@
 #include <QColor>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QPointer>
 #include <QSet>
 #include <QRectF>
 #include <QTimer>
@@ -30,6 +31,8 @@ class QVThumbnailStrip : public QWidget
     Q_OBJECT
 
 public:
+    enum class Contents { Files, Frames };
+
     enum class PreviewStatus {
         NotRequested,
         Queued,
@@ -53,16 +56,19 @@ public:
         QImage tile;
         qint64 tileSource = 0;
         int tileStyle = -1;
+        QString tileOrdinal;
         bool currentProxy = false;
         QvImage::ResourceReservation previewResources;
         QvImage::ResourceReservation tileResources;
     };
 
     QVThumbnailStrip(QWidget &window, QAbstractScrollArea &view, QVImageCore &core,
-                     ThumbnailPresentation &presentation, std::function<int()> obscuredHeight);
+                     ThumbnailPresentation &presentation, std::function<int()> obscuredHeight,
+                     Contents contents = Contents::Files);
     ~QVThumbnailStrip() override;
 
-    static QList<Cell> layout(const QRectF &viewport, int count, int current, bool loop);
+    static QList<Cell> layout(const QRectF &viewport, int count, int current, bool loop,
+                              bool atTop = false);
     bool available() const;
     bool canOfferFocus() const;
     bool hitTest(const QPoint &pos) const;
@@ -72,6 +78,7 @@ public:
     qreal browseIndex() const { return browsePosition; }
     qreal transitionProgress() const { return selectionProgress; }
     QRect panelRect() const { return isHidden() ? QRect() : panel; }
+    void setPeer(QVThumbnailStrip *other) { peer = other; }
     void focusStrip();
     bool dismissFocus();
     void suppress(bool suppressed);
@@ -129,6 +136,16 @@ private:
     };
 
     QRectF usableViewport() const;
+    bool inHoverBand(const QRectF &area, const QPoint &pos) const;
+    bool peerBlocksHover() const;
+    void retryPeerHover();
+    int entryCount() const;
+    int entryIndex() const;
+    bool entriesReady() const;
+    bool loopEntries() const;
+    bool sameEntry(const Cell &a, const Cell &b) const;
+    void holdCursor(bool hold);
+    void requestFramePreviews();
     int slotAt(const QPoint &pos) const;
     void updatePointer(const QPoint &pos, bool canEnter);
     void animateTo(bool visible);
@@ -162,6 +179,11 @@ private:
     QVImageCore &imageCore;
     ThumbnailPresentation &presentation;
     std::function<int()> obscuredHeight;
+    const bool frameStrip;
+    QPointer<QVThumbnailStrip> peer;
+    QvAsync::Ticket framePreviewTicket;
+    bool resumePlayback = false;
+    bool cursorHeld = false;
     Qv::Theme theme = Qv::Theme::System;
     QList<Cell> visibleCells;
     QRect panel;
@@ -184,6 +206,7 @@ private:
     QRect pendingPreviewDamage;
     std::unique_ptr<ThumbnailWatch> watch;
     QTimer wheelSequenceTimer;
+    QTimer nativeSequenceTimer;
     QVariantAnimation fade;
     QVariantAnimation selectionFade;
     qreal browsePosition = -1;
@@ -206,7 +229,7 @@ private:
     bool fileDragActive = false;
     bool slideshowRunning = false;
     bool focusRequested = false;
-    enum class ScrollOwner { None, Strip, Viewport };
+    enum class ScrollOwner { None, Strip, Viewport, ExpiredStrip };
     WheelMotion phasedWheelMotion;
     WheelMotion unphasedWheelMotion;
     QElapsedTimer unphasedWheelTime;

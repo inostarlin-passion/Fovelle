@@ -614,6 +614,14 @@ private slots:
     void testThumbnailCompact();
     void testThumbnailLoop();
     void testThumbnailHover();
+    void testThumbnailOrdinals();
+    void testFrameThumbnailsPlayback_data();
+    void testFrameThumbnailsPlayback();
+    void testFrameThumbnailsFormats_data();
+    void testFrameThumbnailsFormats();
+    void testFrameThumbnailMenus();
+    void testThumbnailStripHandoff_data();
+    void testThumbnailStripHandoff();
     void testThumbnailHide();
     void testThumbnailHideAcrossWindowBoundary_data();
     void testThumbnailHideAcrossWindowBoundary();
@@ -720,8 +728,8 @@ private slots:
     void testGoMenuNavigationAvailability();
     void testSlideshowNeedsTarget();
     void testAnimationMenuStepping();
-    void testAnimationInfoSeekResumeKeepsZoom_data();
-    void testAnimationInfoSeekResumeKeepsZoom();
+    void testAnimationThumbnailSeekResumeKeepsZoom_data();
+    void testAnimationThumbnailSeekResumeKeepsZoom();
     void testAnimationSpeedMenu();
     void testAnimationPauseMenuAfterFinish();
     void testStartupMenusReadyBeforeEvents();

@@ -4,6 +4,14 @@
 <context>
     <name>ActionManager</name>
     <message>
+        <source>Show Frame Thumbnails on Hover</source>
+        <translation>悬停时显示帧缩略图</translation>
+    </message>
+    <message>
+        <source>Focus Frame Thumbnails</source>
+        <translation>聚焦帧缩略图</translation>
+    </message>
+    <message>
         <source>Convert Format…</source>
         <translation>转换格式…</translation>
     </message>
@@ -1069,10 +1077,6 @@ No write permission or file is read-only.</source>
     <message>
         <source>ƒ/%1</source>
         <translation>ƒ/%1</translation>
-    </message>
-    <message>
-        <source>Frame</source>
-        <translation>帧</translation>
     </message>
 </context>
 <context>
@@ -2471,6 +2475,18 @@ You can reenable it in Preferences.</source>
 </context>
 <context>
     <name>QVThumbnailStrip</name>
+    <message>
+        <source>Frame Thumbnails</source>
+        <translation>帧缩略图</translation>
+    </message>
+    <message>
+        <source>Current frame, %1 of %2</source>
+        <translation>当前帧，第 %1 帧，共 %2 帧</translation>
+    </message>
+    <message>
+        <source>Frame %1 of %2</source>
+        <translation>第 %1 帧，共 %2 帧</translation>
+    </message>
     <message>
         <source>Loading preview</source>
         <translation>正在加载预览</translation>

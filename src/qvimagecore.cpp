@@ -834,8 +834,7 @@ void QVImageCore::seekFrame(int index)
                                          loadedSourceLifetime, pendingPage == 0 ? -1 : pendingPage);
         emit fileNavigationStateChanged();
     } else if (currentFileDetails.isMovieLoaded && !loadInProgress) {
-        loadedMovie.setPaused(true);
-        loadedMovie.jumpToFrame(index);
+        loadedMovie.jumpToFrame(index, true);
     }
 }
 

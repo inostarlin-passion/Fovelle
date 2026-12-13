@@ -441,8 +441,9 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
             leaveComparison();
             return;
         }
-        if (thumbnailStrip && thumbnailStrip->dismissFocus())
-            return;
+        for (auto *strip : { thumbnailStrip, frameThumbnailStrip })
+            if (strip && strip->dismissFocus())
+                return;
         if (windowState().testFlag(Qt::WindowFullScreen))
             exitFullScreen();
         else
@@ -500,6 +501,8 @@ MainWindow::~MainWindow()
     unregisterFromApplication();
     shutdownBackgroundWork();
 
+    delete frameThumbnailStrip;
+    frameThumbnailStrip = nullptr;
     delete thumbnailStrip;
     thumbnailStrip = nullptr;
     delete ui;
@@ -806,20 +809,30 @@ void MainWindow::ensureThumbnailStrip()
 {
     if (thumbnailStrip)
         return;
-    thumbnailStrip = new QVThumbnailStrip(*this, *graphicsView, graphicsView->thumbnailImageCore(),
-                                          graphicsView->nativePresentation(),
-                                          [this] { return getViewportPosition().obscuredHeight; });
-    thumbnailStrip->setTheme(qvApp->getSettingsManager().getEnum<Qv::Theme>("theme"));
-    connect(graphicsView, &QVGraphicsView::fileChanged, thumbnailStrip,
-            &QVThumbnailStrip::imageCommitted);
+    using Contents = QVThumbnailStrip::Contents;
+    auto &settings = qvApp->getSettingsManager();
+    const auto makeStrip = [this, &settings](Contents contents, const char *option, auto signal) {
+        auto *strip = new QVThumbnailStrip(
+                *this, *graphicsView, graphicsView->thumbnailImageCore(),
+                graphicsView->nativePresentation(),
+                [this] { return getViewportPosition().obscuredHeight; }, contents);
+        strip->setTheme(settings.getEnum<Qv::Theme>("theme"));
+        strip->setHoverEnabled(settings.getBoolean(QLatin1String(option)));
+        connect(graphicsView, &QVGraphicsView::fileChanged, strip,
+                &QVThumbnailStrip::imageCommitted);
+        connect(strip, &QVThumbnailStrip::cursorHoldRequested, graphicsView,
+                &QVGraphicsView::holdThumbnailCursor);
+        connect(&settings, signal, strip, &QVThumbnailStrip::setHoverEnabled);
+        return strip;
+    };
+    thumbnailStrip = makeStrip(Contents::Files, "thumbnailhoverenabled",
+                               &SettingsManager::thumbnailHoverChanged);
+    frameThumbnailStrip = makeStrip(Contents::Frames, "framethumbnailhoverenabled",
+                                    &SettingsManager::frameThumbnailHoverChanged);
+    thumbnailStrip->setPeer(frameThumbnailStrip);
+    frameThumbnailStrip->setPeer(thumbnailStrip);
     connect(thumbnailStrip, &QVThumbnailStrip::messageRequested, this,
             &MainWindow::showThumbnailMessage);
-    connect(thumbnailStrip, &QVThumbnailStrip::cursorHoldRequested, graphicsView,
-            &QVGraphicsView::holdThumbnailCursor);
-    thumbnailStrip->setHoverEnabled(
-            qvApp->getSettingsManager().getBoolean("thumbnailhoverenabled"));
-    connect(&qvApp->getSettingsManager(), &SettingsManager::thumbnailHoverChanged, thumbnailStrip,
-            &QVThumbnailStrip::setHoverEnabled);
     connect(thumbnailStrip, &QVThumbnailStrip::overlayGeometryChanged, this, [this] {
         if (navigationBoundaryHint)
             updateNavigationBoundaryHintGeometry();
@@ -1258,10 +1271,9 @@ void MainWindow::ensureInfoDialog()
         });
         const auto &movie = graphicsView->getLoadedMovie();
         connect(&movie, &QVMovie::frameChanged, info, [this](int index) {
-            if (!info->isVisible())
-                return;
             const auto &loaded = graphicsView->getLoadedMovie();
-            info->setSequencePosition(index, loaded.frameCount(), loaded.isTimed());
+            if (info->isVisible() && !loaded.isTimed())
+                info->setSequencePosition(index, loaded.frameCount());
         });
         const QPointer<QVGraphicsView> view(graphicsView);
         info->setColorInfoProvider([view]() {
@@ -1480,8 +1492,9 @@ void MainWindow::fullscreenChanged()
 void MainWindow::beginNativeFullScreenTransition()
 {
     if (!isClosing) {
-        if (thumbnailStrip)
-            thumbnailStrip->suppress(true);
+        for (auto *strip : { thumbnailStrip, frameThumbnailStrip })
+            if (strip)
+                strip->suppress(true);
         if (!isFullScreen() && !isMaximized() && !normalGeometryBeforeFullScreen.isValid())
             normalGeometryBeforeFullScreen = geometry();
         if (qEnvironmentVariableIsSet("FOVELLE_DIAGNOSTIC_LOG"))
@@ -1516,8 +1529,10 @@ void MainWindow::endNativeFullScreenTransition()
         comparison->candidateView()->endFullScreenPanPreservation();
         comparison->scheduleLayout();
     }
-    if (!isClosing && thumbnailStrip)
-        thumbnailStrip->suppress(isComparing());
+    if (!isClosing)
+        for (auto *strip : { thumbnailStrip, frameThumbnailStrip })
+            if (strip)
+                strip->suppress(isComparing());
 }
 
 void MainWindow::pauseChanged()
@@ -1581,9 +1596,11 @@ void MainWindow::settingsUpdated()
         updateNavigationBoundaryHintGeometry();
     }
 
-    if (thumbnailStrip) {
-        thumbnailStrip->setTheme(theme);
-        thumbnailStrip->refresh();
+    for (auto *strip : { thumbnailStrip, frameThumbnailStrip }) {
+        if (strip) {
+            strip->setTheme(theme);
+            strip->refresh();
+        }
     }
 
     // repaint in case background color changed
@@ -1664,13 +1681,22 @@ void MainWindow::focusThumbnails()
         QTimer::singleShot(0, thumbnailStrip, &QVThumbnailStrip::focusStrip);
 }
 
+void MainWindow::focusFrameThumbnails()
+{
+    if (!isComparing() && frameThumbnailStrip)
+        QTimer::singleShot(0, frameThumbnailStrip, &QVThumbnailStrip::focusStrip);
+}
+
 void MainWindow::syncThumbnailActions()
 {
-    if (!thumbnailStrip)
-        return;
     auto &actions = qvApp->getActionManager();
-    for (auto *action : actions.getAllClonesOfAction("focusthumbnails", this))
-        action->setEnabled(!isComparing() && thumbnailStrip->canOfferFocus());
+    const auto sync = [this, &actions](const char *key, QVThumbnailStrip *strip) {
+        const bool enabled = strip && !isComparing() && strip->canOfferFocus();
+        for (auto *action : actions.getAllClonesOfAction(QLatin1String(key), this))
+            action->setEnabled(enabled);
+    };
+    sync("focusthumbnails", thumbnailStrip);
+    sync("focusframethumbnails", frameThumbnailStrip);
 }
 
 void MainWindow::syncFileNavigationActions()
@@ -1870,10 +1896,12 @@ void MainWindow::refreshProperties()
     const QVImageCore::FileDetails &fileDetails = getCurrentFileDetails();
     const auto &movie = graphicsView->getLoadedMovie();
     const int frames = fileDetails.isMovieLoaded ? movie.frameCount() : 0;
-    const int count = fileDetails.imageCount > 1 ? fileDetails.imageCount : frames;
+    const int count = fileDetails.imageCount > 1 ? fileDetails.imageCount
+            : movie.isTimed()                    ? 0
+                                                 : frames;
     const int index =
             fileDetails.imageCount > 1 ? fileDetails.imageIndex : movie.currentFrameNumber();
-    info->setSequencePosition(index, isComparing() ? 0 : count, frames > 1 && movie.isTimed());
+    info->setSequencePosition(index, isComparing() ? 0 : count);
     info->setInfo(fileDetails.fileInfo, fileDetails.dimensions.source, frames,
                   fileDetails.cameraModel);
 }
@@ -2570,9 +2598,11 @@ void MainWindow::toggleComparison()
     if (isClosing || !comparison || !comparison->canStart())
         return;
     cancelSlideshow();
-    if (thumbnailStrip) {
-        thumbnailStrip->dismissFocus();
-        thumbnailStrip->suppress(true);
+    for (auto *strip : { thumbnailStrip, frameThumbnailStrip }) {
+        if (strip) {
+            strip->dismissFocus();
+            strip->suppress(true);
+        }
     }
     hideNavigationButtonsImmediately();
     hideNavigationBoundaryHint();
@@ -2584,8 +2614,10 @@ void MainWindow::leaveComparison()
     if (!isComparing())
         return;
     comparison->leave();
-    if (!isClosing && thumbnailStrip)
-        thumbnailStrip->suppress(false);
+    if (!isClosing)
+        for (auto *strip : { thumbnailStrip, frameThumbnailStrip })
+            if (strip)
+                strip->suppress(false);
     syncThumbnailActions();
 }
 
@@ -2830,8 +2862,9 @@ void MainWindow::toggleSlideshow()
     } else {
         slideshowTimer->stop();
     }
-    if (thumbnailStrip)
-        thumbnailStrip->setSlideshowRunning(isStarting);
+    for (auto *strip : { thumbnailStrip, frameThumbnailStrip })
+        if (strip)
+            strip->setSlideshowRunning(isStarting);
     syncSlideshowAction();
     syncFileNavigationActions();
 }

@@ -12,6 +12,7 @@
 #include <QtCore/qlist.h>
 #include <QtCore/qscopedpointer.h>
 #include <QtGui/qimagereader.h>
+#include <functional>
 #include <memory>
 #include "imageresources.h"
 #include "imagedecoding.h"
@@ -95,7 +96,8 @@ public:
     QImageReader::ImageReaderError lastError() const;
     QString lastErrorString() const;
 
-    bool jumpToFrame(int frameNumber);
+    bool jumpToFrame(int frameNumber, bool pausePlayback = false);
+    std::function<QImage(int, const QSize &)> framePreviewReader() const;
     int loopCount() const;
     int frameCount() const;
     int nextFrameDelay() const;

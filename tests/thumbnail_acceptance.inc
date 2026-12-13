@@ -2325,3 +2325,521 @@ void WindowBehaviorTests::testThumbnailIncrementalDrawing()
             << fixture.strip->tileRasterCount() - tiles
             << fixture.view->nativePresentation().nativeMetalRendererDiagnostics().thumbnailUploadCount - uploads;
 }
+
+namespace {
+QPoint frameThumbnailCenter(QVThumbnailStrip &strip, int index)
+{
+    for (const auto &cell : strip.cells()) {
+        if (cell.index == index && strip.hitTest(cell.rect.center().toPoint()))
+            return cell.rect.center().toPoint();
+    }
+    return { -1, -1 };
+}
+
+QImage thumbnailCaption(const QVThumbnailStrip::Cell &cell)
+{
+    const int start = qCeil(cell.rect.height() * cell.tile.devicePixelRatio());
+    if (start >= cell.tile.height())
+        return { };
+    return cell.tile.copy(0, start, cell.tile.width(), cell.tile.height() - start);
+}
+
+void verifyThumbnailCaption(const QVThumbnailStrip::Cell &cell)
+{
+    const auto image = thumbnailCaption(cell);
+    QVERIFY(!image.isNull());
+    QRect ink;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            if (qAlpha(image.pixel(x, y)) > 110)
+                ink |= QRect(x, y, 1, 1);
+        }
+    }
+    QVERIFY(!ink.isEmpty());
+    QVERIFY(qAbs(ink.center().x() - image.rect().center().x()) <= 2);
+    QVERIFY(ink.top() > 0 && ink.bottom() < image.height() - 1);
+}
+
+void moveToFrameThumbnailBand(MainWindow &window, QVGraphicsView &view)
+{
+    auto *viewport = view.viewport();
+    const int y = qMax(0,
+                       QVCocoaFunctions::getObscuredHeight(window.windowHandle())
+                               - viewport->mapTo(&window, QPoint()).y());
+    sendMouseMove(viewport, QPoint(viewport->width() / 2, y + 3));
+}
+} // namespace
+
+void WindowBehaviorTests::testThumbnailOrdinals()
+{
+    ScopedOptionValues options({ { "loopfoldersenabled", false } });
+    ThumbnailWindow fixture(5);
+    QTRY_VERIFY(fixture.strip->available());
+    QTest::qWait(350);
+    fixture.hover();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    QTRY_VERIFY(fixture.strip->previewCount() >= 3);
+    QHash<int, QImage> captions;
+    for (const auto &cell : fixture.strip->cells()) {
+        if (cell.index < 0) {
+            QVERIFY(cell.tile.isNull());
+            continue;
+        }
+        verifyThumbnailCaption(cell);
+        QCOMPARE(cell.tileOrdinal, QStringLiteral("%1/5").arg(cell.index + 1));
+        QVERIFY(fixture.strip->panelRect().contains(
+                cell.rect.bottomLeft().toPoint()
+                + QPoint(0, thumbnailCaption(cell).height() / cell.tile.devicePixelRatio() - 1)));
+        captions.insert(cell.index, thumbnailCaption(cell));
+    }
+    QVERIFY(captions.contains(0) && captions.contains(1));
+    QVERIFY(captions[0] != captions[1]);
+
+    QVERIFY(!createTestImage(fixture.dir, "06", Qt::cyan).isEmpty());
+    QTRY_COMPARE(fixture.window.getCurrentFileDetails().folderFileInfoList.size(), 6);
+    QTRY_VERIFY([&] {
+        for (const auto &cell : fixture.strip->cells())
+            if (cell.index == 0)
+                return cell.tileOrdinal == "1/6" && !thumbnailCaption(cell).isNull()
+                        && thumbnailCaption(cell) != captions[0];
+        return false;
+    }());
+    QVERIFY(sendThumbnailWheel(fixture, fixture.strip->panelRect().center(), QPoint(-3000, 0),
+                               QPoint()));
+    QTRY_COMPARE(fixture.strip->browseIndex(), 5.0);
+    const auto lastPainted = [&] {
+        return std::find_if(
+                fixture.strip->cells().cbegin(), fixture.strip->cells().cend(),
+                [](const auto &cell) { return cell.index == 5 && !cell.tile.isNull(); });
+    };
+    QTRY_VERIFY(lastPainted() != fixture.strip->cells().cend());
+    verifyThumbnailCaption(*lastPainted());
+    QCOMPARE(lastPainted()->tileOrdinal, QStringLiteral("6/6"));
+}
+
+void WindowBehaviorTests::testFrameThumbnailsPlayback_data()
+{
+    QTest::addColumn<QString>("scenario");
+    for (const auto *scenario : { "running", "paused", "ended", "choose", "replace" })
+        QTest::newRow(scenario) << QString::fromLatin1(scenario);
+}
+
+void WindowBehaviorTests::testFrameThumbnailsPlayback()
+{
+    QFETCH(QString, scenario);
+    ScopedOptionValues options({ { "framethumbnailhoverenabled", true },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    QTemporaryDir dir;
+    const auto path = createBase64Image(dir, "movie", "gif",
+                                        scenario == "ended" ? finiteMenuGif : loopedMenuGif);
+    const auto replacement = createTestImage(dir, "replacement", Qt::magenta);
+    QVERIFY(!path.isEmpty() && !replacement.isEmpty());
+    MainWindow window;
+    ReviewWindowScope scope(window);
+    window.resize(760, 520);
+    window.show();
+    window.raise();
+    window.activateWindow();
+    window.openFile(path);
+    auto *view = window.graphicsView;
+    auto *viewport = view->viewport();
+    const auto &movie = view->getLoadedMovie();
+    QTRY_VERIFY(window.getIsMovieLoaded() && movie.currentFrameNumber() >= 0);
+    window.raise();
+    window.activateWindow();
+    nativeActivateTestWindow(window.windowHandle());
+    QTRY_VERIFY(window.isActiveWindow());
+    if (scenario == "ended") {
+        QTRY_COMPARE(movie.state(), QVMovie::NotRunning);
+    } else if (scenario == "paused") {
+        view->seekFrame(2);
+        QTRY_COMPARE(movie.currentFrameNumber(), 2);
+    } else {
+        QCOMPARE(movie.state(), QVMovie::Running);
+    }
+
+    auto *strip = window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+    QVERIFY(strip);
+    QTRY_VERIFY(strip->available());
+    QTest::qWait(150);
+    QTRY_VERIFY([&] {
+        if (strip->opacity() == 1.0)
+            return true;
+        moveToFrameThumbnailBand(window, *view);
+        return false;
+    }());
+    QCOMPARE(movie.state(), scenario == "ended" ? QVMovie::NotRunning : QVMovie::Paused);
+    const int shownFrame = movie.currentFrameNumber();
+    const auto isMarkedCurrent = [&](int index) {
+        const auto name = QVThumbnailStrip::tr("Current frame, %1 of %2")
+                                  .arg(index + 1)
+                                  .arg(movie.frameCount());
+        for (auto *button : strip->findChildren<QPushButton *>())
+            if (button->isVisible() && button->accessibleName() == name)
+                return true;
+        return false;
+    };
+    QVERIFY(isMarkedCurrent(shownFrame));
+    QVERIFY(frameThumbnailCenter(*strip, shownFrame).x() >= 0);
+    QVERIFY(qAbs(frameThumbnailCenter(*strip, shownFrame).x() - strip->panelRect().center().x())
+            <= 1);
+    QVERIFY(strip->panelRect().center().y() < viewport->height() / 2);
+    QSignalSpy frameChanges(&movie, &QVMovie::frameChanged);
+    QTest::qWait(780);
+    QCOMPARE(movie.currentFrameNumber(), shownFrame);
+    QVERIFY(frameChanges.isEmpty());
+
+    int finalFrame = shownFrame;
+    if (scenario == "choose") {
+        finalFrame = shownFrame == 0 ? 1 : shownFrame - 1;
+        const auto pos = frameThumbnailCenter(*strip, finalFrame);
+        QVERIFY(pos.x() >= 0);
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, pos);
+        QTRY_COMPARE(movie.currentFrameNumber(), finalFrame);
+        QVERIFY(isMarkedCurrent(finalFrame));
+        QVERIFY(frameThumbnailCenter(*strip, finalFrame).x() >= 0);
+    } else if (scenario == "running") {
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier,
+                          frameThumbnailCenter(*strip, shownFrame));
+        QCOMPARE(movie.state(), QVMovie::Paused);
+    } else if (scenario == "replace") {
+        window.openFile(replacement);
+        QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), replacement);
+        QVERIFY(!window.getIsMovieLoaded());
+    }
+    sendMouseMove(viewport, viewport->rect().center());
+    if (scenario == "running" && !QVCocoaFunctions::reduceThumbnailMotion()) {
+        QTRY_VERIFY(strip->opacity() > 0 && strip->opacity() < 1);
+        QCOMPARE(movie.state(), QVMovie::Paused);
+        sendMouseMove(viewport, strip->panelRect().center());
+        QTRY_COMPARE(strip->opacity(), 1.0);
+        QCOMPARE(movie.currentFrameNumber(), shownFrame);
+        QCOMPARE(movie.state(), QVMovie::Paused);
+        sendMouseMove(viewport, viewport->rect().center());
+    }
+    QTRY_COMPARE(strip->opacity(), 0.0);
+    if (scenario == "running") {
+        QCOMPARE(movie.state(), QVMovie::Running);
+        QTRY_VERIFY(movie.currentFrameNumber() != shownFrame);
+    } else if (scenario == "choose" || scenario == "paused") {
+        QCOMPARE(movie.state(), QVMovie::Paused);
+        QCOMPARE(movie.currentFrameNumber(), finalFrame);
+    } else {
+        QCOMPARE(movie.state(), QVMovie::NotRunning);
+    }
+}
+
+void WindowBehaviorTests::testFrameThumbnailsFormats_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QByteArray>("encoded");
+    QTest::addColumn<int>("count");
+    QTest::addColumn<bool>("native");
+    QTest::newRow("gif") << QString("animation.gif") << loopedMenuGif << 6 << false;
+    QTest::newRow("apng") << QString("animation.png")
+                          << QByteArray(
+                                     "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+"
+                                     "AAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAAEAAAABAAAAAAAA"
+                                     "AAAAAcACgAA2DL2QQAAABJJREFUeJxj+M/A8B8ZM5AuAAA8QB/"
+                                     "h4IF3tAAAABpmY1RMAAAAAQAAAAQAAAAEAAAAAAAAAAAABwAKAABDQRyVAAAA"
+                                     "FWZkQVQAAAACeJxjYGD4/x8VkywAABxgH+FbSn1JAAAAAElFTkSuQmCC")
+                          << 2 << false;
+    QTest::newRow("webp")
+            << QString("animation.webp")
+            << QByteArray("UklGRoQAAABXRUJQVlA4WAoAAAACAAAABwAABQAAQU5JTQYAAAAAAAAAAwBBTk1GKAAAAAAA"
+                          "AAAAAAcAAAUAAB4AAAJWUDhMDwAAAC8HQAEABxD9j/4HIqL/"
+                          "AQBBTk1GKAAAAAAAAAAAAAcAAAUAAFoAAABWUDhMDwAAAC8HQAEABxDR//4HIqL/AQA=")
+            << 2 << false;
+    QTest::newRow("heics") << QString("PQ.heics") << QByteArray() << 3 << true;
+    QTest::newRow("avifs") << QString("PQ-rotated.avifs") << QByteArray() << 3 << true;
+}
+
+void WindowBehaviorTests::testFrameThumbnailsFormats()
+{
+    QFETCH(QString, name);
+    QFETCH(QByteArray, encoded);
+    QFETCH(int, count);
+    QFETCH(bool, native);
+    std::optional<ScopedHDRTestDisplay> display;
+    if (native)
+        display.emplace();
+    ScopedOptionValues options({ { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    QTemporaryDir dir;
+    const QFileInfo source(name);
+    const auto path = encoded.isEmpty()
+            ? QStringLiteral(FOVELLE_TEST_FIXTURE_DIR) + "/heif-display/" + name
+            : createBase64Image(dir, source.completeBaseName(), source.suffix(), encoded);
+    QVERIFY(!path.isEmpty());
+    MainWindow window;
+    ReviewWindowScope scope(window);
+    window.resize(720, 510);
+    window.show();
+    window.raise();
+    window.activateWindow();
+    window.openFile(path);
+    auto *view = window.graphicsView;
+    const auto &movie = view->getLoadedMovie();
+    QTRY_VERIFY(window.getIsMovieLoaded() && movie.currentFrameNumber() >= 0);
+    QCOMPARE(movie.frameCount(), count);
+    view->seekFrame(0);
+    QTRY_COMPARE(movie.currentFrameNumber(), 0);
+    window.raise();
+    window.activateWindow();
+    nativeActivateTestWindow(window.windowHandle());
+    QTRY_VERIFY(window.isActiveWindow());
+    auto *strip = window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+    QVERIFY(strip);
+    QTRY_VERIFY(strip->available());
+    QTest::qWait(150);
+    QTRY_VERIFY([&] {
+        if (strip->opacity() == 1.0)
+            return true;
+        moveToFrameThumbnailBand(window, *view);
+        return false;
+    }());
+    QTRY_VERIFY(strip->previewCount() >= 2);
+    if (native) {
+        QTRY_VERIFY(view->nativePresentation().usesNativeHDRNavigationOverlay());
+        QTRY_VERIFY(
+                view->nativePresentation().nativeMetalRendererDiagnostics().nativeThumbnailVisible);
+    }
+
+    QList<QColor> colors;
+    for (const auto &cell : strip->cells()) {
+        if (cell.index >= 0) {
+            verifyThumbnailCaption(cell);
+            QCOMPARE(cell.tileOrdinal, QStringLiteral("%1/%2").arg(cell.index + 1).arg(count));
+        }
+        if (cell.preview.isNull())
+            continue;
+        colors.append(cell.preview.pixelColor(cell.preview.rect().center()));
+    }
+    QVERIFY(std::any_of(colors.begin(), colors.end(),
+                        [&](QColor color) { return color != colors.first(); }));
+
+    auto *viewport = view->viewport();
+    QWheelEvent wheel(strip->panelRect().center(),
+                      viewport->mapToGlobal(strip->panelRect().center()), QPoint(-3000, 0),
+                      QPoint(), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(viewport, &wheel);
+    QTRY_COMPARE(strip->browseIndex(), qreal(count - 1));
+    const auto last = frameThumbnailCenter(*strip, count - 1);
+    QVERIFY(last.x() >= 0);
+    QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, last);
+    QTRY_COMPARE(movie.currentFrameNumber(), count - 1);
+    QCOMPARE(movie.state(), QVMovie::Paused);
+}
+
+void WindowBehaviorTests::testFrameThumbnailMenus()
+{
+    ScopedOptionValues options(
+            { { "thumbnailhoverenabled", true }, { "framethumbnailhoverenabled", true } });
+    ThumbnailWindow fixture;
+    auto &actions = qvApp->getActionManager();
+    const auto hoverActions = actions.getAllClonesOfAction("framethumbnailhover", &fixture.window);
+    QVERIFY(!hoverActions.isEmpty());
+    auto *hover = hoverActions.first();
+    QVERIFY(hover->isCheckable() && hover->isChecked());
+    const auto focus = actions.getAllClonesOfAction("focusframethumbnails", &fixture.window);
+    QVERIFY(!focus.isEmpty());
+    QVERIFY(!focus.first()->isEnabled());
+    const auto path = createBase64Image(fixture.dir, "animation", "gif", loopedMenuGif);
+    fixture.window.openFile(path);
+    QTRY_VERIFY(focus.first()->isEnabled());
+    auto *strip = fixture.window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+    QVERIFY(strip);
+    hover->trigger();
+    QVERIFY(!qvApp->getSettingsManager().getBoolean("framethumbnailhoverenabled"));
+    QVERIFY(qvApp->getSettingsManager().getBoolean("thumbnailhoverenabled"));
+    moveToFrameThumbnailBand(fixture.window, *fixture.view);
+    QTest::qWait(300);
+    QCOMPARE(strip->opacity(), 0.0);
+    fixture.hover(false);
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    focus.first()->trigger();
+    QTRY_COMPARE(strip->opacity(), 1.0);
+    QCOMPARE(fixture.strip->opacity(), 0.0);
+    QTest::keyClick(fixture.view->viewport(), Qt::Key_Escape);
+    QCOMPARE(strip->opacity(), 0.0);
+
+    QCOMPARE(hover->text(), ActionManager::tr("Show Frame Thumbnails on Hover"));
+    QCOMPARE(focus.first()->text(), ActionManager::tr("Focus Frame Thumbnails"));
+#ifdef FOVELLE_TRANSLATIONS_DIR
+    const char *language[] = { "zh_Hans", "zh_Hant", "ja", "es" };
+    for (const auto *code : language) {
+        QTranslator catalog;
+        QVERIFY(catalog.load(QStringLiteral(FOVELLE_TRANSLATIONS_DIR "/qview_%1.qm").arg(code)));
+        const QString show = catalog.translate("ActionManager", "Show Frame Thumbnails on Hover");
+        const QString select = catalog.translate("ActionManager", "Focus Frame Thumbnails");
+        QVERIFY(!show.isEmpty() && !select.isEmpty() && show != select);
+        QVERIFY(show != catalog.translate("ActionManager", "Show Thumbnails on Hover"));
+        QVERIFY(select != catalog.translate("ActionManager", "Focus Thumbnails"));
+    }
+#endif
+
+    const auto collection =
+            QStringLiteral(FOVELLE_TEST_FIXTURE_DIR) + "/heif-display/PQ-collection.heic";
+    fixture.window.openFile(collection);
+    QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), collection);
+    const auto &movie = fixture.view->getLoadedMovie();
+    QCOMPARE(movie.frameCount(), 3);
+    QVERIFY(!movie.isTimed());
+    QVERIFY(!focus.first()->isEnabled());
+    fixture.window.showFileInfo();
+    auto *dialog = fixture.window.findChild<QVInfoDialog *>();
+    QVERIFY(dialog && dialog->isVisible());
+    auto *slider = dialog->findChild<QSlider *>();
+    QVERIFY(slider && slider->isVisible());
+    QCOMPARE(slider->accessibleName(), QVInfoDialog::tr("Image"));
+}
+
+void WindowBehaviorTests::testThumbnailStripHandoff_data()
+{
+    QTest::addColumn<QByteArray>("input");
+    for (const auto *name : { "keyboard", "press", "wheel", "native-pan", "missing-end",
+                              "native-missing-end", "rapid-hover" })
+        QTest::newRow(name) << QByteArray(name);
+}
+
+void WindowBehaviorTests::testThumbnailStripHandoff()
+{
+    QFETCH(QByteArray, input);
+    const bool missingEnd = input.endsWith("missing-end");
+    const bool nativePan = input.startsWith("native-");
+    ScopedOptionValues options({ { "thumbnailhoverenabled", true },
+                                 { "framethumbnailhoverenabled", true },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    ThumbnailWindow fixture(5);
+    fixture.window.resize(760, 260);
+    const auto gif = createBase64Image(fixture.dir, "00", "gif", loopedMenuGif);
+    QVERIFY(!gif.isEmpty());
+    fixture.window.openFile(gif);
+    auto *view = fixture.view;
+    auto *viewport = view->viewport();
+    auto *files = fixture.strip;
+    auto *frames = fixture.window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+    QVERIFY(frames);
+    const auto &movie = view->getLoadedMovie();
+    QTRY_VERIFY(frames->available() && files->available());
+    view->seekFrame(2);
+    QTRY_COMPARE(movie.currentFrameNumber(), 2);
+    fixture.hover();
+    QTRY_COMPARE(files->opacity(), 1.0);
+    const QRect filePanel = files->panelRect();
+    const QPoint fileItem = filePanel.center();
+    const QPoint bottom(viewport->width() / 2, viewport->height() - 3);
+    QVERIFY(files->hitTest(fileItem));
+
+    if (input == "rapid-hover") {
+        view->setPaused(false);
+        QCOMPARE(movie.state(), QVMovie::Running);
+        for (int i = 0; i < 5; ++i) {
+            moveToFrameThumbnailBand(fixture.window, *view);
+            QTest::qWait(15);
+            QVERIFY(files->opacity() == 0 || frames->opacity() == 0);
+            sendMouseMove(viewport, bottom);
+            QTest::qWait(15);
+            QVERIFY(files->opacity() == 0 || frames->opacity() == 0);
+        }
+        QTRY_COMPARE(files->opacity(), 1.0);
+        QCOMPARE(frames->opacity(), 0.0);
+        moveToFrameThumbnailBand(fixture.window, *view);
+        QTRY_COMPARE(frames->opacity(), 1.0);
+        QCOMPARE(files->opacity(), 0.0);
+        QCOMPARE(movie.state(), QVMovie::Paused);
+        sendMouseMove(viewport, bottom);
+        QTRY_COMPARE(files->opacity(), 1.0);
+        QCOMPARE(frames->opacity(), 0.0);
+        QCOMPARE(movie.state(), QVMovie::Running);
+        QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), gif);
+        return;
+    }
+
+    const auto focusFrame = windowMenuAction(fixture.window, "focusframethumbnails");
+    const auto focusFile = windowMenuAction(fixture.window, "focusthumbnails");
+    QVERIFY(focusFrame && focusFrame->isEnabled() && focusFile && focusFile->isEnabled());
+    if (input == "keyboard") {
+        focusFile->trigger();
+        QTest::qWait(30);
+    } else if (input == "press") {
+        QTest::mousePress(viewport, Qt::LeftButton, Qt::NoModifier, fileItem);
+    } else if (nativePan) {
+        QVERIFY(sendNativeGesture(view, Qt::BeginNativeGesture, fileItem));
+        QVERIFY(sendNativeGesture(view, Qt::PanNativeGesture, fileItem, 0, QPointF(-76, 0)));
+    } else {
+        QVERIFY(sendThumbnailWheel(fixture, fileItem, { }, { }, Qt::ScrollBegin));
+        QVERIFY(sendThumbnailWheel(fixture, fileItem, QPoint(-76, 0), { }, Qt::ScrollUpdate));
+    }
+
+    if (input == "press") {
+        sendMouseMove(viewport, QPoint(viewport->width() / 2, 42), Qt::LeftButton);
+    } else {
+        moveToFrameThumbnailBand(fixture.window, *view);
+    }
+    QTest::qWait(260);
+    QCOMPARE(frames->opacity(), 0.0);
+
+    if (missingEnd) {
+        QTRY_COMPARE(frames->opacity(), 1.0);
+    } else {
+        focusFrame->trigger();
+        QTRY_COMPARE(frames->opacity(), 1.0);
+    }
+    QCOMPARE(files->opacity(), 0.0);
+    const QRect overlap = filePanel.intersected(frames->panelRect());
+    QVERIFY(!overlap.isEmpty());
+    const QPoint sharedPoint = overlap.center();
+    QVERIFY(frames->hitTest(sharedPoint));
+    QVERIFY(!files->hitTest(sharedPoint));
+    const QPoint frameItem = frameThumbnailCenter(*frames, 2);
+    QVERIFY(frames->hitTest(frameItem));
+
+    if (missingEnd) {
+        const auto position = frames->browseIndex();
+        if (nativePan) {
+            QVERIFY(sendNativeGesture(view, Qt::PanNativeGesture, frameItem, 0, QPointF(-76, 0)));
+            QVERIFY(sendNativeGesture(view, Qt::EndNativeGesture, frameItem));
+        } else {
+            QVERIFY(sendThumbnailWheel(fixture, frameItem, QPoint(-76, 0), { }, Qt::ScrollUpdate));
+            QVERIFY(sendThumbnailWheel(fixture, frameItem, { }, { }, Qt::ScrollEnd));
+            QVERIFY(sendThumbnailWheel(fixture, frameItem, QPoint(-76, 0), { },
+                                       Qt::ScrollMomentum));
+        }
+        QCOMPARE(frames->browseIndex(), position);
+    } else if (input == "press") {
+        QTest::mouseRelease(viewport, Qt::LeftButton, Qt::NoModifier, frameItem);
+    } else if (input == "wheel") {
+        const auto position = frames->browseIndex();
+        QVERIFY(sendThumbnailWheel(fixture, frameItem, QPoint(-76, 0), { }, Qt::ScrollUpdate));
+        QVERIFY(sendThumbnailWheel(fixture, frameItem, { }, { }, Qt::ScrollEnd));
+        QVERIFY(sendThumbnailWheel(fixture, frameItem, QPoint(-76, 0), { }, Qt::ScrollMomentum));
+        QCOMPARE(frames->browseIndex(), position);
+        QVERIFY(sendThumbnailWheel(fixture, frameItem, { }, { }, Qt::ScrollBegin));
+        QVERIFY(sendThumbnailWheel(fixture, frameItem, QPoint(-76, 0), { }, Qt::ScrollUpdate));
+        QVERIFY(frames->browseIndex() > position);
+        QVERIFY(sendThumbnailWheel(fixture, frameItem, { }, { }, Qt::ScrollEnd));
+    } else if (nativePan) {
+        const auto position = frames->browseIndex();
+        QVERIFY(sendNativeGesture(view, Qt::PanNativeGesture, frameItem, 0, QPointF(-76, 0)));
+        QVERIFY(sendNativeGesture(view, Qt::EndNativeGesture, frameItem));
+        QCOMPARE(frames->browseIndex(), position);
+        QVERIFY(sendNativeGesture(view, Qt::BeginNativeGesture, frameItem));
+        QVERIFY(sendNativeGesture(view, Qt::PanNativeGesture, frameItem, 0, QPointF(-76, 0)));
+        QVERIFY(frames->browseIndex() > position);
+        QVERIFY(sendNativeGesture(view, Qt::EndNativeGesture, frameItem));
+    }
+    QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), gif);
+    QCOMPARE(movie.currentFrameNumber(), 2);
+
+    if (!missingEnd) {
+        sendMouseMove(viewport, bottom);
+        QTest::qWait(260);
+        QCOMPARE(frames->opacity(), 1.0);
+        QCOMPARE(files->opacity(), 0.0);
+    }
+    focusFile->trigger();
+    QTRY_COMPARE(files->opacity(), 1.0);
+    QCOMPARE(frames->opacity(), 0.0);
+    QVERIFY(!frames->hitTest(frameItem));
+    QCOMPARE(movie.state(), QVMovie::Paused);
+}

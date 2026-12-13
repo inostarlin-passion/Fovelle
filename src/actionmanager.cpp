@@ -44,6 +44,11 @@ ActionManager::ActionManager(QObject *parent) : QObject(parent)
                 for (auto *action : getAllClonesOfAction("thumbnailhover"))
                     action->setChecked(enabled);
             });
+    connect(&qvApp->getSettingsManager(), &SettingsManager::frameThumbnailHoverChanged, this,
+            [this](bool enabled) {
+                for (auto *action : getAllClonesOfAction("framethumbnailhover"))
+                    action->setChecked(enabled);
+            });
     markConstruction("actions-ready");
 
     recentsSaveTimer = new QTimer(this);
@@ -331,6 +336,9 @@ QMenu *ActionManager::buildViewMenu(QWidget *parent)
     auto *hover = addCloneOfAction(viewMenu, "thumbnailhover");
     hover->setChecked(qvApp->getSettingsManager().getBoolean("thumbnailhoverenabled"));
     addCloneOfAction(viewMenu, "focusthumbnails")->setEnabled(false);
+    auto *frameHover = addCloneOfAction(viewMenu, "framethumbnailhover");
+    frameHover->setChecked(qvApp->getSettingsManager().getBoolean("framethumbnailhoverenabled"));
+    addCloneOfAction(viewMenu, "focusframethumbnails")->setEnabled(false);
     viewMenu->addSeparator();
     addCloneOfAction(viewMenu, "compare");
     addCloneOfAction(viewMenu, "comparezoom");
@@ -632,8 +640,9 @@ void ActionManager::actionTriggered(QAction *triggeredAction)
 
     // For some actions, do not look for a relevant window
     QStringList windowlessActions = {
-        "newwindow",       "quit",    "clearrecents", "open",           "about",       "options",
-        "projecthomepage", "website", "checkupdates", "thumbnailhover", "batchconvert"
+        "newwindow",    "quit",           "clearrecents",        "open",
+        "about",        "options",        "projecthomepage",     "website",
+        "checkupdates", "thumbnailhover", "framethumbnailhover", "batchconvert"
     };
     for (const auto &actionName : std::as_const(windowlessActions)) {
         if (key == actionName) {
@@ -681,11 +690,11 @@ void ActionManager::actionTriggered(QAction *triggeredAction, MainWindow *releva
         QDesktopServices::openUrl(QUrl(QStringLiteral("https://fovelle-viewer.onrender.com/")));
     } else if (key == "checkupdates") {
         qvApp->getUpdateChecker().check(true);
-    } else if (key == "thumbnailhover") {
+    } else if (key == "thumbnailhover" || key == "framethumbnailhover") {
         auto &settingsManager = qvApp->getSettingsManager();
         QSettings settings;
-        settings.setValue(QStringLiteral("options/thumbnailhoverenabled"),
-                          !settingsManager.getBoolean("thumbnailhoverenabled"));
+        const QString option = key + QStringLiteral("enabled");
+        settings.setValue(QStringLiteral("options/") + option, !settingsManager.getBoolean(option));
         settingsManager.loadSettings();
     } else if (key == "clearrecents") {
         qvApp->getActionManager().clearRecentsList();
@@ -753,6 +762,8 @@ void ActionManager::actionTriggered(QAction *triggeredAction, MainWindow *releva
         relevantWindow->setWindowSize(true, true);
     } else if (key == "focusthumbnails") {
         relevantWindow->focusThumbnails();
+    } else if (key == "focusframethumbnails") {
+        relevantWindow->focusFrameThumbnails();
     } else if (key == "compare") {
         relevantWindow->toggleComparison();
     } else if (key == "comparezoom") {
@@ -939,6 +950,14 @@ void ActionManager::initializeActionLibrary()
     auto *focusThumbnails = new QAction(tr("Focus Thumbnails"));
     focusThumbnails->setData({ "thumbnaildisable" });
     actionLibrary.insert("focusthumbnails", focusThumbnails);
+
+    auto *frameThumbnailHover = new QAction(tr("Show Frame Thumbnails on Hover"));
+    frameThumbnailHover->setCheckable(true);
+    actionLibrary.insert("framethumbnailhover", frameThumbnailHover);
+
+    auto *focusFrameThumbnails = new QAction(tr("Focus Frame Thumbnails"));
+    focusFrameThumbnails->setData({ "thumbnaildisable" });
+    actionLibrary.insert("focusframethumbnails", focusFrameThumbnails);
 
     const auto compareAction = [this](const QString &key, const QString &label, bool checkable) {
         auto *action = new QAction(label);

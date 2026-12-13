@@ -1103,10 +1103,47 @@ bool QVMovie::jumpToPreviousFrame()
     return d->stepFrame(-1);
 }
 
-bool QVMovie::jumpToFrame(int frameNumber)
+bool QVMovie::jumpToFrame(int frameNumber, bool pausePlayback)
 {
     Q_D(QVMovie);
+    if (pausePlayback) {
+        const int count = frameCount();
+        if (frameNumber < 0 || (count > 0 && frameNumber >= count))
+            return false;
+        if (d->movieState == NotRunning && d->currentFrameNumber >= 0)
+            d->enterState(Paused);
+        else
+            setPaused(true);
+    }
     return d->jumpToFrame(frameNumber);
+}
+
+std::function<QImage(int, const QSize &)> QVMovie::framePreviewReader() const
+{
+    Q_D(const QVMovie);
+    auto decoder = std::make_shared<AsyncMovieDecoder>();
+    decoder->sourceLifetime = d->sourceLifetime;
+    decoder->path = d->absoluteFilePath;
+    decoder->version = d->sourceVersion;
+    decoder->canvas = d->canvas;
+    decoder->nativeFrames = d->nativeAnimation && d->nativeAnimation->hasNativeFrames();
+    return [decoder](int index, const QSize &size) {
+        const auto forecast =
+                ImageDecoding::estimate(decoder->canvas, decoder->nativeFrames ? 32 : 16, 64);
+        const auto resources = QvImage::reserveResources(
+                forecast.state == ImageDecoding::SizeState::Known ? forecast.bytes
+                                                                  : 32ULL * 1024 * 1024,
+                true);
+        if (!resources || QvAsync::isCanceled())
+            return QImage();
+        const auto frame = decoder->read(index);
+        if ((!decoder->version.isEmpty() && QvFile::version(decoder->path) != decoder->version)
+            || QvAsync::isCanceled())
+            return QImage();
+        if (frame.image.width() > size.width() || frame.image.height() > size.height())
+            return frame.image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        return frame.image;
+    };
 }
 
 int QVMovie::loopCount() const

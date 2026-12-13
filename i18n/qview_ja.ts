@@ -4,6 +4,14 @@
 <context>
     <name>ActionManager</name>
     <message>
+        <source>Show Frame Thumbnails on Hover</source>
+        <translation>ホバー時にフレームのサムネイルを表示</translation>
+    </message>
+    <message>
+        <source>Focus Frame Thumbnails</source>
+        <translation>フレームのサムネイルにフォーカス</translation>
+    </message>
+    <message>
         <source>Convert Format…</source>
         <translation>形式を変換…</translation>
     </message>
@@ -1070,10 +1078,6 @@ No write permission or file is read-only.</source>
     <message>
         <source>ƒ/%1</source>
         <translation>ƒ/%1</translation>
-    </message>
-    <message>
-        <source>Frame</source>
-        <translation>フレーム</translation>
     </message>
 </context>
 <context>
@@ -2472,6 +2476,18 @@ You can reenable it in Preferences.</source>
 </context>
 <context>
     <name>QVThumbnailStrip</name>
+    <message>
+        <source>Frame Thumbnails</source>
+        <translation>フレームのサムネイル</translation>
+    </message>
+    <message>
+        <source>Current frame, %1 of %2</source>
+        <translation>現在のフレーム、%2 フレーム中 %1</translation>
+    </message>
+    <message>
+        <source>Frame %1 of %2</source>
+        <translation>%2 フレーム中 %1</translation>
+    </message>
     <message>
         <source>Thumbnails</source>
         <translation>サムネイル</translation>

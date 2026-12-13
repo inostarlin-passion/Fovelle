@@ -231,6 +231,7 @@ public slots:
 
     void disableActions();
     void focusThumbnails();
+    void focusFrameThumbnails();
     void showThumbnailMessage(const QString &message);
 
 protected:
@@ -324,6 +325,7 @@ private:
     QVGraphicsView *graphicsView = nullptr;
     QVComparison *comparison = nullptr;
     QVThumbnailStrip *thumbnailStrip = nullptr;
+    QVThumbnailStrip *frameThumbnailStrip = nullptr;
 
     QLabel *titlebarBubble;
     QGraphicsOpacityEffect *titlebarBubbleOpacityEffect;

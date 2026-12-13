@@ -44,8 +44,16 @@ constexpr quint64 QuickPreviewBytes = 64 * MiB;
 constexpr quint64 PreferredPreviewBytes = 896 * MiB;
 constexpr int Gap = 8;
 constexpr int Padding = 8;
-constexpr int BottomMargin = 14;
+constexpr int EdgeMargin = 14;
+constexpr int CaptionHeight = 18;
+
+QRectF itemRect(const QVThumbnailStrip::Cell &cell)
+{
+    return cell.rect.adjusted(0, 0, 0, CaptionHeight);
+}
 constexpr int UnphasedWheelInterval = 150;
+constexpr int InputSequenceIdleMs = 1000;
+constexpr int WheelMomentumIdleMs = 350;
 constexpr qreal WheelReversalDistance = 0.08;
 
 using PreviewStatus = QVThumbnailStrip::PreviewStatus;
@@ -640,7 +648,8 @@ private:
 };
 
 QList<QVThumbnailStrip::Cell> QVThumbnailStrip::layout(const QRectF &viewport, const int count,
-                                                       const int current, const bool loop)
+                                                       const int current, const bool loop,
+                                                       const bool atTop)
 {
     if (count < 2 || current < 0 || current >= count || viewport.height() < 160)
         return { };
@@ -654,7 +663,9 @@ QList<QVThumbnailStrip::Cell> QVThumbnailStrip::layout(const QRectF &viewport, c
 
             QList<Cell> cells;
             const qreal pitch = size.width() + Gap;
-            const qreal y = viewport.bottom() - BottomMargin - Padding - size.height();
+            const qreal y = atTop
+                    ? viewport.top() + EdgeMargin + Padding
+                    : viewport.bottom() - EdgeMargin - Padding - size.height() - CaptionHeight;
             for (int offset = -radius; offset <= radius; ++offset) {
                 const qreal x = viewport.center().x() + pitch * offset - size.width() / 2.0;
                 cells.append({ QRectF(QPointF(x, y), size) });
@@ -680,26 +691,30 @@ QList<QVThumbnailStrip::Cell> QVThumbnailStrip::layout(const QRectF &viewport, c
 
 QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollArea,
                                    QVImageCore &core, ThumbnailPresentation &imagePresentation,
-                                   std::function<int()> viewportObscuredHeight)
+                                   std::function<int()> viewportObscuredHeight, Contents contents)
     : QWidget(scrollArea.viewport()),
       window(&owner),
       view(&scrollArea),
       imageCore(core),
       presentation(imagePresentation),
-      obscuredHeight(std::move(viewportObscuredHeight))
+      obscuredHeight(std::move(viewportObscuredHeight)),
+      frameStrip(contents == Contents::Frames)
 {
-    setObjectName(QStringLiteral("thumbnailStrip"));
+    setObjectName(frameStrip ? QStringLiteral("frameThumbnailStrip")
+                             : QStringLiteral("thumbnailStrip"));
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setAttribute(Qt::WA_NoSystemBackground);
-    setAccessibleName(tr("Thumbnails"));
+    setAccessibleName(frameStrip ? tr("Frame Thumbnails") : tr("Thumbnails"));
     setFocusPolicy(Qt::NoFocus);
     hide();
     lastPointer = view->viewport()->mapFromGlobal(QCursor::pos());
     qApp->installEventFilter(this);
-    watch = std::make_unique<ThumbnailWatch>(
-            [this](bool rescan, const QSet<QString> &paths, bool all) {
-                filesChanged(rescan, paths, all);
-            });
+    if (!frameStrip) {
+        watch = std::make_unique<ThumbnailWatch>(
+                [this](bool rescan, const QSet<QString> &paths, bool all) {
+                    filesChanged(rescan, paths, all);
+                });
+    }
     directoryChangeTimer.setSingleShot(true);
     directoryChangeTimer.setInterval(100);
     connect(&directoryChangeTimer, &QTimer::timeout, this, [this] {
@@ -716,15 +731,15 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
         if (targetOpacity > 0)
             updateRendering(true, pendingPreviewDamage);
     });
-    for (auto *timer :
-         { &enterTimer, &leaveTimer, &gestureTimer, &validationTimer, &wheelSequenceTimer })
+    for (auto *timer : { &enterTimer, &leaveTimer, &gestureTimer, &validationTimer,
+                         &wheelSequenceTimer, &nativeSequenceTimer })
         timer->setSingleShot(true);
 
     connect(&enterTimer, &QTimer::timeout, this, [this] {
-        if (!blocked() && hoverEnabled && !suppressHoverUntilExit
-            && usableViewport().contains(lastPointer)
-            && lastPointer.y() >= usableViewport().bottom() - 28) {
-            imageCore.refreshThumbnailListing();
+        if (!blocked() && !peerBlocksHover() && hoverEnabled && !suppressHoverUntilExit
+            && inHoverBand(usableViewport(), lastPointer)) {
+            if (!frameStrip)
+                imageCore.refreshThumbnailListing();
             if (available())
                 animateTo(true);
         }
@@ -749,8 +764,20 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
             hideImmediately();
     });
 
-    connect(&wheelSequenceTimer, &QTimer::timeout, this,
-            [this] { wheelOwner = ScrollOwner::None; });
+    connect(&wheelSequenceTimer, &QTimer::timeout, this, [this] {
+        if (wheelOwner == ScrollOwner::Strip && peer) {
+            wheelOwner = ScrollOwner::ExpiredStrip;
+            retryPeerHover();
+        } else {
+            wheelOwner = ScrollOwner::None;
+        }
+    });
+    connect(&nativeSequenceTimer, &QTimer::timeout, this, [this] {
+        if (nativeGestureOwner == ScrollOwner::Strip) {
+            nativeGestureOwner = ScrollOwner::ExpiredStrip;
+            retryPeerHover();
+        }
+    });
     selectionFade.setDuration(180);
     selectionFade.setEasingCurve(QEasingCurve::InOutQuad);
     selectionFade.setStartValue(0.0);
@@ -761,6 +788,31 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
     });
     connect(&selectionFade, &QVariantAnimation::finished, this,
             &QVThumbnailStrip::finishTransition);
+
+    if (frameStrip) {
+        connect(&imageCore, &QVImageCore::fileChanging, this, [this] {
+            resumePlayback = false;
+            hideImmediately(true);
+        });
+        const auto &movie = imageCore.getLoadedMovie();
+        connect(&movie, &QVMovie::frameChanged, this, [this](int index) {
+            if (isHidden() || index == currentIndex)
+                return;
+            resumePlayback = false;
+            if (targetOpacity > 0) {
+                browsePosition = index;
+                refresh();
+            }
+        });
+        connect(&movie, &QVMovie::stateChanged, this, [this](QVMovie::MovieState state) {
+            if (!isHidden() && state == QVMovie::Running) {
+                resumePlayback = false;
+                suppressHoverUntilExit = true;
+                hideImmediately();
+            }
+        });
+        return;
+    }
 
     connect(&imageCore, &QVImageCore::thumbnailListingChanged, this, &QVThumbnailStrip::refresh);
     connect(&imageCore, &QVImageCore::folderInfoChanged, this, &QVThumbnailStrip::refresh);
@@ -785,8 +837,12 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
 
 QVThumbnailStrip::~QVThumbnailStrip()
 {
-    imageCore.cancelThumbnailValidation();
-    previewQueue().unsubscribe(this);
+    if (frameStrip)
+        QvAsync::cancel(framePreviewTicket);
+    else {
+        imageCore.cancelThumbnailValidation();
+        previewQueue().unsubscribe(this);
+    }
 }
 
 void QVThumbnailStrip::imageCommitted()
@@ -895,18 +951,71 @@ QRectF QVThumbnailStrip::usableViewport() const
     return area;
 }
 
+bool QVThumbnailStrip::inHoverBand(const QRectF &area, const QPoint &pos) const
+{
+    return area.contains(pos)
+            && (frameStrip ? pos.y() <= area.top() + 28 : pos.y() >= area.bottom() - 28);
+}
+
+bool QVThumbnailStrip::peerBlocksHover() const
+{
+    return peer
+            && (peer->focusSlot >= 0 || peer->ownsPress || peer->wheelOwner == ScrollOwner::Strip
+                || peer->nativeGestureOwner == ScrollOwner::Strip);
+}
+
+void QVThumbnailStrip::retryPeerHover()
+{
+    if (peer)
+        peer->updatePointer(peer->lastPointer, true);
+}
+
+int QVThumbnailStrip::entryCount() const
+{
+    return frameStrip ? imageCore.getLoadedMovie().frameCount()
+                      : imageCore.getCurrentFileDetails().folderFileInfoList.size();
+}
+
+int QVThumbnailStrip::entryIndex() const
+{
+    return frameStrip ? imageCore.getLoadedMovie().currentFrameNumber()
+                      : imageCore.getCurrentFileDetails().loadedIndexInFolder;
+}
+
+bool QVThumbnailStrip::entriesReady() const
+{
+    return frameStrip ? entryIndex() >= 0 : imageCore.thumbnailListingReady();
+}
+
+bool QVThumbnailStrip::loopEntries() const
+{
+    return !frameStrip && imageCore.thumbnailLoopEnabled();
+}
+
+bool QVThumbnailStrip::sameEntry(const Cell &a, const Cell &b) const
+{
+    return frameStrip ? a.index == b.index : a.path == b.path;
+}
+
+void QVThumbnailStrip::holdCursor(bool hold)
+{
+    if (std::exchange(cursorHeld, hold) != hold)
+        emit cursorHoldRequested(hold);
+}
+
 bool QVThumbnailStrip::available() const
 {
-    return imageCore.thumbnailListingReady() && canOfferFocus();
+    return entriesReady() && canOfferFocus();
 }
 
 bool QVThumbnailStrip::canOfferFocus() const
 {
     const auto &core = imageCore;
     const auto &details = core.getCurrentFileDetails();
-    return details.isPixmapLoaded && !core.getSourceLifetime()
-            && !layout(usableViewport(), details.folderFileInfoList.size(),
-                       details.loadedIndexInFolder, core.thumbnailLoopEnabled())
+    const bool hasEntries = frameStrip ? details.isMovieLoaded && core.getLoadedMovie().isTimed()
+                                       : !core.getSourceLifetime();
+    return details.isPixmapLoaded && hasEntries
+            && !layout(usableViewport(), entryCount(), entryIndex(), loopEntries(), frameStrip)
                         .isEmpty();
 }
 
@@ -928,7 +1037,7 @@ int QVThumbnailStrip::slotAt(const QPoint &pos) const
     if (!cellClip().contains(pos))
         return -1;
     for (int i = 0; i < visibleCells.size(); ++i) {
-        if (visibleCells.at(i).index >= 0 && visibleCells.at(i).rect.contains(pos))
+        if (visibleCells.at(i).index >= 0 && itemRect(visibleCells.at(i)).contains(pos))
             return i;
     }
     return -1;
@@ -980,6 +1089,8 @@ void QVThumbnailStrip::setSlideshowRunning(const bool running)
 
 void QVThumbnailStrip::focusStrip()
 {
+    if (peer)
+        peer->focusRequested = false;
     if (gestureTimer.isActive() || qApp->property("fovelleNativeMenuTracking").toBool()) {
         focusRequested = true;
         return;
@@ -993,7 +1104,7 @@ void QVThumbnailStrip::focusStrip()
         return;
     }
     finishTransition();
-    browsePosition = imageCore.getCurrentFileDetails().loadedIndexInFolder;
+    browsePosition = entryIndex();
     rebuild();
     focusSlot = slotAt(panel.center());
     view->viewport()->setFocus(Qt::OtherFocusReason);
@@ -1013,6 +1124,7 @@ bool QVThumbnailStrip::dismissFocus()
     cancelActivation();
     hideImmediately();
     view->setFocus(Qt::OtherFocusReason);
+    retryPeerHover();
     return true;
 }
 
@@ -1023,6 +1135,19 @@ void QVThumbnailStrip::refresh()
 
 void QVThumbnailStrip::refreshVisible(const bool imageCommitted)
 {
+    if (frameStrip) {
+        if (targetOpacity > 0) {
+            if (!available()) {
+                hideImmediately();
+                return;
+            }
+            rebuild();
+            requestPreviews();
+            updateRendering(true);
+        }
+        updatePointer(lastPointer, true);
+        return;
+    }
     syncWatch();
     const auto &core = imageCore;
     if (!core.thumbnailListingReady()) {
@@ -1076,18 +1201,20 @@ void QVThumbnailStrip::updatePointer(const QPoint &pos, const bool canEnter)
 {
     lastPointer = pos;
     const QRectF area = usableViewport();
-    const bool inBand = area.contains(pos) && pos.y() >= area.bottom() - 28;
+    const bool inBand = inHoverBand(area, pos);
     if (!inBand)
         suppressHoverUntilExit = false;
     if (blocked())
         return;
 
-    const bool inPanel = !panel.isEmpty() && area.contains(pos)
-            && QRectF(panel.left() - 8, panel.top(), panel.width() + 16,
-                      area.bottom() - panel.top())
-                       .contains(pos);
+    QRectF retention = QRectF(panel).adjusted(-8, 0, 8, 0);
+    if (frameStrip)
+        retention.setTop(area.top());
+    else
+        retention.setBottom(area.bottom());
+    const bool inPanel = !panel.isEmpty() && area.contains(pos) && retention.contains(pos);
     const bool retained = inBand || inPanel;
-    emit cursorHoldRequested(retained && targetOpacity > 0);
+    holdCursor(retained && targetOpacity > 0);
     const int hovered = slotAt(pos);
     if (hoverSlot != hovered) {
         hoverSlot = hovered;
@@ -1101,7 +1228,7 @@ void QVThumbnailStrip::updatePointer(const QPoint &pos, const bool canEnter)
             leaveTimer.stop();
         else if (!leaveTimer.isActive())
             leaveTimer.start(180);
-    } else if (canEnter && hoverEnabled && !suppressHoverUntilExit) {
+    } else if (canEnter && hoverEnabled && !suppressHoverUntilExit && !peerBlocksHover()) {
         if (retained && opacityValue > 0) {
             animateTo(true);
         } else if (inBand) {
@@ -1121,11 +1248,18 @@ void QVThumbnailStrip::animateTo(const bool visible)
     if (visible) {
         if (!available())
             return;
+        if (peer && (!peer->isHidden() || peer->nativeSurface))
+            peer->hideImmediately(true);
+        if (frameStrip && isHidden()) {
+            resumePlayback = imageCore.getLoadedMovie().state() == QVMovie::Running;
+            if (resumePlayback)
+                imageCore.setPaused(true);
+        }
         rebuild();
         requestPreviews();
     } else {
         pressedSlot = -1;
-        emit cursorHoldRequested(false);
+        holdCursor(false);
     }
     targetOpacity = target;
     if (visible && watchNeedsCatchup) {
@@ -1174,17 +1308,22 @@ void QVThumbnailStrip::hideImmediately(bool releaseContent)
     browsePosition = -1;
     ++previewGeneration;
     const bool hadPanel = !isHidden();
-    if (hadPanel)
+    if (frameStrip) {
+        QvAsync::cancel(framePreviewTicket);
+        framePreviewTicket.reset();
+    } else if (hadPanel) {
         previewQueue().unsubscribe(this);
+    }
     animatedContent = { };
     pressedSlot = -1;
     hoverSlot = -1;
     focusSlot = -1;
     targetOpacity = 0;
     opacityValue = 0;
-    emit cursorHoldRequested(false);
-    if (releaseContent) {
+    holdCursor(false);
+    if (frameStrip || releaseContent)
         visibleCells.clear();
+    if (releaseContent) {
         panel = { };
         background = { };
         if (nativeSurface) {
@@ -1199,23 +1338,24 @@ void QVThumbnailStrip::hideImmediately(bool releaseContent)
     hide();
     if (hadPanel)
         emit overlayGeometryChanged();
+    if (std::exchange(resumePlayback, false)
+        && imageCore.getLoadedMovie().state() == QVMovie::Paused)
+        imageCore.setPaused(false);
 }
 
 bool QVThumbnailStrip::rebuild()
 {
     const auto &core = imageCore;
     const auto &details = core.getCurrentFileDetails();
-    const int nextCurrent = details.loadedIndexInFolder;
-    const QString oldFocus = focusSlot >= 0 && focusSlot < visibleCells.size()
-            ? visibleCells.at(focusSlot).path
-            : QString();
-    const bool newListing = listVersion != core.thumbnailListVersion();
+    const int nextCurrent = entryIndex();
+    const int oldFocus = focusSlot;
+    const bool newListing = !frameStrip && listVersion != core.thumbnailListVersion();
     if (newListing || currentIndex != nextCurrent)
         pressedSlot = -1;
     listVersion = core.thumbnailListVersion();
     const auto oldCells = std::move(visibleCells);
-    const int count = details.folderFileInfoList.size();
-    const bool loop = core.thumbnailLoopEnabled();
+    const int count = entryCount();
+    const bool loop = loopEntries();
     const auto &nextPath = details.fileInfo.absoluteFilePath();
     if (currentPath != nextPath || browsePosition < 0) {
         browsePosition = nextCurrent;
@@ -1248,14 +1388,14 @@ bool QVThumbnailStrip::rebuild()
     const int position = loop ? qRound(browsePosition) : qFloor(browsePosition);
     const int anchor = loop && count > 0 ? position % count : position;
     const qreal fraction = browsePosition - position;
-    visibleCells = layout(usableViewport(), count, anchor, loop);
+    visibleCells = layout(usableViewport(), count, anchor, loop, frameStrip);
     if (visibleCells.isEmpty()) {
         panel = { };
         return !oldCells.isEmpty();
     }
 
-    const QRect nextPanel = visibleCells.first()
-                                    .rect.united(visibleCells.last().rect)
+    const QRect nextPanel = itemRect(visibleCells.first())
+                                    .united(itemRect(visibleCells.last()))
                                     .adjusted(-Padding, -Padding, Padding, Padding)
                                     .toAlignedRect();
     if (!qFuzzyIsNull(fraction)) {
@@ -1287,9 +1427,10 @@ bool QVThumbnailStrip::rebuild()
     for (auto &cell : visibleCells) {
         if (cell.index < 0)
             continue;
-        cell.path = details.folderFileInfoList.at(cell.index).absoluteFilePath;
+        cell.path =
+                frameStrip ? nextPath : details.folderFileInfoList.at(cell.index).absoluteFilePath;
         for (const auto &old : oldCells) {
-            if (cell.path == old.path && (!old.currentProxy || cell.index == nextCurrent)) {
+            if (sameEntry(cell, old) && (!old.currentProxy || cell.index == nextCurrent)) {
                 cell.version = old.version;
                 cell.preview = old.preview;
                 cell.previewResources = old.previewResources;
@@ -1301,13 +1442,14 @@ bool QVThumbnailStrip::rebuild()
                 cell.tileResources = old.tileResources;
                 cell.tileSource = old.tileSource;
                 cell.tileStyle = old.tileStyle;
+                cell.tileOrdinal = old.tileOrdinal;
                 break;
             }
         }
     }
     if (pressedSlot >= 0
-        && (pressedSlot >= visibleCells.size()
-            || visibleCells.at(pressedSlot).path != oldCells.at(pressedSlot).path))
+        && (pressedSlot >= visibleCells.size() || pressedSlot >= oldCells.size()
+            || !sameEntry(visibleCells.at(pressedSlot), oldCells.at(pressedSlot))))
         pressedSlot = -1;
     if (focusSlot >= 0) {
         focusSlot = -1;
@@ -1316,7 +1458,8 @@ bool QVThumbnailStrip::rebuild()
             const auto &cell = visibleCells.at(i);
             if (cell.index < 0 || !cellClip().intersects(cell.rect))
                 continue;
-            if ((nextCurrent == currentIndex && cell.path == oldFocus)
+            if ((nextCurrent == currentIndex && oldFocus < oldCells.size()
+                 && sameEntry(cell, oldCells.at(oldFocus)))
                 || (nextCurrent != currentIndex && cell.index == nextCurrent)) {
                 focusSlot = i;
                 break;
@@ -1333,7 +1476,7 @@ bool QVThumbnailStrip::rebuild()
         return true;
     const auto newClip = cellClip();
     for (int i = 0; i < oldCells.size(); ++i) {
-        if (oldCells.at(i).path != visibleCells.at(i).path
+        if (!sameEntry(oldCells.at(i), visibleCells.at(i))
             || oldCells.at(i).rect.size() != visibleCells.at(i).rect.size()
             || oldClip.intersects(oldCells.at(i).rect)
                     != newClip.intersects(visibleCells.at(i).rect))
@@ -1345,6 +1488,10 @@ bool QVThumbnailStrip::rebuild()
 void QVThumbnailStrip::requestPreviews()
 {
     scrollPreviewsPending = false;
+    if (frameStrip) {
+        requestFramePreviews();
+        return;
+    }
     const quint64 generation = ++previewGeneration;
     auto &queue = previewQueue();
     const qreal scale = view->viewport()->devicePixelRatioF();
@@ -1415,20 +1562,82 @@ void QVThumbnailStrip::requestPreviews()
     queue.retain(this, generation);
 }
 
-void QVThumbnailStrip::moveFocus(const int step)
+void QVThumbnailStrip::requestFramePreviews()
 {
-    const auto &core = imageCore;
-    if (!core.thumbnailListingReady() || focusSlot < 0 || focusSlot >= visibleCells.size())
+    if (framePreviewTicket || visibleCells.isEmpty())
         return;
 
-    const int count = core.getCurrentFileDetails().folderFileInfoList.size();
+    const qreal scale = view->viewport()->devicePixelRatioF();
+    const auto logicalSize = visibleCells.first().rect.size();
+    const QSize size(qCeil(logicalSize.width() * scale), qCeil(logicalSize.height() * scale));
+    QList<int> indices;
+    for (const auto &cell : visibleCells) {
+        if (cell.index >= 0 && cellClip().intersects(cell.rect)
+            && cell.completedPreviewSize != size)
+            indices.append(cell.index);
+    }
+    if (indices.isEmpty())
+        return;
+
+    // GIF and native timed tracks advance a sequential decoder.
+    std::sort(indices.begin(), indices.end());
+    framePreviewTicket = QvAsync::run(
+            *this,
+            [indices, size, read = imageCore.getLoadedMovie().framePreviewReader()] {
+                QList<Preview> previews;
+                for (int index : indices) {
+                    if (QvAsync::isCanceled())
+                        break;
+                    Preview preview;
+                    const auto bytes = ImageDecoding::estimate(size, 8, 4).bytes;
+                    preview.resources = QvImage::reserveResources(bytes, true);
+                    preview.status = PreviewStatus::Limited;
+                    if (preview.resources) {
+                        preview.image = preparePreviewImage(read(index, size), size);
+                        preview.status = preview.image.isNull() ? PreviewStatus::Failed
+                                                                : PreviewStatus::Ready;
+                    }
+                    if (preview.image.isNull())
+                        preview.resources.reset();
+                    previews.append(std::move(preview));
+                }
+                return previews;
+            },
+            [this, indices, size](QList<Preview> previews) {
+                framePreviewTicket.reset();
+                if (targetOpacity <= 0)
+                    return;
+                for (auto &cell : visibleCells) {
+                    const int index = indices.indexOf(cell.index);
+                    if (index < 0 || index >= previews.size())
+                        continue;
+                    const auto &preview = previews.at(index);
+                    cell.preview = preview.image;
+                    cell.previewResources = preview.resources;
+                    cell.status = preview.status;
+                    cell.completedPreviewSize = size;
+                }
+                queuePreviewRendering(cellClip().toAlignedRect());
+                requestFramePreviews();
+            },
+            0, QvAsync::Lane::ThumbnailDecode);
+    if (framePreviewTicket->canceled.load())
+        framePreviewTicket.reset();
+}
+
+void QVThumbnailStrip::moveFocus(const int step)
+{
+    if (!entriesReady() || focusSlot < 0 || focusSlot >= visibleCells.size())
+        return;
+
+    const int count = entryCount();
     const int focusedIndex = visibleCells.at(focusSlot).index;
     if (focusedIndex < 0 || focusedIndex >= count)
         return;
 
     int target = focusedIndex + step;
     if (target < 0 || target >= count) {
-        if (!core.thumbnailLoopEnabled())
+        if (!loopEntries())
             return;
         target = target < 0 ? count - 1 : 0;
     }
@@ -1462,10 +1671,22 @@ void QVThumbnailStrip::activate(const int slot)
 {
     auto &core = imageCore;
     if (slot < 0 || slot >= visibleCells.size() || !waitingPath.isEmpty()
-        || core.thumbnailNavigationBusy() || !core.thumbnailListingReady())
+        || core.thumbnailNavigationBusy() || !entriesReady())
         return;
     const auto &cell = visibleCells.at(slot);
-    if (cell.index < 0 || cell.index == currentIndex)
+    if (cell.index < 0)
+        return;
+    if (frameStrip) {
+        if (cell.index != currentIndex) {
+            resumePlayback = false;
+            core.seekFrame(cell.index);
+        } else if (!resumePlayback && core.getLoadedMovie().state() == QVMovie::Paused) {
+            // Selecting the displayed frame again can supersede an in-flight seek.
+            core.seekFrame(cell.index);
+        }
+        return;
+    }
+    if (cell.index == currentIndex)
         return;
     QVImageLoader::VersionReader readVersion = QVImageLoader::fileVersion;
 #ifdef FOVELLE_HDR_SURFACE_TESTING
@@ -1483,7 +1704,8 @@ void QVThumbnailStrip::activate(const int slot)
 void QVThumbnailStrip::cancelActivation()
 {
     validationTimer.stop();
-    imageCore.cancelThumbnailValidation();
+    if (!frameStrip)
+        imageCore.cancelThumbnailValidation();
     if (waitingPath.isEmpty())
         return;
     waitingPath.clear();
@@ -1513,7 +1735,7 @@ void QVThumbnailStrip::updateSelectionRendering()
 bool QVThumbnailStrip::canBrowseAt(const QPointF &position) const
 {
     return targetOpacity > 0 && opacityValue > 0.001 && !background.isNull() && !blocked()
-            && QRectF(panel).contains(position) && imageCore.thumbnailListingReady();
+            && QRectF(panel).contains(position) && entriesReady();
 }
 
 qreal QVThumbnailStrip::WheelMotion::filterDirection(qreal slotDelta, bool allowReversal)
@@ -1546,12 +1768,19 @@ bool QVThumbnailStrip::handleWheel(QWheelEvent *event)
     const bool inside = canBrowseAt(event->position());
     bool ownsEvent = inside;
     if (!unphased) {
+        if ((phase != Qt::ScrollBegin && wheelOwner == ScrollOwner::ExpiredStrip)
+            || (phase == Qt::ScrollMomentum && wheelOwner == ScrollOwner::None && inside)) {
+            event->accept();
+            return true;
+        }
         if (phase == Qt::ScrollBegin || wheelOwner == ScrollOwner::None) {
             wheelOwner = inside ? ScrollOwner::Strip : ScrollOwner::Viewport;
             phasedWheelMotion = { };
         }
         if (phase == Qt::ScrollEnd || phase == Qt::ScrollMomentum)
-            wheelSequenceTimer.start(350);
+            wheelSequenceTimer.start(WheelMomentumIdleMs);
+        else if (wheelOwner == ScrollOwner::Strip && peer)
+            wheelSequenceTimer.start(InputSequenceIdleMs);
         else
             wheelSequenceTimer.stop();
         ownsEvent = wheelOwner == ScrollOwner::Strip;
@@ -1561,8 +1790,7 @@ bool QVThumbnailStrip::handleWheel(QWheelEvent *event)
 
     // Keep consuming a sequence that began here even if the strip closes or
     // the cursor moves away before macOS delivers its final momentum events.
-    if (targetOpacity > 0 && !blocked() && imageCore.thumbnailListingReady()
-        && !visibleCells.isEmpty()) {
+    if (targetOpacity > 0 && !blocked() && entriesReady() && !visibleCells.isEmpty()) {
         if (inside)
             leaveTimer.stop();
         auto &motion = unphased ? unphasedWheelMotion : phasedWheelMotion;
@@ -1603,22 +1831,36 @@ bool QVThumbnailStrip::handleNativeBrowse(QNativeGestureEvent *event)
     const bool inside = canBrowseAt(event->position());
     if (type == Qt::BeginNativeGesture) {
         nativeGestureOwner = inside ? ScrollOwner::Strip : ScrollOwner::Viewport;
+        if (inside && peer)
+            nativeSequenceTimer.start(InputSequenceIdleMs);
         return false;
     } else if (type == Qt::EndNativeGesture) {
-        nativeGestureOwner = ScrollOwner::None;
+        nativeSequenceTimer.stop();
+        const bool owned =
+                std::exchange(nativeGestureOwner, ScrollOwner::None) == ScrollOwner::Strip;
+        if (owned)
+            retryPeerHover();
         return false;
     } else if (type != Qt::PanNativeGesture && type != Qt::SwipeNativeGesture) {
+        nativeSequenceTimer.stop();
         if (nativeGestureOwner != ScrollOwner::None)
             nativeGestureOwner = ScrollOwner::Viewport;
         return false;
     }
 
+    if (nativeGestureOwner == ScrollOwner::ExpiredStrip && type == Qt::PanNativeGesture) {
+        event->accept();
+        return true;
+    }
     const bool ownsEvent = nativeGestureOwner == ScrollOwner::Strip
-            || (nativeGestureOwner == ScrollOwner::None && inside);
+            || ((nativeGestureOwner == ScrollOwner::None
+                 || nativeGestureOwner == ScrollOwner::ExpiredStrip)
+                && inside);
     if (!ownsEvent)
         return false;
-    if (targetOpacity > 0 && !blocked() && imageCore.thumbnailListingReady()
-        && !visibleCells.isEmpty()) {
+    if (nativeGestureOwner == ScrollOwner::Strip && peer)
+        nativeSequenceTimer.start(InputSequenceIdleMs);
+    if (targetOpacity > 0 && !blocked() && entriesReady() && !visibleCells.isEmpty()) {
         if (inside)
             leaveTimer.stop();
         if (type == Qt::PanNativeGesture)
@@ -1637,11 +1879,11 @@ bool QVThumbnailStrip::handleNativeBrowse(QNativeGestureEvent *event)
 
 void QVThumbnailStrip::scrollBy(const qreal slotDelta)
 {
-    const int lastIndex = imageCore.getCurrentFileDetails().folderFileInfoList.size() - 1;
+    const int lastIndex = entryCount() - 1;
     if (lastIndex < 1 || qFuzzyIsNull(slotDelta))
         return;
     qreal next = browsePosition + slotDelta;
-    if (imageCore.thumbnailLoopEnabled()) {
+    if (loopEntries()) {
         const int count = lastIndex + 1;
         next = std::fmod(next, count);
         if (next < 0)
@@ -1665,7 +1907,7 @@ void QVThumbnailStrip::scrollBy(const qreal slotDelta)
 
 bool QVThumbnailStrip::shiftVisibleCells(qreal previous, qreal next)
 {
-    const bool loop = imageCore.thumbnailLoopEnabled();
+    const bool loop = loopEntries();
     const auto anchor = [loop](qreal position) {
         return loop ? qRound(position) : qFloor(position);
     };
@@ -1759,7 +2001,7 @@ void QVThumbnailStrip::drawContent(QPainter &painter) const
     painter.setClipRect(cellClip().translated(-panel.topLeft()), Qt::IntersectClip);
     for (const auto &cell : visibleCells) {
         if (!cell.tile.isNull() && cellClip().intersects(cell.rect))
-            painter.drawImage(cell.rect.translated(-panel.topLeft()), cell.tile);
+            painter.drawImage(itemRect(cell).translated(-panel.topLeft()), cell.tile);
     }
     painter.restore();
 }
@@ -1793,7 +2035,7 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
         if (std::exchange(scrollFramePending, false))
             lastScrollFrame.start();
     }
-    if (panel.isEmpty())
+    if (panel.isEmpty() || (isHidden() && targetOpacity <= 0))
         return;
     const bool native = presentation.usesNativeHDRNavigationOverlay();
     bool redrawAll = changedCell.isNull();
@@ -1843,10 +2085,13 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
             const auto label =
                     cell.preview.isNull() ? placeholderLabel(cell, scale, foreground) : QImage();
             const auto source = cell.preview.isNull() ? label.cacheKey() : cell.preview.cacheKey();
-            const QSize tilePixels(qCeil(cell.rect.width() * scale),
-                                   qCeil(cell.rect.height() * scale));
+            const QRectF tileRect(QPointF(), itemRect(cell).size());
+            const QSize tilePixels(qCeil(tileRect.width() * scale),
+                                   qCeil(tileRect.height() * scale));
+            const QString ordinal = QStringLiteral("%1/%2").arg(cell.index + 1).arg(listingSize);
             if (!textColorChanged && cell.tileSource == source && cell.tileStyle == style
-                && cell.tile.size() == tilePixels && cell.tile.devicePixelRatioF() == scale)
+                && cell.tileOrdinal == ordinal && cell.tile.size() == tilePixels
+                && cell.tile.devicePixelRatioF() == scale)
                 continue;
 
             const auto tileBytes = ImageDecoding::estimate(tilePixels, 8, 4).bytes;
@@ -1857,6 +2102,7 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
             cell.tile.fill(Qt::transparent);
             cell.tileStyle = style;
             cell.tileSource = source;
+            cell.tileOrdinal = ordinal;
 #ifdef FOVELLE_HDR_SURFACE_TESTING
             ++tileRasters;
 #endif
@@ -1877,6 +2123,12 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
                 painter.drawImage(dest, cell.preview);
             } else if (!label.isNull())
                 painter.drawImage(QPointF(), label);
+            QFont captionFont = font();
+            captionFont.setPixelSize(11);
+            painter.setFont(captionFont);
+            painter.setPen(foreground);
+            const QRectF caption(0, rect.height(), rect.width(), CaptionHeight);
+            painter.drawText(caption, Qt::AlignCenter, ordinal);
             if (focused) {
                 painter.setBrush(Qt::NoBrush);
                 painter.setPen(QPen(focus, 2));
@@ -1902,7 +2154,7 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
             QList<ThumbnailTile> tiles;
             for (const auto &cell : visibleCells) {
                 if (!cell.tile.isNull() && clip.intersects(cell.rect))
-                    tiles.append({ cell.rect, cell.tile });
+                    tiles.append({ itemRect(cell), cell.tile });
             }
             presentation.setNativeThumbnailContent(panel, background, clip, tiles);
         }
@@ -1962,8 +2214,7 @@ void QVThumbnailStrip::syncAccessibleButtons(const QRect &changedCell)
         connect(button, &QPushButton::clicked, this, [this, index] { activate(index); });
         accessibleButtons.append(button);
     }
-    const bool enabled = targetOpacity > 0 && opacityValue > 0.001 && !blocked()
-            && imageCore.thumbnailListingReady();
+    const bool enabled = targetOpacity > 0 && opacityValue > 0.001 && !blocked() && entriesReady();
     const auto &listing = imageCore.getCurrentFileDetails().folderFileInfoList;
     for (int i = 0; i < accessibleButtons.size(); ++i) {
         auto *button = accessibleButtons.at(i);
@@ -1977,28 +2228,32 @@ void QVThumbnailStrip::syncAccessibleButtons(const QRect &changedCell)
             continue;
         auto *accessible = static_cast<ThumbnailAccessibleButton *>(button);
         if (accessible->path != cell.path || accessible->index != cell.index
-            || accessible->listingSize != listing.size() || accessible->current != currentIndex
+            || accessible->listingSize != listingSize || accessible->current != currentIndex
             || accessible->root != listing.getBaseDir()) {
             accessible->path = cell.path;
             accessible->index = cell.index;
-            accessible->listingSize = listing.size();
+            accessible->listingSize = listingSize;
             accessible->current = currentIndex;
             accessible->root = listing.getBaseDir();
             const QString name = QDir(accessible->root).relativeFilePath(cell.path);
             button->setAccessibleName(
-                    cell.index == currentIndex
+                    frameStrip ? (cell.index == currentIndex ? tr("Current frame, %1 of %2")
+                                                             : tr("Frame %1 of %2"))
+                                         .arg(cell.index + 1)
+                                         .arg(listingSize)
+                            : cell.index == currentIndex
                             ? tr("%1, current image, %2 of %3")
                                       .arg(name)
                                       .arg(cell.index + 1)
-                                      .arg(listing.size())
-                            : tr("%1, %2 of %3").arg(name).arg(cell.index + 1).arg(listing.size()));
+                                      .arg(listingSize)
+                            : tr("%1, %2 of %3").arg(name).arg(cell.index + 1).arg(listingSize));
         }
         if (accessible->status != cell.status) {
             accessible->status = cell.status;
             button->setAccessibleDescription(previewStatusText(cell.status));
         }
         const auto geometry =
-                cell.rect.intersected(cellClip()).toAlignedRect().translated(-panel.topLeft());
+                itemRect(cell).intersected(cellClip()).toAlignedRect().translated(-panel.topLeft());
         if (button->geometry() != geometry)
             button->setGeometry(geometry);
         button->setEnabled(waitingPath.isEmpty());
@@ -2048,6 +2303,7 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
         fileDragActive = false;
         ownsPress = false;
         wheelSequenceTimer.stop();
+        nativeSequenceTimer.stop();
         gestureTimer.stop();
         wheelOwner = ScrollOwner::None;
         unphasedWheelTime.invalidate();
@@ -2061,7 +2317,10 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
             if (qApp->property("fovelleNativeMenuTracking").toBool()) {
                 hideImmediately();
             } else if (focusRequested) {
-                QTimer::singleShot(0, this, &QVThumbnailStrip::focusStrip);
+                QTimer::singleShot(0, this, [this] {
+                    if (focusRequested)
+                        focusStrip();
+                });
             } else {
                 updatePointer(lastPointer, true);
             }
@@ -2100,6 +2359,7 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
             updatePointer(static_cast<QEnterEvent *>(event)->position().toPoint(), true);
         if (type == QEvent::UngrabMouse) {
             pressedSlot = -1;
+            ownsPress = false;
             dragActive = false;
         }
         if (type == QEvent::DragEnter || type == QEvent::DragMove) {
@@ -2110,6 +2370,23 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
         }
         if (type == QEvent::NativeGesture) {
             auto *gesture = static_cast<QNativeGestureEvent *>(event);
+            const auto gestureType = gesture->gestureType();
+            const bool begin = gestureType == Qt::BeginNativeGesture;
+            if (peer) {
+                const bool tails =
+                        gestureType == Qt::PanNativeGesture || gestureType == Qt::EndNativeGesture;
+                const bool owned = nativeGestureOwner == ScrollOwner::Strip
+                        || (tails && nativeGestureOwner == ScrollOwner::ExpiredStrip);
+                const bool ownedByPeer = peer->nativeGestureOwner == ScrollOwner::Strip
+                        || (tails && peer->nativeGestureOwner == ScrollOwner::ExpiredStrip);
+                if ((begin || !owned)
+                    && (peer->canBrowseAt(gesture->position()) || (!begin && ownedByPeer)))
+                    return false;
+                if (begin && canBrowseAt(gesture->position())) {
+                    peer->nativeGestureOwner = ScrollOwner::None;
+                    peer->nativeSequenceTimer.stop();
+                }
+            }
             if (handleNativeBrowse(gesture))
                 return true;
             if (gesture->gestureType() != Qt::BeginNativeGesture
@@ -2121,6 +2398,21 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
         }
         if (type == QEvent::Wheel) {
             auto *wheel = static_cast<QWheelEvent *>(event);
+            const auto phase = wheel->phase();
+            const bool ongoing = phase != Qt::ScrollBegin && phase != Qt::NoScrollPhase;
+            if (peer) {
+                const bool owned =
+                        wheelOwner == ScrollOwner::Strip || wheelOwner == ScrollOwner::ExpiredStrip;
+                const bool ownedByPeer = peer->wheelOwner == ScrollOwner::Strip
+                        || peer->wheelOwner == ScrollOwner::ExpiredStrip;
+                if ((!ongoing || !owned)
+                    && (peer->canBrowseAt(wheel->position()) || (ongoing && ownedByPeer)))
+                    return false;
+                if (phase == Qt::ScrollBegin && canBrowseAt(wheel->position())) {
+                    peer->wheelOwner = ScrollOwner::None;
+                    peer->wheelSequenceTimer.stop();
+                }
+            }
             if (handleWheel(wheel))
                 return true;
             if (wheel->phase() != Qt::NoScrollPhase) {
@@ -2134,7 +2426,9 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
             if (hitTest(help->pos())) {
                 const auto &cell = visibleCells.at(slotAt(help->pos()));
                 const auto &listing = imageCore.getCurrentFileDetails().folderFileInfoList;
-                QString tooltip = QDir(listing.getBaseDir()).relativeFilePath(cell.path);
+                QString tooltip = frameStrip
+                        ? cell.tileOrdinal
+                        : QDir(listing.getBaseDir()).relativeFilePath(cell.path);
                 const auto status = previewStatusText(cell.status);
                 if (!status.isEmpty())
                     tooltip += QLatin1Char('\n') + status;
@@ -2160,17 +2454,23 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
                 if (mouse->buttons().testFlag(Qt::LeftButton))
                     return true;
                 ownsPress = false;
+                retryPeerHover();
             }
             if (dragActive && mouse->buttons() == Qt::NoButton)
                 dragActive = false;
             updatePointer(pos, mouse->buttons() == Qt::NoButton);
         } else if (mouse->button() == Qt::LeftButton) {
+            if (peer && !ownsPress && (peer->ownsPress || peer->hitTest(pos)))
+                return false;
             if (type == QEvent::MouseButtonRelease && ownsPress) {
                 ownsPress = false;
                 const int slot = pressedSlot;
                 pressedSlot = -1;
                 if (hitTest(pos) && slot == slotAt(pos))
                     activate(slot);
+                updatePointer(pos, true);
+                if (peer)
+                    peer->updatePointer(pos, true);
                 return true;
             }
             if (type != QEvent::MouseButtonRelease && mouse->modifiers() == Qt::NoModifier

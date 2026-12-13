@@ -28,7 +28,7 @@ public:
     void setInfo(const QFileInfo fileInfo, const QSize imageSize, const int frameCount,
                  const QString &cameraModel = { });
 
-    void setSequencePosition(int index, int count, bool animation);
+    void setSequencePosition(int index, int count);
     void updateInfo();
     void setColorInfoProvider(std::function<QvColor::Information()> provider);
     void setZoomLevelProvider(std::function<QString()> provider);

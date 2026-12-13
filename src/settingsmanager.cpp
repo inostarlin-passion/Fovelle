@@ -97,6 +97,7 @@ void SettingsManager::loadSettings()
     settings.beginGroup("options");
     bool changed = false;
     bool thumbnailChanged = false;
+    bool frameThumbnailChanged = false;
 
     for (auto it = settingsLibrary.begin(); it != settingsLibrary.end(); ++it) {
         auto &setting = it.value();
@@ -106,6 +107,8 @@ void SettingsManager::loadSettings()
         setting.value = next;
         if (it.key() == "thumbnailhoverenabled")
             thumbnailChanged = true;
+        else if (it.key() == "framethumbnailhoverenabled")
+            frameThumbnailChanged = true;
         else
             changed = true;
     }
@@ -114,6 +117,8 @@ void SettingsManager::loadSettings()
         emit settingsUpdated();
     if (thumbnailChanged)
         emit thumbnailHoverChanged(getBoolean("thumbnailhoverenabled"));
+    if (frameThumbnailChanged)
+        emit frameThumbnailHoverChanged(getBoolean("framethumbnailhoverenabled"));
 }
 
 const QVariant SettingsManager::getSetting(const QString &key, bool defaults) const
@@ -344,6 +349,7 @@ void SettingsManager::initializeSettingsLibrary()
     settingsLibrary.insert("cursorzoom", { true, { } });
     settingsLibrary.insert("navresetszoom", { true, { } });
     settingsLibrary.insert("thumbnailhoverenabled", { true, { } });
+    settingsLibrary.insert("framethumbnailhoverenabled", { true, { } });
     // Usually not desired due to the way macOS does DPI scaling
     settingsLibrary.insert("onetoonepixelsizing", { false, { } });
     settingsLibrary.insert("smallimageoneone", { false, { } });

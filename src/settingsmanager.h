@@ -50,6 +50,7 @@ public:
 signals:
     void settingsUpdated();
     void thumbnailHoverChanged(bool enabled);
+    void frameThumbnailHoverChanged(bool enabled);
 
 protected:
     void initializeSettingsLibrary();

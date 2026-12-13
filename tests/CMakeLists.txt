@@ -310,11 +310,17 @@ set_tests_properties(FovelleFileOperationRegressions PROPERTIES
     RUN_SERIAL TRUE TIMEOUT 0)
 add_test(NAME FovelleGoToolsRegressions COMMAND fovelle_tests
     testGoMenuNavigationAvailability testSlideshowNeedsTarget testAnimationMenuStepping
-    testAnimationInfoSeekResumeKeepsZoom testAnimationSpeedMenu testAnimationPauseMenuAfterFinish
+    testAnimationThumbnailSeekResumeKeepsZoom testAnimationSpeedMenu testAnimationPauseMenuAfterFinish
     testFrameExportFormats)
 set_tests_properties(FovelleGoToolsRegressions PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
     RUN_SERIAL TRUE TIMEOUT 0)
+add_test(NAME FovelleFrameThumbnails COMMAND fovelle_tests
+    testThumbnailOrdinals testFrameThumbnailsPlayback testFrameThumbnailsFormats
+    testFrameThumbnailMenus testThumbnailStripHandoff)
+set_tests_properties(FovelleFrameThumbnails PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
+    LABELS "thumbnail;animation;regression" RUN_SERIAL TRUE TIMEOUT 0)
 add_test(NAME FovelleFillWindowScrollBars COMMAND fovelle_tests testFillWindowScrollBars)
 set_tests_properties(FovelleFillWindowScrollBars PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"

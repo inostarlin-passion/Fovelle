@@ -4,6 +4,14 @@
 <context>
     <name>ActionManager</name>
     <message>
+        <source>Show Frame Thumbnails on Hover</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Focus Frame Thumbnails</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Convert Format…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1059,10 +1067,6 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>ƒ/%1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Frame</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3291,6 +3295,18 @@ You can reenable them in the options dialog.</source>
 </context>
 <context>
     <name>QVThumbnailStrip</name>
+    <message>
+        <source>Frame Thumbnails</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Current frame, %1 of %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Frame %1 of %2</source>
+        <translation type="unfinished"></translation>
+    </message>
     <message>
         <source>%1, %2 of %3</source>
         <translation type="unfinished"></translation>

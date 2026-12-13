@@ -1,40 +1,30 @@
-# 缩略图条与 File Info 测试完成报告
+# 文件与动图帧缩略图条测试完成报告
 
-## 结论
+2026 年 12 月 13 日。验收标准 A1 至 A6 均通过。最终生产代码执行了 18 项相关 CTest，合并全套运行与定向复跑的结果均通过。新增验收组覆盖 19 个参数化场景。独立缩略图架构测试的两个场景均通过。本轮相关测试没有跳过项。
 
-A1 至 A3 均通过。缩略图条在指针离开保留区后完全隐藏，指针返回底边时能重新显示。File Info 的宽高均锁定在当前内容适配值，窗口仍随内容自动增减高度，超出部分可在内部滚动。
+## 验收结果
 
-四个新增场景、14 项相关 CTest 均通过。选定的 CTest 没有跳过项。应用和测试程序均完成 arm64、x86_64 Release 构建。运行环境为 macOS 27.2.1 arm64、Qt 6.11.2、Cocoa。仓库 clang-format 检查和 `git diff --check` 均通过。
-
-## 修复前后对照
-
-| 验收 | 验证场景 | 修复前 | 修复后 |
-| --- | --- | --- | --- |
-| A1、A2 | 图片水平滚动条接收 `Enter` | 正确触发了悬停显示，离开后透明度停在 1。 | 透明度归零，旧缩略图无法命中，重新悬停后恢复。 |
-| A1、A2 | 主 `QWidget` 接收 `Leave` | 正确触发了悬停显示，离开后透明度停在 1。 | 透明度归零，旧缩略图无法命中，重新悬停后恢复。 |
-| A1、A2 | 主 `QWindow` 接收并向控件分发 `Leave` | 通过，对照用例。 | 通过。 |
-| A3 | File Info 尺寸及内容变化 | 试图缩小时宽度仍为 540，高度从 459 缩至 379。 | 双轴放大和缩小请求均受限。AppKit 的最小和最大内容尺寸与窗口实际尺寸一致。长内容出现时窗口增高且纵向可滚动，清除之后恢复紧凑尺寸。 |
-
-[修复前 QtTest 日志](thumbnail-info-baseline.log) [修复后 QtTest 日志](thumbnail-info-fixed.log)
-
-## macOS 原生鼠标复核
-
-使用 CoreGraphics 发出系统鼠标事件。修复前后都执行了三次直接越过窗口底边和三次经过水平滚动条后离开。两轮均观察到缩略图条先显示再完全隐藏，主窗口一直保持激活。间歇性残留在上述两个定向 Qt 事件用例中复现。
-
-对 File Info 底边发出向下 70 点的拖拽。修复前内容尺寸从 540 × 522 点变为 540 × 592 点。修复后保持 540 × 522 点，原生尺寸上下限与该值一致。 [原生基线日志](thumbnail-info-native-baseline.log) [修复后原生复核日志](thumbnail-info-native-smoke.log)
-
-## 相关回归
-
-| 范围 | CTest |
+| 验收 | 实测结果 |
 | --- | --- |
-| 缩略图、窗口及视口 | `FovelleThumbnailStatic`、`FovelleThumbnailDynamic`、`FovelleWindowInteractionAudit`、`FovelleViewportInteraction` |
-| File Info 与 HDR 信息显示 | `FovelleFileInfoPresentation`、`FovelleFileInfoLocalizationAudit`、`FovelleInspectorStatic`、`FovelleHDRInfoOutputStatic`、`FovelleHDRInfoOutputDynamic`、`FovelleHDRInfoRestoreStatic`、`FovelleHDRInfoRestoreDynamic` |
-| 响应性和动画控制 | `FovelleResponsiveUiStatic`、`FovelleResponsiveUi`、`FovelleGoToolsRegressions` |
+| A1 | 文件条和帧条的序号位于项目下方居中。空位无序号。实测增加第六个文件后首项从 `1/5` 更新至 `1/6`，滚到末项可见 `6/6`。 |
+| A2 | GIF、APNG、WebP、HEIC 和旋转轨道 AVIF 测试文件均能显示不同帧的实际预览并选中末帧。HEIC 和 AVIF 验证了原生 HDR 叠层。View 的帧条悬停开关和聚焦入口可独立使用。英文动作和简体中文、繁体中文、日语、西班牙语目录均核对通过。 |
+| A3 | 运行中的动图打开帧条后暂停并标记当前帧。渐隐反转期间仍处于暂停，完全隐藏后恢复推进。预先暂停或已结束的动图浏览后保持原状态。换文件能清除旧帧条。 |
+| A4 | 鼠标和键盘都能选择别帧。已发布帧与条内标记一致，关闭后保持暂停。原缩放回归用例覆盖高质量手动缩放、高质量适应窗口和双线性手动缩放。 |
+| A5 | 动图的 File Info 隐藏 `Frame` 控件并显示 `Frame Count`。静态 HEIC 多图文件继续通过 `Image` 浏览。相关窗口及 File Info 回归通过。 |
+| A6 | 七个小视口场景覆盖键盘焦点、跨边拖拽、带阶段滚轮、原生平移、两类缺失结束通知及快速往返悬停。两条几何区相交时，共享坐标只命中可见条。显式切换后，旧序列的迟到事件未改变新条的浏览位置，也未触发文件或帧切换。 |
 
-[CTest 日志](thumbnail-info-ctest.log) [基线构建日志](thumbnail-info-build-baseline.log) [修复后构建日志](thumbnail-info-build-fixed.log)
+## 执行与复核
 
-```bash
-cmake -S . -B build-audit-clean -DFOVELLE_EXTENDED_TESTS=ON
-cmake --build build-audit-clean --target Fovelle fovelle_tests --parallel 8
-ctest --test-dir build-audit-clean --output-on-failure -R '^Fovelle(Thumbnail(Static|Dynamic)|FileInfo(Presentation|LocalizationAudit)|InspectorStatic|GoToolsRegressions|HDRInfo(Output|Restore)(Static|Dynamic)|WindowInteractionAudit|ViewportInteraction|ResponsiveUi(Static)?)$'
+- 在生产改动前，新增测试确认 View 缺少帧条入口。另有用例在 Cocoa 窗口激活或悬停准备阶段提前超时，这些结果只用于改进测试准备条件。
+- 完整回归涵盖缩略图动态行为、Info 本地化与布局、窗口交互、响应性、Go 菜单、动图恢复、HEIF 解码和原生呈现、HDR File Info 及色彩渲染。首次最终回归有一个 HDR 自然播放用例在轮询目标帧索引时超时。该用例改为收到目标帧发布信号时暂停，并在该用例内关闭悬停触发。更新后，HDR 用例定向连续通过三次，新增验收组也重新全部通过。
+- 应用程序和 QtTest 程序均构建为 arm64、x86_64 通用 Release 二进制。运行验证使用 macOS 27.2.1 arm64、Qt 6.11.2 和 Cocoa。鼠标、滚轮和原生手势由 QtTest 投递，原生叠层用例读取实际渲染器状态。
+- 四套语言目录均由 Qt 编译。另核对了翻译模板、占位符、`git diff --check` 和改动范围的 `clang-format`。
+
+## 定向复跑命令
+
+```sh
+cmake --build build-audit-clean --target fovelle_tests Fovelle fovelle_architecture_thumbnail
+ctest --test-dir build-audit-clean -R '^FovelleFrameThumbnails$' -V
+ctest --test-dir build-audit-clean -R '^FovelleHdrHeifPlayback$' --repeat until-fail:3 -V
+QT_QPA_PLATFORM=cocoa build-audit-clean/tests/fovelle_architecture_thumbnail -v1
 ```

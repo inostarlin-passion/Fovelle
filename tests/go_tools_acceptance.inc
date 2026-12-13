@@ -1,3 +1,5 @@
+#include "qvthumbnailstrip.h"
+
 namespace {
 QAction *windowMenuAction(MainWindow &window, const QString &key)
 {
@@ -160,7 +162,7 @@ void WindowBehaviorTests::testAnimationMenuStepping()
     QTRY_COMPARE(movie.currentFrameNumber(), 5);
 }
 
-void WindowBehaviorTests::testAnimationInfoSeekResumeKeepsZoom_data()
+void WindowBehaviorTests::testAnimationThumbnailSeekResumeKeepsZoom_data()
 {
     QTest::addColumn<bool>("expensive");
     QTest::addColumn<bool>("fit");
@@ -169,7 +171,7 @@ void WindowBehaviorTests::testAnimationInfoSeekResumeKeepsZoom_data()
     QTest::newRow("bilinear-manual") << false << false;
 }
 
-void WindowBehaviorTests::testAnimationInfoSeekResumeKeepsZoom()
+void WindowBehaviorTests::testAnimationThumbnailSeekResumeKeepsZoom()
 {
     QFETCH(bool, expensive);
     QFETCH(bool, fit);
@@ -225,33 +227,37 @@ void WindowBehaviorTests::testAnimationInfoSeekResumeKeepsZoom()
     QVERIFY(dialog && dialog->isVisible());
     auto *slider = dialog->findChild<QSlider *>();
     auto *zoomLabel = dialog->findChild<QLabel *>("zoomLevelLabel");
-    QVERIFY(slider && slider->isVisible() && zoomLabel);
+    QVERIFY(zoomLabel);
+    QVERIFY(!slider || !slider->isVisible());
+    auto *frameCount = dialog->findChild<QLabel *>("framesLabel");
+    QVERIFY(frameCount);
+    QTRY_COMPARE(frameCount->text(), QStringLiteral("4"));
     QTRY_VERIFY(!zoomLabel->text().isEmpty());
     const QString zoomText = zoomLabel->text();
-    const int start = slider->value();
-    const int target = start == slider->minimum() ? slider->maximum() : slider->minimum();
-    const auto handlePosition = [slider](int value) {
-        QStyleOptionSlider option;
-        option.initFrom(slider);
-        option.orientation = slider->orientation();
-        option.minimum = slider->minimum();
-        option.maximum = slider->maximum();
-        option.sliderPosition = option.sliderValue = value;
-        return slider->style()
-                ->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, slider)
-                .center();
-    };
-    const QPoint end = handlePosition(target);
-    QTest::mousePress(slider, Qt::LeftButton, Qt::NoModifier, handlePosition(start));
-    const bool dragging = slider->isSliderDown();
-    QMouseEvent drag(QEvent::MouseMove, QPointF(end), QPointF(slider->mapToGlobal(end)),
-                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
-    QApplication::sendEvent(slider, &drag);
-    QTest::mouseRelease(slider, Qt::LeftButton, Qt::NoModifier, end);
-    QVERIFY(dragging);
-    QCOMPARE(slider->value(), target);
+    dialog->close();
+    nativeActivateTestWindow(window.windowHandle());
+    QVERIFY(QTest::qWaitForWindowActive(&window, 1000));
+
+    const auto clones =
+            qvApp->getActionManager().getAllClonesOfAction("focusframethumbnails", &window);
+    QVERIFY(!clones.isEmpty() && clones.first()->isEnabled());
+    clones.first()->trigger();
+    auto *strip = window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+    QVERIFY(strip);
+    QTRY_COMPARE(strip->opacity(), 1.0);
+    const int start = movie.currentFrameNumber();
+    const int target = start == 0 ? 1 : start - 1;
+    auto *viewport = view->viewport();
+    QTest::keyClick(viewport, start == 0 ? Qt::Key_Right : Qt::Key_Left);
+    QCOMPARE(movie.currentFrameNumber(), start);
+    QTest::keyClick(viewport, Qt::Key_Return);
     QCOMPARE(movie.state(), QVMovie::Paused);
     QTRY_COMPARE(movie.currentFrameNumber(), target);
+    QTest::keyClick(viewport, Qt::Key_Escape);
+    QTRY_COMPARE(strip->opacity(), 0.0);
+    QCOMPARE(movie.state(), QVMovie::Paused);
+    window.showFileInfo();
+    QTRY_VERIFY(dialog->isVisible());
     QCOMPARE(item->pixmap().size(), expensive ? expectedSize.toSize() : sourceSize);
     QVERIFY(sizeMatchesZoom(displayedSize()));
     QCOMPARE(view->getZoomLevel(), zoom);
@@ -261,12 +267,11 @@ void WindowBehaviorTests::testAnimationInfoSeekResumeKeepsZoom()
     struct DisplayedFrame
     {
         int frame;
-        int sliderValue;
         QSizeF size;
     };
     QList<DisplayedFrame> resumedFrames;
     const auto connection = connect(&movie, &QVMovie::frameChanged, this, [&](int frame) {
-        resumedFrames.append({ frame, slider->value(), displayedSize() });
+        resumedFrames.append({ frame, displayedSize() });
     });
     const auto disconnectFrame = qScopeGuard([&] { disconnect(connection); });
     auto *resume = windowMenuAction(window, "pause");
@@ -280,7 +285,6 @@ void WindowBehaviorTests::testAnimationInfoSeekResumeKeepsZoom()
     for (int i = 0; i < 2; ++i) {
         const auto &frame = resumedFrames.at(i);
         QCOMPARE(frame.frame, (target + i + 1) % movie.frameCount());
-        QCOMPARE(frame.sliderValue, frame.frame);
         QVERIFY2(sizeMatchesZoom(frame.size),
                  qPrintable(QStringLiteral("Resumed frame %1 was %2 × %3 px, expected %4 × %5 px")
                                     .arg(frame.frame)

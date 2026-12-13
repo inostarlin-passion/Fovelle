@@ -4,6 +4,14 @@
 <context>
     <name>ActionManager</name>
     <message>
+        <source>Show Frame Thumbnails on Hover</source>
+        <translation>游標停留時顯示影格縮圖</translation>
+    </message>
+    <message>
+        <source>Focus Frame Thumbnails</source>
+        <translation>聚焦影格縮圖</translation>
+    </message>
+    <message>
         <source>Convert Format…</source>
         <translation>轉換格式…</translation>
     </message>
@@ -1251,10 +1259,6 @@ No write permission or file is read-only.</source>
     <message>
         <source>ƒ/%1</source>
         <translation>ƒ/%1</translation>
-    </message>
-    <message>
-        <source>Frame</source>
-        <translation>影格</translation>
     </message>
 </context>
 <context>
@@ -2712,6 +2716,18 @@ You can reenable it in Preferences.</source>
 </context>
 <context>
     <name>QVThumbnailStrip</name>
+    <message>
+        <source>Frame Thumbnails</source>
+        <translation>影格縮圖</translation>
+    </message>
+    <message>
+        <source>Current frame, %1 of %2</source>
+        <translation>目前影格，第 %1 格，共 %2 格</translation>
+    </message>
+    <message>
+        <source>Frame %1 of %2</source>
+        <translation>第 %1 格，共 %2 格</translation>
+    </message>
     <message>
         <source>Thumbnails</source>
         <translation>縮圖</translation>

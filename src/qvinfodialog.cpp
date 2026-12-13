@@ -160,12 +160,12 @@ void QVInfoDialog::setInfo(const QFileInfo fileInfo, const QSize imageSize, cons
         updateInfo();
 }
 
-void QVInfoDialog::setSequencePosition(int index, int count, bool animation)
+void QVInfoDialog::setSequencePosition(int index, int count)
 {
     sequenceControls->setVisible(count > 1);
     if (count < 2)
         return;
-    const auto caption = animation ? tr("Frame") : tr("Image");
+    const auto caption = tr("Image");
     sequenceCaption->setText(caption);
     sequenceSlider->setAccessibleName(caption);
     if (sequenceSlider->isSliderDown() && count == sequenceSlider->maximum() + 1)

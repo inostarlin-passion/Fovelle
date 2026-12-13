@@ -935,6 +935,7 @@ void WindowBehaviorTests::testCompareFormatCoverage_data()
 
 void WindowBehaviorTests::testHdrHeifNativePlayback()
 {
+    ScopedOptionValues options({ { "framethumbnailhoverenabled", false } });
     ScopedHDRTestDisplay display;
     CompareFixture fixture;
     fixture.window.raise();
@@ -942,11 +943,18 @@ void WindowBehaviorTests::testHdrHeifNativePlayback()
     QTRY_VERIFY(fixture.window.isActiveWindow());
     auto *view = fixture.reference();
     const auto path = QStringLiteral(FOVELLE_TEST_FIXTURE_DIR) + "/heif-display/PQ.avifs";
+    const auto &movie = view->getLoadedMovie();
+    const auto pauseOnSecondFrame =
+            connect(&movie, &QVMovie::frameChanged, &fixture.window, [&movie, view](int index) {
+                if (index == 1 && movie.state() == QVMovie::Running)
+                    view->setPaused(true);
+            });
+    const auto disconnectOnExit = qScopeGuard([&] { disconnect(pauseOnSecondFrame); });
     fixture.window.openFile(path);
     QTRY_VERIFY(view->getCurrentFileDetails().isMovieLoaded);
-    const auto &movie = view->getLoadedMovie();
-    QTRY_COMPARE(movie.currentFrameNumber(), 1);
-    view->setPaused(true);
+    QTRY_COMPARE(movie.state(), QVMovie::Paused);
+    QCOMPARE(movie.currentFrameNumber(), 1);
+    disconnect(pauseOnSecondFrame);
     const auto renderState = [&] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
     QTRY_VERIFY(renderState().firstFramePresented && renderState().nativeSurfacePrepared);
     QCOMPARE(renderState().firstPresentedHeadroom, 1.0F);

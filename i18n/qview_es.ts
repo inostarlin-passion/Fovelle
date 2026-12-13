@@ -4,6 +4,14 @@
 <context>
     <name>ActionManager</name>
     <message>
+        <source>Show Frame Thumbnails on Hover</source>
+        <translation>Mostrar miniaturas de fotogramas al pasar el cursor</translation>
+    </message>
+    <message>
+        <source>Focus Frame Thumbnails</source>
+        <translation>Enfocar miniaturas de fotogramas</translation>
+    </message>
+    <message>
         <source>Convert Format…</source>
         <translation>Convertir formato…</translation>
     </message>
@@ -1070,10 +1078,6 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     <message>
         <source>ƒ/%1</source>
         <translation>ƒ/%1</translation>
-    </message>
-    <message>
-        <source>Frame</source>
-        <translation>Fotograma</translation>
     </message>
 </context>
 <context>
@@ -2472,6 +2476,18 @@ Puedes volver a activarla en Configuración.</translation>
 </context>
 <context>
     <name>QVThumbnailStrip</name>
+    <message>
+        <source>Frame Thumbnails</source>
+        <translation>Miniaturas de fotogramas</translation>
+    </message>
+    <message>
+        <source>Current frame, %1 of %2</source>
+        <translation>Fotograma actual, %1 de %2</translation>
+    </message>
+    <message>
+        <source>Frame %1 of %2</source>
+        <translation>Fotograma %1 de %2</translation>
+    </message>
     <message>
         <source>Thumbnails</source>
         <translation>Miniaturas</translation>
