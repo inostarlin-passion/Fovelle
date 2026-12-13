@@ -2462,12 +2462,19 @@ void WindowBehaviorTests::testFrameThumbnailsPlayback()
     QVERIFY(strip);
     QTRY_VERIFY(strip->available());
     QTest::qWait(150);
-    QTRY_VERIFY([&] {
-        if (strip->opacity() == 1.0)
-            return true;
-        moveToFrameThumbnailBand(window, *view);
-        return false;
-    }());
+    if (scenario == "replace") {
+        // Keep the strip open while testing source replacement, even if Cocoa
+        // delivers a pointer exit independently of the synthetic hover.
+        strip->focusStrip();
+        QTRY_COMPARE(strip->opacity(), 1.0);
+    } else {
+        QTRY_VERIFY([&] {
+            if (strip->opacity() == 1.0)
+                return true;
+            moveToFrameThumbnailBand(window, *view);
+            return false;
+        }());
+    }
     QCOMPARE(movie.state(), scenario == "ended" ? QVMovie::NotRunning : QVMovie::Paused);
     const int shownFrame = movie.currentFrameNumber();
     const auto isMarkedCurrent = [&](int index) {
