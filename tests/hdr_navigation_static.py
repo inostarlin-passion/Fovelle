@@ -20,9 +20,13 @@ class HDRNavigationContract(unittest.TestCase):
                         present.index("owner->holdingPreviousFrame = false"))
         self.assertIn("addPresentedHandler:", present)
 
-    def test_brightness_clock_consumes_presented_time(self):
+    def test_brightness_clock_and_presentation_measurement(self):
         renderer = (ROOT / "cocoametalrenderer.mm").read_text()
-        self.assertIn("update.targetPresentationTimestamp", renderer)
+        # The display link predicts the next presentation. Measure the
+        # actual one in the drawable callback, separately from ramp timing.
+        self.assertIn("updateMetalHeadroom(CACurrentMediaTime())", renderer)
+        self.assertIn("presentedDrawable.presentedTime", renderer)
+        self.assertIn("submittedFlow->lastPresentedTime.exchange(presentedTime)", renderer)
         self.assertIn("frameFlow->presentedHeadroom.load()", renderer)
         self.assertIn("frameFlow->lastPresentedTime.load()", renderer)
         self.assertIn("maximumPresentedBrightnessStep", renderer)

@@ -324,6 +324,8 @@ private slots:
     void testHDRSettledSurfaceReusesTextureBudget();
     void testHDRPresentationBudgetIsBounded();
     void testHDRBrightnessWaitsForStableHeadroom();
+    void testHDRBrightnessFollowsRisingHeadroom_data();
+    void testHDRBrightnessFollowsRisingHeadroom();
     void testHDRBrightnessRepeatsAfterStall_data();
     void testHDRBrightnessRepeatsAfterStall();
     void testHDRPresentationUsesSDRAndHDRPixels();
@@ -3683,6 +3685,71 @@ void HDRPolicyTests::testHDRBrightnessWaitsForStableHeadroom()
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "2");
     QTRY_COMPARE_WITH_TIMEOUT(renderer.diagnostics().presentedHeadroom, 2.0F, 4000);
     QCOMPARE(renderer.diagnostics().firstPresentedHeadroom, 1.0F);
+}
+
+void HDRPolicyTests::testHDRBrightnessFollowsRisingHeadroom_data()
+{
+    testHDRBrightnessRepeatsAfterStall_data();
+}
+
+void HDRPolicyTests::testHDRBrightnessFollowsRisingHeadroom()
+{
+    QFETCH(QString, path);
+    ScopedHDRTestDisplay display(3.0F);
+    qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1.2");
+    const auto decoded = QVCocoaFunctions::readImageWithImageIO(path, 512);
+    QVERIFY(decoded.hdrImage);
+    QVERIFY(decoded.hdrMetadata.contentHeadroom >= 3.0F);
+    QWidget viewport;
+    viewport.resize(320, 160);
+    QVERIFY(showActiveHDRTestViewport(viewport));
+    QVCocoaFunctions::HDRRenderer renderer(&viewport);
+    QVERIFY(renderer.setImage(decoded.hdrImage));
+    const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 160), QPointF(0, 160) };
+    const auto state = [&] { return renderer.diagnostics(); };
+
+    // Start the sweep as soon as the first frame arrives. A sleeping QTRY
+    // poll here could let the initial 1.2 settle before the sweep starts.
+    QEventLoop playback;
+    QTimer sweep;
+    sweep.setTimerType(Qt::PreciseTimer);
+    int tick = 0;
+    float available = 1.2F;
+    float previous = 1.0F;
+    float early = 0.0F;
+    float late = 0.0F;
+    bool bounded = true;
+    connect(&sweep, &QTimer::timeout, &playback, [&] {
+        const auto frame = state();
+        if (!frame.firstFramePresented)
+            return;
+        bounded &= frame.presentedHeadroom >= previous && frame.presentedHeadroom <= available;
+        previous = frame.presentedHeadroom;
+        if (tick == 20)
+            early = previous;
+        if (tick == 50)
+            late = previous;
+        if (tick == 60) {
+            playback.quit();
+            return;
+        }
+        available = 1.2F + 0.03F * ++tick;
+        qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", QByteArray::number(available));
+    });
+    QTimer::singleShot(8000, &playback, &QEventLoop::quit);
+    sweep.start(16);
+    renderer.render(viewport.size(), corners, 1.0);
+    playback.exec();
+    sweep.stop();
+    qInfo() << "HDR_RISING" << early << late << previous;
+    QCOMPARE(tick, 60);
+    QCOMPARE(state().firstPresentedHeadroom, 1.0F);
+    QVERIFY(bounded);
+    QVERIFY(early > 1.01F);
+    QVERIFY(late > 2.2F);
+    QTRY_COMPARE_WITH_TIMEOUT(state().presentedHeadroom, 3.0F, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(state().displayLinkPaused, 3000);
+    QVERIFY(state().presentedIntermediateBrightnessFrames >= 5);
 }
 
 void HDRPolicyTests::testHDRBrightnessRepeatsAfterStall_data()

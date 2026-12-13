@@ -273,6 +273,7 @@ add_test(NAME FovelleHDRInteractionStatic
 add_test(NAME FovelleHDRInteractionDynamic COMMAND fovelle_tests
     testDisplayFrameRatePolicy testHDRPanCoalescesAndParks testHDRSettledSurfacePanAndRetarget
     testHDRSettledSurfaceReusesTextureBudget testHDRBrightnessWaitsForStableHeadroom
+    testHDRBrightnessFollowsRisingHeadroom
     testHDRPresentationBudgetIsBounded testHDRBrightnessRepeatsAfterStall
     testHDRPresentationUsesSDRAndHDRPixels -v1)
 set_tests_properties(FovelleHDRInteractionStatic PROPERTIES LABELS "hdr;static")

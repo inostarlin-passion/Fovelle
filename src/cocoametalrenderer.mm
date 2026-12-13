@@ -200,6 +200,7 @@ static CGImageRef createNativeImageCGImage(const QImage &source)
 namespace {
 constexpr float HDRHeadroomTolerance = 0.01F;
 constexpr double HDRHeadroomObservationSeconds = 0.05;
+constexpr float MaximumOpeningHeadroomGrowth = 1.05F;
 
 struct HDRBrightnessRamp
 {
@@ -1515,7 +1516,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
     bool needsHDRBrightnessUpdate() const
     {
-        return metalHDRBlend.value != desiredHDRBlend() || metalHeadroom.progress < 1.0F
+        return lastOpeningHeadroomRise || metalHDRBlend.value != desiredHDRBlend()
+                || metalHeadroom.progress < 1.0F
                 || (presentationActive
                     && std::abs(displayTargetHeadroom() - metalHeadroom.to)
                             >= HDRHeadroomTolerance);
@@ -1871,6 +1873,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         metalHDRBlend = HDRBrightnessRamp(0.0F);
         candidateHeadroom.reset();
         candidateHeadroomSince = 0.0;
+        lastOpeningHeadroomRise.reset();
         image = nativeImage;
         imageIsHDR = nativeImage && nativeImage->isHDR();
         [presentationState resetForImage];
@@ -2719,6 +2722,26 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         return presentationActive && metalHeadroom.to > 1.0F ? 1.0F : 0.0F;
     }
 
+    void followOpeningHeadroom(float target, double now)
+    {
+        if (!lastOpeningHeadroomRise)
+            return;
+        // The display can keep ramping beyond the SDR/HDR crossfade. Follow
+        // that rise without starting another crossfade or caching a transient
+        // surface. Bound each increase in case the screen reports a large step.
+        const float delta = target - metalHeadroom.to;
+        if (!presentationActive || delta <= -HDRHeadroomTolerance) {
+            lastOpeningHeadroomRise.reset();
+        } else if (delta >= HDRHeadroomTolerance) {
+            metalHeadroom = HDRBrightnessRamp(
+                    std::min(target, metalHeadroom.to * MaximumOpeningHeadroomGrowth));
+            lastOpeningHeadroomRise = now;
+        } else if (now - *lastOpeningHeadroomRise >= HDRHeadroomObservationSeconds) {
+            metalHeadroom = HDRBrightnessRamp(target);
+            lastOpeningHeadroomRise.reset();
+        }
+    }
+
     void updateMetalHeadroom(double presentationTime)
     {
         state.targetHeadroom = 1.0F;
@@ -2728,13 +2751,20 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             return;
 
         const float target = displayTargetHeadroom();
-        const double now = CACurrentMediaTime();
+        const double now = presentationTime;
+        followOpeningHeadroom(target, now);
+        const bool opening = metalHeadroom.to == 1.0F && metalHDRBlend.value == 0.0F;
+        // When EDR wakes up, the available range may increase every refresh.
+        // Keep the observation start while it rises. A dip still restarts it.
+        if (opening && candidateHeadroom && target > *candidateHeadroom)
+            candidateHeadroom = target;
         if (!presentationActive) {
             candidateHeadroom.reset();
             // Freeze the HDR rendition underneath the fading SDR/HDR blend.
             if (metalHeadroom.progress < 1.0F)
                 metalHeadroom.retarget(metalHeadroom.value, presentationTime);
-        } else if (std::abs(target - metalHeadroom.to) < HDRHeadroomTolerance) {
+        } else if (lastOpeningHeadroomRise
+                   || std::abs(target - metalHeadroom.to) < HDRHeadroomTolerance) {
             candidateHeadroom.reset();
         } else if (!candidateHeadroom
                    || std::abs(target - *candidateHeadroom) >= HDRHeadroomTolerance) {
@@ -2742,10 +2772,13 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             candidateHeadroomSince = now;
         } else if (now - candidateHeadroomSince >= HDRHeadroomObservationSeconds
                    && (metalHeadroom.progress >= 1.0F || target < metalHeadroom.to)) {
-            if (metalHDRBlend.value == 0.0F)
+            if (metalHDRBlend.value == 0.0F) {
                 metalHeadroom = HDRBrightnessRamp(target);
-            else
+                if (opening)
+                    lastOpeningHeadroomRise = now;
+            } else {
                 metalHeadroom.retarget(target, presentationTime);
+            }
             candidateHeadroom.reset();
         }
         metalHeadroom.advance(presentationTime);
@@ -3140,6 +3173,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     HDRBrightnessRamp metalHDRBlend{ 0.0F };
     std::optional<float> candidateHeadroom;
     double candidateHeadroomSince{ 0.0 };
+    std::optional<double> lastOpeningHeadroomRise;
     bool renderPending{ false };
     QSize pendingViewportSize;
     QPolygonF pendingCorners;
