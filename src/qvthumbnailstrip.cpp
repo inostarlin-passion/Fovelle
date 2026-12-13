@@ -20,6 +20,7 @@
 #include <QHash>
 #include <QImageReader>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QWheelEvent>
@@ -1205,6 +1206,8 @@ void QVThumbnailStrip::refreshVisible(const bool imageCommitted)
 void QVThumbnailStrip::updatePointer(const QPoint &pos, const bool canEnter)
 {
     lastPointer = pos;
+    if (!toolTipArea.isEmpty() && !toolTipArea.contains(pos))
+        dismissToolTip();
     const QRectF area = usableViewport();
     const bool inBand = inHoverBand(area, pos);
     if (!inBand)
@@ -1263,6 +1266,7 @@ void QVThumbnailStrip::animateTo(const bool visible)
         rebuild();
         requestPreviews();
     } else {
+        dismissToolTip();
         pressedSlot = -1;
         holdCursor(false);
     }
@@ -1298,8 +1302,33 @@ void QVThumbnailStrip::animateTo(const bool visible)
         updatePointer(lastPointer, false);
 }
 
+void QVThumbnailStrip::dismissToolTip()
+{
+    if (toolTipArea.isEmpty())
+        return;
+    toolTipArea = { };
+    auto *tip = toolTipWindow.data();
+    toolTipWindow.clear();
+    const auto text = std::exchange(toolTipText, { });
+    if (!QToolTip::isVisible() || QToolTip::text() != text)
+        return;
+
+    // hideText() alone leaves the tip visible during Qt's grace period.
+    if (tip && tip->isVisible())
+        tip->close();
+    else
+        QToolTip::hideText();
+}
+
+void QVThumbnailStrip::hideEvent(QHideEvent *event)
+{
+    dismissToolTip();
+    QWidget::hideEvent(event);
+}
+
 void QVThumbnailStrip::hideImmediately(bool releaseContent)
 {
+    dismissToolTip();
     enterTimer.stop();
     leaveTimer.stop();
     fade.stop();
@@ -1348,6 +1377,7 @@ void QVThumbnailStrip::hideImmediately(bool releaseContent)
 
 bool QVThumbnailStrip::rebuild()
 {
+    dismissToolTip();
     const auto &core = imageCore;
     const auto &details = core.getCurrentFileDetails();
     const int nextCurrent = entryIndex();
@@ -1956,6 +1986,7 @@ void QVThumbnailStrip::scrollBy(const qreal slotDelta)
     if (next == browsePosition)
         return;
 
+    dismissToolTip();
     finishTransition();
     pressedSlot = -1;
     const qreal previous = std::exchange(browsePosition, next);
@@ -2524,7 +2555,7 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
         }
         if (type == QEvent::ToolTip) {
             auto *help = static_cast<QHelpEvent *>(event);
-            if (hitTest(help->pos())) {
+            if (isVisible() && hitTest(help->pos())) {
                 const auto &cell = visibleCells.at(slotAt(help->pos()));
                 const auto &listing = imageCore.getCurrentFileDetails().folderFileInfoList;
                 QString tooltip = frameStrip
@@ -2533,7 +2564,21 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
                 const auto status = previewStatusText(cell.status);
                 if (!status.isEmpty())
                     tooltip += QLatin1Char('\n') + status;
-                QToolTip::showText(help->globalPos(), tooltip, this);
+                toolTipArea = itemRect(cell).intersected(cellClip()).toAlignedRect();
+                toolTipText = tooltip;
+                QToolTip::showText(help->globalPos(), tooltip, this,
+                                   toolTipArea.translated(-panel.topLeft()));
+                // Qt may reuse a tip created for another widget without reparenting it.
+                toolTipWindow.clear();
+                for (auto *widget : QApplication::topLevelWidgets()) {
+                    if (widget->windowType() != Qt::ToolTip || !widget->isVisible())
+                        continue;
+                    const auto *label = qobject_cast<QLabel *>(widget);
+                    if (label && label->text() == tooltip) {
+                        toolTipWindow = widget;
+                        break;
+                    }
+                }
                 return true;
             }
         }

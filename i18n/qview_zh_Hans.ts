@@ -8,8 +8,8 @@
         <translation>悬停时显示帧缩略图</translation>
     </message>
     <message>
-        <source>Focus Frame Thumbnails</source>
-        <translation>聚焦帧缩略图</translation>
+        <source>Open Frame Thumbnails</source>
+        <translation>打开帧缩略图</translation>
     </message>
     <message>
         <source>Convert Format…</source>
@@ -118,7 +118,7 @@
     </message>
     <message>
         <source>Open &amp;URL...</source>
-        <translation>打开URL...</translation>
+        <translation>打开 URL...</translation>
     </message>
     <message>
         <source>Re&amp;load File</source>
@@ -131,7 +131,7 @@
     <message>
         <source>Close All</source>
         <extracomment>Close all windows, that is</extracomment>
-        <translation>关闭所有</translation>
+        <translation>关闭所有窗口</translation>
     </message>
     <message>
         <source>Open Containing &amp;Folder</source>
@@ -273,7 +273,7 @@
     </message>
     <message>
         <source>Save Frame &amp;As...</source>
-        <translation>保存帧为...</translation>
+        <translation>将当前帧另存为...</translation>
     </message>
     <message>
         <source>Pa&amp;use</source>
@@ -301,7 +301,7 @@
     </message>
     <message>
         <source>Start S&amp;lideshow</source>
-        <translation>开始幻灯播放</translation>
+        <translation>开始放映幻灯片</translation>
     </message>
     <message>
         <source>&amp;Settings</source>
@@ -324,7 +324,7 @@
     <message>
         <source>&amp;About Fovelle</source>
         <extracomment>This is for the about dialog on mac</extracomment>
-        <translation>关于Fovelle</translation>
+        <translation>关于 Fovelle</translation>
     </message>
     <message>
         <source>&amp;Welcome</source>
@@ -355,7 +355,7 @@
         <translation>项目主页</translation>
     </message>
     <message>
-        <source>Website</source>
+        <source>Official Website</source>
         <translation>官方网站</translation>
     </message>
     <message>
@@ -367,8 +367,8 @@
         <translation>悬停时显示缩略图</translation>
     </message>
     <message>
-        <source>Focus Thumbnails</source>
-        <translation>将焦点移至缩略图</translation>
+        <source>Open Thumbnails</source>
+        <translation>打开缩略图</translation>
     </message>
     <message>
         <source>Compare Images</source>
@@ -410,7 +410,7 @@
     </message>
     <message>
         <source>Res&amp;ume</source>
-        <translation>播放</translation>
+        <translation>继续播放</translation>
     </message>
     <message>
         <source>Re&amp;play</source>
@@ -446,7 +446,7 @@
     </message>
     <message>
         <source>Open URL...</source>
-        <translation>打开URL...</translation>
+        <translation>打开 URL...</translation>
     </message>
     <message>
         <source>Error </source>
@@ -514,15 +514,15 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Save Frame As...</source>
-        <translation>保存帧为...</translation>
+        <translation>将当前帧另存为...</translation>
     </message>
     <message>
         <source>Stop S&amp;lideshow</source>
-        <translation>停止幻灯播放</translation>
+        <translation>停止放映幻灯片</translation>
     </message>
     <message>
         <source>Start S&amp;lideshow</source>
-        <translation>开始幻灯播放</translation>
+        <translation>开始放映幻灯片</translation>
     </message>
     <message>
         <source>Previous File</source>
@@ -583,7 +583,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>All Applications (*.app)</source>
-        <translation>应用(*.app)</translation>
+        <translation>所有应用程序 (*.app)</translation>
     </message>
     <message>
         <source>Open With...</source>
@@ -606,14 +606,14 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>The file to open.</source>
-        <translation>打开文件.</translation>
+        <translation>要打开的文件。</translation>
     </message>
 </context>
 <context>
     <name>QVAboutDialog</name>
     <message>
         <source>About Fovelle</source>
-        <translation>关于Fovelle</translation>
+        <translation>关于 Fovelle</translation>
     </message>
     <message>
         <source>Version %1</source>
@@ -720,7 +720,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Invalid profile</source>
-        <translation>配置文件损坏</translation>
+        <translation>无效的配置文件</translation>
     </message>
     <message>
         <source>Unsupported profile</source>
@@ -1654,8 +1654,8 @@ No write permission or file is read-only.</source>
         <translation>切换全屏</translation>
     </message>
     <message>
-        <source>Toggle Titlebar Hidden</source>
-        <translation>切换隐藏标题栏</translation>
+        <source>Show or Hide Title Bar</source>
+        <translation>显示或隐藏标题栏</translation>
     </message>
     <message>
         <source>Pan</source>
@@ -1888,7 +1888,7 @@ Unable to associate: %1.</source>
     </message>
     <message>
         <source>File name:</source>
-        <translation>文件名:</translation>
+        <translation>文件名：</translation>
     </message>
     <message>
         <source>Error</source>
@@ -1897,14 +1897,14 @@ Unable to associate: %1.</source>
     <message>
         <source>Could not rename %1:
 No write permission or file is read-only.</source>
-        <translation>无法重命名%1:
-没有写入权限或文件只读。</translation>
+        <translation>无法重命名 %1。
+没有写入权限，或文件为只读。</translation>
     </message>
     <message>
-        <source>Could not rename %1:
-(Check that all characters are valid)</source>
-        <translation>无法重命名%1:
-（无效字符）</translation>
+        <source>Could not rename %1.
+Check the file name for invalid characters.</source>
+        <translation>无法重命名 %1。
+请检查文件名是否含有无效字符。</translation>
     </message>
     <message>
         <source>Could not rename %1 because the original file changed or is no longer available.</source>
@@ -1973,7 +1973,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Open URL</source>
-        <translation>打开URL</translation>
+        <translation>打开 URL</translation>
     </message>
     <message>
         <source>Reload File</source>
@@ -2108,8 +2108,8 @@ No write permission or file is read-only.</source>
         <translation>窗口置顶</translation>
     </message>
     <message>
-        <source>Toggle Titlebar Hidden</source>
-        <translation>切换隐藏标题栏</translation>
+        <source>Show or Hide Title Bar</source>
+        <translation>显示或隐藏标题栏</translation>
     </message>
     <message>
         <source>Full Screen</source>
@@ -2117,7 +2117,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Save Frame As</source>
-        <translation>保存帧为</translation>
+        <translation>将当前帧另存为</translation>
     </message>
     <message>
         <source>Pause</source>
@@ -2145,7 +2145,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Toggle Slideshow</source>
-        <translation>切换幻灯播放</translation>
+        <translation>开始或停止幻灯片放映</translation>
     </message>
     <message>
         <source>Settings</source>
@@ -2165,7 +2165,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Close All</source>
-        <translation>关闭所有</translation>
+        <translation>关闭所有窗口</translation>
     </message>
     <message>
         <source>Quit</source>
@@ -2232,7 +2232,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Fovelle Update Checking Disabled</source>
-        <translation>Fovelle更新检查失败</translation>
+        <translation>已停用 Fovelle 更新检查</translation>
     </message>
     <message>
         <source>Update notifications on startup have been disabled.
@@ -2632,7 +2632,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Fit Both</source>
-        <translation>适应两图</translation>
+        <translation>完整显示两张图</translation>
     </message>
     <message>
         <source>Pan by the same fraction of each image.</source>
@@ -2648,7 +2648,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Swap positions while keeping the reference image.</source>
-        <translation>交换两图的位置，保留参考图身份。</translation>
+        <translation>交换两张图的位置，参考图保持不变。</translation>
     </message>
     <message>
         <source>Sync Pan</source>
@@ -2660,7 +2660,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Zoom gestures apply the same factor to both images.</source>
-        <translation>缩放手势按同一倍率改变两张图的当前缩放。</translation>
+        <translation>用手势缩放时，两张图按相同比例放大或缩小。</translation>
     </message>
 </context>
 <context>
@@ -2687,7 +2687,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>The image dimensions exceed the decoder's addressable range.</source>
-        <translation>图像尺寸超出解码器的可寻址范围。</translation>
+        <translation>图像尺寸过大，解码器无法处理。</translation>
     </message>
     <message>
         <source>The image has invalid dimensions.</source>
@@ -2778,11 +2778,11 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Custom</source>
-        <translation>自定</translation>
+        <translation>自定义</translation>
     </message>
     <message>
         <source>Excluded files:</source>
-        <translation>排除的文件</translation>
+        <translation>排除的文件：</translation>
     </message>
     <message>
         <source>Excluded or duplicate</source>
@@ -2918,7 +2918,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Animation frames without a positive delay use 100 ms.</source>
-        <translation>缺少正数帧时长的动画帧使用 100 毫秒。</translation>
+        <translation>如果帧时长未设置或不大于零，则使用 100 毫秒。</translation>
     </message>
     <message>
         <source>The source changed. Run the preview again.</source>
@@ -2942,7 +2942,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>This source representation cannot be converted.</source>
-        <translation>当前源表示无法转换。</translation>
+        <translation>无法转换此版本的源图像。</translation>
     </message>
     <message>
         <source>Transparent areas will be filled with white.</source>
@@ -3258,7 +3258,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Needs review %1</source>
-        <translation>待检查 %1</translation>
+        <translation>需核对 %1</translation>
     </message>
     <message>
         <source>Sync pending %1</source>

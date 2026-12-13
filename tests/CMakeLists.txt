@@ -113,7 +113,7 @@ set_tests_properties(FovelleResponsiveUi PROPERTIES RUN_SERIAL TRUE
 add_test(NAME FovelleWindowInteractionAudit COMMAND fovelle_tests
     testMaximizeRestoreAndResize testThumbnailScrollSubmission testThumbnailContinuousScroll
     testThumbnailHideAcrossWindowBoundary
-    testWebsiteHelpActionAndContextMenuContract testLanguageRestartAlertCentersOnSettings
+    testHelpMenuContract testWebsiteHelpActionAndContextMenuContract testLanguageRestartAlertCentersOnSettings
     testThemeAppliesNativeAppearanceAndViewportBackground)
 add_test(NAME FovelleFileInfoLocalizationAudit COMMAND fovelle_tests
     testFileInfoFixedSize testFileInfoUnbrokenValue testFileInfoModifiedUsesUiLanguageFormats)
@@ -319,9 +319,13 @@ add_test(NAME FovelleThumbnailCacheBudget COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/thumbnail_static.py
     ThumbnailWiring.test_preview_caches_use_separate_64_mib_limits)
 set_tests_properties(FovelleThumbnailCacheBudget PROPERTIES LABELS "thumbnail;static" TIMEOUT 0)
+add_test(NAME FovelleSettingsShortcuts COMMAND fovelle_tests testShortcutCategoriesConflictAndRestore)
+set_tests_properties(FovelleSettingsShortcuts PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "settings"
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=ShortcutSettingsTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 add_test(NAME FovelleFrameThumbnails COMMAND fovelle_tests
     testThumbnailOrdinals testFrameThumbnailLoading testFrameThumbnailsPlayback testFrameThumbnailsFormats
-    testFrameThumbnailMenus testThumbnailStripHandoff)
+    testFrameThumbnailMenus testThumbnailShortcuts testThumbnailToolTipLifetime testThumbnailStripHandoff)
 add_test(NAME FovelleThumbnailTitleCorrections COMMAND fovelle_tests
     testThumbnailFocusGeometry testThumbnailPreviewReuse testTitlebarOrdinalSuffix
     testPracticalTitlebarTextUsesFilenameAndSequence testDefaultTitlebarTextIsPractical
@@ -997,10 +1001,6 @@ add_test(NAME FovelleSettingsLayout COMMAND fovelle_tests
     testSettingsControlsKeepBindingsAndKeyboard testSettingsPopupEscapeClearsHighlight)
 set_tests_properties(FovelleSettingsLayout PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "settings"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
-
-add_test(NAME FovelleSettingsShortcuts COMMAND fovelle_tests testShortcutCategoriesConflictAndRestore)
-set_tests_properties(FovelleSettingsShortcuts PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "settings"
-    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=ShortcutSettingsTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
 add_test(NAME FovelleSettingsDataModel COMMAND fovelle_tests
     testSettingsGeneralGroupsAndDefaults testFileAssociationStatusFromSystem testFileAssociationSerialRequests

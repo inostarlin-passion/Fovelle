@@ -54,7 +54,7 @@ TRANSLATION_EXPECTATIONS = {
         "Associate all supported formats": "Asociar todos los formatos compatibles",
         "Checkerboard background": "Fondo de tablero",
         "Open images in the same window": "Abrir imágenes en la misma ventana",
-        "Smooth scaling": "Escalado suave:", "Shortcuts": "Accesos rápidos", "Mouse": "Ratón",
+        "Smooth scaling": "Escalado suave:", "Shortcuts": "Atajos", "Mouse": "Ratón",
         "Check for updates": "Comprobar actualizaciones",
     },
     "qview_ja.ts": {
@@ -87,7 +87,7 @@ TRANSLATION_EXPECTATIONS = {
         "Associate all supported formats": "關聯所有支援的格式",
         "Checkerboard background": "棋盤格背景",
         "Open images in the same window": "使用同一視窗開啟影像",
-        "Smooth scaling": "平滑縮放：", "Shortcuts": "捷徑", "Mouse": "滑鼠",
+        "Smooth scaling": "平滑縮放：", "Shortcuts": "快速鍵", "Mouse": "滑鼠",
         "Check for updates": "檢查更新",
     },
 }

@@ -913,7 +913,7 @@ void QVOptionsDialog::updateShortcutsTable()
             continue;
         const QString text =
                 ShortcutManager::stringListToReadableString(transientShortcuts.at(index));
-        table->item(row, 1)->setText(text.isEmpty() ? QStringLiteral("—") : text);
+        table->item(row, 1)->setText(text);
     }
     filterShortcuts();
 }
@@ -1099,7 +1099,7 @@ const Ui::ComboBoxItems<Qv::ViewportClickAction> QVOptionsDialog::mapViewportCli
              { Qv::ViewportClickAction::OriginalSize, tr("Original Size") },
              { Qv::ViewportClickAction::CenterImage, tr("Center Image") },
              { Qv::ViewportClickAction::ToggleFullScreen, tr("Toggle Full Screen") },
-             { Qv::ViewportClickAction::ToggleTitlebarHidden, tr("Toggle Titlebar Hidden") } };
+             { Qv::ViewportClickAction::ToggleTitlebarHidden, tr("Show or Hide Title Bar") } };
 }
 
 const Ui::ComboBoxItems<Qv::ViewportDragAction> QVOptionsDialog::mapViewportDragAction()

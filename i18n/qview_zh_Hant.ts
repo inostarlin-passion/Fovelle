@@ -8,8 +8,8 @@
         <translation>游標停留時顯示影格縮圖</translation>
     </message>
     <message>
-        <source>Focus Frame Thumbnails</source>
-        <translation>聚焦影格縮圖</translation>
+        <source>Open Frame Thumbnails</source>
+        <translation>開啟影格縮圖</translation>
     </message>
     <message>
         <source>Convert Format…</source>
@@ -98,7 +98,7 @@
     <message>
         <location filename="../src/actionmanager.cpp" line="673"/>
         <source>Open &amp;URL...</source>
-        <translation>開啟URL(&amp;U)…</translation>
+        <translation>開啟 URL(&amp;U)…</translation>
     </message>
     <message>
         <location filename="../src/actionmanager.cpp" line="676"/>
@@ -131,7 +131,7 @@
         <location filename="../src/actionmanager.cpp" line="693"/>
         <source>Show in &amp;Finder</source>
         <extracomment>Open containing folder on macOS</extracomment>
-        <translation>在Finder中顯示(&amp;F)</translation>
+        <translation>在 Finder 中顯示(&amp;F)</translation>
     </message>
     <message>
         <location filename="../src/actionmanager.cpp" line="698"/>
@@ -250,7 +250,7 @@
     <message>
         <location filename="../src/actionmanager.cpp" line="783"/>
         <source>Save Frame &amp;As...</source>
-        <translation>儲存幀為(&amp;A)…</translation>
+        <translation>將目前影格另存為(&amp;A)…</translation>
     </message>
     <message>
         <location filename="../src/actionmanager.cpp" line="787"/>
@@ -260,7 +260,7 @@
     <message>
         <location filename="../src/actionmanager.cpp" line="791"/>
         <source>&amp;Next Frame</source>
-        <translation>下一幀(&amp;N)</translation>
+        <translation>下一個影格(&amp;N)</translation>
     </message>
     <message>
         <location filename="../src/actionmanager.cpp" line="795"/>
@@ -313,7 +313,7 @@
         <location filename="../src/actionmanager.cpp" line="826"/>
         <source>&amp;About Fovelle</source>
         <extracomment>This is for the about dialog on mac</extracomment>
-        <translation>關於Fovelle(&amp;A)</translation>
+        <translation>關於 Fovelle(&amp;A)</translation>
     </message>
     <message>
         <location filename="../src/actionmanager.cpp" line="830"/>
@@ -418,14 +418,14 @@
     </message>
     <message>
         <source>&amp;Previous Frame</source>
-        <translation>上一幀(&amp;P)</translation>
+        <translation>上一個影格(&amp;P)</translation>
     </message>
     <message>
         <source>Project Homepage</source>
         <translation>專案首頁</translation>
     </message>
     <message>
-        <source>Website</source>
+        <source>Official Website</source>
         <translation>官方網站</translation>
     </message>
     <message>
@@ -434,11 +434,11 @@
     </message>
     <message>
         <source>Show Thumbnails on Hover</source>
-        <translation>停留時顯示縮圖</translation>
+        <translation>游標停留時顯示縮圖</translation>
     </message>
     <message>
-        <source>Focus Thumbnails</source>
-        <translation>將焦點移至縮圖</translation>
+        <source>Open Thumbnails</source>
+        <translation>開啟縮圖</translation>
     </message>
     <message>
         <source>Compare Images</source>
@@ -507,7 +507,7 @@
         <location filename="../src/mainwindow.cpp" line="668"/>
         <location filename="../src/mainwindow.cpp" line="724"/>
         <source>Open URL...</source>
-        <translation>開啟URL…</translation>
+        <translation>開啟 URL…</translation>
     </message>
     <message>
         <location filename="../src/mainwindow.cpp" line="685"/>
@@ -539,7 +539,7 @@ No write permission or file is read-only.</source>
     <message>
         <location filename="../src/mainwindow.cpp" line="799"/>
         <source>Are you sure you want to move %1 to the Trash?</source>
-        <translation>你是否確定要將 %1 移至垃圾桶？</translation>
+        <translation>您確定要將 %1 移至垃圾桶嗎？</translation>
     </message>
     <message>
         <location filename="../src/mainwindow.cpp" line="797"/>
@@ -599,7 +599,7 @@ No write permission or file is read-only.</source>
     <message>
         <location filename="../src/mainwindow.cpp" line="1068"/>
         <source>Save Frame As...</source>
-        <translation>儲存幀為…</translation>
+        <translation>將目前影格另存為…</translation>
     </message>
     <message>
         <location filename="../src/mainwindow.cpp" line="1097"/>
@@ -902,7 +902,7 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Invalid profile</source>
-        <translation>描述檔損毀</translation>
+        <translation>無效的描述檔</translation>
     </message>
     <message>
         <source>Unsupported profile</source>
@@ -1678,7 +1678,7 @@ No write permission or file is read-only.</source>
         <location filename="../src/qvoptionsdialog.ui" line="787"/>
         <location filename="../src/qvoptionsdialog.ui" line="835"/>
         <source>Shortcuts</source>
-        <translation>捷徑</translation>
+        <translation>快速鍵</translation>
     </message>
     <message>
         <location filename="../src/qvoptionsdialog.ui" line="830"/>
@@ -1875,8 +1875,8 @@ Unable to associate: %1.</source>
         <translation>切換全螢幕</translation>
     </message>
     <message>
-        <source>Toggle Titlebar Hidden</source>
-        <translation>切換隱藏標題列</translation>
+        <source>Show or Hide Title Bar</source>
+        <translation>顯示或隱藏標題列</translation>
     </message>
     <message>
         <source>Pan</source>
@@ -1948,7 +1948,7 @@ Unable to associate: %1.</source>
     </message>
     <message>
         <source>Edit…</source>
-        <translation>編輯⋯</translation>
+        <translation>編輯…</translation>
     </message>
     <message>
         <source>Appearance</source>
@@ -2069,15 +2069,15 @@ Unable to associate: %1.</source>
         <location filename="../src/qvrenamedialog.cpp" line="26"/>
         <source>Could not rename %1:
 No write permission or file is read-only.</source>
-        <translation>無法重新命名 %1:
-沒有寫入權限或檔案是唯讀。</translation>
+        <translation>無法重新命名 %1。
+沒有寫入權限，或檔案為唯讀。</translation>
     </message>
     <message>
         <location filename="../src/qvrenamedialog.cpp" line="45"/>
-        <source>Could not rename %1:
-(Check that all characters are valid)</source>
-        <translation>無法重新命名 %1:
-(檢查所有字元是否合法)</translation>
+        <source>Could not rename %1.
+Check the file name for invalid characters.</source>
+        <translation>無法重新命名 %1。
+請檢查檔名是否含有無效字元。</translation>
     </message>
     <message>
         <source>Could not rename %1 because the original file changed or is no longer available.</source>
@@ -2093,12 +2093,12 @@ No write permission or file is read-only.</source>
     <message>
         <location filename="../src/qvshortcutdialog.ui" line="14"/>
         <source>Modify Shortcuts</source>
-        <translation>修改捷徑</translation>
+        <translation>修改快速鍵</translation>
     </message>
     <message>
         <location filename="../src/qvshortcutdialog.cpp" line="57"/>
         <source>Shortcut Already Used</source>
-        <translation>捷徑已被使用</translation>
+        <translation>快速鍵已被使用</translation>
     </message>
     <message>
         <location filename="../src/qvshortcutdialog.cpp" line="57"/>
@@ -2156,7 +2156,7 @@ No write permission or file is read-only.</source>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="46"/>
         <source>Open URL</source>
-        <translation>開啟URL</translation>
+        <translation>開啟 URL</translation>
     </message>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="47"/>
@@ -2171,12 +2171,12 @@ No write permission or file is read-only.</source>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="51"/>
         <source>Show in Explorer</source>
-        <translation>在檔案總管裡顯示</translation>
+        <translation>在檔案總管中顯示</translation>
     </message>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="53"/>
         <source>Show in Finder</source>
-        <translation>在Finder中顯示</translation>
+        <translation>在 Finder 中顯示</translation>
     </message>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="55"/>
@@ -2295,7 +2295,7 @@ No write permission or file is read-only.</source>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="108"/>
         <source>Save Frame As</source>
-        <translation>儲存幀為</translation>
+        <translation>將目前影格另存為</translation>
     </message>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="109"/>
@@ -2305,7 +2305,7 @@ No write permission or file is read-only.</source>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="110"/>
         <source>Next Frame</source>
-        <translation>下一幀</translation>
+        <translation>下一個影格</translation>
     </message>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="111"/>
@@ -2325,7 +2325,7 @@ No write permission or file is read-only.</source>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="114"/>
         <source>Toggle Slideshow</source>
-        <translation>切換幻燈片</translation>
+        <translation>開始或停止播放幻燈片</translation>
     </message>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="115"/>
@@ -2388,11 +2388,11 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Previous Frame</source>
-        <translation>上一幀</translation>
+        <translation>上一個影格</translation>
     </message>
     <message>
-        <source>Toggle Titlebar Hidden</source>
-        <translation>切換隱藏標題列</translation>
+        <source>Show or Hide Title Bar</source>
+        <translation>顯示或隱藏標題列</translation>
     </message>
     <message>
         <source>Window On Top</source>
@@ -3023,7 +3023,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Excluded files:</source>
-        <translation>排除的檔案</translation>
+        <translation>排除的檔案：</translation>
     </message>
     <message>
         <source>Excluded or duplicate</source>
@@ -3155,11 +3155,11 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Only the first animation frame is saved.</source>
-        <translation>只儲存動畫的第一幀。</translation>
+        <translation>只儲存動畫的第一個影格。</translation>
     </message>
     <message>
         <source>Animation frames without a positive delay use 100 ms.</source>
-        <translation>缺少正數影格時長的動畫影格使用 100 毫秒。</translation>
+        <translation>若影格顯示時間未設定或小於等於零，則使用 100 毫秒。</translation>
     </message>
     <message>
         <source>The source changed. Run the preview again.</source>
@@ -3171,7 +3171,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>The target cannot represent this animation. Choose a still-image format to save the first frame.</source>
-        <translation>目標格式無法保留此動畫。請選擇靜態影像格式以儲存第一幀。</translation>
+        <translation>目標格式無法保留此動畫。請選擇靜態影像格式以儲存第一個影格。</translation>
     </message>
     <message>
         <source>The vector image is rasterized at the chosen size.</source>
@@ -3183,7 +3183,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>This source representation cannot be converted.</source>
-        <translation>目前無法轉換此來源表示方式。</translation>
+        <translation>無法轉換這個版本的來源影像。</translation>
     </message>
     <message>
         <source>Transparent areas will be filled with white.</source>
@@ -3499,7 +3499,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Needs review %1</source>
-        <translation>待檢查 %1</translation>
+        <translation>需要核對 %1</translation>
     </message>
     <message>
         <source>Sync pending %1</source>

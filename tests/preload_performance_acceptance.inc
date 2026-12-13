@@ -97,6 +97,9 @@ void ImageLoaderLifecycleTests::testPreloadScenario_data()
     QTest::addColumn<int>("dwell");
     QTest::newRow("continuous") << QString("continuous") << QList<int>{ 0, 1, 2, 3, 4, 5, 6, 7 }
                                 << 18 << 215;
+    // One decode takes longer than a dwell but less than two dwells.
+    QTest::newRow("rapid") << QString("rapid") << QList<int>{ 0, 1, 2, 3, 4, 5, 6, 7 }
+                           << 18 << 95;
     QTest::newRow("jump") << QString("jump") << QList<int>{ 0, 8, 16, 24, 32, 40, 48, 56 } << 22
                           << 30;
     QTest::newRow("weak") << QString("weak") << QList<int>{ 0, 1, 2, 3, 4, 5, 6, 7 } << 42 << 390;
@@ -205,9 +208,12 @@ void ImageLoaderLifecycleTests::testPreloadScenario()
                     desired.append({ paths.at(current + 1), 1 });
                 if (current > 0)
                     desired.append({ paths.at(current - 1), step == 0 ? 1 : 2 });
-                if (scenario != "jump" && step >= (variant == "candidate" ? 2 : 1)
-                    && current + 2 < paths.size())
-                    desired.append({ paths.at(current + 2), variant == "candidate" ? 2 : 3 });
+                const bool sameWindow = variant == "candidate" || scenario == "rapid";
+                if (scenario != "jump" && step >= (sameWindow ? 2 : 1)
+                    && current + 2 < paths.size()) {
+                    const bool overlap = variant == "candidate" && readBlocks * blockDelay < 250;
+                    desired.append({ paths.at(current + 2), sameWindow ? 2 : 3, overlap });
+                }
             }
             if (!open(current, desired))
                 return QJsonObject();
@@ -304,6 +310,8 @@ void ImageLoaderLifecycleTests::testPreloadScenario()
         QVERIFY(value(candidate, "p50_ms") < value(off, "p50_ms"));
         QVERIFY(value(candidate, "p95_ms") < value(off, "p95_ms"));
         QVERIFY(value(candidate, "hits") > value(off, "hits"));
+        if (scenario == "rapid")
+            QVERIFY(value(candidate, "hits") > value(baseline, "hits"));
         QVERIFY(value(candidate, "stalls") < value(off, "stalls"));
     }
 }

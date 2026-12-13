@@ -571,6 +571,7 @@ void QVImageLoader::setDesiredImages(const QList<DesiredImage> &desiredImages)
     if (asyncWorkShutDown)
         return;
 
+    QString lookAheadKey;
     for (auto &entry : entries)
         entry.desired = false;
     for (const auto &desired : desiredImages) {
@@ -582,9 +583,11 @@ void QVImageLoader::setDesiredImages(const QList<DesiredImage> &desiredImages)
         const int priority = pendingRequest && pendingRequest->key == key ? 0 : desired.priority;
         entry.priority = entry.desired ? qMin(entry.priority, priority) : priority;
         entry.desired = true;
+        if (desired.lookAhead)
+            lookAheadKey = key;
     }
     cancelUnwantedJobs();
-    startReadyJobs();
+    startReadyJobs(lookAheadKey);
 }
 
 void QVImageLoader::discardPreloadsExcept(const QString &absoluteFilePath)
@@ -670,7 +673,7 @@ void QVImageLoader::cancelUnwantedJobs()
     }
 }
 
-void QVImageLoader::startReadyJobs()
+void QVImageLoader::startReadyJobs(const QString &lookAheadKey)
 {
     QStringList pathsToStart;
     int nextPriority = std::numeric_limits<int>::max();
@@ -690,11 +693,18 @@ void QVImageLoader::startReadyJobs()
         if (it->priority == nextPriority)
             pathsToStart.append(it.key());
     }
-    if (runningPriority < nextPriority || (nextPriority > 0 && QvImage::underMemoryPressure()))
+    if (nextPriority > 0 && QvImage::underMemoryPressure())
         return;
 
-    for (const QString &key : std::as_const(pathsToStart))
-        startJob(key);
+    if (runningPriority >= nextPriority) {
+        for (const QString &key : std::as_const(pathsToStart))
+            startJob(key);
+    }
+
+    // Only the budget-approved second image in the browsing direction may
+    // overlap its nearer neighbor. Keep its lower shared-pool priority.
+    if (!lookAheadKey.isEmpty() && !pendingRequest && qMin(runningPriority, nextPriority) == 1)
+        startJob(lookAheadKey);
 }
 
 void QVImageLoader::startJob(const QString &key)

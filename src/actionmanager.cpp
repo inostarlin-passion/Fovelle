@@ -947,7 +947,7 @@ void ActionManager::initializeActionLibrary()
     thumbnailHover->setCheckable(true);
     actionLibrary.insert("thumbnailhover", thumbnailHover);
 
-    auto *focusThumbnails = new QAction(tr("Focus Thumbnails"));
+    auto *focusThumbnails = new QAction(tr("Open Thumbnails"));
     focusThumbnails->setData({ "thumbnaildisable" });
     actionLibrary.insert("focusthumbnails", focusThumbnails);
 
@@ -955,7 +955,7 @@ void ActionManager::initializeActionLibrary()
     frameThumbnailHover->setCheckable(true);
     actionLibrary.insert("framethumbnailhover", frameThumbnailHover);
 
-    auto *focusFrameThumbnails = new QAction(tr("Focus Frame Thumbnails"));
+    auto *focusFrameThumbnails = new QAction(tr("Open Frame Thumbnails"));
     focusFrameThumbnails->setData({ "thumbnaildisable" });
     actionLibrary.insert("focusframethumbnails", focusFrameThumbnails);
 
@@ -1072,7 +1072,8 @@ void ActionManager::initializeActionLibrary()
             new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Launch), tr("Project Homepage"));
     actionLibrary.insert("projecthomepage", projectHomepageAction);
 
-    auto *websiteAction = new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Launch), tr("Website"));
+    auto *websiteAction =
+            new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Launch), tr("Official Website"));
     actionLibrary.insert("website", websiteAction);
 
     auto *checkUpdatesAction =

@@ -22,6 +22,12 @@ SAME_WORDS = {
            "General", "Zoom", "%1 (%2 bytes)", "No", "%1 mm"},
     "ja": {"OK", "%1 mm"},
 }
+THUMBNAIL_COMMANDS = {
+    "es": ("Abrir miniaturas", "Abrir miniaturas de fotogramas"),
+    "ja": ("サムネイルを開く", "フレームのサムネイルを開く"),
+    "zh_Hans": ("打开缩略图", "打开帧缩略图"),
+    "zh_Hant": ("開啟縮圖", "開啟影格縮圖"),
+}
 FRAMEWORK_KEYS = {
     "QPlatformTheme": ("OK", "Cancel", "Save", "Discard", "&Yes", "&No", "Restore Defaults"),
     "QCocoaTheme": ("Don't Save",),
@@ -71,8 +77,15 @@ def main():
         for key in sorted(expected - messages.keys()):
             errors.append(f"{name}: missing {key!r}")
         print(f"{name}: {len(messages)} active entries, {len(expected & messages.keys())}/{len(expected)} runtime keys")
+        for source in ("Focus Thumbnails", "Focus Frame Thumbnails", "Website"):
+            if ("ActionManager", source, "") in messages:
+                errors.append(f"{name}: outdated menu action {source}")
         if name == "template":
             continue
+        for source, label in zip(("Open Thumbnails", "Open Frame Thumbnails"), THUMBNAIL_COMMANDS[name]):
+            message = messages.get(("ActionManager", source, ""))
+            if message is None or message.findtext("translation") != label:
+                errors.append(f"{name}: expected {label!r} for {source!r}")
         for (context, source, comment), message in messages.items():
             translation = message.find("translation")
             plural = message.get("numerus") == "yes"

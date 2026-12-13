@@ -34,6 +34,7 @@ class ImageLoaderLifecycleTests : public QObject
 
 private slots:
     void testImageLoaderPriorities();
+    void testContinuousLookAhead();
     void testDecodeFootprintStates();
     void testMissingDimensionsAndMpoPages();
     void testPromotesRunningPreload();
@@ -171,6 +172,48 @@ void ImageLoaderLifecycleTests::testLargeJpegPublishesOnlyFullImage()
     QVERIFY(!full.deferredByBudget && !full.errorData);
     QVERIFY(full.sdrImage);
     QCOMPARE(full.dimensions.decoded, sourceSize);
+}
+
+void ImageLoaderLifecycleTests::testContinuousLookAhead()
+{
+    QTemporaryDir directory;
+    const auto next = createTestImage(directory, "next", Qt::red);
+    const auto ahead = createTestImage(directory, "ahead", Qt::green);
+    const auto behind = createTestImage(directory, "behind", Qt::blue);
+    QVERIFY(!next.isEmpty() && !ahead.isEmpty() && !behind.isEmpty());
+    auto gate = std::make_shared<DecodeGate>();
+    const auto release = qScopeGuard([gate] { gate->release = true; });
+    auto aheadReads = std::make_shared<std::atomic<int>>(0);
+    auto secondGate = std::make_shared<DecodeGate>();
+    const auto releaseSecond = qScopeGuard([secondGate] { secondGate->release = true; });
+    QVImageLoader loader(nullptr, [=](const QString &path, int, bool) {
+        if (path == ahead) {
+            ++*aheadReads;
+            return gatedRead(secondGate, path);
+        }
+        return gatedRead(gate, path);
+    });
+    QSignalSpy starts(&loader, &QVImageLoader::loadStarted);
+    QSignalSpy ready(&loader, &QVImageLoader::imageReady);
+    const QList<QVImageLoader::DesiredImage> demand{ { next, 1 },
+                                                     { behind, 2 },
+                                                     { ahead, 2, true } };
+    loader.setDesiredImages(demand);
+    loader.setDesiredImages(demand);
+    QTRY_VERIFY(gate->entered && secondGate->entered);
+    QCOMPARE(starts.size(), 2);
+    QCOMPARE(starts.first().first().toString(), next);
+    QCOMPARE(starts.last().first().toString(), ahead);
+    QCOMPARE(starts.last().at(1).toInt(), 2);
+    const auto id = loader.requestImage(ahead);
+    secondGate->release = true;
+    QTRY_COMPARE(ready.size(), 1);
+    QCOMPARE(ready.first().first().toULongLong(), id);
+    QCOMPARE(aheadReads->load(), 1);
+    QCOMPARE(starts.size(), 2);
+    gate->release = true;
+    QTRY_COMPARE(starts.size(), 3);
+    QCOMPARE(starts.last().first().toString(), behind);
 }
 
 void ImageLoaderLifecycleTests::testPromotesRunningPreload()

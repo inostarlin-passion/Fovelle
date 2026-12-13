@@ -8,7 +8,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Focus Frame Thumbnails</source>
+        <source>Open Frame Thumbnails</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -60,7 +60,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Website</source>
+        <source>Official Website</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -359,7 +359,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Focus Thumbnails</source>
+        <source>Open Thumbnails</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1659,7 +1659,7 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Toggle Titlebar Hidden</source>
+        <source>Show or Hide Title Bar</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1887,8 +1887,8 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Could not rename %1:
-(Check that all characters are valid)</source>
+        <source>Could not rename %1.
+Check the file name for invalid characters.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2093,7 +2093,7 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Toggle Titlebar Hidden</source>
+        <source>Show or Hide Title Bar</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

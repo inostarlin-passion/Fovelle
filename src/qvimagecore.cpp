@@ -767,7 +767,7 @@ QList<QVImageLoader::DesiredImage> QVImageCore::getDesiredImages(const bool incl
                             || (browsingDirection != 0 && direction != browsingDirection)
                     ? 2
                     : 1;
-            desiredImages.append({ path, priority });
+            desiredImages.append({ path, priority, distance > preloadDistance });
         }
     }
 

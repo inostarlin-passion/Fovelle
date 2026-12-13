@@ -170,8 +170,12 @@ void ShortcutManager::initializeShortcutsList()
                            QStringList(QKeySequence(Qt::Key_T).toString()),
                            { } });
     shortcutsList.append({ tr("Match Image Size"), "matchimagesize", { }, { } });
+    const auto &actions = qvApp->getActionManager();
+    for (const auto &key :
+         { QStringLiteral("focusthumbnails"), QStringLiteral("focusframethumbnails") })
+        shortcutsList.append({ actions.getAction(key)->text(), key, { }, { } });
     shortcutsList.append({ tr("Window On Top"), "windowontop", { }, { } });
-    shortcutsList.append({ tr("Toggle Titlebar Hidden"), "toggletitlebar", { }, { } });
+    shortcutsList.append({ tr("Show or Hide Title Bar"), "toggletitlebar", { }, { } });
     shortcutsList.append({ tr("Full Screen"),
                            "fullscreen",
                            QStringList(QKeySequence(Qt::Key_Return).toString()),

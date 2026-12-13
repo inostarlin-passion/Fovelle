@@ -71,6 +71,7 @@ public:
     {
         QString absoluteFilePath;
         int priority = 0;
+        bool lookAhead = false;
     };
 
     using ReadFunction = std::function<Result(const QString &, int, bool)>;
@@ -144,7 +145,7 @@ private:
     void queueCachedDelivery(quint64 requestId, const QString &absoluteFilePath);
     void deliverResult(quint64 requestId, const QString &absoluteFilePath);
     void cancelUnwantedJobs();
-    void startReadyJobs();
+    void startReadyJobs(const QString &lookAheadKey = { });
     void startJob(const QString &key);
     void jobFinished(const QString &absoluteFilePath, quint64 generation, Result result,
                      bool changedDuringRead);

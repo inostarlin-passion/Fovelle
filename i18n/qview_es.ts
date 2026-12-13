@@ -8,8 +8,8 @@
         <translation>Mostrar miniaturas de fotogramas al pasar el cursor</translation>
     </message>
     <message>
-        <source>Focus Frame Thumbnails</source>
-        <translation>Enfocar miniaturas de fotogramas</translation>
+        <source>Open Frame Thumbnails</source>
+        <translation>Abrir miniaturas de fotogramas</translation>
     </message>
     <message>
         <source>Convert Format…</source>
@@ -225,11 +225,11 @@
     </message>
     <message>
         <source>&amp;Mirror</source>
-        <translation>Reflejar</translation>
+        <translation>Voltear horizontalmente</translation>
     </message>
     <message>
         <source>&amp;Flip</source>
-        <translation>Voltear</translation>
+        <translation>Voltear verticalmente</translation>
     </message>
     <message>
         <source>Reset &amp;Transformation</source>
@@ -355,8 +355,8 @@
         <translation>Página principal del proyecto</translation>
     </message>
     <message>
-        <source>Website</source>
-        <translation>Sitio web</translation>
+        <source>Official Website</source>
+        <translation>Sitio web oficial</translation>
     </message>
     <message>
         <source>Check for Updates</source>
@@ -364,11 +364,11 @@
     </message>
     <message>
         <source>Show Thumbnails on Hover</source>
-        <translation>Mostrar miniaturas al pasar el puntero</translation>
+        <translation>Mostrar miniaturas al pasar el cursor</translation>
     </message>
     <message>
-        <source>Focus Thumbnails</source>
-        <translation>Mover el foco a las miniaturas</translation>
+        <source>Open Thumbnails</source>
+        <translation>Abrir miniaturas</translation>
     </message>
     <message>
         <source>Compare Images</source>
@@ -477,7 +477,7 @@ No se tiene permiso de escritura o el archivo es de solo lectura.</translation>
     </message>
     <message>
         <source>Are you sure you want to move %1 to the Trash?</source>
-        <translation>¿Seguro que quiere mover %1 a la papelera?</translation>
+        <translation>¿Seguro que quieres mover %1 a la papelera?</translation>
     </message>
     <message>
         <source>Delete</source>
@@ -495,7 +495,7 @@ No se tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <source>Can&apos;t undo deletion of %1:
 No write permission or file is read-only.</source>
         <translation>No se puede deshacer el borrado de %1:
-No tiene permiso de escritura o el archivo es de solo lectura.</translation>
+No tienes permiso de escritura o el archivo es de solo lectura.</translation>
     </message>
     <message>
         <source>Failed undoing deletion of %1.</source>
@@ -1155,7 +1155,7 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     </message>
     <message>
         <source>Titlebar text:</source>
-        <translation>Texto de la barra del titulo:</translation>
+        <translation>Texto de la barra de título:</translation>
     </message>
     <message>
         <source>%n - Filename
@@ -1396,7 +1396,7 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     </message>
     <message>
         <source>Shortcuts</source>
-        <translation>Accesos rápidos</translation>
+        <translation>Atajos</translation>
     </message>
     <message>
         <source>Left Button</source>
@@ -1655,8 +1655,8 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>Alternar pantalla completa</translation>
     </message>
     <message>
-        <source>Toggle Titlebar Hidden</source>
-        <translation>Alternar visibilidad de la barra de título</translation>
+        <source>Show or Hide Title Bar</source>
+        <translation>Mostrar u ocultar la barra de título</translation>
     </message>
     <message>
         <source>Pan</source>
@@ -1898,14 +1898,14 @@ No se pudo asociar: %1.</translation>
     <message>
         <source>Could not rename %1:
 No write permission or file is read-only.</source>
-        <translation>No se ha podido cambiar el nombre de %1:
-No tiene permiso de escritura o el archivo es de solo lectura.</translation>
+        <translation>No se pudo cambiar el nombre de %1.
+No tienes permiso de escritura o el archivo es de solo lectura.</translation>
     </message>
     <message>
-        <source>Could not rename %1:
-(Check that all characters are valid)</source>
-        <translation>No se ha podido cambiar el nombre de %1:
-(Compruebe que todos los caracteres sean válidos)</translation>
+        <source>Could not rename %1.
+Check the file name for invalid characters.</source>
+        <translation>No se pudo cambiar el nombre de %1.
+Comprueba si el nombre del archivo contiene caracteres no válidos.</translation>
     </message>
     <message>
         <source>Could not rename %1 because the original file changed or is no longer available.</source>
@@ -1920,11 +1920,11 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     <name>QVShortcutDialog</name>
     <message>
         <source>Modify Shortcuts</source>
-        <translation>Modificar accesos rápidos</translation>
+        <translation>Modificar atajos</translation>
     </message>
     <message>
         <source>Shortcut Already Used</source>
-        <translation>Acceso rápido en uso</translation>
+        <translation>Atajo en uso</translation>
     </message>
     <message>
         <source>&quot;%1&quot; is already bound to &quot;%2&quot;</source>
@@ -2090,11 +2090,11 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     </message>
     <message>
         <source>Mirror</source>
-        <translation>Reflejar</translation>
+        <translation>Voltear horizontalmente</translation>
     </message>
     <message>
         <source>Flip</source>
-        <translation>Voltear</translation>
+        <translation>Voltear verticalmente</translation>
     </message>
     <message>
         <source>Reset Transformation</source>
@@ -2109,8 +2109,8 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>Mantener ventana en primer plano</translation>
     </message>
     <message>
-        <source>Toggle Titlebar Hidden</source>
-        <translation>Alternar visibilidad de la barra de título</translation>
+        <source>Show or Hide Title Bar</source>
+        <translation>Mostrar u ocultar la barra de título</translation>
     </message>
     <message>
         <source>Full Screen</source>
@@ -2146,7 +2146,7 @@ No tiene permiso de escritura o el archivo es de solo lectura.</translation>
     </message>
     <message>
         <source>Toggle Slideshow</source>
-        <translation>Activar/desactivar una presentación</translation>
+        <translation>Iniciar o detener la presentación</translation>
     </message>
     <message>
         <source>Settings</source>
@@ -2629,7 +2629,7 @@ Puedes volver a activarla en Configuración.</translation>
     </message>
     <message>
         <source>Excluded files:</source>
-        <translation>Archivos excluidos</translation>
+        <translation>Archivos excluidos:</translation>
     </message>
     <message>
         <source>Excluded or duplicate</source>

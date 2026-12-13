@@ -627,6 +627,8 @@ private slots:
     void testFrameThumbnailsFormats_data();
     void testFrameThumbnailsFormats();
     void testFrameThumbnailMenus();
+    void testThumbnailShortcuts();
+    void testThumbnailToolTipLifetime();
     void testThumbnailStripHandoff_data();
     void testThumbnailStripHandoff();
     void testThumbnailHide();
@@ -13443,12 +13445,33 @@ void ShortcutSettingsTests::testShortcutCategoriesConflictAndRestore()
     QCOMPARE(actions, qvApp->getShortcutManager().getShortcutsList().size());
     auto *search = dialog.findChild<QLineEdit *>("shortcutSearch");
     QVERIFY(search);
-    bool unboundFound = false;
+    QSet<QString> thumbnailActions;
+    const auto &bindings = qvApp->getShortcutManager().getShortcutsList();
     for (int row = 0; row < table->rowCount(); ++row) {
+        const auto *item = table->item(row, 0);
+        if (!item->data(Qt::UserRole).isValid())
+            continue;
+        const auto &binding = bindings.at(item->data(Qt::UserRole).toInt());
         const auto *keys = table->item(row, 1);
-        unboundFound |= keys && keys->text() == QStringLiteral("—");
+        QVERIFY(keys);
+        QCOMPARE(keys->text(), ShortcutManager::stringListToReadableString(binding.shortcuts));
+        if (binding.name != "focusthumbnails" && binding.name != "focusframethumbnails")
+            continue;
+        QVERIFY(!thumbnailActions.contains(binding.name));
+        thumbnailActions.insert(binding.name);
+        QVERIFY(binding.defaultShortcuts.isEmpty());
+        QVERIFY(keys->text().isEmpty());
+        const auto expected =
+                binding.name == "focusthumbnails" ? "Open Thumbnails" : "Open Frame Thumbnails";
+        QCOMPARE(item->text(), QString::fromLatin1(expected));
+        QCOMPARE(item->text(), qvApp->getActionManager().getAction(binding.name)->text());
+        search->setText(item->text());
+        QVERIFY(!table->isRowHidden(row));
+        table->setCurrentCell(row, 0);
+        QVERIFY(edit->isEnabled());
+        search->clear();
     }
-    QVERIFY(unboundFound);
+    QCOMPARE(thumbnailActions.size(), 2);
     table->setCurrentCell(1, 0);
     search->setText(QStringLiteral("Copy"));
     QVERIFY(table->isRowHidden(1));
@@ -15989,11 +16012,11 @@ void WindowBehaviorTests::testSystemThemeResolvesFromControlledAppearance()
 
 // TC-HELP-MENU
 // Test purpose: verify Help removes Welcome and exposes Project Homepage,
-// Website, and Check for Updates in the requested order.
+// Official Website, and Check for Updates in the requested order.
 // Preconditions: the application ActionManager has built the application menu.
 // Input data: the Help menu action library.
 // Steps: inspect the menu's action texts and action-library keys.
-// Expected result: Project Homepage, Website, and Check for Updates exist in
+// Expected result: Project Homepage, Official Website, and Check for Updates exist in
 // that order; Welcome does not exist.
 // Postcondition: the temporary menu is released with its parent.
 void WindowBehaviorTests::testHelpMenuContract()
@@ -16018,12 +16041,12 @@ void WindowBehaviorTests::testHelpMenuContract()
                                 return texts;
                             });
     QVERIFY(actionTexts.join(QStringLiteral("\n")).contains(QStringLiteral("Project Homepage")));
-    QVERIFY(actionTexts.join(QStringLiteral("\n")).contains(QStringLiteral("Website")));
+    QVERIFY(actionTexts.join(QStringLiteral("\n")).contains(QStringLiteral("Official Website")));
     QVERIFY(actionTexts.join(QStringLiteral("\n")).contains(QStringLiteral("Check for Updates")));
     QVERIFY(!actionTexts.join(QStringLiteral("\n")).contains(QStringLiteral("Welcome")));
 
     const int projectIndex = actionTexts.indexOf(QStringLiteral("Project Homepage"));
-    const int websiteIndex = actionTexts.indexOf(QStringLiteral("Website"));
+    const int websiteIndex = actionTexts.indexOf(QStringLiteral("Official Website"));
     const int updatesIndex = actionTexts.indexOf(QStringLiteral("Check for Updates"));
     QVERIFY(projectIndex >= 0);
     QVERIFY(websiteIndex == projectIndex + 1);
@@ -16032,7 +16055,7 @@ void WindowBehaviorTests::testHelpMenuContract()
 
 // AC-HELP-WEBSITE
 // TC-HELP-WEBSITE-URL-CONTEXT-TRANSLATION
-// Test purpose: verify Website is present in the native Help menu and the
+// Test purpose: verify Official Website is present in the native Help menu and the
 // right-click Help submenu, opens the exact URL, and has synchronized
 // translations in all supported non-English catalogs.
 // Preconditions: ActionManager and a MainWindow context menu can be built;
@@ -16041,7 +16064,7 @@ void WindowBehaviorTests::testHelpMenuContract()
 // https://fovelle-viewer.onrender.com/, and four catalog language codes.
 // Steps: inspect both menus, intercept QDesktopServices URL dispatch, and
 // query each catalog's ActionManager translation.
-// Expected result: both menus contain Website in the same position between
+// Expected result: both menus contain Official Website in the same position between
 // Project Homepage and Check for Updates; the exact URL is dispatched; zh_Hans
 // returns 官方网站 and every supported catalog has a non-empty translation.
 // Postcondition: the URL handler, window, menus, and translators are released.
@@ -16082,7 +16105,7 @@ void WindowBehaviorTests::testWebsiteHelpActionAndContextMenuContract()
     };
     const QStringList contextTexts = websiteIndexInMenu(contextHelp);
     const int contextProjectIndex = contextTexts.indexOf(QStringLiteral("Project Homepage"));
-    const int contextWebsiteIndex = contextTexts.indexOf(QStringLiteral("Website"));
+    const int contextWebsiteIndex = contextTexts.indexOf(QStringLiteral("Official Website"));
     const int contextUpdatesIndex = contextTexts.indexOf(QStringLiteral("Check for Updates"));
     QVERIFY(contextProjectIndex >= 0);
     QVERIFY(contextWebsiteIndex == contextProjectIndex + 1);
@@ -16100,7 +16123,7 @@ void WindowBehaviorTests::testWebsiteHelpActionAndContextMenuContract()
 
 #ifdef FOVELLE_TRANSLATIONS_DIR
     const QHash<QString, QString> expectedTranslations{
-        { QStringLiteral("es"), QStringLiteral("Sitio web") },
+        { QStringLiteral("es"), QStringLiteral("Sitio web oficial") },
         { QStringLiteral("ja"), QStringLiteral("公式サイト") },
         { QStringLiteral("zh_Hans"), QStringLiteral("官方网站") },
         { QStringLiteral("zh_Hant"), QStringLiteral("官方網站") }
@@ -16109,7 +16132,7 @@ void WindowBehaviorTests::testWebsiteHelpActionAndContextMenuContract()
         QTranslator translator;
         const QString path = QStringLiteral(FOVELLE_TRANSLATIONS_DIR "/qview_%1.qm").arg(it.key());
         QVERIFY2(translator.load(path), qPrintable(path));
-        const QString translation = translator.translate("ActionManager", "Website");
+        const QString translation = translator.translate("ActionManager", "Official Website");
         QCOMPARE(translation, it.value());
     }
 #endif

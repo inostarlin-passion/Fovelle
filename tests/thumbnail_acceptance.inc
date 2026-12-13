@@ -2728,6 +2728,74 @@ void WindowBehaviorTests::testFrameThumbnailsFormats()
     QCOMPARE(movie.state(), QVMovie::Paused);
 }
 
+void WindowBehaviorTests::testThumbnailShortcuts()
+{
+    ScopedOptionValues options(
+            { { "thumbnailhoverenabled", false }, { "framethumbnailhoverenabled", false } });
+    ThumbnailWindow fixture;
+    auto *frames = fixture.window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+    QVERIFY(frames);
+    QTRY_VERIFY(fixture.strip->available());
+    fixture.window.openFile(createBase64Image(fixture.dir, "animation", "gif", loopedMenuGif));
+    QTRY_VERIFY(frames->available() && fixture.strip->available());
+    ScopedShortcutValues bindings({ { "focusthumbnails", QStringList{ "F6" } },
+                                    { "focusframethumbnails", QStringList{ "F7" } } });
+    QTRY_VERIFY(fixture.window.isActiveWindow());
+    QTest::keyClick(fixture.view->viewport(), Qt::Key_F6);
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    QTest::keyClick(fixture.view->viewport(), Qt::Key_F7);
+    QTRY_COMPARE(frames->opacity(), 1.0);
+    QCOMPARE(fixture.strip->opacity(), 0.0);
+}
+
+void WindowBehaviorTests::testThumbnailToolTipLifetime()
+{
+    ThumbnailWindow fixture;
+    QTRY_VERIFY(fixture.strip->available());
+    fixture.window.openFile(createBase64Image(fixture.dir, "animation", "gif", loopedMenuGif));
+    auto *frames = fixture.window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+    QVERIFY(frames);
+    QTRY_VERIFY(frames->available() && fixture.strip->available());
+    auto *viewport = fixture.view->viewport();
+    const auto showTip = [&](QVThumbnailStrip *strip) {
+        const QPoint point = strip->panelRect().center();
+        QVERIFY(strip->hitTest(point));
+        QHelpEvent help(QEvent::ToolTip, point, viewport->mapToGlobal(point));
+        QCoreApplication::sendEvent(viewport, &help);
+        QVERIFY(QToolTip::isVisible());
+        QVERIFY(!QToolTip::text().isEmpty());
+    };
+    fixture.strip->focusStrip();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    showTip(fixture.strip);
+    frames->focusStrip();
+    QCOMPARE(fixture.strip->opacity(), 0.0);
+    QVERIFY(!QToolTip::isVisible());
+    QTRY_COMPARE(frames->opacity(), 1.0);
+    // A visible tip from another control can be reused by Qt.
+    QToolTip::showText(viewport->mapToGlobal(QPoint(20, 20)), "Previous", viewport);
+    showTip(frames);
+    QVERIFY(QToolTip::text() != "Previous");
+    QVERIFY(frames->dismissFocus());
+    QVERIFY(!QToolTip::isVisible());
+
+    fixture.hover();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    showTip(fixture.strip);
+    sendMouseMove(viewport, viewport->rect().center());
+    QVERIFY(!QToolTip::isVisible());
+    QTRY_COMPARE(fixture.strip->opacity(), 0.0);
+
+    frames->focusStrip();
+    QTRY_COMPARE(frames->opacity(), 1.0);
+    showTip(frames);
+    QToolTip::showText(viewport->mapToGlobal(QPoint(20, 20)), "Unrelated", viewport);
+    frames->suppress(true);
+    QVERIFY(QToolTip::isVisible());
+    QCOMPARE(QToolTip::text(), QStringLiteral("Unrelated"));
+    QToolTip::hideText();
+}
+
 void WindowBehaviorTests::testFrameThumbnailMenus()
 {
     ScopedOptionValues options(
@@ -2761,17 +2829,17 @@ void WindowBehaviorTests::testFrameThumbnailMenus()
     QCOMPARE(strip->opacity(), 0.0);
 
     QCOMPARE(hover->text(), ActionManager::tr("Show Frame Thumbnails on Hover"));
-    QCOMPARE(focus.first()->text(), ActionManager::tr("Focus Frame Thumbnails"));
+    QCOMPARE(focus.first()->text(), ActionManager::tr("Open Frame Thumbnails"));
 #ifdef FOVELLE_TRANSLATIONS_DIR
     const char *language[] = { "zh_Hans", "zh_Hant", "ja", "es" };
     for (const auto *code : language) {
         QTranslator catalog;
         QVERIFY(catalog.load(QStringLiteral(FOVELLE_TRANSLATIONS_DIR "/qview_%1.qm").arg(code)));
         const QString show = catalog.translate("ActionManager", "Show Frame Thumbnails on Hover");
-        const QString select = catalog.translate("ActionManager", "Focus Frame Thumbnails");
+        const QString select = catalog.translate("ActionManager", "Open Frame Thumbnails");
         QVERIFY(!show.isEmpty() && !select.isEmpty() && show != select);
         QVERIFY(show != catalog.translate("ActionManager", "Show Thumbnails on Hover"));
-        QVERIFY(select != catalog.translate("ActionManager", "Focus Thumbnails"));
+        QVERIFY(select != catalog.translate("ActionManager", "Open Thumbnails"));
     }
 #endif
 

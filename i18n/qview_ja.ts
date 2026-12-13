@@ -5,11 +5,11 @@
     <name>ActionManager</name>
     <message>
         <source>Show Frame Thumbnails on Hover</source>
-        <translation>ホバー時にフレームのサムネイルを表示</translation>
+        <translation>ポインタを合わせてフレームのサムネイルを表示</translation>
     </message>
     <message>
-        <source>Focus Frame Thumbnails</source>
-        <translation>フレームのサムネイルにフォーカス</translation>
+        <source>Open Frame Thumbnails</source>
+        <translation>フレームのサムネイルを開く</translation>
     </message>
     <message>
         <source>Convert Format…</source>
@@ -319,7 +319,7 @@
     </message>
     <message>
         <source>&amp;About</source>
-        <translation>詳細</translation>
+        <translation>このアプリについて</translation>
     </message>
     <message>
         <source>&amp;About Fovelle</source>
@@ -355,7 +355,7 @@
         <translation>プロジェクトのホームページ</translation>
     </message>
     <message>
-        <source>Website</source>
+        <source>Official Website</source>
         <translation>公式サイト</translation>
     </message>
     <message>
@@ -367,8 +367,8 @@
         <translation>ポインタを合わせてサムネイルを表示</translation>
     </message>
     <message>
-        <source>Focus Thumbnails</source>
-        <translation>サムネイルにフォーカス</translation>
+        <source>Open Thumbnails</source>
+        <translation>サムネイルを開く</translation>
     </message>
     <message>
         <source>Compare Images</source>
@@ -1655,8 +1655,8 @@ No write permission or file is read-only.</source>
         <translation>全画面表示の切り替え</translation>
     </message>
     <message>
-        <source>Toggle Titlebar Hidden</source>
-        <translation>タイトルバーの表示/非表示を切り替え</translation>
+        <source>Show or Hide Title Bar</source>
+        <translation>タイトルバーの表示を切り替え</translation>
     </message>
     <message>
         <source>Pan</source>
@@ -1898,14 +1898,14 @@ Unable to associate: %1.</source>
     <message>
         <source>Could not rename %1:
 No write permission or file is read-only.</source>
-        <translation>名前を変更できません %1:
+        <translation>%1 の名前を変更できませんでした。
 書き込み権限がないか、ファイルが読み取り専用です。</translation>
     </message>
     <message>
-        <source>Could not rename %1:
-(Check that all characters are valid)</source>
-        <translation>名前を変更できません %1:
-(すべての文字が有効であることを確認してください)</translation>
+        <source>Could not rename %1.
+Check the file name for invalid characters.</source>
+        <translation>%1 の名前を変更できませんでした。
+ファイル名に使用できない文字が含まれていないか確認してください。</translation>
     </message>
     <message>
         <source>Could not rename %1 because the original file changed or is no longer available.</source>
@@ -2109,8 +2109,8 @@ No write permission or file is read-only.</source>
         <translation>ウィンドウを最前面に表示</translation>
     </message>
     <message>
-        <source>Toggle Titlebar Hidden</source>
-        <translation>タイトルバーの表示/非表示を切り替え</translation>
+        <source>Show or Hide Title Bar</source>
+        <translation>タイトルバーの表示を切り替え</translation>
     </message>
     <message>
         <source>Full Screen</source>
@@ -2629,7 +2629,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Excluded files:</source>
-        <translation>除外するファイル</translation>
+        <translation>除外するファイル：</translation>
     </message>
     <message>
         <source>Excluded or duplicate</source>
@@ -2937,7 +2937,7 @@ You can reenable it in Preferences.</source>
     </message>
     <message>
         <source>Remove Selected Files</source>
-        <translation>選択したファイルを削除</translation>
+        <translation>選択したファイルをリストから外す</translation>
     </message>
     <message>
         <source>Drag images here to add them.</source>

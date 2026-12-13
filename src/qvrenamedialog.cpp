@@ -69,10 +69,11 @@ void QVRenameDialog::onFinished(int result)
     if (QFile::rename(source, destination)) {
         emit newFileToOpen(destination);
     } else {
-        NativeDialogs::showMessage(QMessageBox::Critical,
-                                   tr("Could not rename %1:\n(Check that all characters are valid)")
-                                           .arg(fileInfo.fileName()),
-                                   { }, QMessageBox::Ok, parentWidget());
+        NativeDialogs::showMessage(
+                QMessageBox::Critical,
+                tr("Could not rename %1.\nCheck the file name for invalid characters.")
+                        .arg(fileInfo.fileName()),
+                { }, QMessageBox::Ok, parentWidget());
     }
 }
 

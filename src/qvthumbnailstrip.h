@@ -107,6 +107,7 @@ signals:
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 
 private:
     struct CachedFramePreview
@@ -167,6 +168,7 @@ private:
     void updatePointer(const QPoint &pos, bool canEnter);
     void animateTo(bool visible);
     void hideImmediately(bool releaseContent = false);
+    void dismissToolTip();
     bool rebuild();
     QRectF cellClip() const;
     void refreshVisible(bool imageCommitted);
@@ -219,6 +221,9 @@ private:
     QRectF selectionRect;
     QImage animatedContent;
     QPoint lastPointer{ -1, -1 };
+    QRect toolTipArea;
+    QString toolTipText;
+    QPointer<QWidget> toolTipWindow;
     QPoint pressedPosition;
     QTimer enterTimer;
     QTimer leaveTimer;
