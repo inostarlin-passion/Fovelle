@@ -2370,6 +2370,97 @@ void moveToFrameThumbnailBand(MainWindow &window, QVGraphicsView &view)
 }
 } // namespace
 
+void WindowBehaviorTests::testThumbnailContinuousScroll()
+{
+    ScopedOptionValues options({ { "loopfoldersenabled", false },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    QString start = qEnvironmentVariable("FOVELLE_SCROLL_START");
+    QString target = qEnvironmentVariable("FOVELLE_SCROLL_TARGET");
+    QCOMPARE(start.isEmpty(), target.isEmpty());
+    const bool local = !start.isEmpty();
+    ThumbnailWindow fixture(local ? 1 : 16);
+    QString vectorPath;
+    if (!local) {
+        start = fixture.first;
+        target = fixture.dir.filePath("16.png");
+        vectorPath = fixture.dir.filePath("08-text.svg");
+        QFile svg(vectorPath);
+        QVERIFY(svg.open(QIODevice::WriteOnly));
+        QVERIFY(svg.write("<svg xmlns='http://www.w3.org/2000/svg' width='120' height='80'>"
+                          "<text x='5' y='40' font-family='Fovelle Missing Font'>Preview</text>"
+                          "</svg>")
+                > 0);
+        svg.close();
+        qvApp->invalidateFolderListings();
+        fixture.view->thumbnailImageCore().refreshThumbnailListing();
+    } else {
+        fixture.window.openFile(start);
+    }
+    const auto details = [&]() -> const auto & { return fixture.window.getCurrentFileDetails(); };
+    QTRY_COMPARE(details().fileInfo.absoluteFilePath(), start);
+    QTRY_VERIFY(details().folderFileInfoList.indexOfPath(QFileInfo(target)) >= 0);
+    if (!local)
+        QTRY_VERIFY(details().folderFileInfoList.indexOfPath(QFileInfo(vectorPath)) >= 0);
+    QTRY_VERIFY(fixture.strip->available());
+    fixture.hover();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    const auto &listing = details().folderFileInfoList;
+    const int first = listing.indexOfPath(QFileInfo(start));
+    const int last = listing.indexOfPath(QFileInfo(target));
+    QVERIFY(first >= 0 && last > first);
+    QCOMPARE(fixture.strip->browseIndex(), qreal(first));
+    const auto input = fixture.strip->panelRect().center();
+    const auto &cells = fixture.strip->cells();
+    const int pitch = qRound(cells.at(1).rect.x() - cells.at(0).rect.x());
+    QVERIFY(pitch > 0 && pitch % 8 == 0);
+    QVERIFY(sendThumbnailWheel(fixture, input, { }, { }, Qt::ScrollBegin));
+
+    QEventLoop loop;
+    QTimer cadence;
+    cadence.setTimerType(Qt::PreciseTimer);
+    cadence.setInterval(8);
+    QElapsedTimer timer;
+    qint64 previous = 0, longest = 0;
+    qreal slowestPosition = first;
+    bool accepted = true, vectorReady = false;
+    int steps = 0;
+    connect(&cadence, &QTimer::timeout, &loop, [&] {
+        const auto now = timer.nsecsElapsed();
+        const auto gap = now - std::exchange(previous, now);
+        if (gap > longest) {
+            longest = gap;
+            slowestPosition = fixture.strip->browseIndex();
+        }
+        if (!local)
+            vectorReady |= !thumbnailCell(fixture, vectorPath).preview.isNull();
+        if (steps == (last - first) * 8) {
+            loop.quit();
+            return;
+        }
+        accepted &=
+                sendThumbnailWheel(fixture, input, QPoint(-pitch / 8, 0), { }, Qt::ScrollUpdate);
+        ++steps;
+    });
+    timer.start();
+    cadence.start();
+    loop.exec();
+    cadence.stop();
+    QVERIFY(sendThumbnailWheel(fixture, input, { }, { }, Qt::ScrollEnd));
+    qInfo() << "Continuous thumbnail scroll" << first << "to" << last << "steps" << steps
+            << "max gap ms" << longest / 1e6 << "at" << slowestPosition;
+    QVERIFY(accepted);
+    QCOMPARE(fixture.strip->browseIndex(), qreal(last));
+    QCOMPARE(details().fileInfo.absoluteFilePath(), start);
+    QTRY_VERIFY(!thumbnailCell(fixture, target).preview.isNull());
+    QTRY_COMPARE(thumbnailCell(fixture, target).tileOrdinal,
+                 QStringLiteral("%1/%2").arg(last + 1).arg(listing.size()));
+    verifyThumbnailCaption(thumbnailCell(fixture, target));
+    if (local)
+        QVERIFY(longest < 50000000);
+    else
+        QVERIFY(vectorReady);
+}
+
 void WindowBehaviorTests::testThumbnailOrdinals()
 {
     ScopedOptionValues options({ { "loopfoldersenabled", false } });

@@ -38,6 +38,15 @@ class ResponsiveUi(unittest.TestCase):
         self.assertIn("cell.status == PreviewStatus::Unavailable", rendering)
         self.assertNotIn("int(cell.status)", rendering)
 
+    def test_scrolling_tiles_do_not_shape_text_on_the_gui_thread(self):
+        rendering = section("qvthumbnailstrip.cpp", "void QVThumbnailStrip::updateRendering(",
+                            "void QVThumbnailStrip::syncAccessibleButtons(")
+        ordinal = section("qvthumbnailstrip.cpp", "void QVThumbnailStrip::drawOrdinal(",
+                          "void QVThumbnailStrip::drawContent(")
+        for operation in (".drawText(", ".drawStaticText(", "QFontMetrics", "QTextLayout"):
+            self.assertNotIn(operation, rendering)
+            self.assertNotIn(operation, ordinal)
+
     def test_T3_preview_delivery_checks_subscription_and_dimensions(self):
         request = section("qvthumbnailstrip.cpp", "void QVThumbnailStrip::requestPreviews()",
                           "void QVThumbnailStrip::moveFocus(")

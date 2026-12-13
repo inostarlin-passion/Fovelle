@@ -111,7 +111,7 @@ set_tests_properties(FovelleResponsiveUi PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
 add_test(NAME FovelleWindowInteractionAudit COMMAND fovelle_tests
-    testMaximizeRestoreAndResize testThumbnailScrollSubmission
+    testMaximizeRestoreAndResize testThumbnailScrollSubmission testThumbnailContinuousScroll
     testThumbnailHideAcrossWindowBoundary
     testWebsiteHelpActionAndContextMenuContract testLanguageRestartAlertCentersOnSettings
     testThemeAppliesNativeAppearanceAndViewportBackground)

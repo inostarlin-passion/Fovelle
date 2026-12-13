@@ -16,6 +16,7 @@
 #include <QElapsedTimer>
 #include <QDir>
 #include <QFileInfo>
+#include <QFontMetricsF>
 #include <QHash>
 #include <QImageReader>
 #include <QKeyEvent>
@@ -2055,6 +2056,46 @@ QImage QVThumbnailStrip::placeholderLabel(const Cell &cell, qreal scale, const Q
     return { };
 }
 
+// SVG font fallback can hold Qt's font database lock on a decoder thread.
+// Cache the entire ordinal alphabet so even unseen indices need no font lookup.
+void QVThumbnailStrip::prepareOrdinalGlyphs(qreal scale, const QColor &foreground)
+{
+    ordinalFont = font();
+    QFont captionFont = ordinalFont;
+    captionFont.setPixelSize(11);
+    const QFontMetricsF metrics(captionFont);
+    // '/' immediately precedes '0' through '9' in Unicode.
+    for (size_t i = 0; i < ordinalGlyphs.size(); ++i) {
+        const QChar character(char16_t(u'/' + i));
+        auto &glyph = ordinalGlyphs[i];
+        glyph.advance = metrics.horizontalAdvance(character);
+        const QSize pixels(qCeil((glyph.advance + 4) * scale), qCeil(CaptionHeight * scale));
+        glyph.image = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+        glyph.image.setDevicePixelRatio(scale);
+        glyph.image.fill(Qt::transparent);
+        QPainter painter(&glyph.image);
+        painter.setFont(captionFont);
+        painter.setPen(foreground);
+        painter.drawText(QRectF(2, 0, glyph.advance + 2, CaptionHeight),
+                         Qt::AlignLeft | Qt::AlignVCenter, QString(character));
+    }
+}
+
+void QVThumbnailStrip::drawOrdinal(QPainter &painter, const QRectF &caption,
+                                   const QString &ordinal) const
+{
+    qreal width = 0;
+    for (const auto character : ordinal)
+        width += ordinalGlyphs[character.unicode() - u'/'].advance;
+    const qreal scale = painter.device()->devicePixelRatioF();
+    qreal x = caption.center().x() - width / 2;
+    for (const auto character : ordinal) {
+        const auto &glyph = ordinalGlyphs[character.unicode() - u'/'];
+        painter.drawImage(QPointF(qRound(x * scale) / scale - 2, caption.top()), glyph.image);
+        x += glyph.advance;
+    }
+}
+
 void QVThumbnailStrip::drawContent(QPainter &painter) const
 {
     painter.drawImage(QPoint(), background);
@@ -2108,7 +2149,11 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
         const auto focus = palette().color(QPalette::Highlight);
         QColor tint = dark ? QColor(22, 22, 24) : QColor(248, 248, 250);
         tint.setAlpha(QVCocoaFunctions::reduceThumbnailTransparency() ? 255 : 226);
-        const bool textColorChanged = panelForeground != foreground || panelFocus != focus;
+        const bool textChanged = panelForeground != foreground || panelFocus != focus
+                || ordinalFont != font()
+                || ordinalGlyphs.front().image.devicePixelRatioF() != scale;
+        if (textChanged || ordinalGlyphs.front().image.isNull())
+            prepareOrdinalGlyphs(scale, foreground);
         if (background.isNull() || background.size() != pixels
             || background.devicePixelRatioF() != scale || panelTint != tint) {
             background = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
@@ -2128,7 +2173,7 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
         }
         panelForeground = foreground;
         panelFocus = focus;
-        redrawAll |= textColorChanged;
+        redrawAll |= textChanged;
 
         const QRectF clip = cellClip();
         selectionRect = { };
@@ -2150,7 +2195,7 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
             const QSize tilePixels(qCeil(tileRect.width() * scale),
                                    qCeil(tileRect.height() * scale));
             const QString ordinal = QStringLiteral("%1/%2").arg(cell.index + 1).arg(listingSize);
-            if (!textColorChanged && cell.tileSource == source && cell.tileStyle == style
+            if (!textChanged && cell.tileSource == source && cell.tileStyle == style
                 && cell.tileOrdinal == ordinal && cell.tile.size() == tilePixels
                 && cell.tile.devicePixelRatioF() == scale)
                 continue;
@@ -2184,12 +2229,7 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
                 painter.drawImage(dest, cell.preview);
             } else if (!label.isNull())
                 painter.drawImage(QPointF(), label);
-            QFont captionFont = font();
-            captionFont.setPixelSize(11);
-            painter.setFont(captionFont);
-            painter.setPen(foreground);
-            const QRectF caption(0, rect.height(), rect.width(), CaptionHeight);
-            painter.drawText(caption, Qt::AlignCenter, ordinal);
+            drawOrdinal(painter, QRectF(0, rect.height(), rect.width(), CaptionHeight), ordinal);
             if (focused) {
                 painter.setBrush(Qt::NoBrush);
                 painter.setPen(QPen(focus, 2));

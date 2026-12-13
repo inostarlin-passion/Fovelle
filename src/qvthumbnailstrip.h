@@ -9,6 +9,7 @@
 #include <QCache>
 #include <QColor>
 #include <QElapsedTimer>
+#include <QFont>
 #include <QImage>
 #include <QPointer>
 #include <QSet>
@@ -16,6 +17,7 @@
 #include <QTimer>
 #include <QVariantAnimation>
 #include <QWidget>
+#include <array>
 #include <memory>
 #include <optional>
 
@@ -141,6 +143,12 @@ private:
         }
     };
 
+    struct OrdinalGlyph
+    {
+        QImage image;
+        qreal advance = 0;
+    };
+
     QRectF usableViewport() const;
     bool inHoverBand(const QRectF &area, const QPoint &pos) const;
     bool peerBlocksHover() const;
@@ -175,6 +183,8 @@ private:
     void drawContent(QPainter &painter) const;
     QString previewStatusText(PreviewStatus status) const;
     QImage placeholderLabel(const Cell &cell, qreal scale, const QColor &foreground);
+    void prepareOrdinalGlyphs(qreal scale, const QColor &foreground);
+    void drawOrdinal(QPainter &painter, const QRectF &caption, const QString &ordinal) const;
     void syncWatch();
     void filesChanged(bool rescan, const QSet<QString> &paths, bool all = false);
     void syncAccessibleButtons(const QRect &changedCell);
@@ -201,6 +211,8 @@ private:
     QImage background;
     QCache<PlaceholderLabel, QImage> placeholderLabels{ 4 * 1024 * 1024 };
     QSet<PlaceholderLabel> pendingPlaceholderLabels;
+    QFont ordinalFont;
+    std::array<OrdinalGlyph, 11> ordinalGlyphs;
     QColor panelForeground;
     QColor panelTint;
     QColor panelFocus;
