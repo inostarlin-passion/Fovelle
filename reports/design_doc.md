@@ -1,23 +1,22 @@
-# Info 帧滑块恢复播放后保持缩放
+# 缩略图条离开隐藏与 File Info 尺寸锁定
 
 ## 任务、约束和验收标准
 
-修复同一动图在 Info 页拖动 Frame 滑块后暂停、再使用 Resume 恢复时，主视口中的画面尺寸发生跳变的问题。
+- **A1** 打开有同目录相邻图片的宽图，确认水平滚动条可见。在窗口底部触发悬停后，缩略图条应显示。鼠标离开底边触发带和缩略图条的保留区后，即使从滚动条经过或直接越过窗口边界，也应在现有延迟和淡出时间内完全隐藏。回到触发带应能再次显示。
+- **A2** 保留缩略图条现有的交互规则。指针在面板和底边触发带内时可继续浏览，返回时可以取消尚未完成的隐藏。通过键盘显式打开的缩略图条保留焦点，直到现有的退出操作发生。
+- **A3** File Info 的当前内容尺寸应成为窗口的宽高上下限，用户不能拖拽窗口边缘改变尺寸。内容变更后仍应自动计算并应用新尺寸，超出窗口尺寸上限的内容仍可在内部滚动。
+- 生产改动仅限于 `QVThumbnailStrip` 的事件过滤和 `QVInfoDialog` 的既有尺寸计算末尾。复用当前的几何、状态、定时器和布局，并在 macOS Cocoa 后端验证。
 
-- 拖动仍暂停播放并显示所选帧。恢复后时间轴从所选帧继续推进，Info 滑块跟随实际帧号。
-- 从拖动前到暂停选帧、恢复后的首帧和后续帧，逻辑缩放倍率、Info 显示的倍率和缩放模式一致。等尺寸帧的视口显示宽高一致，允许预缩放产生至多一个设备像素的取整差异。
-- 生产改动限于视口的 Qt 动画帧更新路径，复用已有的缩放恢复操作。保留原生 HDR/SDR 序列、静态图片、多页文档、缩放设置及播放状态机的现有行为。此处的尺寸不变量以同一逻辑帧尺寸、同一用户缩放及同一视口/DPI 为前提。
+## 设计及根因
 
-## 根因和改动
+缩略图条是图片视口上的透明子控件，由 `QVThumbnailStrip::eventFilter()` 通过应用级事件过滤器接收输入。当前仅图片视口的 `Leave` 会清除用于悬停判断的 `lastPointer`。水平滚动条属于独立控件，顶层 Cocoa 鼠标离开也先到达 `QWindow`。Qt 以最后一个鼠标接收控件为首选起点分发控件层的离开事件，视口因此并非每次边界事件的接收者。原逻辑没有在指针到达滚动条或窗口离开事件到达顶层时清除缓存位置。 [Qt Leave 事件](https://doc.qt.io/qt-6/qevent.html#Type-enum) [Qt 6.11.2 顶层窗口事件分发](https://github.com/qt/qtbase/blob/v6.11.2/src/widgets/kernel/qwidgetwindow.cpp#L371-L426) [Qt 6.11.2 Cocoa 鼠标事件](https://github.com/qt/qtbase/blob/v6.11.2/src/plugins/platforms/cocoa/qnsview_mouse.mm#L530-L588)
 
-Info 的滑块值变化触发 `MainWindow::ensureInfoDialog()` 建立的 `frameRequested` 连接。对于动图，`QVImageCore::seekFrame()` 暂停播放并跳帧。帧更新经 `QVMovie::updated` 和 `QVImageCore::animatedFrameChanged` 到达 `QVGraphicsView::animatedFrameChanged()`。Info 通过 `QSignalBlocker` 接收播放帧号，避免程序同步滑块时重复选帧。[Qt 滑块值变化](https://doc.qt.io/qt-6/qabstractslider.html#valueChanged) [Qt QSignalBlocker](https://doc.qt.io/qt-6/qsignalblocker.html)
+将视口和主 `QWidget` 的 `Leave` 统一传给 `updatePointer({-1, -1}, false)`。同样处理水平及垂直滚动条的 `Enter`。可用视口的现有计算已经排除滚动条占用的区域。Qt 会将 `QWindow` 的离开事件分发给控件层，因此对照测试通过该分发验证窗口边界。保留按下、滚轮及手势路径，新增处理只观察事件并让 Qt 继续分发。
 
-高质量缩放可为暂停帧生成预缩放位图。此时 `applyExpensiveScaling()` 安装该位图，视图变换通常仅补偿设备像素比，并记录 `appliedExpensiveScaleZoomLevel`。恢复播放后，`isExpensiveScalingRequested()` 对正在播放的 Qt 动画返回 false。原代码在首个新帧到达时装入原尺寸位图，沿用了预缩放位图的变换。Info 从 `getZoomLevel()` 读取逻辑倍率，因此文字可以保持原值，画面却已经变大或变小。[Qt 视图变换](https://doc.qt.io/qt-6/qgraphicsview.html#transform) [Qt 位图缩放](https://doc.qt.io/qt-6/qpixmap.html#scaled)
-
-在 `animatedFrameChanged()` 的 Qt 动画分支中，遇到本帧无需预缩放而上一帧已应用预缩放时，调用现有的 `removeExpensiveScaling()`。该操作用当前帧替换位图，复原逻辑倍率与 DPI 对应的变换，重置预缩放状态，并以记录的滚动位置更新场景范围。原生表面分支仍先处理并返回。
+File Info 的 `fitToContent()` 已计算屏幕允许的宽、高以及滚动区内容最小高度。把末尾的固定宽度、设置最大高度和主动 `resize()` 合并为一次 `setFixedSize(计算宽度, 计算高度)`，每次自动适配时更新两个约束。 [Qt QWidget 固定尺寸](https://doc.qt.io/qt-6/qwidget.html#setFixedSize) [Qt 6.11.2 Cocoa 内容尺寸约束](https://github.com/qt/qtbase/blob/v6.11.2/src/plugins/platforms/cocoa/qcocoawindow.mm#L1067-L1082)
 
 ## 正确性论证
 
-令原始帧某轴有 `S` 个像素，逻辑倍率为 `z`，DPI 调整为 `a`，设备像素比为 `d`。以手动缩放路径为例，预缩放后的显示尺寸约为 `round(S × z × a × d) / d` 个逻辑像素。若只换回原始位图，旧变换给出约 `S / d`，与目标尺寸通常不同。已有的恢复方法同时换回原始位图和变换 `z × a`，显示尺寸因此恢复为 `S × z × a`。适应窗口模式在预缩放时还会使用已有的边界补偿，限制位图取整导致的溢出。[Qt 设备像素比](https://doc.qt.io/qt-6/qpixmap.html#devicePixelRatio) [Qt 场景到视口的变换](https://doc.qt.io/qt-6/qgraphicsview.html#viewportTransform)
+在有效视口内，现有命中计算仍以底边触发带与面板保留区的并集判断悬停。普通移动到并集外使用实际坐标。进入滚动条或离开视口及顶层窗口时统一使用无效坐标。两种输入均令 `retained` 为假，清除缓存悬停位置和鼠标持有状态。已显示的悬停条启动原有 180 毫秒隐藏计时，计时到期后完成现有淡出。重复边界事件因计时器已运行而不会把隐藏时间向后推迟。如果离开时还未达到显示延迟，现有计时回调检查缓存位置时不会再打开缩略图条。如果指针返回，原有 `Enter` 和 `MouseMove` 重新提供有效坐标，取消待隐藏状态或重新显示。键盘焦点检查仍先于隐藏计时，因此键盘模式保持原有行为。
 
-Qt 动画的帧更新只有三种情况。需要预缩放时继续生成匹配当前倍率的位图和变换。无需预缩放且旧状态已应用时，在同一次帧更新中恢复位图与变换，并清除旧状态。无需预缩放且旧状态已清除时沿用普通帧更新。因此恢复播放的首帧建立普通绘制状态，等尺寸后续帧继续使用该状态。恢复操作读取既有倍率，不写入倍率和缩放模式。播放、选帧和滑块同步均继续走现有信号路径。
+设每次适配得到宽高为 `(W, H)`。固定尺寸使窗口的最小与最大内容尺寸均为 `(W, H)`，任何满足约束的拖拽结果只能是 `(W, H)`。Qt Cocoa 将这两个约束传给 `NSWindow` 并更新缩放按钮。下次内容变化时，同一适配函数可直接将两项约束更新为新的 `(W, H)`。滚动区子控件的最小高度仍沿用现有计算，因此内容比窗口高时，溢出仍由内部滚动条承载。 [Qt Cocoa 尺寸约束实现](https://github.com/qt/qtbase/blob/v6.11.2/src/plugins/platforms/cocoa/qcocoawindow.mm#L1060-L1093) [AppKit 最小内容尺寸](https://developer.apple.com/documentation/appkit/nswindow/contentminsize) [AppKit 最大内容尺寸](https://developer.apple.com/documentation/appkit/nswindow/contentmaxsize)

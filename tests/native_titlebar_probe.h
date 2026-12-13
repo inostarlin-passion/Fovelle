@@ -13,6 +13,7 @@ struct NativeTitlebarSnapshot
 };
 NativeTitlebarSnapshot nativeTitlebarSnapshot(QWindow *window);
 QSize nativeWindowContentSize(QWindow *window);
+bool nativeWindowHasFixedContentSize(QWindow *window, const QSize &size);
 QRect nativeWindowFrame(QWindow *window);
 QRect nativeAttachedSheetFrame(QWindow *window);
 bool nativeAcceptAlert(QWindow *window);

@@ -461,9 +461,7 @@ void QVInfoDialog::fitToContent()
     const int preferredHeight = unscrolled + controlsHeight + horizontalBar;
     ui->fileInfoContents->setMinimumHeight(
             preferredHeight > maxHeight ? contentHeight(contentWidth - scrollbar) : unscrolled);
-    setMaximumHeight(maxHeight);
-    setFixedWidth(contentWidth);
-    resize(contentWidth, qMin(maxHeight, preferredHeight));
+    setFixedSize(contentWidth, qMin(maxHeight, preferredHeight));
 }
 
 void QVInfoDialog::changeEvent(QEvent *event)

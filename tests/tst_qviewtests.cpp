@@ -284,6 +284,7 @@ private slots:
     void testCameraModelTranslations();
     void testFileInfoGroupedPresentation();
     void testFileInfoInspector();
+    void testFileInfoFixedSize();
     void testFileInfoUnbrokenValue();
     void testFileInfoModifiedUsesUiLanguageFormats();
     void testAutoUpdateCheckLabelIsRenamed();
@@ -614,6 +615,8 @@ private slots:
     void testThumbnailLoop();
     void testThumbnailHover();
     void testThumbnailHide();
+    void testThumbnailHideAcrossWindowBoundary_data();
+    void testThumbnailHideAcrossWindowBoundary();
     void testThumbnailClick();
     void testThumbnailInvalidPress();
     void testThumbnailVersion();
@@ -5190,6 +5193,49 @@ void FeatureTests::testFileInfoUnbrokenValue()
     QVERIFY(dialog.width() <= 540);
     name->setSelection(0, value.size());
     QCOMPARE(name->selectedText(), value);
+}
+
+void FeatureTests::testFileInfoFixedSize()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = createTestImage(dir, "inspector", Qt::red, QSize(120, 80));
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.show();
+    window.openFile(path);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+    window.showFileInfo();
+    auto *dialog = window.findChild<QVInfoDialog *>();
+    QVERIFY(dialog && dialog->isVisible());
+    auto *scroll = dialog->findChild<QScrollArea *>("fileInfoScrollArea");
+    QVERIFY(scroll);
+
+    QvColor::Information color;
+    dialog->setColorInfoProvider([&] { return color; });
+    QTRY_COMPARE(scroll->verticalScrollBar()->maximum(), 0);
+    const QSize compact = dialog->size();
+    const QSize resizeDelta(80, 80);
+    dialog->resize(compact - resizeDelta);
+    QCOMPARE(dialog->size(), compact);
+    dialog->resize(compact + resizeDelta);
+    QCOMPARE(dialog->size(), compact);
+    QCOMPARE(dialog->minimumSize(), compact);
+    QCOMPARE(dialog->maximumSize(), compact);
+    QVERIFY(nativeWindowHasFixedContentSize(dialog->windowHandle(), compact));
+
+    color.source.iccState = QvColor::ICCState::Embedded;
+    color.source.profileDescription = QStringLiteral("Color profile description ").repeated(230);
+    QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+    QVERIFY(dialog->height() > compact.height());
+    QCOMPARE(dialog->width(), compact.width());
+    QVERIFY(dialog->height() <= 680);
+    QVERIFY(nativeWindowHasFixedContentSize(dialog->windowHandle(), dialog->size()));
+
+    color = { };
+    QTRY_COMPARE(dialog->size(), compact);
+    QTRY_COMPARE(scroll->verticalScrollBar()->maximum(), 0);
+    QVERIFY(nativeWindowHasFixedContentSize(dialog->windowHandle(), compact));
 }
 
 void FeatureTests::testFileInfoInspector()

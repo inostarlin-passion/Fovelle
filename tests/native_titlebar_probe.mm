@@ -89,6 +89,14 @@ QSize nativeWindowContentSize(QWindow *window)
     return QSize(qRound(size.width), qRound(size.height));
 }
 
+bool nativeWindowHasFixedContentSize(QWindow *window, const QSize &size)
+{
+    NSView *view = reinterpret_cast<NSView *>(window->winId());
+    const NSSize expected = NSMakeSize(size.width(), size.height());
+    return NSEqualSizes(view.window.contentMinSize, expected)
+            && NSEqualSizes(view.window.contentMaxSize, expected);
+}
+
 QRect nativeWindowFrame(QWindow *window)
 {
     NSView *view = reinterpret_cast<NSView *>(window->winId());

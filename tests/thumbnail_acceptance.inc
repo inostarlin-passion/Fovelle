@@ -18,14 +18,14 @@ struct ThumbnailWindow
     QString first;
     QString next;
 
-    explicit ThumbnailWindow(int count = 3)
+    explicit ThumbnailWindow(int count = 3, const QSize &firstSize = QSize(120, 80))
     {
         qvApp->setQuitOnLastWindowClosed(false);
         window.setAttribute(Qt::WA_DeleteOnClose, false);
         window.resize(1000, 600);
         window.show();
         nativeActivateTestWindow(window.windowHandle());
-        first = createTestImage(dir, "01", Qt::red, QSize(120, 80));
+        first = createTestImage(dir, "01", Qt::red, firstSize);
         if (count > 1)
             next = createTestImage(dir, "02", Qt::green, QSize(120, 80));
         if (count > 2)
@@ -133,6 +133,51 @@ void WindowBehaviorTests::testThumbnailHide()
     sendMouseMove(fixture.view->viewport(), QPoint(400, 220));
     QTRY_COMPARE(fixture.strip->opacity(), 0.0);
     QVERIFY(!fixture.strip->hitTest(fixture.nextCenter()));
+}
+
+void WindowBehaviorTests::testThumbnailHideAcrossWindowBoundary_data()
+{
+    QTest::addColumn<QString>("receiver");
+    QTest::newRow("horizontal-scrollbar") << QStringLiteral("scrollbar");
+    QTest::newRow("window-widget") << QStringLiteral("widget");
+    QTest::newRow("native-window") << QStringLiteral("handle");
+}
+
+void WindowBehaviorTests::testThumbnailHideAcrossWindowBoundary()
+{
+    QFETCH(QString, receiver);
+    ThumbnailWindow fixture(3, QSize(3000, 180));
+    QTRY_VERIFY(fixture.strip->available());
+    fixture.view->setCalculatedZoomMode(Qv::CalculatedZoomMode::OriginalSize);
+    auto *scrollbar = fixture.view->horizontalScrollBar();
+    QTRY_VERIFY(scrollbar->isVisible() && scrollbar->maximum() > scrollbar->minimum());
+
+    fixture.hover();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    const auto oldHit = fixture.nextCenter();
+    QVERIFY(fixture.strip->hitTest(oldHit));
+    sendMouseMove(fixture.view->viewport(), oldHit);
+    QTest::qWait(220);
+    QCOMPARE(fixture.strip->opacity(), 1.0);
+
+    // Deliver each boundary event independently of a viewport Leave.
+    if (receiver == QStringLiteral("scrollbar")) {
+        const QPoint position = scrollbar->rect().center();
+        QEnterEvent enter(position, scrollbar->mapTo(&fixture.window, position),
+                          scrollbar->mapToGlobal(position));
+        QCoreApplication::sendEvent(scrollbar, &enter);
+    } else {
+        QEvent leave(QEvent::Leave);
+        QObject *target = receiver == QStringLiteral("handle")
+                ? static_cast<QObject *>(fixture.window.windowHandle())
+                : static_cast<QObject *>(&fixture.window);
+        QCoreApplication::sendEvent(target, &leave);
+    }
+
+    QTRY_COMPARE_WITH_TIMEOUT(fixture.strip->opacity(), 0.0, 1500);
+    QVERIFY(!fixture.strip->hitTest(oldHit));
+    fixture.hover();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
 }
 
 void WindowBehaviorTests::testThumbnailClick()

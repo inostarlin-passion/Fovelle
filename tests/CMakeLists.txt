@@ -112,10 +112,11 @@ set_tests_properties(FovelleResponsiveUi PROPERTIES RUN_SERIAL TRUE
 
 add_test(NAME FovelleWindowInteractionAudit COMMAND fovelle_tests
     testMaximizeRestoreAndResize testThumbnailScrollSubmission
+    testThumbnailHideAcrossWindowBoundary
     testWebsiteHelpActionAndContextMenuContract testLanguageRestartAlertCentersOnSettings
     testThemeAppliesNativeAppearanceAndViewportBackground)
 add_test(NAME FovelleFileInfoLocalizationAudit COMMAND fovelle_tests
-    testFileInfoUnbrokenValue testFileInfoModifiedUsesUiLanguageFormats)
+    testFileInfoFixedSize testFileInfoUnbrokenValue testFileInfoModifiedUsesUiLanguageFormats)
 add_test(NAME FovelleOpenUrlAudit COMMAND fovelle_tests
     testOpenUrlPrefersNewestValidRequest testDownloadValidatesAbsoluteImageUrl)
 set_tests_properties(FovelleWindowInteractionAudit FovelleFileInfoLocalizationAudit

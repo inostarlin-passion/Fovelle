@@ -2038,6 +2038,8 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
     if (watched == window && (type == QEvent::WindowActivate || type == QEvent::Move)) {
         updatePointer(view->viewport()->mapFromGlobal(QCursor::pos()), true);
     }
+    if (type == QEvent::Leave && (watched == window || watched == view->viewport()))
+        updatePointer({ -1, -1 }, false);
     if (watched == window
         && (type == QEvent::WindowDeactivate || type == QEvent::Hide || type == QEvent::Close)) {
         lastPointer = { -1, -1 };
@@ -2078,7 +2080,9 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
         }
     }
     if (watched == view->horizontalScrollBar() || watched == view->verticalScrollBar()) {
-        if (type == QEvent::MouseButtonPress) {
+        if (type == QEvent::Enter) {
+            updatePointer({ -1, -1 }, false);
+        } else if (type == QEvent::MouseButtonPress) {
             dragActive = true;
             hideImmediately();
         } else if (type == QEvent::MouseButtonRelease || type == QEvent::UngrabMouse) {
@@ -2094,8 +2098,6 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
             QTimer::singleShot(0, this, &QVThumbnailStrip::refresh);
         if (type == QEvent::Enter)
             updatePointer(static_cast<QEnterEvent *>(event)->position().toPoint(), true);
-        else if (type == QEvent::Leave)
-            updatePointer({ -1, -1 }, false);
         if (type == QEvent::UngrabMouse) {
             pressedSlot = -1;
             dragActive = false;
