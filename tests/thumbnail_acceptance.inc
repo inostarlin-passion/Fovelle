@@ -3008,6 +3008,59 @@ void WindowBehaviorTests::testThumbnailPreviewReuse()
     }
 }
 
+void WindowBehaviorTests::testFrameThumbnailLoading()
+{
+    ScopedOptionValues options({ { "thumbnailhoverenabled", false },
+                                 { "framethumbnailhoverenabled", false },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    ThumbnailWindow fixture(2);
+    fixture.window.resize(760, 485);
+    const auto path = createBase64Image(fixture.dir, "movie", "gif", loopedMenuGif);
+    QVERIFY(!path.isEmpty());
+    fixture.window.openFile(path);
+    auto *view = fixture.view;
+    QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), path);
+    view->seekFrame(0);
+    const auto &movie = view->getLoadedMovie();
+    QTRY_COMPARE(movie.currentFrameNumber(), 0);
+    auto *strip = fixture.window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+    QVERIFY(strip);
+    QTRY_VERIFY(strip->available());
+    QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 3000));
+    const auto preview = [strip](int index) {
+        for (const auto &cell : strip->cells())
+            if (cell.index == index)
+                return cell.preview;
+        return QImage();
+    };
+
+    {
+        ThumbnailWorkerGate gate(QvAsync::Lane::ThumbnailDecode, 3);
+        QTRY_COMPARE(gate.entered->available(), 3);
+        strip->focusStrip();
+        QTRY_COMPARE(strip->opacity(), 1.0);
+        const auto current = preview(0);
+        QVERIFY(!current.isNull());
+        QCOMPARE(current.pixelColor(current.rect().center()),
+                 movie.currentImage().pixelColor(0, 0));
+        QVERIFY(preview(1).isNull());
+    }
+    QTRY_VERIFY(!preview(1).isNull());
+    const int creations = strip->property("framePreviewReaderCreations").toInt();
+    QCOMPARE(creations, 1);
+
+    const int last = movie.frameCount() - 1;
+    QVERIFY(preview(last).isNull());
+    auto *viewport = view->viewport();
+    const auto pos = strip->panelRect().center();
+    QWheelEvent scroll(pos, viewport->mapToGlobal(pos), QPoint(-3000, 0), QPoint(), Qt::NoButton,
+                       Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(viewport, &scroll);
+    QTRY_COMPARE(strip->browseIndex(), qreal(last));
+    QTRY_VERIFY(!preview(last).isNull());
+    QCOMPARE(strip->property("framePreviewReaderCreations").toInt(), creations);
+}
+
 void WindowBehaviorTests::testTitlebarOrdinalSuffix()
 {
     ScopedOptionValues options({ { "titlebarmode", int(Qv::TitleBarText::Minimal) },

@@ -556,8 +556,16 @@ void WindowBehaviorTests::testCompareFirstLoadKeepsReference()
     fixture.first = fixture.writeImage("portrait.bmp", { 850, 1650 }, Qt::red);
     OPEN_COMPARISON(fixture);
     auto *reference = fixture.reference();
-    if (shortWindow)
-        fixture.window.resize(fixture.window.width(), fixture.window.minimumSizeHint().height());
+    if (shortWindow) {
+        // Keep this within a short viewport without observing a resize below
+        // AppKit's content-height floor while the drop test is in progress.
+        const int height = fixture.window.minimumSizeHint().height()
+                + 2 * fixture.window.fontMetrics().height();
+        fixture.window.resize(fixture.window.width(), height);
+        QTRY_COMPARE(fixture.window.height(),
+                     nativeWindowContentSize(fixture.window.windowHandle()).height());
+        QTRY_VERIFY(reference->viewport()->height() <= 128);
+    }
     if (panned)
         panComparisonReference(reference);
     else

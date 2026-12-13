@@ -315,8 +315,12 @@ add_test(NAME FovelleGoToolsRegressions COMMAND fovelle_tests
 set_tests_properties(FovelleGoToolsRegressions PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
     RUN_SERIAL TRUE TIMEOUT 0)
+add_test(NAME FovelleThumbnailCacheBudget COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/thumbnail_static.py
+    ThumbnailWiring.test_preview_caches_use_separate_64_mib_limits)
+set_tests_properties(FovelleThumbnailCacheBudget PROPERTIES LABELS "thumbnail;static" TIMEOUT 0)
 add_test(NAME FovelleFrameThumbnails COMMAND fovelle_tests
-    testThumbnailOrdinals testFrameThumbnailsPlayback testFrameThumbnailsFormats
+    testThumbnailOrdinals testFrameThumbnailLoading testFrameThumbnailsPlayback testFrameThumbnailsFormats
     testFrameThumbnailMenus testThumbnailStripHandoff)
 add_test(NAME FovelleThumbnailTitleCorrections COMMAND fovelle_tests
     testThumbnailFocusGeometry testThumbnailPreviewReuse testTitlebarOrdinalSuffix

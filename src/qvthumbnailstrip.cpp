@@ -38,7 +38,8 @@
 
 namespace {
 constexpr int PreviewRenderIntervalMs = 8;
-constexpr int PreviewCacheBytes = 24 * 1024 * 1024;
+constexpr int PreviewCacheBytes = 64 * 1024 * 1024;
+constexpr int MaxImmediateFramePreviewSide = 512;
 constexpr quint64 MiB = 1024 * 1024;
 constexpr quint64 QuickPreviewBytes = 64 * MiB;
 constexpr quint64 PreferredPreviewBytes = 896 * MiB;
@@ -1311,7 +1312,9 @@ void QVThumbnailStrip::hideImmediately(bool releaseContent)
     browsePosition = -1;
     ++previewGeneration;
     const bool hadPanel = !isHidden();
-    if (!frameStrip && hadPanel)
+    if (frameStrip)
+        framePreviewReader = { };
+    else if (hadPanel)
         previewQueue().unsubscribe(this);
     animatedContent = { };
     pressedSlot = -1;
@@ -1561,6 +1564,36 @@ void QVThumbnailStrip::requestPreviews()
     queue.retain(this, generation);
 }
 
+void QVThumbnailStrip::cacheFramePreview(int index, const QSize &size, const QImage &image,
+                                         const QvImage::ResourceReservation &resources)
+{
+    framePreviews.insert({ index, size }, new CachedFramePreview{ image, resources },
+                         qMax<qsizetype>(256, image.sizeInBytes()));
+}
+
+bool QVThumbnailStrip::useCurrentFramePreview(Cell &cell, const QSize &size)
+{
+    const auto &movie = imageCore.getLoadedMovie();
+    const auto sourceSize = movie.frameRect().size();
+    if (cell.index != movie.currentFrameNumber() || sourceSize.isEmpty()
+        || qMax(sourceSize.width(), sourceSize.height()) > MaxImmediateFramePreviewSide)
+        return false;
+
+    const QImage image = preparePreviewImage(movie.currentImage(), size);
+    if (image.isNull())
+        return false;
+    const auto resources =
+            QvImage::reserveResources(qMax<qsizetype>(256, image.sizeInBytes()), true);
+    if (!resources)
+        return false;
+    cell.preview = image;
+    cell.previewResources = resources;
+    cell.status = PreviewStatus::Ready;
+    cell.completedPreviewSize = size;
+    cacheFramePreview(cell.index, size, image, resources);
+    return true;
+}
+
 void QVThumbnailStrip::requestFramePreviews()
 {
     if (visibleCells.isEmpty())
@@ -1581,18 +1614,26 @@ void QVThumbnailStrip::requestFramePreviews()
             cell.previewResources = cached->resources;
             cell.status = PreviewStatus::Ready;
             cell.completedPreviewSize = size;
-        } else {
+        } else if (!useCurrentFramePreview(cell, size)) {
             indices.append(cell.index);
         }
     }
     if (framePreviewTicket || indices.isEmpty())
         return;
 
-    // GIF and native timed tracks advance a sequential decoder.
+    // GIF and native timed tracks advance a sequential decoder. Keep its
+    // position between visible batches so forward browsing doesn't start over.
+    if (!framePreviewReader) {
+        framePreviewReader = imageCore.getLoadedMovie().framePreviewReader();
+#ifdef FOVELLE_HDR_SURFACE_TESTING
+        setProperty("framePreviewReaderCreations",
+                    property("framePreviewReaderCreations").toInt() + 1);
+#endif
+    }
     std::sort(indices.begin(), indices.end());
     framePreviewTicket = QvAsync::run(
             *this,
-            [indices, size, read = imageCore.getLoadedMovie().framePreviewReader()] {
+            [indices, size, read = framePreviewReader] {
                 QList<Preview> previews;
                 for (int index : indices) {
                     if (QvAsync::isCanceled())
@@ -1619,18 +1660,15 @@ void QVThumbnailStrip::requestFramePreviews()
                 framePreviewTicket.reset();
                 for (qsizetype i = 0; i < previews.size(); ++i) {
                     const auto &preview = previews.at(i);
-                    if (!preview.image.isNull()) {
-                        framePreviews.insert(
-                                { indices.at(i), size },
-                                new CachedFramePreview{ preview.image, preview.resources },
-                                qMax<qsizetype>(256, preview.image.sizeInBytes()));
-                    }
+                    if (!preview.image.isNull() && !framePreviews.contains({ indices.at(i), size }))
+                        cacheFramePreview(indices.at(i), size, preview.image, preview.resources);
                 }
                 if (targetOpacity <= 0)
                     return;
                 for (auto &cell : visibleCells) {
                     const int index = indices.indexOf(cell.index);
-                    if (index < 0 || index >= previews.size() || cell.requestedPreviewSize != size)
+                    if (index < 0 || index >= previews.size() || cell.requestedPreviewSize != size
+                        || cell.completedPreviewSize == size)
                         continue;
                     const auto &preview = previews.at(index);
                     if (!preview.image.isNull() || cell.preview.isNull()) {

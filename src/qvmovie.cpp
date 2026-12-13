@@ -1137,6 +1137,13 @@ std::function<QImage(int, const QSize &)> QVMovie::framePreviewReader() const
         if (!resources || QvAsync::isCanceled())
             return QImage();
         const auto frame = decoder->read(index);
+        if (decoder->nativeFrames && frame.surface) {
+            // Native sequence readers retain their latest decoded frame.
+            if (!decoder->decoderResources)
+                decoder->decoderResources = QvImage::reserveResources(frame.sizeInBytes(), true);
+            else
+                decoder->decoderResources->resize(frame.sizeInBytes());
+        }
         if ((!decoder->version.isEmpty() && QvFile::version(decoder->path) != decoder->version)
             || QvAsync::isCanceled())
             return QImage();

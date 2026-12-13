@@ -152,6 +152,9 @@ private:
     bool sameEntry(const Cell &a, const Cell &b) const;
     void holdCursor(bool hold);
     void requestFramePreviews();
+    bool useCurrentFramePreview(Cell &cell, const QSize &size);
+    void cacheFramePreview(int index, const QSize &size, const QImage &image,
+                           const QvImage::ResourceReservation &resources);
     int slotAt(const QPoint &pos) const;
     void updatePointer(const QPoint &pos, bool canEnter);
     void animateTo(bool visible);
@@ -188,7 +191,8 @@ private:
     const bool frameStrip;
     QPointer<QVThumbnailStrip> peer;
     QvAsync::Ticket framePreviewTicket;
-    QCache<QPair<int, QSize>, CachedFramePreview> framePreviews{ 24 * 1024 * 1024 };
+    std::function<QImage(int, const QSize &)> framePreviewReader;
+    QCache<QPair<int, QSize>, CachedFramePreview> framePreviews{ 64 * 1024 * 1024 };
     bool resumePlayback = false;
     bool cursorHeld = false;
     Qv::Theme theme = Qv::Theme::System;
