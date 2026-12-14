@@ -307,10 +307,13 @@ bool QVImageCore::openThumbnail(const int index, const QString &path, const quin
         return false;
     }
 
-    const bool jump = qAbs(index - currentFileDetails.loadedIndexInFolder) > 1;
+    const int step = index - currentFileDetails.loadedIndexInFolder;
+    const bool jump = qAbs(step) > 1;
     preloadDebounceTimer.stop();
     pendingLoadDebouncesPreloading = jump;
-    pendingNavigationDirection = 0;
+    // Commit the direction only after version validation and successful delivery,
+    // just as for keyboard navigation. A distant click still resets prediction.
+    pendingNavigationDirection = jump ? 0 : step;
     if (jump)
         imageLoader.discardPreloadsExcept(path);
     loadInProgress = true;

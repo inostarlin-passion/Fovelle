@@ -1710,6 +1710,7 @@ void WindowBehaviorTests::testConversionSizeMeasurementFeedback()
     const QString expected = QString("Est. file size: %1").arg(QLocale().formattedDataSize(bytes, 1));
     QTRY_VERIFY(submit->isEnabled());
     QTRY_COMPARE(summary->text(), expected);
+    QCOMPARE(summary->toolTip(), QLocale().toString(bytes) + " B");
     QTest::qWait(250);
     QCOMPARE(summary->text(), expected);
     QCOMPARE(QDir(temporary.path()).entryList(QDir::Files), QStringList{ "measure.png" });

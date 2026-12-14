@@ -1180,9 +1180,12 @@ void WindowBehaviorTests::testThumbnailReportedSample()
         QVERIFY(QFile::link(original, path));
     else
         QVERIFY(QFile::copy(original, path));
+    QElapsedTimer timer;
+    timer.start();
     revealNewThumbnail(fixture);
     QTRY_VERIFY_WITH_TIMEOUT(!thumbnailCell(fixture, path).version.isEmpty(), tiff ? 60000 : 15000);
     const auto cell = thumbnailCell(fixture, path);
+    qInfo() << "Reported thumbnail ms" << timer.elapsed();
     const QImage preview = cell.preview;
     QVERIFY(!preview.isNull());
     QVERIFY(qAbs(qreal(preview.width()) / preview.height()
@@ -1560,7 +1563,8 @@ namespace {
 constexpr qint64 MiB = 1024 * 1024;
 
 bool writeStripedTiff(const QString &path, const QSize &size, const int bits, const int channels,
-                      const int orientation, const bool little, const qint64 fileBytes)
+                      const int orientation, const bool little, const qint64 fileBytes,
+                      const QByteArray &resources = { })
 {
     QByteArray header(little ? "II" : "MM");
     const auto appendNumber = [little, &header](auto value) {
@@ -1603,7 +1607,10 @@ bool writeStripedTiff(const QString &path, const QSize &size, const int bits, co
     entry(278, 4, 1, 1); // One scanline per strip.
     entry(279, 4, size.height(), countsOffset);
     entry(284, 3, 1, 1); // Interleaved samples.
-    entry(339, 3, 1, 1); // Unsigned samples.
+    if (resources.isEmpty())
+        entry(339, 3, 1, 1); // Unsigned samples.
+    else
+        entry(34377, 1, resources.size(), stripeOffset + rowBytes * 2);
     appendNumber(quint32(0)); // No next IFD.
     // All strips in each half share one scanline. Trailing padding exercises the
     // encoded-file limit without writing hundreds of MiB into the test directory.
@@ -1623,6 +1630,7 @@ bool writeStripedTiff(const QString &path, const QSize &size, const int bits, co
         header += QByteArray(rowBytes, char(32));
         header += QByteArray(rowBytes, char(224));
     }
+    header += resources;
     QFile file(path);
     // ImageIO also checks the nominal extent of uncompressed strips against
     // the file length, even when the strip table reuses the same scanline.
@@ -3248,4 +3256,77 @@ void WindowBehaviorTests::testTitlebarOrdinalSuffix()
     QVERIFY(!path.isEmpty());
     fixture.window.openFile(path);
     QTRY_COMPARE(fixture.window.windowTitle(), QStringLiteral("single.png - 1/1"));
+}
+
+void WindowBehaviorTests::testPhotoshopResourceProxy()
+{
+    QTemporaryDir folder;
+    const auto makeResource = [](QSize size) {
+        QImage image(size, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QByteArray jpeg;
+        QBuffer buffer(&jpeg);
+        buffer.open(QIODevice::WriteOnly);
+        if (!image.save(&buffer, "JPEG"))
+            return QByteArray();
+        QByteArray bytes;
+        QDataStream out(&bytes, QIODevice::WriteOnly);
+        // A named, odd-sized block with padding precedes the thumbnail.
+        out.writeRawData("8BIM", 4);
+        out << quint16(1000) << quint8(2) << quint16(0x4142) << quint8(0) << quint32(1)
+            << quint16(0);
+        out.writeRawData("8BIM", 4);
+        out << quint16(1036) << quint16(0) << quint32(28 + jpeg.size()) << quint32(1)
+            << quint32(size.width()) << quint32(size.height()) << quint32(size.width() * 3)
+            << quint32(size.width() * size.height() * 3) << quint32(jpeg.size()) << quint16(24)
+            << quint16(1);
+        bytes += jpeg;
+        if (bytes.size() % 2)
+            bytes.append(char(0));
+        return bytes;
+    };
+    const auto valid = makeResource({ 160, 120 });
+    QVERIFY(!valid.isEmpty());
+    const auto proxy = [](const QString &path) {
+        return QVCocoaFunctions::readImageProxy(path, 288, 64 * MiB);
+    };
+    for (bool little : { true, false }) {
+        const auto path = folder.filePath(little ? "little.tif" : "big.tiff");
+        QVERIFY(writeStripedTiff(path, { 640, 480 }, 8, 3, 1, little, 0, valid));
+        const auto preview = proxy(path);
+        QCOMPARE(preview.size(), QSize(160, 120));
+        QVERIFY(preview.pixelColor(0, 0).red() > 230);
+        bool fallback = false, limited = false;
+        const auto small = QVCocoaFunctions::readThumbnail(path, 108, QFileInfo(path).size(),
+                                                           fallback, limited);
+        QCOMPARE(small.size(), QSize(108, 81));
+        QVERIFY(small.pixelColor(0, 0).red() > 230);
+        QVERIFY(writeStripedTiff(path, { 640, 480 }, 8, 3, 6, little, 0, valid));
+        QVERIFY(proxy(path).isNull());
+    }
+    auto forged = valid;
+    qToBigEndian<quint32>(320, forged.data() + 16 + 12 + 4);
+    qToBigEndian<quint32>(240, forged.data() + 16 + 12 + 8);
+    auto corrupt = valid;
+    corrupt[16 + 12 + 28] = char(0);
+    for (const auto &bad : { valid.left(40), corrupt, forged, makeResource({ 32, 24 }),
+                             makeResource({ 160, 80 }) }) {
+        const auto path = folder.filePath("bad.tif");
+        QVERIFY(writeStripedTiff(path, { 640, 480 }, 8, 3, 1, true, 0, bad));
+        QVERIFY(proxy(path).isNull());
+        bool fallback = true, limited = false;
+        QVERIFY(!QVCocoaFunctions::readThumbnail(path, 144, QFileInfo(path).size(), fallback,
+                                                 limited).isNull());
+    }
+    QFile psd(folder.filePath("preview.psd"));
+    QVERIFY(psd.open(QIODevice::WriteOnly));
+    QDataStream out(&psd);
+    out.writeRawData("8BPS", 4);
+    out << quint16(1) << quint32(0) << quint16(0) << quint16(3) << quint32(480) << quint32(640)
+        << quint16(8) << quint16(3) << quint32(0) << quint32(valid.size());
+    psd.write(valid);
+    out << quint32(0) << quint16(0);
+    psd.write(QByteArray(640 * 480 * 3, char(0)));
+    psd.close();
+    QCOMPARE(proxy(psd.fileName()).size(), QSize(160, 120));
 }

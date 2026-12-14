@@ -381,6 +381,23 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(plan["items"][0]["estimatedBytes"], actual)
             estimates.append(actual)
         self.assertLess(*estimates)
+        options = dict(quality=83, icc=False, approved=True)
+        plan = self.conversion([noise], "jpg", probe=True, **options)
+        result = self.conversion([noise], "jpg", **options)
+        self.assertEqual(plan["items"][0]["estimatedBytes"], self.outputs(result)[0].stat().st_size)
+
+    def test_large_streaming_estimate(self):
+        source = self.image("large.png", (4200, 4200))
+        for target, options in (("png", dict(depth=16, compression=0)),
+                                ("tiff", dict(uncompressed=True, depth=16))):
+            with self.subTest(target=target):
+                before = set(self.output.iterdir())
+                plan = self.conversion([source], target, probe=True, **options)
+                self.assertEqual(set(self.output.iterdir()), before)
+                result = self.conversion([source], target, approved=True, **options)
+                actual = self.outputs(result)[0].stat().st_size
+                self.assertGreater(actual, 64 * 1024 * 1024)
+                self.assertEqual(plan["items"][0].get("estimatedBytes"), actual)
 
     def test_cw07_estimate_limit_is_nonfatal(self):
         small = self.image()
@@ -689,6 +706,21 @@ static const struct {
             result = self.conversion([path], "bmp", approved=True)
             self.assertEqual(self.outputs(result)[0].stat().st_size, estimated)
 
+    def test_bmp_estimate_staging_bound(self):
+        source = self.image()
+        pages = self.root / "pages.tiff"
+        Image.new("RGB", (8, 6), "red").save(
+            pages, save_all=True, append_images=[Image.new("RGB", (8, 6), "blue")])
+        options = dict(sizeMode="custom", width=14001, height=14000, lock=False, probe=True)
+        one = self.conversion([source], "bmp", **options)
+        self.assertEqual(one["items"][0]["estimatedBytes"], 54 + 42004 * 14000)
+        split = self.conversion([pages], "bmp", sequence="split", **options)
+        large = self.conversion([source], "bmp", **dict(options, width=30000))
+        for plan in (split, large):
+            self.assertIn("error", plan["items"][0])
+            self.assertNotIn("estimatedBytes", plan["items"][0])
+        self.assertEqual(list(self.output.iterdir()), [])
+
     def test_cv02_static_formats(self):
         path = self.image()
         original = path.read_bytes()
@@ -748,7 +780,10 @@ static const struct {
             self.assertEqual(decoded.size, (8, 6))
             decoded.seek(1)
             self.assertEqual(decoded.size, (5, 10))
+        plan = self.conversion([source], "png", probe=True, sequence="split")
         result = self.conversion([source], "png", approved=True, sequence="split")
+        self.assertEqual(plan["items"][0]["estimatedBytes"],
+                         sum(path.stat().st_size for path in self.outputs(result)))
         names = [out.name for out in self.outputs(result)]
         self.assertEqual(names, ["pages-converted-page-0001.png", "pages-converted-page-0002.png"])
         for output, size in zip(self.outputs(result), [(8, 6), (5, 10)]):

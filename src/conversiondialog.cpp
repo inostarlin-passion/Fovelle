@@ -1300,6 +1300,7 @@ private:
         probeCancelled->store(true);
         cancelSizeMeasurement();
         measuredSizes.clear();
+        summary->setToolTip({ });
         losslessOnly = false;
         const bool hadPreview = !plan.isEmpty();
         plan = { };
@@ -1313,6 +1314,7 @@ private:
                 auto *item = sourceList->topLevelItem(i);
                 item->setText(SizeColumn, { });
                 item->setText(EstimateColumn, { });
+                item->setToolTip(EstimateColumn, { });
                 item->setToolTip(NameColumn,
                                  item->data(NameColumn, Qt::UserRole).toString().toHtmlEscaped());
             }
@@ -1519,13 +1521,23 @@ private:
             const auto estimate = qRound64(item.value("estimatedBytes").toDouble());
             row->setText(SizeColumn,
                          localized("%1 × %2").arg(size.at(0).toInt()).arg(size.at(1).toInt()));
-            row->setText(EstimateColumn,
-                         estimate > 0 ? locale.formattedDataSize(estimate, 1)
-                                      : QStringLiteral("—"));
+            showEstimate(row, estimate);
             row->setToolTip(NameColumn, path.toHtmlEscaped());
         }
         startSizeMeasurement(items);
         updatePreviewFeedback();
+    }
+
+    static QString exactSize(qint64 bytes)
+    {
+        return bytes > 0 ? QLocale().toString(bytes) + QStringLiteral(" B") : QString();
+    }
+
+    static void showEstimate(QTreeWidgetItem *row, qint64 bytes)
+    {
+        row->setText(EstimateColumn,
+                     bytes > 0 ? QLocale().formattedDataSize(bytes, 1) : QStringLiteral("—"));
+        row->setToolTip(EstimateColumn, exactSize(bytes));
     }
 
     void cancelSizeMeasurement()
@@ -1575,7 +1587,7 @@ private:
             auto *row = sourceList->topLevelItem(i);
             const auto path = row->data(NameColumn, Qt::UserRole).toString();
             if (const qint64 bytes = measuredSizes.value(path); bytes > 0)
-                row->setText(EstimateColumn, QLocale().formattedDataSize(bytes, 1));
+                showEstimate(row, bytes);
         }
         updatePreviewFeedback();
     }
@@ -1634,6 +1646,7 @@ private:
             setShortText(example, output, 430);
             example->setVisible(!output.isEmpty());
         }
+        summary->setToolTip({ });
         if (plan.contains("error"))
             summary->setText(errorLabel(plan.value("error").toString(), format));
         else if (current && invalidBatchNames())
@@ -1642,10 +1655,11 @@ private:
         else if (hasGeometry && !allSizesKnown)
             summary->setText(sizeMeasureCancel ? localized("Estimating file size…")
                                                : localized("File size estimate unavailable."));
-        else if (totalBytes > 0)
+        else if (totalBytes > 0) {
+            summary->setToolTip(exactSize(totalBytes));
             summary->setText(localized("Est. file size: %1")
                                      .arg(QLocale().formattedDataSize(totalBytes, 1)));
-        else
+        } else
             summary->setText(localized("No files are ready to convert."));
         updateControls();
         if (singleOpening) {

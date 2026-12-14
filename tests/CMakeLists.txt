@@ -58,6 +58,13 @@ set_tests_properties(FovelleSvgCssDynamic PROPERTIES
 execute_process(COMMAND ${Python3_EXECUTABLE} -c "import PIL"
     RESULT_VARIABLE FOVELLE_CONVERSION_PILLOW OUTPUT_QUIET ERROR_QUIET)
 if(FOVELLE_CONVERSION_PILLOW EQUAL 0)
+    add_test(NAME FovelleOutputEstimates COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/conversion_tests.py $<TARGET_FILE:Fovelle>
+        ConversionTests.test_cl13_encoder_and_numeric_limits ConversionTests.test_bmp_estimate_staging_bound
+        ConversionTests.test_large_streaming_estimate ConversionTests.test_cw06_measured_output_bytes
+        ConversionTests.test_cw07_estimate_limit_is_nonfatal ConversionTests.test_cv06_pages)
+    set_tests_properties(FovelleOutputEstimates PROPERTIES LABELS conversion RUN_SERIAL TRUE
+        ENVIRONMENT "FOVELLE_TEST_QT_CORE=$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Core>")
     add_test(NAME FovelleSvgConversion COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/conversion_tests.py $<TARGET_FILE:Fovelle>
         ConversionTests.test_svg_static_contract ConversionTests.test_svg_theme_and_text
@@ -341,6 +348,15 @@ add_test(NAME FovelleFillWindowScrollBars COMMAND fovelle_tests testFillWindowSc
 set_tests_properties(FovelleFillWindowScrollBars PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
     RUN_SERIAL TRUE TIMEOUT 0)
+
+add_test(NAME FovellePreviewRegressions COMMAND fovelle_tests
+    testPhotoshopResourceProxy testThumbnailPreloadWindow testConversionSizeMeasurementFeedback)
+set_tests_properties(FovellePreviewRegressions PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+add_test(NAME FovelleScrollBarSeparation COMMAND fovelle_tests
+    testScrollBarsReachImageEdges testScrollBarViewportSeparation)
+set_tests_properties(FovelleScrollBarSeparation PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
 add_test(NAME FovelleAboutPresentation COMMAND fovelle_tests
     testAboutDialogIdentity testAboutDialogLocaleLayout)

@@ -359,3 +359,65 @@ void WindowBehaviorTests::testPreloadVisibleLatency()
     qInfo().noquote() << "FOVELLE_PRELOAD_VISIBLE"
                       << QJsonDocument(metrics).toJson(QJsonDocument::Compact);
 }
+
+void WindowBehaviorTests::testThumbnailPreloadWindow()
+{
+    QTemporaryDir folder;
+    QImage pattern(2600, 1600, QImage::Format_RGB32);
+    for (int y = 0; y < pattern.height(); ++y) {
+        auto *pixels = reinterpret_cast<QRgb *>(pattern.scanLine(y));
+        for (int x = 0; x < pattern.width(); ++x)
+            pixels[x] = qRgb((x * 19 + y) % 256, (x + y * 11) % 256, (x ^ y) % 256);
+    }
+    QStringList paths;
+    for (int i = 0; i < 9; ++i) {
+        const QString path = folder.filePath(QString::number(i) + ".jpg");
+        QVERIFY(pattern.save(path, "JPEG", 90));
+        paths.append(path);
+    }
+    QVImageCore core;
+    auto *loader = core.findChild<QVImageLoader *>();
+    QVERIFY(loader);
+    QSignalSpy starts(loader, &QVImageLoader::loadStarted);
+    core.loadFile(paths.first());
+    const auto &details = core.getCurrentFileDetails();
+    QTRY_COMPARE(details.loadedIndexInFolder, 0);
+    QTRY_COMPARE(details.folderFileInfoList.size(), paths.size());
+    QList<double> waits;
+    int early = 0;
+    const auto activate = [&](int index) {
+        const auto path = paths.at(index);
+        const auto version = QVImageLoader::fileVersion(path);
+        QElapsedTimer timer;
+        timer.start();
+        if (!core.openThumbnail(index, path, core.thumbnailListVersion(), version))
+            return false;
+        while (core.thumbnailNavigationBusy() && timer.elapsed() < 5000) {
+            QCoreApplication::processEvents();
+            QThread::usleep(250);
+        }
+        waits.append(timer.nsecsElapsed() / 1e6);
+        return details.loadedIndexInFolder == index && details.isPixmapLoaded;
+    };
+    for (int i = 1; i < paths.size(); ++i) {
+        QTest::qWait(15);
+        QVERIFY(activate(i));
+        if (i + 2 < paths.size() && starts.contains({ paths.at(i + 2), 2 }))
+            ++early;
+    }
+    std::sort(waits.begin(), waits.end());
+    qInfo() << "Thumbnail navigation ms" << waits << "early" << early << "starts" << starts.size();
+    QCOMPARE(starts.size(), paths.size());
+    if (details.decodeMilliseconds >= 250 || QvImage::speculativeHeadroom() <= 512ULL * 1024 * 1024)
+        QSKIP("Look-ahead requires fast decodes and sufficient headroom");
+    QVERIFY(early > 0);
+    starts.clear();
+    QVERIFY(activate(7));
+    QVERIFY(!starts.contains({ paths.at(5), 2 }));
+    QVERIFY(activate(6));
+    QTRY_VERIFY(starts.contains({ paths.at(4), 2 }));
+    starts.clear();
+    QVERIFY(activate(1));
+    QCOMPARE(starts.size(), 1);
+    QVERIFY(starts.contains({ paths.at(1), 0 }));
+}

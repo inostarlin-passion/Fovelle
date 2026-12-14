@@ -170,7 +170,10 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
     }
     if (!QVCocoaFunctions::thumbnailMayReadContent(path))
         return result;
-    if (!slow && file.bytes > 0 && !isQuickThumbnail(path, file.bytes)) {
+    const auto suffix = QFileInfo(path).suffix().toLower();
+    const bool tryProxyFirst =
+            suffix == "tif" || suffix == "tiff" || suffix == "psd" || suffix == "psb";
+    if (!slow && !tryProxyFirst && file.bytes > 0 && !isQuickThumbnail(path, file.bytes)) {
         result.needsSlowDecode = true;
         return result;
     }
@@ -179,7 +182,6 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
         return result;
     readable.close();
 
-    const auto suffix = QFileInfo(path).suffix().toLower();
     const bool svg = suffix == "svg" || suffix == "svgz";
     const int edge = qMax(size.width(), size.height());
     bool limited = false, allowQtFallback = true;
@@ -206,7 +208,14 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
         if (file.bytes > 0 && !QvAsync::isCanceled()) {
             // ImageIO's embedded and subsampled rendition keeps the source color
             // profile and applies its orientation before scaling.
-            result.image = QVCocoaFunctions::readImageProxy(path, edge, budget);
+            // Keep the full TIFF/PSD decoder on the slow lane. A usable embedded
+            // preview needs neither its queue slot nor its peak reservation.
+            if (!slow || !tryProxyFirst)
+                result.image = QVCocoaFunctions::readImageProxy(path, edge, budget);
+            if (!slow && tryProxyFirst && result.image.isNull()) {
+                result.needsSlowDecode = true;
+                return result;
+            }
             if (result.image.isNull() && !QvAsync::isCanceled())
                 result.image = QVCocoaFunctions::readThumbnail(path, edge, file.bytes,
                                                                allowQtFallback, limited, budget);

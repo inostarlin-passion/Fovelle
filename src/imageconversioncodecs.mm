@@ -107,12 +107,6 @@ bool hasHdr(NSDictionary *props)
     return false;
 }
 
-bool representableRaster(QSize size)
-{
-    const auto bytes = ImageDecoding::decodedBytes(size, sizeof(QRgba64));
-    return bytes && *bytes <= quint64(std::numeric_limits<qsizetype>::max());
-}
-
 QByteArray svgData(const uchar *bytes, qsizetype length)
 {
     constexpr int limit = 16 * 1024 * 1024;
@@ -762,9 +756,6 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
         if (!validSize(size) || (source.type != "vector" && !representableRaster(size)))
             return failure("source-dimensions");
         sizes.append(QJsonArray{ size.width(), size.height() });
-        const QSize output = plannedSize(size, options, source.type == "vector");
-        if (validSize(output, target) && !representableRaster(output))
-            return failure("dimension-invalid");
     }
     if (source.type == "vector")
         impacts.append("rasterize");
@@ -1231,11 +1222,19 @@ struct OutputSink
 {
     QFile file;
     qint64 limit;
+    bool countOnly = false;
+    qint64 counted = 0;
+
+    bool flush() { return countOnly || file.flush(); }
 
     size_t write(const void *data, size_t size)
     {
-        if (size > size_t(limit) || file.pos() > limit - qint64(size))
+        if (size > size_t(limit) || (countOnly ? counted : file.pos()) > limit - qint64(size))
             return 0;
+        if (countOnly) {
+            counted += qint64(size);
+            return size;
+        }
         const auto written = file.write(static_cast<const char *>(data), qint64(size));
         return written < 0 ? 0 : size_t(written);
     }
@@ -1287,13 +1286,12 @@ bool writePng(OutputSink &sink, const QImage &image, bool high, bool keepICC, bo
         png_write_row(png, const_cast<png_bytep>(rgb.constScanLine(row)));
     png_write_end(png, info);
     png_destroy_write_struct(&png, &info);
-    return sink.file.flush();
+    return sink.flush();
 }
 
 bool writeBmp(OutputSink &sink, const QImage &image)
 {
-    const qint64 row = (qint64(image.width()) * 3 + 3) & ~3LL;
-    if (54 + row * image.height() > sink.limit)
+    if (bmpOutputBytes(image.size()) > sink.limit)
         return false;
     const QImage rgb = image.convertToFormat(QImage::Format_BGR888);
     QImageWriter writer(&sink.file, "bmp");
@@ -1308,6 +1306,12 @@ size_t appendImageData(void *context, const void *buffer, size_t length)
 int appendWebP(const uint8_t *data, size_t size, const WebPPicture *picture)
 {
     return appendImageData(picture->custom_ptr, data, size) == size ? 1 : 0;
+}
+
+bool needsMeasurementFile(const QJsonObject &options)
+{
+    const auto target = options.value("target").toString();
+    return target == "bmp" || (target == "jpg" && options.value("icc").toBool(true));
 }
 
 class Encoder
@@ -1366,6 +1370,12 @@ public:
 
     bool openMeasurement()
     {
+        // Stream the same encoder callbacks without storing a second copy.
+        // JPEG profile insertion reads back and rewrites the encoded stream.
+        if (!needsMeasurementFile(config)) {
+            sink.countOnly = true;
+            return initializeEncoder();
+        }
         QTemporaryFile temporary(QDir::tempPath() + "/fovelle-measure-XXXXXX");
         if (!temporary.open() || unlink(QFile::encodeName(temporary.fileName()).constData()) != 0)
             return false;
@@ -1383,6 +1393,11 @@ public:
             close(fd);
             return false;
         }
+        return initializeEncoder();
+    }
+
+    bool initializeEncoder()
+    {
         if (target == "png" || target == "bmp" || target == "webp")
             return true;
         const CGDataConsumerCallbacks callbacks{ appendImageData, nullptr };
@@ -1500,12 +1515,13 @@ public:
             if (!ok)
                 return false;
         }
-        if (!sink.file.flush())
+        if (!sink.flush())
             return false;
-        fileBytes = sink.file.size();
+        fileBytes = sink.countOnly ? sink.counted : sink.file.size();
         if (fileBytes <= 0 || fileBytes > sink.limit)
             return false;
-        sink.file.close();
+        if (!sink.countOnly)
+            sink.file.close();
         return sink.file.error() == QFileDevice::NoError;
     }
 
@@ -1663,7 +1679,8 @@ QJsonObject worker(const QJsonObject &request)
             return failure("output-plan");
         const bool together = outputs.size() == 1;
         Frames frames(input);
-        const qint64 limit = measure ? 64LL * 1024 * 1024 : MaxStagedBytes;
+        const qint64 limit =
+                measure && needsMeasurementFile(options) ? 64LL * 1024 * 1024 : MaxStagedBytes;
         qint64 stagingBytes = 0;
         for (int output = 0; output < outputs.size(); ++output) {
             const QByteArray path = QByteArray::number(output) + ".part";

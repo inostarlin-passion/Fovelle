@@ -123,14 +123,22 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, const std::
             item.insert("error", size.isEmpty() ? "dimension-invalid" : "dimension-limit");
             return item;
         }
+        // Only the planner has the requested geometry. The worker receives
+        // codec options and checks the final dimensions again before encoding.
+        if (!representableRaster(size))
+            return failure("dimension-invalid");
         if (explicitStretch
             && qint64(original.width()) * size.height()
                     != qint64(original.height()) * size.width()) {
             stretches = true;
         }
         dimensions.append(QJsonArray{ size.width(), size.height() });
-        if (target == "bmp")
-            estimatedBytes += 54 + ((qint64(size.width()) * 3 + 3) & ~3LL) * size.height();
+        if (target == "bmp") {
+            const auto bytes = bmpOutputBytes(size);
+            if (bytes > MaxStagedBytes - estimatedBytes)
+                return failure("dimension-invalid");
+            estimatedBytes += bytes;
+        }
     }
 
     QJsonArray impacts = item.value("impacts").toArray();
@@ -142,7 +150,7 @@ QJsonObject prepare(const QString &path, const QJsonObject &request, const std::
     item.insert("dimensions", dimensions);
     item.insert("sequence", sequence);
     if (estimatedBytes > 0)
-        item.insert("estimatedBytes", double(estimatedBytes));
+        item.insert("estimatedBytes", estimatedBytes);
     item.insert("lossless", lossless);
     item.insert("first", first);
     item.insert("impacts", impacts);

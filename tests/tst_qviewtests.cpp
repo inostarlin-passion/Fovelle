@@ -87,6 +87,7 @@
 #include <QHeaderView>
 #include <QProgressBar>
 #include <QProxyStyle>
+#include <QBuffer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QKeySequenceEdit>
@@ -437,6 +438,7 @@ private slots:
     void testFillWindowScrollBars();
     void testScrollBarsFollowImageOverflowAxes();
     void testScrollBarsReachImageEdges();
+    void testScrollBarViewportSeparation();
     void testZoomScrollBarsLeaveImageUncovered_data();
     void testZoomScrollBarsLeaveImageUncovered();
     void testRotatedVerticalScrollBarReachesTitlebar_data();
@@ -573,6 +575,7 @@ private slots:
     void testCompareAnimatedReference();
     void testInteractionPerformance();
     void testNavigationPreloadWindow();
+    void testThumbnailPreloadWindow();
     void testPreloadVisibleLatency();
     void testCompareFormatCoverage_data();
     void testLargeNefxLoadsAsNativeTiles();
@@ -651,6 +654,7 @@ private slots:
     void testThumbnailLongPng();
     void testThumbnailLargeTiff_data();
     void testThumbnailLargeTiff();
+    void testPhotoshopResourceProxy();
     void testThumbnailLargeTiffRejected_data();
     void testThumbnailLargeTiffRejected();
     void testThumbnailGalleryLargePng_data();

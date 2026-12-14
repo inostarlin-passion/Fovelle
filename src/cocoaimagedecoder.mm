@@ -2,6 +2,7 @@
 #include "cocoaimagerendering_p.h"
 #include "cocoaimageutils_p.h"
 #include "axrpreview.h"
+#include "tiffreader_p.h"
 #include "rawpreview.h"
 #include "cocoahdr.h"
 #include "asyncwork.h"
@@ -10,6 +11,7 @@
 #include "fileversion.h"
 #include "heifsequence_p.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -1818,6 +1820,118 @@ static QImage readLegacyRgbDds(const QString &path, const quint64 maxPixels)
     return image;
 }
 
+namespace {
+QByteArray photoshopResources(QFile &file, bool tiff)
+{
+    quint64 offset = 0;
+    quint32 length = 0;
+    if (tiff) {
+        TiffReader reader{ file.handle(), quint64(file.size()) };
+        const auto entries = reader.directoryEntries(reader.primaryDirectory());
+        if (entries.empty() || reader.longValue(entries.data() + entries.size() - 4) != 0)
+            return { };
+        for (size_t i = 0; i + 12 <= entries.size(); i += 12) {
+            const auto *entry = entries.data() + i;
+            if (reader.shortValue(entry) != 34377)
+                continue;
+            if (length || reader.shortValue(entry + 2) != 1)
+                return { };
+            length = reader.longValue(entry + 4);
+            offset = reader.longValue(entry + 8);
+        }
+    } else {
+        // PSD and PSB both use 32-bit lengths for these first two sections.
+        const auto header = file.read(30);
+        if (header.size() != 30 || !header.startsWith("8BPS"))
+            return { };
+        const auto version = qFromBigEndian<quint16>(header.constData() + 4);
+        if (version != 1 && version != 2)
+            return { };
+        const auto colorBytes = qFromBigEndian<quint32>(header.constData() + 26);
+        if (!file.seek(30LL + colorBytes))
+            return { };
+        const auto field = file.read(4);
+        if (field.size() != 4)
+            return { };
+        length = qFromBigEndian<quint32>(field.constData());
+        offset = file.pos();
+    }
+    if (length < 40 || length > 4 * 1024 * 1024 || offset + length > quint64(file.size())
+        || !file.seek(qint64(offset)))
+        return { };
+    auto data = file.read(length);
+    return data.size() == length ? data : QByteArray();
+}
+
+QImage photoshopThumbnail(const QString &path, CGImageSourceRef container, const QSize &source,
+                          int edge, quint64 budget)
+{
+    const auto type = CGImageSourceGetType(container);
+    const bool tiff = type && CFEqual(type, CFSTR("public.tiff"));
+    if (!type || (!tiff && !CFEqual(type, CFSTR("com.adobe.photoshop-image")))
+        || budget < 32 * 1024 * 1024 || CGImageSourceGetCount(container) != 1
+        || sourceOrientation(container) != kCGImagePropertyOrientationUp || QvAsync::isCanceled())
+        return { };
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return { };
+    const auto resources = photoshopResources(file, tiff);
+    QByteArrayView blocks(resources);
+    // 8BIM resource names and payloads are padded independently to even lengths.
+    while (blocks.size() >= 12 && !QvAsync::isCanceled()) {
+        if (!blocks.startsWith("8BIM"))
+            return { };
+        const auto id = qFromBigEndian<quint16>(blocks.data() + 4);
+        const int nameBytes = (uchar(blocks[6]) + 2) & ~1;
+        const int header = 6 + nameBytes + 4;
+        if (header > blocks.size())
+            return { };
+        const auto length = qFromBigEndian<quint32>(blocks.data() + header - 4);
+        const qint64 next = header + qint64(length) + (length & 1);
+        if (next > blocks.size())
+            return { };
+        if (id != 1036) {
+            blocks = blocks.sliced(next);
+            continue;
+        }
+
+        // Resource 1036 is RGB, unlike the older BGR resource 1033.
+        const auto *data = blocks.data() + header;
+        if (length < 32 || qFromBigEndian<quint32>(data) != 1
+            || qFromBigEndian<quint16>(data + 28) != 0xffd8
+            || qFromBigEndian<quint16>(data + length - 2) != 0xffd9
+            || qFromBigEndian<quint32>(data + 20) != length - 28
+            || qFromBigEndian<quint16>(data + 24) != 24 || qFromBigEndian<quint16>(data + 26) != 1)
+            return { };
+        const auto width = qFromBigEndian<quint32>(data + 4);
+        const auto height = qFromBigEndian<quint32>(data + 8);
+        // At 2x scale the embedded JPEG must cover at least the logical edge.
+        if (!width || !height || width > 1024 || height > 1024
+            || 2 * qMax(width, height) < quint32(edge)
+            || std::abs(double(width) * source.height() / (double(height) * source.width()) - 1)
+                    > 0.04)
+            return { };
+
+        QBuffer buffer;
+        buffer.setData(QByteArray::fromRawData(data + 28, length - 28));
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader jpeg(&buffer, "JPEG");
+        jpeg.setAutoDetectImageFormat(false);
+        const QSize expected{ int(width), int(height) };
+        if (jpeg.size() != expected || QvAsync::isCanceled())
+            return { };
+        auto image = jpeg.read();
+        if (image.size() != expected)
+            return { };
+        return qMax(image.width(), image.height()) > edge
+                ? image.scaled(edge, edge, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                : image;
+    }
+    return { };
+}
+} // namespace
+
 QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdge,
                                        const qint64 fileBytes, bool &allowQtFallback, bool &limited,
                                        quint64 workingBudget)
@@ -1945,6 +2059,11 @@ QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdg
         if (pixels.isEmpty())
             return webp ? readSimpleLosslessWebpThumbnail(path, longestEdge, MaxWebpThumbnailPixels)
                         : QImage();
+
+        // The conversion panel calls this decoder directly, without the strip's proxy pass.
+        if (auto preview = photoshopThumbnail(path, source, pixels, longestEdge, workingBudget);
+            !preview.isNull())
+            return preview;
 
         int subsampleFactor = 1;
         if (subsampled) {
@@ -2719,6 +2838,11 @@ QImage QVCocoaFunctions::readImageProxy(const QString &path, int largestDimensio
         };
         if (const auto embedded = read(false, 1); !embedded.isNull())
             return embedded;
+
+        // Image I/O does not expose Photoshop resources in some TIFFs.
+        if (auto preview = photoshopThumbnail(path, source, size, largestDimension, availableBytes);
+            !preview.isNull())
+            return preview;
 
         // Subsampling itself must leave a buffer at least as detailed as
         // the requested rendition when the source has that resolution.

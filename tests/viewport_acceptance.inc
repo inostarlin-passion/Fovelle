@@ -407,3 +407,66 @@ void GraphicsViewTests::testViewportResizePreservesOnlyExactEdges()
     QCOMPARE(fixture.horizontal->value(), fixture.horizontal->maximum());
     QCOMPARE(fixture.vertical->value(), fixture.vertical->maximum());
 }
+
+void GraphicsViewTests::testScrollBarViewportSeparation()
+{
+    class OverlayStyle final : public QProxyStyle
+    {
+        int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
+                      QStyleHintReturn *data) const override
+        {
+            if (hint == SH_ScrollBar_Transient)
+                return 1;
+            return QProxyStyle::styleHint(hint, option, widget, data);
+        }
+
+        int pixelMetric(PixelMetric metric, const QStyleOption *option,
+                        const QWidget *widget) const override
+        {
+            if (metric == PM_ScrollView_ScrollBarOverlap)
+                return QProxyStyle::pixelMetric(PM_ScrollBarExtent, option, widget);
+            return QProxyStyle::pixelMetric(metric, option, widget);
+        }
+    };
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "calculatedzoommode", static_cast<int>(Qv::CalculatedZoomMode::OriginalSize) },
+              { "onetoonepixelsizing", false } });
+    QTemporaryDir folder;
+    const auto original = QApplication::style()->name();
+    const auto restore = qScopeGuard([&] { QApplication::setStyle(original); });
+    for (bool overlay : { false, true }) {
+        if (overlay) {
+            QApplication::setStyle(new OverlayStyle);
+            QVERIFY(QApplication::style()->pixelMetric(QStyle::PM_ScrollView_ScrollBarOverlap) > 0);
+        }
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.resize(640, 480);
+        window.show();
+        auto *view = window.findChild<QVGraphicsView *>();
+        QVERIFY(view);
+        for (int axes : { 3, 1, 2, 0 }) {
+            const QSize size(axes & 1 ? 1600 : 180, axes & 2 ? 1600 : 180);
+            const auto path = createTestImage(folder, QString::number(axes), Qt::red, size);
+            window.openFile(path);
+            QTRY_COMPARE(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), path);
+            view->zoomAbsolute(1.0, Qv::CalculateViewportCenterPos);
+            QVERIFY(waitForZoomTerminal(view));
+            QTRY_COMPARE(view->horizontalScrollBar()->isVisible(), bool(axes & 1));
+            QTRY_COMPARE(view->verticalScrollBar()->isVisible(), bool(axes & 2));
+            const auto mapped = [view](QWidget *w) {
+                return QRect(w->mapTo(view, QPoint()), w->size());
+            };
+            const QRect viewport = mapped(view->viewport());
+            qInfo() << "Scroll geometry" << overlay << axes << viewport
+                    << mapped(view->horizontalScrollBar()) << mapped(view->verticalScrollBar());
+            for (auto *bar : { view->horizontalScrollBar(), view->verticalScrollBar() }) {
+                if (bar->isVisible())
+                    QVERIFY(!viewport.intersects(mapped(bar)));
+            }
+            if (!axes)
+                QCOMPARE(viewport, view->contentsRect());
+        }
+    }
+}
