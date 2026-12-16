@@ -2,6 +2,9 @@
 #include "qvapplication.h"
 #include "qvgraphicsview.h"
 #include "trackpad_trajectory.h"
+#ifdef QVIEW_TRACKPAD_START
+#  include "trackpad_start.h"
+#endif
 #include <QEventLoop>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -20,7 +23,9 @@ int main(int argc, char **argv)
     view.resize(800, 560);
     view.show();
     QImage image(2400, 1600, QImage::Format_RGB32);
-    image.fill(Qt::darkBlue);
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            image.setPixel(x, y, qRgb((x * 3 + y) % 256, (y * 7 + x) % 256, (x ^ y) % 256));
     const auto path = dir.filePath("motion.bmp");
     if (!image.save(path))
         return 2;
@@ -36,6 +41,11 @@ int main(int argc, char **argv)
     view.originalSize();
     view.setAttribute(Qt::WA_UnderMouse);
     view.zoom(1.25, QPoint(400, 260));
+#ifdef QVIEW_TRACKPAD_START
+    view.horizontalScrollBar()->setValue(1100);
+    view.verticalScrollBar()->setValue(720);
+    return TrackpadStart::run(view, "qview") ? 0 : 1;
+#else
     view.horizontalScrollBar()->setValue(800);
     view.verticalScrollBar()->setValue(480);
     const QPoint pivot(370, 240);
@@ -48,4 +58,5 @@ int main(int argc, char **argv)
     return !result.delivered || !result.scaled || result.peak > 0.500001
             || QLineF(QPointF(), result.returnError).length() > 0.000001 || result.panPeak > 0.5
             || result.pan != QPoint(96, 160);
+#endif
 }

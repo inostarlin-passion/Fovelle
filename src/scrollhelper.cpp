@@ -1,4 +1,5 @@
 #include "scrollhelper.h"
+#include <cmath>
 
 ScrollHelper::ScrollHelper(QAbstractScrollArea *parent, GetParametersCallback getParametersCallback)
     : QObject(parent)
@@ -8,13 +9,19 @@ ScrollHelper::ScrollHelper(QAbstractScrollArea *parent, GetParametersCallback ge
     this->getParametersCallback = getParametersCallback;
 }
 
-QPointF ScrollHelper::move(QPointF delta)
+QPointF ScrollHelper::move(QPointF delta, Motion motion)
 {
     Parameters p;
     getParametersCallback(p);
     if (!p.contentRect.isValid() || !p.usableViewportRect.isValid())
         return { };
 
+    // A resize or centering operation can leave half a pixel behind.
+    // A new pan starts at the position actually shown to the user.
+    if (motion != lastMotion) {
+        resetRounding();
+        lastMotion = motion;
+    }
     bool isRightToLeft = hScrollBar->isRightToLeft();
     int hMin, hMax, vMin, vMax;
     calculateScrollRange(p.contentRect.width(), p.usableViewportRect.width(),
@@ -36,29 +43,39 @@ QPointF ScrollHelper::move(QPointF delta)
         if (vMin == vMax)
             lastMoveRoundingError.setY(0);
     }
-    QPointF scrollLocation =
-            QPointF(hScrollBar->value(), vScrollBar->value()) + lastMoveRoundingError;
+    const QPoint position(hScrollBar->value(), vScrollBar->value());
+    const QPointF scrollLocation = position + lastMoveRoundingError;
     qreal scrollDeltaX = delta.x();
     qreal scrollDeltaY = delta.y();
     if (p.shouldConstrain) {
         scrollDeltaX = calculateScrollDelta(scrollLocation.x(), hMin, hMax, scrollDeltaX);
         scrollDeltaY = calculateScrollDelta(scrollLocation.y(), vMin, vMax, scrollDeltaY);
     }
-    scrollLocation += QPointF(scrollDeltaX, scrollDeltaY);
-    int scrollValueX = qAbs(scrollLocation.x()) == 0.5 ? 0 : qRound(scrollLocation.x());
-    int scrollValueY = qAbs(scrollLocation.y()) == 0.5 ? 0 : qRound(scrollLocation.y());
-    lastMoveRoundingError =
-            QPointF(scrollLocation.x() - scrollValueX, scrollLocation.y() - scrollValueY);
-    hScrollBar->setValue(scrollValueX);
-    vScrollBar->setValue(scrollValueY);
-    return { scrollDeltaX, scrollDeltaY };
+    const QPointF applied(scrollDeltaX, scrollDeltaY);
+    const QPointF pending = applied + lastMoveRoundingError;
+    const auto target = [motion](int current, qreal change, qreal accumulated) {
+        if (motion == Motion::Layout) {
+            const qreal location = current + accumulated;
+            return qAbs(location) == 0.5 ? 0 : qRound(location);
+        }
+        // Round relative motion so both signs of a first half-step move.
+        // Whole steps, including zero and reversals, keep any half-step in reserve.
+        const auto step = change == std::trunc(change) ? change : qreal(qRound64(accumulated));
+        return qRound(current + step);
+    };
+    const QPoint next(target(position.x(), scrollDeltaX, pending.x()),
+                      target(position.y(), scrollDeltaY, pending.y()));
+    lastMoveRoundingError = pending - (QPointF(next) - position);
+    hScrollBar->setValue(next.x());
+    vScrollBar->setValue(next.y());
+    return applied;
 }
 
 void ScrollHelper::constrain()
 {
     // Re-evaluate the range after a scene or viewport change. move() now
     // clamps directly, so constraining never needs a rebound animation.
-    move(QPointF());
+    move(QPointF(), lastMotion);
 }
 
 void ScrollHelper::calculateScrollRange(int contentDimension, int viewportDimension, int offset,

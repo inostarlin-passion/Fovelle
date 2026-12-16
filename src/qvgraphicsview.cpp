@@ -379,7 +379,7 @@ void QVGraphicsView::resizeEvent(QResizeEvent *event)
                 (wasAtVerticalMinimum || wasAtVerticalMaximum) ? 0.0 : -sizeDelta.height() / 2.0);
         {
             QScopedValueRollback<bool> internalUpdateGuard(fullScreenPanInternalUpdate, true);
-            scrollHelper->move(resizeDelta);
+            scrollHelper->move(resizeDelta, ScrollHelper::Motion::Layout);
         }
         fitOrConstrainImage();
 
@@ -1357,6 +1357,7 @@ void QVGraphicsView::shutdownAsyncWork()
 void QVGraphicsView::beforeLoad()
 {
     zoomRemainder.reset();
+    scrollHelper->resetRounding();
     // fileChanging is delivered just before installing an accepted result,
     // after request-id filtering, so this reads the latest user zoom even if
     // the decode was in flight. Failed/obsolete requests cannot replace it.
@@ -1940,6 +1941,7 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
             && !viewport()->testAttribute(Qt::WA_OpaquePaintEvent);
     const bool suspendUpdates = paintsQtImage && !stableRaster
             && !(stableScrollLayout && viewportUpdateMode() == FullViewportUpdate);
+    scrollHelper->resetRounding();
     const auto previous = std::exchange(zoomRemainder, std::nullopt);
     QScopedValueRollback<bool> commitGuard(zoomCommitInProgress, true);
     cancelPostLayoutZoomAnchor();
@@ -2707,7 +2709,7 @@ LogicalPixelFitter QVGraphicsView::getPixelFitter() const
 void QVGraphicsView::matchContentCenter(const QRect target)
 {
     const QPointF delta = QRectF(getDisplayedContentRect()).center() - QRectF(target).center();
-    scrollHelper->move(QPointF(delta.x() * getRtlFlip(), delta.y()));
+    scrollHelper->move(QPointF(delta.x() * getRtlFlip(), delta.y()), ScrollHelper::Motion::Layout);
 }
 
 std::optional<Qv::GoToFileMode> QVGraphicsView::getNavigationRegion(const QPoint mousePos) const

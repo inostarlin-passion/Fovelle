@@ -21,7 +21,8 @@ public:
 
     explicit ScrollHelper(QAbstractScrollArea *parent, GetParametersCallback getParametersCallback);
 
-    QPointF move(QPointF delta);
+    enum class Motion { Pan, Layout };
+    QPointF move(QPointF delta, Motion motion = Motion::Pan);
     void resetRounding() { lastMoveRoundingError = { }; }
 
     void constrain();
@@ -36,6 +37,7 @@ private:
     QScrollBar *hScrollBar;
     QScrollBar *vScrollBar;
     GetParametersCallback getParametersCallback;
+    Motion lastMotion = Motion::Pan;
     QPointF lastMoveRoundingError;
 };
 

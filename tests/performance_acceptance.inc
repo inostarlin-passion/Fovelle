@@ -1,5 +1,6 @@
 #include "performance_display_probe.h"
 #include "trackpad_trajectory.h"
+#include "trackpad_start.h"
 #include <sys/resource.h>
 
 namespace {
@@ -273,11 +274,11 @@ static void checkTrackpadTrajectory(QVGraphicsView &view)
     QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
 }
 
-enum class GestureCase { Burst, Frames, Trajectory };
+enum class GestureCase { Burst, Frames, Trajectory, Start };
 
 static void runGestureCase(const QString &backend, GestureCase mode)
 {
-    const bool frames = mode == GestureCase::Frames;
+    const bool frames = mode == GestureCase::Frames || mode == GestureCase::Start;
     ScopedHDRTestDisplay display;
     ScopedOptionValues options(
             { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
@@ -346,6 +347,22 @@ static void runGestureCase(const QString &backend, GestureCase mode)
     for (auto *bar : { x, y }) {
         QVERIFY(bar->maximum() - bar->minimum() > 500);
         bar->setValue((bar->minimum() + bar->maximum()) / 2);
+    }
+    if (mode == GestureCase::Start) {
+        if (native)
+            QTRY_VERIFY_WITH_TIMEOUT(backend == "hdr" ? state().persistentHDRSurfaceReady
+                                                      : state().usesPersistentSDRTileSurface,
+                                     5000);
+        const auto level = view->getZoomLevel();
+        const QRectF source(QPointF(), details.loadedPixmapSize);
+        const auto submitted = [&] {
+            return view->getZoomLevel() == level
+                    && (!native
+                        || state().submittedImageBounds
+                                == view->viewportTransform().mapRect(source));
+        };
+        QVERIFY(TrackpadStart::run(*view, backend, submitted));
+        return;
     }
     if (mode == GestureCase::Trajectory)
         return checkTrackpadTrajectory(*view);
@@ -443,6 +460,17 @@ void WindowBehaviorTests::testInteractionFrames()
 {
     QFETCH(QString, backend);
     runGestureCase(backend, GestureCase::Frames);
+}
+
+void WindowBehaviorTests::testTrackpadStart_data()
+{
+    testGestureBursts_data();
+}
+
+void WindowBehaviorTests::testTrackpadStart()
+{
+    QFETCH(QString, backend);
+    runGestureCase(backend, GestureCase::Start);
 }
 
 void WindowBehaviorTests::testTrackpadTrajectory()

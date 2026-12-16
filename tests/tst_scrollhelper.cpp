@@ -9,6 +9,7 @@ class ScrollHelperTests : public QObject
     Q_OBJECT
 
 private slots:
+    void testFractionalStart();
     void testMinimumEdgesAreHardClamped();
     void testMaximumEdgesAreHardClamped();
     void testEdgePositionDoesNotReboundAfterRelease();
@@ -40,6 +41,48 @@ public:
         scrollArea.verticalScrollBar()->setValue(vertical);
     }
 };
+
+void ScrollHelperTests::testFractionalStart()
+{
+    for (int start : { -200, 0, 200 }) {
+        for (int direction : { -1, 1 }) {
+            ScrollHelperTestHarness harness;
+            harness.parameters.shouldConstrain = false;
+            harness.setPosition(start, start);
+            auto *x = harness.scrollArea.horizontalScrollBar();
+            auto *y = harness.scrollArea.verticalScrollBar();
+            harness.helper.move({ 0.5 * direction, -0.5 * direction });
+            QCOMPARE(x->value(), start + direction);
+            QCOMPARE(y->value(), start - direction);
+            harness.helper.constrain();
+            QCOMPARE(x->value(), start + direction);
+            QCOMPARE(y->value(), start - direction);
+            harness.helper.move({ direction * 1.0, 0 });
+            QCOMPARE(x->value(), start + 2 * direction);
+            QCOMPARE(y->value(), start - direction);
+            harness.helper.move({ -1.0 * direction, 0 });
+            QCOMPARE(x->value(), start + direction);
+            harness.helper.move({ -0.5 * direction, 0.5 * direction });
+            QCOMPARE(x->value(), start);
+            QCOMPARE(y->value(), start);
+        }
+    }
+    ScrollHelperTestHarness harness;
+    harness.setPosition(200, 200);
+    harness.helper.move({ -0.5, 0.5 }, ScrollHelper::Motion::Layout);
+    const int before = harness.scrollArea.horizontalScrollBar()->value();
+    harness.helper.move({ 0.5, 0 });
+    QCOMPARE(harness.scrollArea.horizontalScrollBar()->value(), before + 1);
+    harness.helper.resetRounding();
+    harness.setPosition(0, 500);
+    harness.helper.move({ -0.5, 0.5 });
+    QCOMPARE(harness.scrollArea.horizontalScrollBar()->value(), 0);
+    QCOMPARE(harness.scrollArea.verticalScrollBar()->value(), 500);
+    harness.helper.move({ 0.5, -0.5 });
+    harness.helper.constrain();
+    QCOMPARE(harness.scrollArea.horizontalScrollBar()->value(), 1);
+    QCOMPARE(harness.scrollArea.verticalScrollBar()->value(), 499);
+}
 
 // AC-RB-MIN-EDGE
 // Test purpose: verify an image pan that reaches the top-left boundary stops
