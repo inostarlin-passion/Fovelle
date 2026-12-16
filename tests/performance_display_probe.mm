@@ -4,14 +4,28 @@
 #include <CoreMedia/CoreMedia.h>
 #include <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <atomic>
+#include <QEventLoop>
+#include <QTimer>
+#include <QThread>
+#include <mach/mach_time.h>
+#import <QuartzCore/QuartzCore.h>
 
 @interface FovellePerformanceStreamOutput : NSObject <SCStreamOutput>
 @property (nonatomic, assign) std::atomic<unsigned> *frames;
+- (QList<double>)changedFrameTimes;
 @end
 
 @implementation FovellePerformanceStreamOutput {
     quint64 previousHash;
     bool hasFrame;
+    QList<double> times;
+}
+
+- (QList<double>)changedFrameTimes
+{
+    @synchronized(self) {
+        return times;
+    }
 }
 
 - (void)stream:(SCStream *)stream
@@ -43,8 +57,20 @@
         }
     }
     CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
-    if (hasFrame && hash != previousHash)
+    if (hasFrame && hash != previousHash) {
         self.frames->fetch_add(1);
+        NSNumber *displayTime = attachments.firstObject[SCStreamFrameInfoDisplayTime];
+        if (displayTime) {
+            mach_timebase_info_data_t scale;
+            mach_timebase_info(&scale);
+            const double seconds =
+                    displayTime.unsignedLongLongValue * 1e-9 * scale.numer / scale.denom;
+            @synchronized(self) {
+                if (times.size() < 2048)
+                    times.append(seconds);
+            }
+        }
+    }
     previousHash = hash;
     hasFrame = true;
 }
@@ -164,4 +190,63 @@ unsigned PerformanceDisplayProbe::frameCount() const
 double PerformanceDisplayProbe::maximumFramesPerSecond() const
 {
     return state->maximumHz;
+}
+
+QList<double> PerformanceDisplayProbe::changedFrameTimes() const
+{
+    return state->output ? [state->output changedFrameTimes] : QList<double>();
+}
+
+@interface FovellePanDriver : NSObject
+@property (nonatomic, copy) void (^step)(void);
+- (void)tick:(CADisplayLink *)link;
+@end
+
+@implementation FovellePanDriver
+- (void)tick:(CADisplayLink *)link
+{
+    Q_UNUSED(link);
+    self.step();
+}
+@end
+
+bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
+                                          const std::function<void(int, double)> &input)
+{
+    NSView *view = reinterpret_cast<NSView *>(windowId);
+    int index = 0;
+    QEventLoop loop;
+    const float hz = view.window.screen.maximumFramesPerSecond;
+    const auto mode = qgetenv("FOVELLE_TRACKPAD_PACING");
+    const bool busy = mode == "busy";
+    auto step = [&] {
+        // Queue other main-thread work ahead of any zero timers armed by the input.
+        if (busy && hz > 0 && index % 12 == 6)
+            QTimer::singleShot(0, &loop, [hz] { QThread::usleep(qRound(650000. / hz)); });
+        if (index < count)
+            input(index++, CACurrentMediaTime());
+        if (index == count)
+            loop.quit();
+    };
+    QTimer::singleShot(12000, &loop, &QEventLoop::quit);
+    if (mode == "timer" && hz > 0) {
+        NSTimer *timer = [NSTimer timerWithTimeInterval:1. / hz
+                                                repeats:YES
+                                                  block:^(NSTimer *) { step(); }];
+        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+        loop.exec();
+        [timer invalidate];
+    } else {
+        FovellePanDriver *driver = [[FovellePanDriver alloc] init];
+        CADisplayLink *link = [view displayLinkWithTarget:driver selector:@selector(tick:)];
+        driver.step = ^{ step(); };
+        if (hz > 0)
+            link.preferredFrameRateRange = CAFrameRateRangeMake(hz, hz, hz);
+        [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        loop.exec();
+        [link invalidate];
+        driver.step = nil;
+        [driver release];
+    }
+    return index == count;
 }

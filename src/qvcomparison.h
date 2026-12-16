@@ -44,7 +44,7 @@ public:
     const QJsonObject &originalSession() const { return referenceSession; }
 
     void activate(QVGraphicsView *view);
-    void pan(QVGraphicsView *source, QPointF delta);
+    void pan(QVGraphicsView *source, QPointF delta, bool trackpad = false);
     void relativeZoom(QVGraphicsView *source, qreal factor, std::optional<QPoint> anchor);
     void absoluteZoom(QVGraphicsView *source, qreal level);
     void calculatedZoom(QVGraphicsView *source, Qv::CalculatedZoomMode mode);

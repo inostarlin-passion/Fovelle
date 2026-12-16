@@ -907,8 +907,8 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
             trackpadDelta = trackpadDelta.transposed();
         if (!trackpadDelta.isNull()) {
             cancelPostLayoutZoomAnchor();
-            panFromInput(
-                    ViewportInput::nativeGesturePanScrollDelta(trackpadDelta, isRightToLeft()));
+            panFromInput(ViewportInput::nativeGesturePanScrollDelta(trackpadDelta, isRightToLeft()),
+                         /*trackpad=*/true);
             scheduleAfterInput(constrainBoundsTimer, lastConstraintRequest);
         }
         event->accept();
@@ -1705,12 +1705,29 @@ void QVGraphicsView::cancelComparisonInput()
     scrollHelper->resetRounding();
 }
 
-void QVGraphicsView::panFromInput(QPointF delta)
+void QVGraphicsView::panFromInput(QPointF delta, bool trackpad)
 {
     if (comparison)
-        comparison->pan(this, delta);
+        comparison->pan(this, delta, trackpad);
     else
-        scrollHelper->move(delta);
+        moveForPan(delta, trackpad);
+}
+
+QPointF QVGraphicsView::moveForPan(QPointF delta, bool trackpad)
+{
+    if (!trackpad || !presentation->hdrActivationCompleted)
+        return scrollHelper->move(delta);
+
+    // ScrollHelper returns fractional motion even when rounding leaves both
+    // scrollbars unchanged. Only submit the final, visible two-axis change.
+    const auto position = [this] {
+        return QPoint(horizontalScrollBar()->value(), verticalScrollBar()->value());
+    };
+    const QPoint before = position();
+    const QPointF used = scrollHelper->move(delta);
+    if (position() != before)
+        presentation->submitTrackpadPan();
+    return used;
 }
 
 void QVGraphicsView::zoomIn()

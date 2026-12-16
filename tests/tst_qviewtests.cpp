@@ -574,6 +574,9 @@ private slots:
     void testCompareLargeReference();
     void testCompareAnimatedCandidate();
     void testCompareAnimatedReference();
+    void testTrackpadPan_data();
+    void testTrackpadPan();
+    void testCompareTrackpadPan();
     void testGestureBursts_data();
     void testGestureBursts();
     void testInteractionPerformance();

@@ -1,7 +1,9 @@
 #ifndef PERFORMANCE_DISPLAY_PROBE_H
 #define PERFORMANCE_DISPLAY_PROBE_H
 
+#include <QList>
 #include <QRect>
+#include <functional>
 #include <memory>
 
 class PerformanceDisplayProbe
@@ -12,6 +14,9 @@ public:
     bool available() const;
     unsigned frameCount() const;
     double maximumFramesPerSecond() const;
+    QList<double> changedFrameTimes() const;
+    static bool driveFrames(quintptr windowId, int count,
+                            const std::function<void(int, double)> &input);
 
 private:
     struct State;

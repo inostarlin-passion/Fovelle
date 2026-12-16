@@ -54,6 +54,7 @@ private:
     void stageHDRGeometry(const QSize &viewportSize, const QPolygonF &imageCorners);
     void updateHDRRenderer();
     void requestHDRRendererUpdate();
+    void submitTrackpadPan();
     void logHDRState(const char *phase) const;
     void applyHDRViewportBackground(Qv::Theme theme);
     void initialize();

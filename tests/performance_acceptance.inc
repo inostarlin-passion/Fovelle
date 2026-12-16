@@ -217,6 +217,172 @@ void WindowBehaviorTests::testGestureBursts()
     }
 }
 
+namespace {
+QJsonObject trackpadIntervals(const QList<double> &times, double periodMs)
+{
+    if (times.size() < 10)
+        return { };
+    QList<double> intervals;
+    int longGaps = 0;
+    for (int i = 1; i < times.size(); ++i) {
+        const auto ms = (times[i] - times[i - 1]) * 1000.;
+        intervals.append(ms);
+        longGaps += ms > 1.5 * periodMs;
+    }
+    return { { "intervals", intervals.size() },
+             { "p50_ms", vectorPercentile(intervals, .5) },
+             { "p95_ms", vectorPercentile(intervals, .95) },
+             { "max_ms", vectorPercentile(intervals, 1) },
+             { "long_gaps", longGaps } };
+}
+} // namespace
+
+void WindowBehaviorTests::testTrackpadPan_data()
+{
+    QTest::addColumn<bool>("hdr");
+    QTest::newRow("sdr") << false;
+    QTest::newRow("hdr") << true;
+}
+
+void WindowBehaviorTests::testTrackpadPan()
+{
+    QFETCH(bool, hdr);
+    ScopedHDRTestDisplay display;
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "navresetszoom", true },
+              { "onetoonepixelsizing", false } });
+    QTemporaryDir directory;
+    QString path = QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg");
+    if (!hdr) {
+        path = directory.filePath("pattern.png");
+        QImage pattern(4096, 2304, QImage::Format_RGB32);
+        for (int y = 0; y < pattern.height(); ++y) {
+            auto *row = reinterpret_cast<QRgb *>(pattern.scanLine(y));
+            for (int x = 0; x < pattern.width(); ++x)
+                row[x] = qRgb((x * 3 + y) % 256, (y * 7 + x) % 256, (x ^ y) % 256);
+        }
+        QVERIFY(pattern.save(path));
+    }
+
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(960, 690);
+    QVERIFY(showActiveHDRTestViewport(window));
+    auto *view = window.findChild<QVGraphicsView *>();
+    QVERIFY(view);
+    const auto state = [&] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
+    window.openFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 10000);
+    QCOMPARE(view->getCurrentFileDetails().isNativeHDRLoaded, hdr);
+    QCOMPARE(view->getCurrentFileDetails().isNativeSDRLoaded, !hdr);
+    QTRY_COMPARE_WITH_TIMEOUT(view->viewportUpdateMode(), QGraphicsView::NoViewportUpdate, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+            hdr ? state().persistentHDRSurfaceReady : state().usesPersistentSDRTileSurface, 5000);
+    const double zoom = hdr ? 32.0 : 2.0;
+    view->zoomAbsolute(zoom, Qv::CalculateViewportCenterPos);
+    auto *x = view->horizontalScrollBar();
+    auto *y = view->verticalScrollBar();
+    for (auto *bar : { x, y })
+        bar->setValue((bar->minimum() + bar->maximum()) / 2);
+    QTest::qWait(120);
+
+    const auto position = [&] { return QPoint(x->value(), y->value()); };
+    const auto pivot = view->viewport()->rect().center();
+    const auto global = view->viewport()->mapToGlobal(pivot);
+    const auto wheel = [&](Qt::ScrollPhase phase, QPoint delta,
+                           Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QWheelEvent event(pivot, global, delta, delta * 2, Qt::NoButton, modifiers, phase, false,
+                          Qt::MouseEventSynthesizedBySystem);
+        return QCoreApplication::sendEvent(view->viewport(), &event) && event.isAccepted();
+    };
+
+    // Opt in to real display ticks and screen sampling only for local measurements.
+    const bool paced = qEnvironmentVariableIsSet("FOVELLE_TRACKPAD_PACING");
+    std::unique_ptr<PerformanceDisplayProbe> probe;
+    if (paced) {
+        probe = std::make_unique<PerformanceDisplayProbe>(
+                QRect(view->viewport()->mapToGlobal(QPoint()), view->viewport()->size()));
+        QTest::qWait(600);
+    }
+    InteractionPaintCounter counter;
+    view->viewport()->installEventFilter(&counter);
+    const int steps = paced ? 108 : 24;
+    int late[2] = { };
+    QList<double> inputs[2];
+    bool moved = true;
+    bool boundsMatch = true;
+    const auto sourceRect = QRectF(QPointF(), view->getCurrentFileDetails().loadedPixmapSize);
+    const auto input = [&](int i, double time) {
+        const int phase = i >= steps;
+        inputs[phase].append(time);
+        const int speed = phase ? 18 - (i - steps) * 18 / steps : 18;
+        const QPoint delta(-speed, -qMax(1, speed / 3));
+        const auto start = position();
+        const auto generation = state().compositorGeometryUpdateCount;
+        moved &= wheel(phase ? Qt::ScrollMomentum : Qt::ScrollUpdate, delta);
+        moved &= position() == start - delta && view->getZoomLevel() == zoom;
+        const auto after = state();
+        late[phase] += after.compositorGeometryUpdateCount != generation + 1;
+        boundsMatch &= after.submittedImageBounds == view->viewportTransform().mapRect(sourceRect);
+    };
+    QVERIFY(wheel(Qt::ScrollBegin, { }));
+    if (paced) {
+        QVERIFY(PerformanceDisplayProbe::driveFrames(window.windowHandle()->winId(), steps * 2,
+                                                     input));
+    } else {
+        for (int i = 0; i < steps * 2; ++i)
+            input(i, 0);
+    }
+    const auto finalPosition = position();
+    const auto submitted = state().compositorGeometryUpdateCount;
+    QVERIFY(wheel(Qt::ScrollEnd, { }));
+    QTest::qWait(120);
+    QCOMPARE(position(), finalPosition);
+    const auto settled = state();
+    QJsonObject metrics{ { "hdr", hdr },
+                         { "steps_per_phase", steps },
+                         { "late_update", late[0] },
+                         { "late_momentum", late[1] },
+                         { "paints", counter.paints },
+                         { "extra_submissions",
+                           qint64(settled.compositorGeometryUpdateCount - submitted) } };
+    if (paced) {
+        const auto times = probe->changedFrameTimes();
+        const double hz = settled.displayMaximumFramesPerSecond;
+        metrics.insert("display_hz", hz);
+        for (int phase : { 0, 1 }) {
+            const QString key = phase ? "momentum" : "update";
+            // Only measure steady motion, allowing the preceding phase to drain.
+            QList<double> captured;
+            for (double time : times)
+                if (time >= inputs[phase][4] && time <= inputs[phase].last())
+                    captured.append(time);
+            metrics.insert(key + "_input", trackpadIntervals(inputs[phase], 1000. / hz));
+            metrics.insert(key + "_capture", trackpadIntervals(captured, 1000. / hz));
+        }
+    }
+    qInfo().noquote() << "TRACKPAD_PAN" << QJsonDocument(metrics).toJson(QJsonDocument::Compact);
+    QVERIFY(moved);
+    QCOMPARE(late[0], 0);
+    QCOMPARE(late[1], 0);
+    QVERIFY(boundsMatch);
+    QCOMPARE(settled.compositorGeometryUpdateCount, submitted);
+    QCOMPARE(counter.paints, 0);
+
+    // Some Cocoa sequences start a separate phase for momentum.
+    QVERIFY(wheel(Qt::ScrollBegin, { }));
+    QVERIFY(wheel(Qt::ScrollMomentum, { 3, 7 }, Qt::ShiftModifier));
+    QCOMPARE(position(), finalPosition - QPoint(7, 3));
+    QCOMPARE(state().compositorGeometryUpdateCount, submitted + 1);
+    QVERIFY(wheel(Qt::ScrollMomentum, { -50000, -50000 }));
+    const auto atEdge = state().compositorGeometryUpdateCount;
+    QCOMPARE(position(), QPoint(x->maximum(), y->maximum()));
+    QVERIFY(wheel(Qt::ScrollMomentum, { -20, -30 }));
+    QVERIFY(wheel(Qt::ScrollEnd, { }));
+    QCOMPARE(state().compositorGeometryUpdateCount, atEdge);
+}
+
 void WindowBehaviorTests::testInteractionPerformance()
 {
     const bool verifyNativeBudget = qEnvironmentVariableIsSet("FOVELLE_VERIFY_NATIVE_ZOOM_BUDGET");

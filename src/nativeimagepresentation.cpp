@@ -252,6 +252,17 @@ void NativeImagePresentation::requestHDRRendererUpdate()
         hdrFrameRequestTimer->start();
 }
 
+void NativeImagePresentation::submitTrackpadPan()
+{
+    // Both scrollbar signals feed this zero timer. Waiting another run-loop
+    // turn can miss the current Core Animation commit during momentum.
+    if (!hdrFrameRequestTimer->isActive() || imageChangePending || !hdrActivationCompleted
+        || !hdrLayoutReady || !hdrRendererActive || !renderer)
+        return;
+    hdrFrameRequestTimer->stop();
+    updateHDRRenderer();
+}
+
 void NativeImagePresentation::logHDRState(const char *phase) const
 {
     if (!qEnvironmentVariableIsSet("FOVELLE_HDR_DIAGNOSTIC_LOG") || !renderer)

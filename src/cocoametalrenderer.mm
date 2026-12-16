@@ -1297,6 +1297,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
         persistentSDRTileLayer.affineTransform = transform;
         state.sdrVisibleTileCount = visibleTileCount;
+        state.submittedImageBounds = corners.boundingRect();
         ++state.compositorGeometryUpdateCount;
     }
 
@@ -2543,7 +2544,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             pendingInteractive = interactive;
             interactiveKeepAliveUntil = 0.0;
             setDisplayLinkPaused(true);
-            syncPresentationDiagnostics();
             return;
         }
         if (imageIsHDR)

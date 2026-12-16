@@ -673,6 +673,47 @@ void WindowBehaviorTests::testCompareIndependent()
     QCOMPARE(b->getZoomLevel(), 2.0);
 }
 
+void WindowBehaviorTests::testCompareTrackpadPan()
+{
+    CompareFixture fixture;
+    PREPARE_PAIR(fixture);
+    auto *a = fixture.reference();
+    auto *b = fixture.candidate();
+    for (auto *view : { a, b }) {
+        view->zoomAbsolute(3.0, Qv::CalculateViewportCenterPos);
+        QTRY_COMPARE_WITH_TIMEOUT(view->viewportUpdateMode(), QGraphicsView::NoViewportUpdate,
+                                  5000);
+    }
+    QTest::qWait(100);
+    const auto submissions = [](QVGraphicsView *v) {
+        return v->nativePresentation()
+                .nativeMetalRendererDiagnostics()
+                .compositorGeometryUpdateCount;
+    };
+    QPointingDevice pad("trackpad", 77, QInputDevice::DeviceType::TouchPad,
+                        QPointingDevice::PointerType::Finger, QInputDevice::Capability::PixelScroll,
+                        5, 0);
+    for (bool linked : { true, false }) {
+        if (!linked)
+            fixture.action("comparepan")->trigger();
+        const auto beforeA = submissions(a);
+        const auto beforeB = submissions(b);
+        const auto pos = a->viewport()->rect().center();
+        for (const auto phase :
+             { Qt::ScrollBegin, Qt::ScrollUpdate, Qt::ScrollMomentum, Qt::ScrollEnd }) {
+            const QPoint delta = phase == Qt::ScrollUpdate || phase == Qt::ScrollMomentum
+                    ? QPoint(-22, -14)
+                    : QPoint();
+            QWheelEvent e(pos, a->viewport()->mapToGlobal(pos), delta, delta * 2, Qt::NoButton,
+                          Qt::NoModifier, phase, false, Qt::MouseEventNotSynthesized, &pad);
+            QVERIFY(QCoreApplication::sendEvent(a->viewport(), &e));
+            QVERIFY(e.isAccepted());
+        }
+        QCOMPARE(submissions(a), beforeA + 2);
+        QCOMPARE(submissions(b), beforeB + (linked ? 2 : 0));
+    }
+}
+
 void WindowBehaviorTests::testComparePan()
 {
     CompareFixture fixture;
