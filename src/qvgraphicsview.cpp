@@ -28,6 +28,33 @@
 #include <limits>
 
 namespace {
+constexpr int constraintDelay = 500;
+
+// Restarting a running QTimer unregisters it on every input. Keep one
+// wakeup and recheck the quiet period against the most recent request.
+void scheduleAfterInput(QTimer *timer, QElapsedTimer &lastInput)
+{
+    lastInput.start();
+    if (!timer->isActive())
+        timer->start();
+}
+
+bool inputHasSettled(QTimer *timer, const QElapsedTimer &lastInput, int delay)
+{
+    const auto remaining = delay - lastInput.elapsed();
+    if (remaining > 0) {
+        timer->start(int(remaining));
+        return false;
+    }
+    timer->setInterval(delay);
+    return true;
+}
+
+LogicalPixelFitter viewportFitter(qreal dpr, MainWindow::ViewportPosition position)
+{
+    return LogicalPixelFitter(dpr, QPoint(0, position.widgetY + position.obscuredHeight));
+}
+
 ImageCoreSettings imageCoreSettings(const SettingsManager &settings)
 {
     ImageCoreSettings snapshot;
@@ -94,7 +121,9 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
     });
 
     const auto scheduleScrollBarGeometryUpdate = [this](int, int) {
-        scheduleVerticalScrollBarGeometry();
+        // The zoom commit refreshes geometry and schedules any remaining anchor itself.
+        if (!zoomCommitInProgress)
+            scheduleVerticalScrollBarGeometry();
         // A range change can be the second half of an AsNeeded topology
         // transition and may arrive after commitZoomImmediately() returned.
         // Reconcile the same semantic scene point before the next paint.
@@ -139,11 +168,13 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
     setScene(scene);
 
     scrollHelper = new ScrollHelper(this, [this](ScrollHelper::Parameters &p) {
-        // ScrollHelper consumes the same committed content rect used by
-        // the synchronous zoom transaction. It must not introduce a
-        // second geometry policy after the transaction has returned.
-        p.contentRect = getScrollContentRect();
-        p.usableViewportRect = getUsableViewportRect();
+        // Use one titlebar measurement for both rectangles. A layout change
+        // between inputs must still be picked up on the next move.
+        const auto position = getMainWindow()->getViewportPosition(comparison ? this : nullptr);
+        p.contentRect = getContentRectForZoomLevel(zoomLevel,
+                                                   viewportFitter(devicePixelRatioF(), position));
+        p.usableViewportRect = viewport()->rect();
+        p.usableViewportRect.setTop(position.obscuredHeight);
         p.shouldConstrain = comparison || constrainImagePosition;
         p.shouldCenter = comparison || constrainToCenterWhenSmaller;
         p.useScrollbarLimits = comparison != nullptr;
@@ -167,7 +198,10 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
     vectorRefineTimer->setObjectName(QStringLiteral("vectorRefineTimer"));
     vectorRefineTimer->setSingleShot(true);
     vectorRefineTimer->setInterval(50);
-    connect(vectorRefineTimer, &QTimer::timeout, this, [this]() {
+    const int refineDelay = vectorRefineTimer->interval();
+    connect(vectorRefineTimer, &QTimer::timeout, this, [this, refineDelay]() {
+        if (!inputHasSettled(vectorRefineTimer, lastVectorInteraction, refineDelay))
+            return;
         // A quiet interval can happen while the user still holds the mouse
         // (for example when vector rendering or event delivery stalls). Keep
         // full viewport repainting until the pan gesture is actually released.
@@ -179,6 +213,9 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
     constrainBoundsTimer->setObjectName(QStringLiteral("constrainBoundsTimer"));
     constrainBoundsTimer->setSingleShot(true);
     connect(constrainBoundsTimer, &QTimer::timeout, this, [this] {
+        if (!inputHasSettled(constrainBoundsTimer, lastConstraintRequest,
+                             disableDelayedConstraint ? 0 : constraintDelay))
+            return;
         QScopedValueRollback<bool> internalUpdateGuard(fullScreenPanInternalUpdate, true);
         scrollHelper->constrain();
         restoreFullScreenPanPreservation();
@@ -490,12 +527,12 @@ void QVGraphicsView::updateViewportOpacityContract()
 
 void QVGraphicsView::setVectorInteractionPresentation(const bool active)
 {
-    if (!loadedPixmapItem)
+    // EndNativeGesture is shared by all backends. Only a vector document
+    // owns this mode switch. Native surfaces must keep NoViewportUpdate.
+    if (!loadedPixmapItem || !getCurrentFileDetails().isVectorLoaded)
         return;
 
     if (active) {
-        if (!getCurrentFileDetails().isVectorLoaded)
-            return;
         // FullViewportUpdate disables QGraphicsView's backing-store scroll
         // optimization. It is scoped to the vector interaction burst; the
         // idle path below restores MinimalViewportUpdate for bounded tile
@@ -508,22 +545,15 @@ void QVGraphicsView::setVectorInteractionPresentation(const bool active)
         // Reloading the item's backing can reset refinement during the same
         // full-viewport update burst.
         loadedPixmapItem->setVectorInteractionActive(true);
-        vectorRefineTimer->start();
+        scheduleAfterInput(vectorRefineTimer, lastVectorInteraction);
         return;
     }
 
     loadedPixmapItem->setVectorInteractionActive(false);
-    if (getCurrentFileDetails().isVectorLoaded) {
-        setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
-        // The final interaction already invalidated the viewport. The worker
-        // will invalidate the replacement tile when its pixels are ready.
-        if (qEnvironmentVariableIsSet("FOVELLE_VECTOR_PRESENTATION_LOG"))
-            qInfo().noquote() << "FOVELLE_VECTOR_PRESENTATION active=false update_mode=minimal";
-    } else {
-        setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
-        if (qEnvironmentVariableIsSet("FOVELLE_VECTOR_PRESENTATION_LOG"))
-            qInfo().noquote() << "FOVELLE_VECTOR_PRESENTATION active=false update_mode=minimal";
-    }
+    setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
+    // The worker will invalidate the replacement tile when its pixels are ready.
+    if (qEnvironmentVariableIsSet("FOVELLE_VECTOR_PRESENTATION_LOG"))
+        qInfo().noquote() << "FOVELLE_VECTOR_PRESENTATION active=false update_mode=minimal";
 }
 
 void QVGraphicsView::dropEvent(QDropEvent *event)
@@ -879,7 +909,7 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
             cancelPostLayoutZoomAnchor();
             panFromInput(
                     ViewportInput::nativeGesturePanScrollDelta(trackpadDelta, isRightToLeft()));
-            constrainBoundsTimer->start();
+            scheduleAfterInput(constrainBoundsTimer, lastConstraintRequest);
         }
         event->accept();
         logViewportState("wheel-trackpad-pan");
@@ -972,7 +1002,7 @@ void QVGraphicsView::keyPressEvent(QKeyEvent *event)
                             (verticalScrollBar()->singleStep() * scrollYSmallSteps)
                                     + (verticalScrollBar()->pageStep() * scrollYLargeSteps) };
         panFromInput(delta);
-        constrainBoundsTimer->start();
+        scheduleAfterInput(constrainBoundsTimer, lastConstraintRequest);
         event->accept();
         return;
     }
@@ -1211,7 +1241,7 @@ void QVGraphicsView::executeScrollAction(const Qv::ViewportScrollAction action, 
             std::swap(scrollX, scrollY);
 
         panFromInput(QPointF(scrollX, scrollY));
-        constrainBoundsTimer->start();
+        scheduleAfterInput(constrainBoundsTimer, lastConstraintRequest);
     } else if (action == Qv::ViewportScrollAction::Zoom) {
         if (!getCurrentFileDetails().isPixmapLoaded)
             return;
@@ -1728,7 +1758,11 @@ QVGraphicsView::ZoomPlan QVGraphicsView::makeZoomPlan(const qreal targetZoom,
         plan.oldImageSceneRect = loadedPixmapItem->sceneBoundingRect();
         plan.oldImageViewportRect = plan.oldViewportTransform.mapRect(plan.oldImageSceneRect);
     }
-    plan.targetContentSize = getContentRectForZoomLevel(plan.targetZoom).size();
+    if (getCurrentFileDetails().isPixmapLoaded) {
+        const auto fitter = getPixelFitter();
+        plan.targetContentSize = getContentRectForZoomLevel(plan.targetZoom, fitter).size();
+        plan.currentContentSize = getContentRectForZoomLevel(zoomLevel, fitter).size();
+    }
     plan.requestedViewport = targetPos;
     plan.hasAnchor = targetPos.has_value();
     return plan;
@@ -1860,7 +1894,11 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
             && horizontalScrollBar()->maximum() > horizontalScrollBar()->minimum()
             && verticalScrollBar()->maximum() > verticalScrollBar()->minimum()
             && overflowsBothAxes(plan.targetContentSize)
-            && overflowsBothAxes(getContentRect().size());
+            && overflowsBothAxes(plan.currentContentSize);
+    // FullViewportUpdate already prevents backing-store scroll reuse. With no
+    // bar transition or layout flush, one queued repaint sees the final zoom.
+    const bool suspendUpdates =
+            paintsQtImage && !(stableScrollLayout && viewportUpdateMode() == FullViewportUpdate);
     QScopedValueRollback<bool> commitGuard(zoomCommitInProgress, true);
     cancelPostLayoutZoomAnchor();
 
@@ -1869,7 +1907,7 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
     constrainBoundsTimer->stop();
     verticalScrollBarGeometryTimer->stop();
     verticalScrollBarGeometryUpdatePending = false;
-    if (paintsQtImage) {
+    if (suspendUpdates) {
         setUpdatesEnabled(false);
         viewport()->setUpdatesEnabled(false);
         horizontalScrollBar()->setUpdatesEnabled(false);
@@ -1942,7 +1980,7 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
             presentation->requestHDRRendererUpdate();
     }
 
-    if (paintsQtImage) {
+    if (suspendUpdates) {
         setUpdatesEnabled(viewUpdatesEnabled);
         viewport()->setUpdatesEnabled(viewportUpdatesEnabled);
         horizontalScrollBar()->setUpdatesEnabled(horizontalUpdatesEnabled);
@@ -2593,9 +2631,8 @@ QSizeF QVGraphicsView::getEffectiveOriginalSize() const
 
 LogicalPixelFitter QVGraphicsView::getPixelFitter() const
 {
-    const auto viewportPos = getMainWindow()->getViewportPosition(comparison ? this : nullptr);
-    return LogicalPixelFitter(devicePixelRatioF(),
-                              QPoint(0, viewportPos.widgetY + viewportPos.obscuredHeight));
+    return viewportFitter(devicePixelRatioF(),
+                          getMainWindow()->getViewportPosition(comparison ? this : nullptr));
 }
 
 void QVGraphicsView::matchContentCenter(const QRect target)
@@ -2625,10 +2662,11 @@ QRect QVGraphicsView::getContentRect() const
     if (!getCurrentFileDetails().isPixmapLoaded)
         return { };
 
-    return getContentRectForZoomLevel(zoomLevel);
+    return getContentRectForZoomLevel(zoomLevel, getPixelFitter());
 }
 
-QRect QVGraphicsView::getContentRectForZoomLevel(const qreal level) const
+QRect QVGraphicsView::getContentRectForZoomLevel(const qreal level,
+                                                 const LogicalPixelFitter &fitter) const
 {
     if (!getCurrentFileDetails().isPixmapLoaded)
         return { };
@@ -2644,20 +2682,12 @@ QRect QVGraphicsView::getContentRectForZoomLevel(const qreal level) const
     const QTransform pixmapTransform = normalizeTransformOrigin(
             getUnspecializedTransform().scale(pixmapScale, pixmapScale), pixmapSize);
     const QRectF contentRect = pixmapTransform.mapRect(pixmapBoundingRect);
-    return QRect(contentRect.topLeft().toPoint(), getPixelFitter().snapSize(contentRect.size()));
+    return QRect(contentRect.topLeft().toPoint(), fitter.snapSize(contentRect.size()));
 }
 
 QRect QVGraphicsView::getDisplayedContentRect() const
 {
     return getContentRect();
-}
-
-QRect QVGraphicsView::getScrollContentRect() const
-{
-    // ScrollHelper must consume the same transformed content that is
-    // currently displayed. Zoom anchors never extend this rectangle; the
-    // native scrollbar range is the feasible placement interval.
-    return getDisplayedContentRect();
 }
 
 QPoint QVGraphicsView::zoomAnchorViewportPoint(const QPoint &requestedPoint) const
@@ -2831,7 +2861,7 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
     case Qt::EndNativeGesture:
         vectorRefineTimer->stop();
         setVectorInteractionPresentation(false);
-        constrainBoundsTimer->start();
+        scheduleAfterInput(constrainBoundsTimer, lastConstraintRequest);
         break;
     case Qt::ZoomNativeGesture: {
         if (getCurrentFileDetails().isPixmapLoaded) {
@@ -2849,7 +2879,7 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
         if (getCurrentFileDetails().isPixmapLoaded && !event->delta().isNull()) {
             panFromInput(
                     ViewportInput::nativeGesturePanScrollDelta(event->delta(), isRightToLeft()));
-            constrainBoundsTimer->start();
+            scheduleAfterInput(constrainBoundsTimer, lastConstraintRequest);
         }
         break;
     }
@@ -3153,7 +3183,9 @@ void QVGraphicsView::settingsUpdated(const bool isInitialLoad)
 
     // disable delayed constraint
     disableDelayedConstraint = settingsManager.getBoolean("disabledelayedconstraint");
-    constrainBoundsTimer->setInterval(disableDelayedConstraint ? 0 : 500);
+    if (constrainBoundsTimer->isActive())
+        lastConstraintRequest.start();
+    constrainBoundsTimer->setInterval(disableDelayedConstraint ? 0 : constraintDelay);
 
     // nav speed
     turboNavInterval = settingsManager.getInteger("navspeed");

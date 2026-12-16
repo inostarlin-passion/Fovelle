@@ -300,7 +300,7 @@ def run_static(repo: Path, output_dir: Path) -> dict:
             "QGraphicsView::FullViewportUpdate",
             "QGraphicsView::MinimalViewportUpdate",
             "setVectorInteractionPresentation",
-            "vectorRefineTimer->start",
+            "scheduleAfterInput(vectorRefineTimer, lastVectorInteraction)",
         )) and "scrollContentsBy(int dx, int dy) override" in graphics_view_header,
         {
             "view_source_markers": {
@@ -310,7 +310,7 @@ def run_static(repo: Path, output_dir: Path) -> dict:
                     "QGraphicsView::FullViewportUpdate",
                     "QGraphicsView::MinimalViewportUpdate",
                     "setVectorInteractionPresentation",
-                    "vectorRefineTimer->start",
+                    "scheduleAfterInput(vectorRefineTimer, lastVectorInteraction)",
                 )
             },
             "header_override": "scrollContentsBy(int dx, int dy) override" in graphics_view_header,

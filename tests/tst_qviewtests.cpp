@@ -431,6 +431,7 @@ private slots:
     void testInitialPresentationWaitsForLayout();
     void testNativePinchZoomChangesScaleAtGesturePosition();
     void testNativePanChangesViewport();
+    void testPanConstraintTiming();
     void testDefaultFitScrollBars_data();
     void testDefaultFitScrollBars();
     void testDefaultFitScrollBarsAfterRefinement();
@@ -573,6 +574,8 @@ private slots:
     void testCompareLargeReference();
     void testCompareAnimatedCandidate();
     void testCompareAnimatedReference();
+    void testGestureBursts_data();
+    void testGestureBursts();
     void testInteractionPerformance();
     void testNavigationPreloadWindow();
     void testThumbnailPreloadWindow();

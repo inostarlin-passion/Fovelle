@@ -149,6 +149,10 @@ set_tests_properties(FovellePreloadWindow PROPERTIES RUN_SERIAL TRUE
 add_test(NAME FovellePreloadVisible COMMAND fovelle_tests testPreloadVisibleLatency -v1)
 set_tests_properties(FovellePreloadVisible PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+add_test(NAME FovelleGestureBursts COMMAND fovelle_tests testGestureBursts -v1)
+set_tests_properties(FovelleGestureBursts PROPERTIES RUN_SERIAL TRUE LABELS "viewport;performance"
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 add_test(NAME FovelleNativeZoomUpdateBudget COMMAND fovelle_tests testInteractionPerformance -v1)
 set_tests_properties(FovelleNativeZoomUpdateBudget PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1;FOVELLE_VERIFY_NATIVE_ZOOM_BUDGET=1")
@@ -304,7 +308,8 @@ add_test(NAME FovelleViewportInteraction COMMAND fovelle_tests
     testScrollBarsMatchTheme
     testVectorFormatsUseDocumentSceneItem
     testTouchpadPanUsesPixelsWithoutChangingZoom testTouchpadWheelRespectsConfiguredZoomWithScrollBars
-    testNativePinchZoomChangesScaleAtGesturePosition testNativePanChangesViewport)
+    testNativePinchZoomChangesScaleAtGesturePosition testNativePanChangesViewport
+    testPanConstraintTiming)
 set_tests_properties(FovelleViewportInteraction PROPERTIES RUN_SERIAL TRUE
     LABELS "viewport;dynamic"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")

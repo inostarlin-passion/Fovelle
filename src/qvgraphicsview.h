@@ -325,11 +325,9 @@ protected:
 
     std::optional<QPoint> getCursorViewportPosition() const;
 
-    QRect getContentRectForZoomLevel(qreal level) const;
+    QRect getContentRectForZoomLevel(qreal level, const LogicalPixelFitter &fitter) const;
 
     QRect getDisplayedContentRect() const;
-
-    QRect getScrollContentRect() const;
 
     QPoint zoomAnchorViewportPoint(const QPoint &requestedPoint) const;
 
@@ -372,6 +370,7 @@ private:
         std::optional<QPoint> requestedViewport;
         QRectF oldImageViewportRect;
         QRectF oldImageSceneRect;
+        QSize currentContentSize;
         QSize targetContentSize;
         QTransform oldViewportTransform;
         bool hasAnchor{ false };
@@ -467,7 +466,9 @@ private:
 
     QTimer *expensiveScaleTimer;
     QTimer *vectorRefineTimer;
+    QElapsedTimer lastVectorInteraction;
     QTimer *constrainBoundsTimer;
+    QElapsedTimer lastConstraintRequest;
     QTimer *verticalScrollBarGeometryTimer;
     QTimer *hideCursorTimer;
     bool hdrInteractionTestScheduled{ false };

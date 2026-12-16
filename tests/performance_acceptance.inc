@@ -71,6 +71,152 @@ QJsonObject measureInteraction(QVGraphicsView &view, InteractionPaintCounter &co
 }
 } // namespace
 
+void WindowBehaviorTests::testGestureBursts_data()
+{
+    QTest::addColumn<QString>("backend");
+    for (const auto *name : { "svg", "eps", "qt", "sdr", "hdr" })
+        QTest::newRow(name) << QString::fromLatin1(name);
+}
+
+void WindowBehaviorTests::testGestureBursts()
+{
+    QFETCH(QString, backend);
+    ScopedHDRTestDisplay display;
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "thumbnailhoverenabled", false },
+              { "navresetszoom", true },
+              { "onetoonepixelsizing", false },
+              { "titlebarhidden", false } });
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const bool vector = backend == "svg" || backend == "eps";
+    const bool native = backend == "sdr" || backend == "hdr";
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(800, 560);
+    QVERIFY(showActiveHDRTestViewport(window));
+    auto *view = window.findChild<QVGraphicsView *>();
+    QVERIFY(view);
+    if (backend == "qt") {
+        // Even Qt-decoded XPM files are promoted to native SDR by QVImageLoader.
+        QImage image(2400, 1600, QImage::Format_RGB32);
+        image.fill(Qt::darkBlue);
+        QMimeData data;
+        data.setImageData(image);
+        QVERIFY(view->loadMimeData(&data));
+    } else {
+        const QString path = vector ? writePerformanceVector(directory, backend == "eps")
+                : backend == "hdr"
+                ? QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg")
+                : createTestImage(directory, backend, Qt::darkBlue, QSize(3600, 2400));
+        QVERIFY(!path.isEmpty());
+        window.openFile(path);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 10000);
+    const auto &details = view->getCurrentFileDetails();
+    QCOMPARE(details.isVectorLoaded, vector);
+    QCOMPARE(details.isNativeSDRLoaded, backend == "sdr");
+    QCOMPARE(details.isNativeHDRLoaded, backend == "hdr");
+    const auto state = [&] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
+    if (native) {
+        QTRY_COMPARE_WITH_TIMEOUT(view->viewportUpdateMode(), QGraphicsView::NoViewportUpdate,
+                                  5000);
+        QVERIFY(state().firstFramePresented);
+        QCOMPARE(state().sdrImageActive, backend == "sdr");
+        if (backend == "hdr")
+            QVERIFY(state().hasGainMap && state().usesRGBA16Float);
+    }
+
+    view->zoomAbsolute(backend == "hdr" ? 12.0 : 1.25, Qv::CalculateViewportCenterPos);
+    auto *x = view->horizontalScrollBar();
+    auto *y = view->verticalScrollBar();
+    for (auto *bar : { x, y }) {
+        QVERIFY(bar->maximum() - bar->minimum() > 500);
+        bar->setValue((bar->minimum() + bar->maximum()) / 2);
+    }
+    const QPoint pivot = view->viewport()->rect().center() + QPoint(43, -27);
+    // Exercise the gesture boundary before measuring subsequent interactions.
+    QVERIFY(sendNativeGesture(view, Qt::BeginNativeGesture, pivot));
+    QVERIFY(sendNativeGesture(view, Qt::PanNativeGesture, pivot, 0, QPointF(2, 3)));
+    QVERIFY(sendNativeGesture(view, Qt::ZoomNativeGesture, pivot, 0.01));
+    QVERIFY(sendNativeGesture(view, Qt::EndNativeGesture, pivot));
+    QTest::qWait(150);
+    InteractionPaintCounter counter;
+    view->viewport()->installEventFilter(&counter);
+    const auto idle =
+            native ? QGraphicsView::NoViewportUpdate : QGraphicsView::MinimalViewportUpdate;
+    bool correctMode = view->viewportUpdateMode() == idle;
+    for (bool zoom : { false, true }) {
+        const auto before = state();
+        counter.paints = 0;
+        QVERIFY(sendNativeGesture(view, Qt::BeginNativeGesture, pivot));
+        QVector<double> samples;
+        constexpr int groups = 24;
+        constexpr int steps = 32;
+        samples.reserve(groups * steps);
+        for (int group = 0; group < groups; ++group) {
+            const int sign = group % 2 ? -1 : 1;
+            const double factor = sign > 0 ? 1.003 : 1.0 / 1.003;
+            const QPoint shift(sign * 2, sign);
+            for (int step = 0; step < steps; ++step) {
+                const QPoint position(x->value(), y->value());
+                const double level = view->getZoomLevel();
+                const QPointF source = view->mapToScene(pivot);
+                QElapsedTimer timer;
+                timer.start();
+                const bool delivered = zoom
+                        ? sendNativeGesture(view, Qt::ZoomNativeGesture, pivot, factor - 1)
+                        : sendNativeGesture(view, Qt::PanNativeGesture, pivot, 0, shift);
+                samples.append(timer.nsecsElapsed() / 1000.0);
+                QVERIFY(delivered);
+                if (zoom) {
+                    QCOMPARE(view->getZoomLevel(), level * factor);
+                    const QPointF error = view->viewportTransform().map(source) - pivot;
+                    QVERIFY(qAbs(error.x()) <= 1 && qAbs(error.y()) <= 1);
+                } else {
+                    QCOMPARE(view->getZoomLevel(), level);
+                    QCOMPARE(QPoint(x->value(), y->value()), position - shift);
+                }
+            }
+            if (vector)
+                QCOMPARE(view->viewportUpdateMode(), QGraphicsView::FullViewportUpdate);
+            QTest::qWait(6);
+        }
+        QVERIFY(sendNativeGesture(view, Qt::EndNativeGesture, pivot));
+        correctMode &= view->viewportUpdateMode() == idle;
+        QTest::qWait(60);
+        const auto after = state();
+        const auto submissions =
+                after.compositorGeometryUpdateCount - before.compositorGeometryUpdateCount;
+        const auto frames = after.presentedFrameCount - before.presentedFrameCount;
+        const QJsonObject metrics{ { "backend", backend },
+                                   { "operation", zoom ? "zoom" : "pan" },
+                                   { "samples", samples.size() },
+                                   { "median_us", vectorPercentile(samples, .5) },
+                                   { "p95_us", vectorPercentile(samples, .95) },
+                                   { "paints", counter.paints },
+                                   { "geometry", qint64(submissions) },
+                                   { "frames", qint64(frames) } };
+        qInfo().noquote() << "GESTURE_BURST"
+                          << QJsonDocument(metrics).toJson(QJsonDocument::Compact);
+        if (native)
+            QVERIFY(submissions || frames);
+        else
+            QVERIFY(counter.paints > 0);
+    }
+    QVERIFY2(correctMode, "Gesture completion changed the backend's idle update mode");
+    if (vector) {
+        // Scrollbar input has no explicit end event. Its idle timeout must still work.
+        x->setValue(x->value() + 1);
+        QTest::qWait(30);
+        x->setValue(x->value() + 1);
+        QTest::qWait(25);
+        QCOMPARE(view->viewportUpdateMode(), QGraphicsView::FullViewportUpdate);
+        QTRY_COMPARE(view->viewportUpdateMode(), QGraphicsView::MinimalViewportUpdate);
+    }
+}
+
 void WindowBehaviorTests::testInteractionPerformance()
 {
     const bool verifyNativeBudget = qEnvironmentVariableIsSet("FOVELLE_VERIFY_NATIVE_ZOOM_BUDGET");

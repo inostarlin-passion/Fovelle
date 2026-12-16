@@ -1,6 +1,6 @@
 // Fixed-pixel production QPainter measurements. CPU paint time is not a claim
 // about physical presentation FPS or the operating system's event scheduling.
-static Qv::VectorImageData performanceVectorFixture(QTemporaryDir &directory, bool eps)
+static QString writePerformanceVector(const QTemporaryDir &directory, bool eps)
 {
     const QString path = directory.filePath(eps ? "motion.eps" : "motion.svg");
     QFile file(path);
@@ -19,8 +19,13 @@ static Qv::VectorImageData performanceVectorFixture(QTemporaryDir &directory, bo
                     + "' width='100' height='100' fill='#ce408a' fill-opacity='0.8'/>";
     }
     data += eps ? "showpage\n%%EOF\n" : "</svg>";
-    file.write(data);
-    file.close();
+    return file.write(data) == data.size() ? path : QString();
+}
+static Qv::VectorImageData performanceVectorFixture(QTemporaryDir &directory, bool eps)
+{
+    const auto path = writePerformanceVector(directory, eps);
+    if (path.isEmpty())
+        return { };
     const auto result = loadImage(path);
     return result && !result->errorData ? result->vectorImage : Qv::VectorImageData{ };
 }

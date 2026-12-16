@@ -470,3 +470,33 @@ void GraphicsViewTests::testScrollBarViewportSeparation()
         }
     }
 }
+
+void GraphicsViewTests::testPanConstraintTiming()
+{
+    for (bool immediate : { false, true }) {
+        ScopedOptionValues options({ { "disabledelayedconstraint", immediate } });
+        ViewportFixture fixture;
+        fixture.openLargeImage();
+        auto *view = fixture.view;
+        auto *timer = view->findChild<QTimer *>("constrainBoundsTimer");
+        QVERIFY(timer);
+        const auto center = fixture.usableViewport().center();
+        const auto pan = [&] {
+            return sendNativeGesture(view, Qt::PanNativeGesture, center, 0, QPointF(-2, -1));
+        };
+        QVERIFY(pan());
+        QVERIFY(timer->isActive());
+        if (!immediate)
+            QTest::qWait(300);
+        QVERIFY(pan());
+        if (!immediate) {
+            QTest::qWait(270);
+            QVERIFY(timer->isActive());
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!timer->isActive(), immediate ? 200 : 1000);
+        QVERIFY(pan());
+        QVERIFY(timer->isActive());
+        view->zoomAbsolute(1.25, center);
+        QVERIFY(!timer->isActive());
+    }
+}

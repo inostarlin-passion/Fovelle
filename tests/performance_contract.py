@@ -37,8 +37,11 @@ def main():
     zoom = source("qvgraphicsview.cpp").split(
         "void QVGraphicsView::commitZoomImmediately", 1
     )[1].split("void QVGraphicsView::zoomRelative", 1)[0]
+    zoom = " ".join(zoom.split())
     assert "viewportUpdateMode() != NoViewportUpdate" in zoom
-    assert "if (paintsQtImage)" in zoom
+    assert "const bool suspendUpdates = paintsQtImage" in zoom
+    assert "stableScrollLayout && viewportUpdateMode() == FullViewportUpdate" in zoom
+    assert zoom.count("if (suspendUpdates)") == 2
     assert "if (paintsQtImage &&" in zoom
     assert "overflowsBothAxes(plan.targetContentSize)" in zoom
     assert "if (!stableScrollLayout)" in zoom
