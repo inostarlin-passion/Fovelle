@@ -578,6 +578,8 @@ private slots:
     void testTrackpadPan_data();
     void testTrackpadPan();
     void testCompareTrackpadPan();
+    void testTrackpadTrajectory_data();
+    void testTrackpadTrajectory();
     void testInteractionFrames_data();
     void testInteractionFrames();
     void testGestureBursts_data();

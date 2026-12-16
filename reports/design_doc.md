@@ -30,3 +30,15 @@
 第一轮测量显示，原生缩放每 192 步仍会产生 192 次 Qt Paint，SDR 缩放长间隔比基线多。核对 [Qt 6.12.1 setTransform](https://github.com/qt/qtbase/blob/v6.12.1/src/widgets/graphicsview/qgraphicsview.cpp#L3864-L3890) 发现它会主动请求全量更新。为避免合成隐藏代理，在非比较窗口的原生捏合期间，只有在代理已隐藏、原生激活、视口原本可更新时才短暂停止视口 QWidget 的绘制。滚动条、窗口和独立的原生图层不受影响。结束、切图、尺寸变化或短暂静默即恢复并触发一次 Qt 更新。保留普通非手势缩放的原有 Qt 行为。
 
 以单次定时器是否在运行表示本次暂停的所有权。父窗口或其他代码事先停用视口时不取得所有权。Qt 的[更新开关](https://doc.qt.io/qt-6/qwidget.html#updatesEnabled-prop)不停止事件处理，原生图层挂在顶层 NSView，最终变换继续独立提交。恢复时的 Paint 会执行原有 DPI 检测，若几何相同则不重复提交。暂停期间后续输入会重启 50 ms 定时器。测试用丢失结束事件和外部停用来验证恢复条件。
+
+## qView 手感对照与修复设计
+
+目标是保持图像随输入的空间轨迹连续。基线为 `2350816`。上一版每步只检查相对上一步的锚点，无法排除累计偏移。时间间隔同样重要，保留原有帧率门槛，空间精度另外验收。
+
+- [qView 7.1 的缩放](https://github.com/jurplel/qView/blob/7.1/src/qvgraphicsview.cpp#L305-L344)保留场景坐标的取整误差。[Qt 滚动条](https://doc.qt.io/qt-6/qscrollbar.html#details)只能储存整数。Fovelle 之前每步从已取整的变换反推下一个锚点。同一帧重复取整两次无法保留余数。若每步位移为 0.3 个逻辑像素，逐次舍入会连续得到 0，即使每帧都准时更新，也可能看到图像在手指下滑动。
+- 修复时复用上次的精确场景点，仅限同一请求点、连续变换、相同图像和可行的锚定区域。上一帧已经完成的变换用作连续性凭据。换图、手动平移、旋转、布局改变、锚点变化、边缘投影和背板替换必须允许重新选点。不能对每轴超过半像素的夹紧结果继续补偿。保持现有向边界投影、一次提交和静止细化。设锚点为 p，选定场景点为 s，目标变换未减滚动量的映射为 T。对 T(s)−p 取最近整数，误差每轴至多 0.5 个逻辑像素，且不含历史误差之和。
+- [Qt 6.12.1 Cocoa 精确滚动](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/cocoa/qnsview_mouse.mm)将同一浮点量 d 分别存为 trunc(d) 和 trunc(2d)。[qView 的触控板路径](https://github.com/jurplel/qView/blob/7.1/src/qvgraphicsview.cpp#L197-L213)使用后者的一半。按轴恢复与像素量一致的半步，再交给既有 ScrollHelper 累计。只处理符合该编码的精确滚动，保留非匹配的像素量、普通滚轮、Shift、RTL 和比较映射。若没有像素量，保留现有回退。对无边界夹紧的连续输入，整数滚动量与剩余分数之和等于输入总量，误差不超过半像素。不新增平滑动画或额外等待。
+
+实现按轴保存上次提交后图像点相对目标的偏移 e。设包含滚动量的已提交变换为 M，则 M(s) = p + e。下一步先计算 M⁻¹(p + e)，恰好还原 s。每轴是否继续使用余量由该轴是否投影及误差上限独立决定，适用于仅一轴可滚动的视图。代码用 10⁻⁶ 逻辑像素容纳浮点误差。新手势、尺寸变化、换图、显式平移和取消比较都清除状态。联动缩放的另一窗口也接收状态清理。保持现有手势倍率、颜色、渲染路径和提交时机。
+
+[AppKit 的滚动增量](https://developer.apple.com/documentation/appkit/nsevent/scrollingdeltax)是浮点数，[Qt Cocoa 的转换](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/cocoa/qnsview_mouse.mm#L647-L668)使用整数。C++ 整除向零截断，trunc(trunc(2d)/2) = trunc(d)。此一致性检查能识别兼容的编码，无法恢复 Qt 已丢失的小于半步的余数。此处平移误差界针对传入的半步序列，不能外推到任意精度的物理手指运动。

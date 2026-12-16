@@ -773,6 +773,11 @@ QVGraphicsView *QVComparison::gestureTarget(QVGraphicsView *receiver, Qt::Native
     if (type == Qt::BeginNativeGesture)
         activate(receiver);
     auto *view = gesture.target(receiver, type == Qt::BeginNativeGesture);
+    // Linked zoom calls the peer directly, bypassing its gesture boundaries.
+    if (view && (type == Qt::BeginNativeGesture || type == Qt::EndNativeGesture)) {
+        if (auto *peer = linkedView(view, syncZoom()))
+            peer->zoomRemainder.reset();
+    }
     if (type == Qt::EndNativeGesture)
         gesture = { };
     return view;

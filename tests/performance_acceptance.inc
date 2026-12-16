@@ -1,4 +1,5 @@
 #include "performance_display_probe.h"
+#include "trackpad_trajectory.h"
 #include <sys/resource.h>
 
 namespace {
@@ -111,6 +112,7 @@ static void checkInteractionFrames(MainWindow &window, QVGraphicsView &view, con
         const auto initial = state().compositorGeometryUpdateCount;
         int missed = 0;
         bool correct = true;
+        const auto initialPoint = view.mapToScene(pivot);
         const auto step = [&](int index, double time) {
             inputs.append(time);
             const int sign = index % 48 < 24 ? 1 : -1;
@@ -126,6 +128,10 @@ static void checkInteractionFrames(MainWindow &window, QVGraphicsView &view, con
                             : sendNativeGesture(&view, Qt::PanNativeGesture, pivot, 0, delta);
             costs.append(timer.nsecsElapsed() / 1000.);
             const QPointF error = view.viewportTransform().map(scene) - pivot;
+            if (zoom) {
+                const QPointF drift = view.viewportTransform().map(initialPoint) - pivot;
+                correct &= qAbs(drift.x()) <= 0.500001 && qAbs(drift.y()) <= 0.500001;
+            }
             correct &= qFuzzyCompare(view.getZoomLevel(), zoom ? level * factor : level);
             correct &= zoom ? qAbs(error.x()) <= 1 && qAbs(error.y()) <= 1
                             : position() == start - delta;
@@ -216,8 +222,62 @@ void WindowBehaviorTests::testInteractionFrames_data()
     testGestureBursts_data();
 }
 
-static void runGestureCase(const QString &backend, bool frames)
+void WindowBehaviorTests::testTrackpadTrajectory_data()
 {
+    testGestureBursts_data();
+}
+
+static void checkTrackpadTrajectory(QVGraphicsView &view)
+{
+    using namespace TrackpadTrajectory;
+    auto *x = view.horizontalScrollBar();
+    auto *y = view.verticalScrollBar();
+    x->setValue(800);
+    y->setValue(480);
+    const QPoint pivot(370, 240);
+    const auto level = view.getZoomLevel();
+    QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
+    auto result = measure(view, pivot, [&](qreal factor) {
+        return sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, factor - 1);
+    });
+    QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
+    pan(view, result);
+    QVERIFY(result.delivered);
+    QVERIFY(result.scaled);
+    QVERIFY(result.panPeak <= 0.5);
+    QCOMPARE(view.getZoomLevel(), level);
+    QVERIFY(result.peak <= 0.500001);
+    QVERIFY(QLineF(QPointF(), result.returnError).length() < 0.000001);
+    QCOMPARE(result.pan, QPoint(96, 160));
+
+    const auto start = position(view);
+    QVERIFY(scroll(view, { }, { }, Qt::ScrollBegin));
+    for (int i = 0; i < 32; ++i)
+        QVERIFY(scroll(view, { 0, 2 }, { 1, 5 }, Qt::ScrollMomentum));
+    QCOMPARE(position(view), start - QPoint(16, 80));
+    QVERIFY(scroll(view, { 2, -3 }, { 120, 9 }, Qt::ScrollUpdate));
+    QVERIFY(scroll(view, { }, { }, Qt::ScrollEnd));
+    QCOMPARE(position(view), start - QPoint(18, 77));
+
+    // A manual displacement and a changed focal point both start new trajectories.
+    QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
+    QVERIFY(sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, 0.0003));
+    x->setValue(x->value() + 17);
+    for (const QPoint anchor : { pivot, pivot + QPoint(31, -23) }) {
+        const auto next = measure(view, anchor, [&](qreal factor) {
+            return sendNativeGesture(&view, Qt::ZoomNativeGesture, anchor, factor - 1);
+        });
+        QVERIFY(next.delivered && next.scaled);
+        QVERIFY(next.peak <= 0.500001);
+    }
+    QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
+}
+
+enum class GestureCase { Burst, Frames, Trajectory };
+
+static void runGestureCase(const QString &backend, GestureCase mode)
+{
+    const bool frames = mode == GestureCase::Frames;
     ScopedHDRTestDisplay display;
     ScopedOptionValues options(
             { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
@@ -287,6 +347,8 @@ static void runGestureCase(const QString &backend, bool frames)
         QVERIFY(bar->maximum() - bar->minimum() > 500);
         bar->setValue((bar->minimum() + bar->maximum()) / 2);
     }
+    if (mode == GestureCase::Trajectory)
+        return checkTrackpadTrajectory(*view);
     const QPoint pivot = view->viewport()->rect().center() + QPoint(43, -27);
     // Exercise the gesture boundary before measuring subsequent interactions.
     QVERIFY(sendNativeGesture(view, Qt::BeginNativeGesture, pivot));
@@ -374,13 +436,19 @@ static void runGestureCase(const QString &backend, bool frames)
 void WindowBehaviorTests::testGestureBursts()
 {
     QFETCH(QString, backend);
-    runGestureCase(backend, false);
+    runGestureCase(backend, GestureCase::Burst);
 }
 
 void WindowBehaviorTests::testInteractionFrames()
 {
     QFETCH(QString, backend);
-    runGestureCase(backend, true);
+    runGestureCase(backend, GestureCase::Frames);
+}
+
+void WindowBehaviorTests::testTrackpadTrajectory()
+{
+    QFETCH(QString, backend);
+    runGestureCase(backend, GestureCase::Trajectory);
 }
 
 namespace {

@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace {
 constexpr int constraintDelay = 500;
@@ -305,6 +306,7 @@ void QVGraphicsView::scrollContentsBy(const int dx, const int dy)
 
 void QVGraphicsView::resizeEvent(QResizeEvent *event)
 {
+    zoomRemainder.reset();
     presentation->resumeProxyAfterPinch();
     const auto footprint =
             ImageDecoding::estimate(event->size() * viewport()->devicePixelRatioF(), 12, 256);
@@ -907,8 +909,16 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
     // high-resolution wheels. Gesture scrolls also carry a phase.
     const bool preciseScroll = event->source() == Qt::MouseEventSynthesizedBySystem;
     if (event->phase() != Qt::NoScrollPhase && (isTouchpad || preciseScroll)) {
-        QPointF trackpadDelta = !event->pixelDelta().isNull() ? QPointF(event->pixelDelta())
-                                                              : QPointF(event->angleDelta()) / 2.0;
+        const QPoint pixels = event->pixelDelta();
+        const QPoint angles = event->angleDelta();
+        // Qt Cocoa truncates both d and 2*d to integers for precise scrolling.
+        // Recover half steps independently, including motion on the slower axis.
+        const auto axis = [&](int pixel, int angle) -> qreal {
+            if (pixels.isNull() || (preciseScroll && angle / 2 == pixel))
+                return angle / 2.0;
+            return pixel;
+        };
+        QPointF trackpadDelta(axis(pixels.x(), angles.x()), axis(pixels.y(), angles.y()));
         if (event->modifiers().testFlag(Qt::ShiftModifier))
             trackpadDelta = trackpadDelta.transposed();
         if (!trackpadDelta.isNull()) {
@@ -1346,6 +1356,7 @@ void QVGraphicsView::shutdownAsyncWork()
 
 void QVGraphicsView::beforeLoad()
 {
+    zoomRemainder.reset();
     // fileChanging is delivered just before installing an accepted result,
     // after request-id filtering, so this reads the latest user zoom even if
     // the decode was in flight. Failed/obsolete requests cannot replace it.
@@ -1704,6 +1715,7 @@ void QVGraphicsView::refreshComparisonPresentation()
 
 void QVGraphicsView::cancelComparisonInput()
 {
+    zoomRemainder.reset();
     resetDragState();
     cancelTurboNav();
     constrainBoundsTimer->stop();
@@ -1721,6 +1733,7 @@ void QVGraphicsView::panFromInput(QPointF delta)
 
 QPointF QVGraphicsView::moveForPan(QPointF delta)
 {
+    zoomRemainder.reset();
     if (!presentation->hdrActivationCompleted)
         return scrollHelper->move(delta);
 
@@ -1927,6 +1940,7 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
             && !viewport()->testAttribute(Qt::WA_OpaquePaintEvent);
     const bool suspendUpdates = paintsQtImage && !stableRaster
             && !(stableScrollLayout && viewportUpdateMode() == FullViewportUpdate);
+    const auto previous = std::exchange(zoomRemainder, std::nullopt);
     QScopedValueRollback<bool> commitGuard(zoomCommitInProgress, true);
     cancelPostLayoutZoomAnchor();
 
@@ -1960,8 +1974,20 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
             const QPointF targetAnchor = ZoomPolicy::projectZoomAnchorForTarget(
                     plan.oldImageViewportRect, targetImage.size(), QRectF(getUsableViewportRect()),
                     QPointF(plan.requestedViewport.value()), true);
+            const QRectF targetSceneRect = loadedPixmapItem->sceneBoundingRect();
+            const QPoint requested = *plan.requestedViewport;
+            const bool sameBacking = targetSceneRect == plan.oldImageSceneRect
+                    && !targetSceneRect.isEmpty() && !fullScreenPanPreservationActive;
+            // A projected or clamped axis cannot preserve the requested point.
+            // The other axis may still be freely scrollable (e.g. a panorama).
+            const auto remainder = [&](const QPointF &error) {
+                const auto keep = [](qreal target, int requested, qreal delta) {
+                    return target == requested && qAbs(delta) <= 0.500001 ? delta : 0.0;
+                };
+                return QPointF(keep(targetAnchor.x(), requested.x(), error.x()),
+                               keep(targetAnchor.y(), requested.y(), error.y()));
+            };
             const QPointF sceneAnchor = [&]() {
-                const QRectF targetSceneRect = loadedPixmapItem->sceneBoundingRect();
                 if (plan.oldImageSceneRect.isEmpty() || plan.oldImageViewportRect.isEmpty())
                     return mapViewportPointToScene(plan.oldViewportTransform, targetAnchor);
 
@@ -1970,8 +1996,15 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
                 // scene coordinates exactly. An expensive backing replacement
                 // changes the scene item's coordinate system; use normalized
                 // image coordinates only in that case.
-                if (targetSceneRect == plan.oldImageSceneRect)
-                    return mapViewportPointToScene(plan.oldViewportTransform, targetAnchor);
+                if (targetSceneRect == plan.oldImageSceneRect) {
+                    // Before inverting, undo the previous integer scrollbar rounding.
+                    // An intervening pan or rotation breaks transform continuity.
+                    QPointF point = targetAnchor;
+                    if (sameBacking && previous && previous->requested == requested
+                        && previous->committedTransform == plan.oldViewportTransform)
+                        point += remainder(previous->offset);
+                    return mapViewportPointToScene(plan.oldViewportTransform, point);
+                }
 
                 const QPointF uv((targetAnchor.x() - plan.oldImageViewportRect.left())
                                          / plan.oldImageViewportRect.width(),
@@ -1981,6 +2014,12 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
                                targetSceneRect.top() + uv.y() * targetSceneRect.height());
             }();
             applyZoomAnchor(sceneAnchor, targetAnchor);
+            if (sameBacking) {
+                const auto committed = viewportTransform();
+                zoomRemainder =
+                        ZoomRemainder{ requested, committed,
+                                       remainder(committed.map(sceneAnchor) - targetAnchor) };
+            }
             // QAbstractScrollArea can still clamp a bar when its private
             // container materializes a newly visible cross-axis bar. Keep the
             // semantic point until that one topology transition is observed.
@@ -2885,10 +2924,12 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
 {
     switch (event->gestureType()) {
     case Qt::BeginNativeGesture:
+        zoomRemainder.reset();
         if (getCurrentFileDetails().isVectorLoaded)
             setVectorInteractionPresentation(true);
         break;
     case Qt::EndNativeGesture:
+        zoomRemainder.reset();
         presentation->resumeProxyAfterPinch();
         vectorRefineTimer->stop();
         setVectorInteractionPresentation(false);

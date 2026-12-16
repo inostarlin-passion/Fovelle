@@ -444,6 +444,13 @@ private:
     qreal appliedExpensiveScaleZoomLevel{ 0.0 };
     bool isUpdatingSceneRect{ false };
     bool zoomCommitInProgress{ false };
+    struct ZoomRemainder
+    {
+        QPoint requested;
+        QTransform committedTransform;
+        QPointF offset;
+    };
+    std::optional<ZoomRemainder> zoomRemainder;
     bool verticalScrollBarGeometryUpdatePending{ false };
     bool isUpdatingVerticalScrollBarGeometry{ false };
     std::optional<QPointF> postLayoutZoomAnchorScene;
