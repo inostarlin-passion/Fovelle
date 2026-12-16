@@ -207,6 +207,7 @@ private slots:
     void testSvgPanOpaqueTile_data();
     void testSvgPanOpaqueTile();
     void testVectorPaintTimingClockIsolation();
+    void testVectorZoomReuse();
     void testVectorPresentationFrameBudget_data();
     void testVectorPresentationFrameBudget();
     void testColorSvgWideGamut_data();
@@ -577,6 +578,8 @@ private slots:
     void testTrackpadPan_data();
     void testTrackpadPan();
     void testCompareTrackpadPan();
+    void testInteractionFrames_data();
+    void testInteractionFrames();
     void testGestureBursts_data();
     void testGestureBursts();
     void testInteractionPerformance();

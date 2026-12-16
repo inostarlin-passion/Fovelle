@@ -78,9 +78,146 @@ void WindowBehaviorTests::testGestureBursts_data()
         QTest::newRow(name) << QString::fromLatin1(name);
 }
 
-void WindowBehaviorTests::testGestureBursts()
+static void checkInteractionFrames(MainWindow &window, QVGraphicsView &view, const QString &backend,
+                                   QPoint pivot)
 {
-    QFETCH(QString, backend);
+    const bool native = backend == "sdr" || backend == "hdr";
+    const auto state = [&] { return view.nativePresentation().nativeMetalRendererDiagnostics(); };
+    if (native)
+        QTRY_VERIFY_WITH_TIMEOUT(backend == "hdr" ? state().persistentHDRSurfaceReady
+                                                  : state().usesPersistentSDRTileSurface,
+                                 5000);
+    const bool paced = qEnvironmentVariableIsSet("FOVELLE_MEASURE_FRAMES");
+    std::unique_ptr<PerformanceDisplayProbe> display;
+    if (paced) {
+        display = std::make_unique<PerformanceDisplayProbe>(
+                QRect(view.viewport()->mapToGlobal(QPoint()), view.viewport()->size()));
+        QTRY_VERIFY_WITH_TIMEOUT(display->available(), 3000);
+        QTest::qWait(350);
+    }
+    const auto position = [&] {
+        return QPoint(view.horizontalScrollBar()->value(), view.verticalScrollBar()->value());
+    };
+    const QRectF sourceRect(QPointF(), view.getCurrentFileDetails().loadedPixmapSize);
+    InteractionPaintCounter counter;
+    view.viewport()->installEventFilter(&counter);
+    int late = 0;
+    int extra = 0;
+    for (bool zoom : { false, true }) {
+        QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
+        counter.paints = 0;
+        QList<double> inputs;
+        QList<double> costs;
+        const auto initial = state().compositorGeometryUpdateCount;
+        int missed = 0;
+        bool correct = true;
+        const auto step = [&](int index, double time) {
+            inputs.append(time);
+            const int sign = index % 48 < 24 ? 1 : -1;
+            const QPoint delta(6 * sign, 3 * sign);
+            const double factor = sign > 0 ? 1.006 : 1.0 / 1.006;
+            const auto start = position();
+            const auto level = view.getZoomLevel();
+            const auto scene = view.mapToScene(pivot);
+            const auto generation = state().compositorGeometryUpdateCount;
+            QElapsedTimer timer;
+            timer.start();
+            correct &= zoom ? sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, factor - 1)
+                            : sendNativeGesture(&view, Qt::PanNativeGesture, pivot, 0, delta);
+            costs.append(timer.nsecsElapsed() / 1000.);
+            const QPointF error = view.viewportTransform().map(scene) - pivot;
+            correct &= qFuzzyCompare(view.getZoomLevel(), zoom ? level * factor : level);
+            correct &= zoom ? qAbs(error.x()) <= 1 && qAbs(error.y()) <= 1
+                            : position() == start - delta;
+            if (native) {
+                const auto after = state();
+                missed += after.compositorGeometryUpdateCount != generation + 1
+                        || after.submittedImageBounds
+                                != view.viewportTransform().mapRect(sourceRect);
+            }
+        };
+        if (paced) {
+            QVERIFY(PerformanceDisplayProbe::driveFrames(window.windowHandle()->winId(), 192,
+                                                         step));
+        } else {
+            for (int i = 0; i < 48; ++i)
+                step(i, 0);
+        }
+        QVERIFY(correct);
+        late += missed;
+        const int motionPaints = counter.paints;
+        const auto submitted = state().compositorGeometryUpdateCount;
+        QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
+        QVERIFY(view.viewport()->updatesEnabled());
+        QTest::qWait(150);
+        const auto redundant = int(state().compositorGeometryUpdateCount - submitted);
+        extra += redundant;
+        if (!native)
+            QVERIFY(counter.paints > 0);
+        QJsonObject row{ { "backend", backend },
+                         { "operation", zoom ? "zoom" : "pan" },
+                         { "late", missed },
+                         { "motion_paints", motionPaints },
+                         { "submissions", qint64(submitted - initial) },
+                         { "extra", redundant },
+                         { "paints", counter.paints },
+                         { "p99_us", vectorPercentile(costs, .99) } };
+        if (paced) {
+            // Keep movement on both sides of the measurement interval.
+            const auto relative = [&](const QList<double> &times) {
+                QJsonArray offsets;
+                for (double t : times)
+                    if (t >= inputs[16] - 1. / 240 && t < inputs[176] - 1. / 240)
+                        offsets.append(qRound64((t - inputs[16]) * 1e9));
+                return offsets;
+            };
+            row.insert("hz", display->maximumFramesPerSecond());
+            row.insert("duration_us", qRound64((inputs[176] - inputs[16]) * 1e6));
+            row.insert("input_ns", relative(inputs));
+            row.insert("capture_ns", relative(display->changedFrameTimes()));
+        }
+        qInfo().noquote() << "INTERACTION_FRAMES"
+                          << QJsonDocument(row).toJson(QJsonDocument::Compact);
+    }
+    QCOMPARE(late, 0);
+    QCOMPARE(extra, 0);
+    if (native) {
+        // Missing EndNativeGesture must not leave the Qt proxy suspended.
+        QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
+        QVERIFY(sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, 0.01));
+        QVERIFY(!view.viewport()->updatesEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(view.viewport()->updatesEnabled(), 1000);
+        QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
+
+        // A suspension owned by the window must survive the gesture.
+        view.viewport()->setUpdatesEnabled(false);
+        QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
+        QVERIFY(sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, 0.01));
+        QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
+        QVERIFY(!view.viewport()->updatesEnabled());
+        view.viewport()->setUpdatesEnabled(true);
+
+        // Image replacement can interrupt a pinch before EndNativeGesture.
+        QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
+        QVERIFY(sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, 0.01));
+        QVERIFY(!view.viewport()->updatesEnabled());
+        QImage replacement(320, 240, QImage::Format_RGB32);
+        replacement.fill(Qt::green);
+        QMimeData data;
+        data.setImageData(replacement);
+        QVERIFY(view.loadMimeData(&data));
+        QVERIFY(view.viewport()->updatesEnabled());
+        QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
+    }
+}
+
+void WindowBehaviorTests::testInteractionFrames_data()
+{
+    testGestureBursts_data();
+}
+
+static void runGestureCase(const QString &backend, bool frames)
+{
     ScopedHDRTestDisplay display;
     ScopedOptionValues options(
             { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
@@ -98,18 +235,33 @@ void WindowBehaviorTests::testGestureBursts()
     QVERIFY(showActiveHDRTestViewport(window));
     auto *view = window.findChild<QVGraphicsView *>();
     QVERIFY(view);
+    QImage pattern;
+    if (frames && (backend == "qt" || backend == "sdr")) {
+        pattern = QImage(2400, 1600, QImage::Format_RGB32);
+        for (int y = 0; y < pattern.height(); ++y) {
+            auto *row = reinterpret_cast<QRgb *>(pattern.scanLine(y));
+            for (int x = 0; x < pattern.width(); ++x)
+                row[x] = qRgb((x * 3 + y) % 256, (y * 7 + x) % 256, (x ^ y) % 256);
+        }
+    }
     if (backend == "qt") {
         // Even Qt-decoded XPM files are promoted to native SDR by QVImageLoader.
-        QImage image(2400, 1600, QImage::Format_RGB32);
-        image.fill(Qt::darkBlue);
+        if (pattern.isNull()) {
+            pattern = QImage(2400, 1600, QImage::Format_RGB32);
+            pattern.fill(Qt::darkBlue);
+        }
         QMimeData data;
-        data.setImageData(image);
+        data.setImageData(pattern);
         QVERIFY(view->loadMimeData(&data));
     } else {
+        const QString png = directory.filePath("motion.png");
+        if (!pattern.isNull())
+            QVERIFY(pattern.save(png));
         const QString path = vector ? writePerformanceVector(directory, backend == "eps")
                 : backend == "hdr"
                 ? QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg")
-                : createTestImage(directory, backend, Qt::darkBlue, QSize(3600, 2400));
+                : frames ? png
+                         : createTestImage(directory, backend, Qt::darkBlue, QSize(3600, 2400));
         QVERIFY(!path.isEmpty());
         window.openFile(path);
     }
@@ -142,6 +294,8 @@ void WindowBehaviorTests::testGestureBursts()
     QVERIFY(sendNativeGesture(view, Qt::ZoomNativeGesture, pivot, 0.01));
     QVERIFY(sendNativeGesture(view, Qt::EndNativeGesture, pivot));
     QTest::qWait(150);
+    if (frames)
+        return checkInteractionFrames(window, *view, backend, pivot);
     InteractionPaintCounter counter;
     view->viewport()->installEventFilter(&counter);
     const auto idle =
@@ -215,6 +369,18 @@ void WindowBehaviorTests::testGestureBursts()
         QCOMPARE(view->viewportUpdateMode(), QGraphicsView::FullViewportUpdate);
         QTRY_COMPARE(view->viewportUpdateMode(), QGraphicsView::MinimalViewportUpdate);
     }
+}
+
+void WindowBehaviorTests::testGestureBursts()
+{
+    QFETCH(QString, backend);
+    runGestureCase(backend, false);
+}
+
+void WindowBehaviorTests::testInteractionFrames()
+{
+    QFETCH(QString, backend);
+    runGestureCase(backend, true);
 }
 
 namespace {

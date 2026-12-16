@@ -305,6 +305,7 @@ void QVGraphicsView::scrollContentsBy(const int dx, const int dy)
 
 void QVGraphicsView::resizeEvent(QResizeEvent *event)
 {
+    presentation->resumeProxyAfterPinch();
     const auto footprint =
             ImageDecoding::estimate(event->size() * viewport()->devicePixelRatioF(), 12, 256);
     if (!backingStoreResources)
@@ -461,7 +462,12 @@ void QVGraphicsView::paintEvent(QPaintEvent *event)
                           << "expensive_scale_zoom=" << appliedExpensiveScaleZoomLevel
                           << "pixmap_size=" << loadedPixmapItem->pixmap().size();
     }
-    presentation->requestHDRRendererUpdate();
+    // setTransform can invalidate the parked Qt viewport even in
+    // NoViewportUpdate mode. Do not resubmit geometry we just published.
+    if (!presentation->hdrActivationCompleted || !presentation->hdrPendingGeometryValid
+        || presentation->hdrPendingViewportSize != viewport()->size()
+        || presentation->hdrPendingImageCorners != getHDRViewportCorners())
+        presentation->requestHDRRendererUpdate();
 }
 
 void QVGraphicsView::drawBackground(QPainter *painter, const QRectF &rect)
@@ -907,8 +913,8 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
             trackpadDelta = trackpadDelta.transposed();
         if (!trackpadDelta.isNull()) {
             cancelPostLayoutZoomAnchor();
-            panFromInput(ViewportInput::nativeGesturePanScrollDelta(trackpadDelta, isRightToLeft()),
-                         /*trackpad=*/true);
+            panFromInput(
+                    ViewportInput::nativeGesturePanScrollDelta(trackpadDelta, isRightToLeft()));
             scheduleAfterInput(constrainBoundsTimer, lastConstraintRequest);
         }
         event->accept();
@@ -1705,17 +1711,17 @@ void QVGraphicsView::cancelComparisonInput()
     scrollHelper->resetRounding();
 }
 
-void QVGraphicsView::panFromInput(QPointF delta, bool trackpad)
+void QVGraphicsView::panFromInput(QPointF delta)
 {
     if (comparison)
-        comparison->pan(this, delta, trackpad);
+        comparison->pan(this, delta);
     else
-        moveForPan(delta, trackpad);
+        moveForPan(delta);
 }
 
-QPointF QVGraphicsView::moveForPan(QPointF delta, bool trackpad)
+QPointF QVGraphicsView::moveForPan(QPointF delta)
 {
-    if (!trackpad || !presentation->hdrActivationCompleted)
+    if (!presentation->hdrActivationCompleted)
         return scrollHelper->move(delta);
 
     // ScrollHelper returns fractional motion even when rounding leaves both
@@ -1726,7 +1732,7 @@ QPointF QVGraphicsView::moveForPan(QPointF delta, bool trackpad)
     const QPoint before = position();
     const QPointF used = scrollHelper->move(delta);
     if (position() != before)
-        presentation->submitTrackpadPan();
+        presentation->submitInteractionGeometry();
     return used;
 }
 
@@ -1914,8 +1920,13 @@ void QVGraphicsView::commitZoomImmediately(const ZoomPlan &plan)
             && overflowsBothAxes(plan.currentContentSize);
     // FullViewportUpdate already prevents backing-store scroll reuse. With no
     // bar transition or layout flush, one queued repaint sees the final zoom.
-    const bool suspendUpdates =
-            paintsQtImage && !(stableScrollLayout && viewportUpdateMode() == FullViewportUpdate);
+    // On macOS our non-opaque Qt raster viewport also repaints in full.
+    // Leave the native proxy and any layout transitions on the guarded path.
+    const bool stableRaster = stableScrollLayout && !presentation->hdrRendererActive
+            && !getCurrentFileDetails().isVectorLoaded
+            && !viewport()->testAttribute(Qt::WA_OpaquePaintEvent);
+    const bool suspendUpdates = paintsQtImage && !stableRaster
+            && !(stableScrollLayout && viewportUpdateMode() == FullViewportUpdate);
     QScopedValueRollback<bool> commitGuard(zoomCommitInProgress, true);
     cancelPostLayoutZoomAnchor();
 
@@ -2066,6 +2077,8 @@ void QVGraphicsView::zoomAbsolute(const qreal absoluteLevel, const std::optional
     }
 
     commitZoomImmediately(makeZoomPlan(requestedLevel, pos));
+    if (!isApplyingCalculation && presentation->hdrActivationCompleted)
+        presentation->submitInteractionGeometry();
     emit zoomLevelChanged();
 }
 
@@ -2876,6 +2889,7 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
             setVectorInteractionPresentation(true);
         break;
     case Qt::EndNativeGesture:
+        presentation->resumeProxyAfterPinch();
         vectorRefineTimer->stop();
         setVectorInteractionPresentation(false);
         scheduleAfterInput(constrainBoundsTimer, lastConstraintRequest);
@@ -2884,10 +2898,12 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
         if (getCurrentFileDetails().isPixmapLoaded) {
             const qreal relativeFactor = ViewportInput::nativeGestureZoomFactor(event->value());
             if (!qFuzzyCompare(relativeFactor, 1.0)) {
-                if (comparison)
+                if (comparison) {
                     comparison->relativeZoom(this, relativeFactor, position);
-                else
+                } else {
+                    presentation->pauseProxyForPinch();
                     zoomAbsolute(zoomLevel * relativeFactor, position);
+                }
             }
         }
         break;

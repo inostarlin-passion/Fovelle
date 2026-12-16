@@ -334,6 +334,10 @@ bool QVGraphicsImageItem::setVectorImage(const Qv::VectorImageData &image)
 void QVGraphicsImageItem::setVectorInteractionActive(const bool active)
 {
     vectorInteractionActive = active;
+    if (!active && deferredVectorRefinement) {
+        deferredVectorRefinement = false;
+        update();
+    }
 }
 
 bool QVGraphicsImageItem::hasPendingVectorRefinement() const
@@ -372,6 +376,7 @@ void QVGraphicsImageItem::paintRasterFallback(QPainter *painter) const
 
 void QVGraphicsImageItem::clearVectorTiles()
 {
+    deferredVectorRefinement = false;
     vectorTiles.clear();
     vectorTileUseSerial = 0;
 }
@@ -380,7 +385,9 @@ int QVGraphicsImageItem::matchingVectorTile(const QRectF &sourceRect, const qrea
                                             const qreal deviceScaleY) const
 {
     constexpr qreal CoordinateTolerance = 1e-9;
-    for (int index = 0; index < vectorTiles.size(); ++index) {
+    // Prefer a fresh prefetch over the older tile whose narrow margin
+    // triggered it. Both still have to match the exact device density.
+    for (int index = int(vectorTiles.size()) - 1; index >= 0; --index) {
         const VectorTile &tile = vectorTiles.at(index);
         if (tile.outputSpace == displayColorSpace && !tile.outputImage.isNull()
             && scaleEquivalent(tile.deviceScaleX, deviceScaleX)
@@ -878,24 +885,44 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
                      qMin((sourceRect.top() - tile.sourceRect.top()) * deviceScaleY,
                           (tile.sourceRect.bottom() - sourceRect.bottom()) * deviceScaleY));
         if (remainingMarginPixels <= VectorTilePrefetchMarginPixels) {
-            const AsyncTileRequest prefetch = tileRequest();
-            if (!retainedTileCoversRequest(prefetch))
-                requestAsyncVectorTile(prefetch);
+            // The in-flight tile will invalidate its coverage on arrival.
+            // Avoid queueing another overscan rectangle for each pan step.
+            if (activeAsyncRequest && activeAsyncRequest->generation == vectorSourceGeneration
+                && scaleEquivalent(activeAsyncRequest->deviceScaleX, deviceScaleX)
+                && scaleEquivalent(activeAsyncRequest->deviceScaleY, deviceScaleY)
+                && activeAsyncRequest->sourceRect.contains(sourceRect)) {
+                pendingAsyncRequest.reset();
+            } else {
+                const AsyncTileRequest prefetch = tileRequest();
+                if (!retainedTileCoversRequest(prefetch))
+                    requestAsyncVectorTile(prefetch);
+            }
         }
     }
     const bool cacheHit = tileIndex >= 0;
     bool reusedVectorTile = false;
     if (tileIndex < 0) {
-        const AsyncTileRequest request = tileRequest();
-        // A tile already generated for the current device density can cover
-        // the visible rect while a newly exposed tile is being produced. Do
-        // not continuously regenerate that same request; its device-pixel
-        // overscan determines when a pan really needs another request.
-        if (!retainedTileCoversRequest(request)) {
-            requestAsyncVectorTile(request);
-        }
         tileIndex = bestReusableVectorTile(sourceRect, deviceScaleX, deviceScaleY);
         reusedVectorTile = tileIndex >= 0;
+        // During a small zoom-out the filtered tile already supplies every
+        // visible pixel at full density. Rebuild at the final sampling grid
+        // when input settles. Never defer missing coverage or magnification.
+        const auto canDefer = [&] {
+            if (!vectorInteractionActive || !reusedVectorTile || !useVectorPixelGrid)
+                return false;
+            const auto &tile = vectorTiles.at(tileIndex);
+            const auto ratioX = tile.outputImage.width() / tile.sourceRect.width() / deviceScaleX;
+            const auto ratioY = tile.outputImage.height() / tile.sourceRect.height() / deviceScaleY;
+            return tile.sourceRect.contains(sourceRect) && ratioX >= 1 && ratioY >= 1
+                    && ratioX <= 1.125 && ratioY <= 1.125;
+        };
+        if (canDefer()) {
+            deferredVectorRefinement = true;
+        } else {
+            const auto request = tileRequest();
+            if (!retainedTileCoversRequest(request))
+                requestAsyncVectorTile(request);
+        }
         if (tileIndex < 0) {
             // There is no source coverage to transform yet.  The bounded
             // preview keeps the UI responsive until the worker publishes the

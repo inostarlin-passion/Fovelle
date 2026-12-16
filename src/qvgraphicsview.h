@@ -380,8 +380,8 @@ private:
     friend class NativeImagePresentation;
     QVComparison *comparison = nullptr;
     qreal boundedViewZoom(qreal level) const;
-    void panFromInput(QPointF delta, bool trackpad = false);
-    QPointF moveForPan(QPointF delta, bool trackpad);
+    void panFromInput(QPointF delta);
+    QPointF moveForPan(QPointF delta);
     void routeWheel(QWheelEvent *event, const QPoint &viewportPosition);
     void processWheel(QWheelEvent *event, const QPoint &position);
     bool processNativeGesture(QNativeGestureEvent *event, const QPoint &position);

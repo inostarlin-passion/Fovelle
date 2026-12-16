@@ -520,3 +520,46 @@ void ImageLoaderTests::testSvgPanOpaqueTile()
     paint();
     verifyBackground(texturedBackground);
 }
+
+void ImageLoaderTests::testVectorZoomReuse()
+{
+    QTemporaryDir directory;
+    for (bool eps : { false, true }) {
+        QVGraphicsImageItem item;
+        QVERIFY(item.setVectorImage(performanceVectorFixture(directory, eps)));
+        QImage canvas(480, 320, QImage::Format_RGB32);
+        const auto paint = [&](double scale, double x = 500.) {
+            QPainter painter(&canvas);
+            painter.scale(scale, scale);
+            painter.translate(-x, -500.);
+            QStyleOptionGraphicsItem option;
+            option.exposedRect = QRectF(x, 500, 480 / scale, 320 / scale);
+            item.paint(&painter, &option);
+        };
+        paint(2);
+        QTRY_COMPARE_WITH_TIMEOUT(item.vectorTileGenerationCount(), quint64(1), 5000);
+        item.setVectorInteractionActive(true);
+        // Moving into the prefetch margin starts one larger tile. A second
+        // nearby request must not queue a nearly identical replacement.
+        paint(2, 520);
+        QCOMPARE(item.vectorRequestDepth(), 1);
+        paint(2, 524);
+        QCOMPARE(item.vectorRequestDepth(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(item.vectorTileGenerationCount(), quint64(2), 5000);
+        paint(2, 526);
+        QCOMPARE(item.vectorRequestDepth(), 0);
+        paint(1.98);
+        QVERIFY(item.vectorRenderCount() > 0);
+        QCOMPARE(item.vectorRequestDepth(), 0);
+        item.setVectorInteractionActive(false);
+        paint(1.98);
+        QTRY_COMPARE_WITH_TIMEOUT(item.vectorTileGenerationCount(), quint64(3), 5000);
+        paint(1.98);
+        const double density =
+                item.lastVectorRasterSize().width() / item.lastVectorSourceRect().width();
+        QVERIFY(qAbs(density - 1.98) < 1e-8);
+        item.setVectorInteractionActive(true);
+        paint(2.02);
+        QCOMPARE(item.vectorRequestDepth(), 1);
+    }
+}

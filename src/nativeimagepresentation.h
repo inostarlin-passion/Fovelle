@@ -36,6 +36,7 @@ public:
 private:
     friend class QVGraphicsView;
 
+    QTimer *pinchRepaintTimer{ nullptr };
     QTimer *hdrPresentationTimer;
     QTimer *hdrFrameRequestTimer;
     QElapsedTimer hdrInteractionClock;
@@ -54,7 +55,9 @@ private:
     void stageHDRGeometry(const QSize &viewportSize, const QPolygonF &imageCorners);
     void updateHDRRenderer();
     void requestHDRRendererUpdate();
-    void submitTrackpadPan();
+    void submitInteractionGeometry();
+    void pauseProxyForPinch();
+    void resumeProxyAfterPinch();
     void logHDRState(const char *phase) const;
     void applyHDRViewportBackground(Qv::Theme theme);
     void initialize();

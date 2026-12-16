@@ -156,6 +156,7 @@ private:
     std::unique_ptr<QSvgRenderer> svgRenderer;
     QvImage::PDFVectorDocumentPtr pdfDocument;
     bool vectorInteractionActive{ false };
+    bool deferredVectorRefinement{ false };
     quint64 vectorSourceGeneration{ 0 };
     QvAsync::Ticket asyncTileTicket;
     std::optional<AsyncTileRequest> activeAsyncRequest;

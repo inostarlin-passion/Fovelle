@@ -118,6 +118,12 @@ void NativeImagePresentation::clearNativeThumbnailSurface()
 
 void NativeImagePresentation::initialize()
 {
+    pinchRepaintTimer = new QTimer(this);
+    pinchRepaintTimer->setSingleShot(true);
+    pinchRepaintTimer->setInterval(50);
+    connect(pinchRepaintTimer, &QTimer::timeout, this,
+            [this] { view.viewport()->setUpdatesEnabled(true); });
+
     hdrFrameRequestTimer = new QTimer(this);
     hdrFrameRequestTimer->setSingleShot(true);
     hdrFrameRequestTimer->setInterval(0);
@@ -252,10 +258,35 @@ void NativeImagePresentation::requestHDRRendererUpdate()
         hdrFrameRequestTimer->start();
 }
 
-void NativeImagePresentation::submitTrackpadPan()
+void NativeImagePresentation::pauseProxyForPinch()
 {
-    // Both scrollbar signals feed this zero timer. Waiting another run-loop
-    // turn can miss the current Core Animation commit during momentum.
+    // setTransform invalidates even a NoViewportUpdate view. Only the
+    // hidden Qt proxy can be suspended: the native layers live on the
+    // window, and the scrollbars are siblings of the viewport.
+    if (!hdrActivationCompleted || !hdrRendererActive || imageChangePending
+        || view.viewportUpdateMode() != QGraphicsView::NoViewportUpdate)
+        return;
+    if (!pinchRepaintTimer->isActive()) {
+        if (!view.viewport()->updatesEnabled())
+            return;
+        view.viewport()->setUpdatesEnabled(false);
+    }
+    // A cancelled gesture may never deliver EndNativeGesture.
+    pinchRepaintTimer->start();
+}
+
+void NativeImagePresentation::resumeProxyAfterPinch()
+{
+    if (!pinchRepaintTimer || !pinchRepaintTimer->isActive())
+        return;
+    pinchRepaintTimer->stop();
+    view.viewport()->setUpdatesEnabled(true);
+}
+
+void NativeImagePresentation::submitInteractionGeometry()
+{
+    // Scrollbars and scaling share a zero timer. Consume it only after both
+    // axes and the zoom anchor are final, in time for this run-loop commit.
     if (!hdrFrameRequestTimer->isActive() || imageChangePending || !hdrActivationCompleted
         || !hdrLayoutReady || !hdrRendererActive || !renderer)
         return;
@@ -443,6 +474,7 @@ void NativeImagePresentation::updateQtProxyVisibility()
 
 void NativeImagePresentation::prepareImageChange()
 {
+    resumeProxyAfterPinch();
     imageChangePending = true;
     imageCommitRequested = false;
     view.loadedPixmapItem->setVisible(false);

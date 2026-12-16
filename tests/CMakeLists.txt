@@ -137,6 +137,11 @@ set_tests_properties(FovelleOpenUrlAudit PROPERTIES
 
 add_test(NAME FovellePerformanceCatalog
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/interaction_performance.py --check-catalog)
+add_test(NAME FovellePerformanceFrameStatistics
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_interaction_frames.py)
+add_test(NAME FovellePerformanceVectorReuse COMMAND fovelle_tests testVectorZoomReuse)
+set_tests_properties(FovellePerformanceVectorReuse PROPERTIES RUN_SERIAL TRUE LABELS "vector;performance"
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=ImageLoaderTests")
 add_test(NAME FovellePerformanceContracts
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/performance_contract.py)
 add_test(NAME FovellePreloadScenarios COMMAND fovelle_imageloader_lifecycle_tests
@@ -150,7 +155,7 @@ add_test(NAME FovellePreloadVisible COMMAND fovelle_tests testPreloadVisibleLate
 set_tests_properties(FovellePreloadVisible PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovelleGestureBursts COMMAND fovelle_tests testGestureBursts
-    testTrackpadPan testCompareTrackpadPan -v1)
+    testInteractionFrames testTrackpadPan testCompareTrackpadPan -v1)
 set_tests_properties(FovelleGestureBursts PROPERTIES RUN_SERIAL TRUE LABELS "viewport;performance"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
