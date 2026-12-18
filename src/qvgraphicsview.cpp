@@ -31,6 +31,12 @@
 namespace {
 constexpr int constraintDelay = 500;
 
+bool tracePan()
+{
+    static const bool enabled = qEnvironmentVariableIsSet("FOVELLE_PAN_TRACE");
+    return enabled;
+}
+
 // Restarting a running QTimer unregisters it on every input. Keep one
 // wakeup and recheck the quiet period against the most recent request.
 void scheduleAfterInput(QTimer *timer, QElapsedTimer &lastInput)
@@ -231,6 +237,8 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
     scene->addItem(loadedPixmapItem);
 
     presentation->initialize();
+    connect(scrollHelper, &ScrollHelper::fractionalOffsetChanged, this,
+            &QVGraphicsView::updatePanOffset);
     const auto viewportScrollChanged = [this]() {
         // Keep fullscreen preservation tied to user-visible viewport changes,
         // but do not infer user input from valueChanged alone: QAbstractScrollArea
@@ -425,6 +433,8 @@ void QVGraphicsView::paintEvent(QPaintEvent *event)
     handleDpiAdjustmentChange();
 
     QGraphicsView::paintEvent(event);
+    if (tracePan() && !presentation->hdrActivationCompleted)
+        qInfo() << qSetRealNumberPrecision(16) << "FOVELLE_QT_PAINT" << this << imageViewportRect();
     const double paintMilliseconds =
             logSDRPerformance ? paintTimer.nsecsElapsed() / 1000000.0 : 0.0;
 
@@ -892,6 +902,9 @@ void QVGraphicsView::routeWheel(QWheelEvent *event, const QPoint &viewportPositi
 void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
 {
     const QInputDevice *device = event->device();
+    if (tracePan())
+        qInfo() << "FOVELLE_QT_WHEEL ms=" << event->timestamp() << "pixels=" << event->pixelDelta()
+                << "angles=" << event->angleDelta() << "phase=" << event->phase();
     logViewportState("wheel-before");
     if (qEnvironmentVariableIsSet("FOVELLE_DIAGNOSTIC_LOG")) {
         qInfo().noquote() << "FOVELLE_WHEEL"
@@ -918,15 +931,8 @@ void QVGraphicsView::processWheel(QWheelEvent *event, const QPoint &eventPos)
                 return angle / 2.0;
             return pixel;
         };
-        QPointF trackpadDelta(axis(pixels.x(), angles.x()), axis(pixels.y(), angles.y()));
-        if (event->modifiers().testFlag(Qt::ShiftModifier))
-            trackpadDelta = trackpadDelta.transposed();
-        if (!trackpadDelta.isNull()) {
-            cancelPostLayoutZoomAnchor();
-            panFromInput(
-                    ViewportInput::nativeGesturePanScrollDelta(trackpadDelta, isRightToLeft()));
-            scheduleAfterInput(constrainBoundsTimer, lastConstraintRequest);
-        }
+        trackpadPan({ axis(pixels.x(), angles.x()), axis(pixels.y(), angles.y()) },
+                    event->modifiers().testFlag(Qt::ShiftModifier));
         event->accept();
         logViewportState("wheel-trackpad-pan");
         return;
@@ -1724,6 +1730,40 @@ void QVGraphicsView::cancelComparisonInput()
     scrollHelper->resetRounding();
 }
 
+void QVGraphicsView::trackpadPan(QPointF delta, bool shift)
+{
+    if (delta.isNull())
+        return;
+    cancelPostLayoutZoomAnchor();
+    panFromInput(ViewportInput::nativeGesturePanScrollDelta(shift ? delta.transposed() : delta,
+                                                            isRightToLeft()));
+    scheduleAfterInput(constrainBoundsTimer, lastConstraintRequest);
+}
+
+QPointF QVGraphicsView::panOffset() const
+{
+    static const bool integerPan = qEnvironmentVariableIsSet("FOVELLE_INTEGER_PAN");
+    const auto r = scrollHelper->fractionalOffset();
+    return integerPan ? QPointF() : QPointF(-r.x() * getRtlFlip(), -r.y());
+}
+
+void QVGraphicsView::updatePanOffset()
+{
+    // setPos moves the entire item, including its exposed rect and vector
+    // tile grid. Map the viewport displacement through the linear part only.
+    const auto inverse = transform().inverted();
+    const auto offset = panOffset();
+    loadedPixmapItem->setPos(QPointF(offset.x() * inverse.m11() + offset.y() * inverse.m21(),
+                                     offset.x() * inverse.m12() + offset.y() * inverse.m22()));
+    if (!presentation->hdrActivationCompleted) {
+        setVectorInteractionPresentation(true);
+        viewport()->update();
+    } else {
+        presentation->hdrScrollInteractionClock.restart();
+        presentation->requestHDRRendererUpdate();
+    }
+}
+
 void QVGraphicsView::panFromInput(QPointF delta)
 {
     if (comparison)
@@ -1735,18 +1775,15 @@ void QVGraphicsView::panFromInput(QPointF delta)
 QPointF QVGraphicsView::moveForPan(QPointF delta)
 {
     zoomRemainder.reset();
-    if (!presentation->hdrActivationCompleted)
-        return scrollHelper->move(delta);
-
-    // ScrollHelper returns fractional motion even when rounding leaves both
-    // scrollbars unchanged. Only submit the final, visible two-axis change.
-    const auto position = [this] {
-        return QPoint(horizontalScrollBar()->value(), verticalScrollBar()->value());
-    };
-    const QPoint before = position();
     const QPointF used = scrollHelper->move(delta);
-    if (position() != before)
+    // A fractional-only move has no scrollbar signal, but updatePanOffset
+    // also arms the shared geometry request. Flush once after both axes.
+    if (!used.isNull() && presentation->hdrActivationCompleted)
         presentation->submitInteractionGeometry();
+    if (tracePan())
+        qInfo() << qSetRealNumberPrecision(16) << "FOVELLE_PAN" << this << "input=" << delta
+                << "used=" << used << "position=" << scrollHelper->visualPosition()
+                << "offset=" << panOffset();
     return used;
 }
 
@@ -2805,6 +2842,8 @@ void QVGraphicsView::setTransformScale(const qreal value)
 void QVGraphicsView::setTransformWithNormalization(const QTransform &matrix)
 {
     setTransform(normalizeTransformOrigin(matrix, imageSceneRect().size()));
+    if (!panOffset().isNull())
+        updatePanOffset();
 }
 
 void QVGraphicsView::logViewportState(const char *phase) const
@@ -2839,7 +2878,7 @@ QPolygonF QVGraphicsView::getHDRViewportCorners() const
     const QPolygonF sourceCorners{ QPointF(0.0, 0.0), QPointF(sourceSize.width(), 0.0),
                                    QPointF(sourceSize.width(), sourceSize.height()),
                                    QPointF(0.0, sourceSize.height()) };
-    return viewportTransform().map(sourceCorners);
+    return viewportTransform().map(sourceCorners).translated(panOffset());
 }
 
 QTransform QVGraphicsView::getUnspecializedTransform() const

@@ -14,6 +14,7 @@ add_executable(fovelle_tests
     native_titlebar_probe.mm
     native_color_fixtures.mm
     performance_display_probe.mm
+    trackpad_input.mm
     $<TARGET_OBJECTS:fovelle_resources>
 )
 target_link_libraries(fovelle_tests PRIVATE fovelle_ui Qt${QT_VERSION_MAJOR}::Test
@@ -165,10 +166,8 @@ set_tests_properties(FovelleNativeZoomUpdateBudget PROPERTIES RUN_SERIAL TRUE
 
 add_executable(fovelle_scrollhelper_tests tst_scrollhelper.cpp)
 target_link_libraries(fovelle_scrollhelper_tests PRIVATE fovelle_viewport Qt${QT_VERSION_MAJOR}::Test)
-if(FOVELLE_EXTENDED_TESTS)
-    add_test(NAME FovelleScrollHelper COMMAND fovelle_scrollhelper_tests)
-    set_tests_properties(FovelleScrollHelper PROPERTIES LABELS architecture TIMEOUT 0)
-endif()
+add_test(NAME FovelleScrollHelper COMMAND fovelle_scrollhelper_tests)
+set_tests_properties(FovelleScrollHelper PROPERTIES LABELS "architecture;viewport" TIMEOUT 0)
 
 # This is an opt-in system-level reproduction driver. Unlike the QtTest target
 # above, it launches the real app and posts a fixed CoreGraphics HID drag
@@ -288,7 +287,7 @@ set_tests_properties(FovelleHDRNavigation PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
 add_test(NAME FovelleHDRInteractionStatic
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hdr_interaction_static.py)
 add_test(NAME FovelleHDRInteractionDynamic COMMAND fovelle_tests
-    testDisplayFrameRatePolicy testHDRPanCoalescesAndParks testHDRSettledSurfacePanAndRetarget
+    testPresentationTiming testDisplayFrameRatePolicy testHDRPanCoalescesAndParks testHDRSettledSurfacePanAndRetarget
     testHDRSettledSurfaceReusesTextureBudget testHDRBrightnessWaitsForStableHeadroom
     testHDRBrightnessFollowsRisingHeadroom
     testHDRPresentationBudgetIsBounded testHDRBrightnessRepeatsAfterStall

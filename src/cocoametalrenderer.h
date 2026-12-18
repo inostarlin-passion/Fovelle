@@ -110,7 +110,14 @@ struct HDRRendererDiagnostics
     quint64 deferredDisplayLinkCallbackCount{ 0 };
     quint64 requestedRenderGeneration{ 0 };
     quint64 submittedRenderGeneration{ 0 };
+    // Geometry acknowledgement includes compositor commits and drawable
+    // callbacks without a display time. Only confirmed drawables count as frames.
     quint64 presentedRenderGeneration{ 0 };
+    quint64 submittedFrameCount{ 0 };
+    quint64 zeroPresentedTimeCount{ 0 };
+    double lastSubmittedTimestamp{ 0 };
+    double lastCallbackTimestamp{ 0 };
+    double lastReportedPresentedTime{ 0 };
     quint64 presentedFrameCount{ 0 };
     quint64 missedTargetDeadlineCount{ 0 };
     quint64 navigationOverlayUpdateCount{ 0 };

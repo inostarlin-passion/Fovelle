@@ -23,11 +23,18 @@ public:
 
     enum class Motion { Pan, Layout };
     QPointF move(QPointF delta, Motion motion = Motion::Pan);
-    void resetRounding() { lastMoveRoundingError = { }; }
+    void resetRounding();
+    QPointF visualPosition() const;
+    QPointF fractionalOffset() const;
 
     void constrain();
 
+signals:
+    void fractionalOffsetChanged();
+
 private:
+    void setRemainder(QPointF remainder);
+    bool moving = false;
     static void calculateScrollRange(int contentDimension, int viewportDimension, int offset,
                                      bool shouldCenter, int &minValue, int &maxValue);
 

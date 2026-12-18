@@ -1,5 +1,6 @@
 #include "scrollhelper.h"
 #include <cmath>
+#include <QScopedValueRollback>
 
 ScrollHelper::ScrollHelper(QAbstractScrollArea *parent, GetParametersCallback getParametersCallback)
     : QObject(parent)
@@ -7,6 +8,39 @@ ScrollHelper::ScrollHelper(QAbstractScrollArea *parent, GetParametersCallback ge
     hScrollBar = parent->horizontalScrollBar();
     vScrollBar = parent->verticalScrollBar();
     this->getParametersCallback = getParametersCallback;
+    // External positions (scrollbar drag, restored session, range clamp)
+    // replace the fractional position on that axis.
+    connect(hScrollBar, &QScrollBar::valueChanged, this, [this] {
+        if (!moving)
+            setRemainder({ 0, lastMoveRoundingError.y() });
+    });
+    connect(vScrollBar, &QScrollBar::valueChanged, this, [this] {
+        if (!moving)
+            setRemainder({ lastMoveRoundingError.x(), 0 });
+    });
+}
+
+QPointF ScrollHelper::fractionalOffset() const
+{
+    return lastMotion == Motion::Pan ? lastMoveRoundingError : QPointF();
+}
+
+QPointF ScrollHelper::visualPosition() const
+{
+    return QPointF(hScrollBar->value(), vScrollBar->value()) + fractionalOffset();
+}
+
+void ScrollHelper::resetRounding()
+{
+    setRemainder({ });
+}
+
+void ScrollHelper::setRemainder(QPointF remainder)
+{
+    const auto before = fractionalOffset();
+    lastMoveRoundingError = remainder;
+    if (before.x() != fractionalOffset().x() || before.y() != fractionalOffset().y())
+        emit fractionalOffsetChanged();
 }
 
 QPointF ScrollHelper::move(QPointF delta, Motion motion)
@@ -38,10 +72,6 @@ QPointF ScrollHelper::move(QPointF delta, Motion motion)
         hMax = qBound(hScrollBar->minimum(), hMax, hScrollBar->maximum());
         vMin = qBound(vScrollBar->minimum(), vMin, vScrollBar->maximum());
         vMax = qBound(vScrollBar->minimum(), vMax, vScrollBar->maximum());
-        if (hMin == hMax)
-            lastMoveRoundingError.setX(0);
-        if (vMin == vMax)
-            lastMoveRoundingError.setY(0);
     }
     const QPoint position(hScrollBar->value(), vScrollBar->value());
     const QPointF scrollLocation = position + lastMoveRoundingError;
@@ -50,6 +80,12 @@ QPointF ScrollHelper::move(QPointF delta, Motion motion)
     if (p.shouldConstrain) {
         scrollDeltaX = calculateScrollDelta(scrollLocation.x(), hMin, hMax, scrollDeltaX);
         scrollDeltaY = calculateScrollDelta(scrollLocation.y(), vMin, vMax, scrollDeltaY);
+    }
+    if (motion == Motion::Pan) {
+        scrollDeltaX = calculateScrollDelta(scrollLocation.x(), hScrollBar->minimum(),
+                                            hScrollBar->maximum(), scrollDeltaX);
+        scrollDeltaY = calculateScrollDelta(scrollLocation.y(), vScrollBar->minimum(),
+                                            vScrollBar->maximum(), scrollDeltaY);
     }
     const QPointF applied(scrollDeltaX, scrollDeltaY);
     const QPointF pending = applied + lastMoveRoundingError;
@@ -65,9 +101,10 @@ QPointF ScrollHelper::move(QPointF delta, Motion motion)
     };
     const QPoint next(target(position.x(), scrollDeltaX, pending.x()),
                       target(position.y(), scrollDeltaY, pending.y()));
-    lastMoveRoundingError = pending - (QPointF(next) - position);
+    QScopedValueRollback<bool> writing(moving, true);
     hScrollBar->setValue(next.x());
     vScrollBar->setValue(next.y());
+    setRemainder(pending - (QPointF(next) - position));
     return applied;
 }
 

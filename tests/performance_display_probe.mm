@@ -216,8 +216,8 @@ bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
     NSView *view = reinterpret_cast<NSView *>(windowId);
     int index = 0;
     QEventLoop loop;
-    const float hz = view.window.screen.maximumFramesPerSecond;
     const auto mode = qgetenv("FOVELLE_TRACKPAD_PACING");
+    const float hz = mode == "native60" ? 60 : view.window.screen.maximumFramesPerSecond;
     const bool busy = mode == "busy";
     auto step = [&] {
         // Queue other main-thread work ahead of any zero timers armed by the input.

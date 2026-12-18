@@ -376,6 +376,11 @@ private:
         bool hasAnchor{ false };
     };
 
+    friend class CocoaTrackpad;
+    void trackpadPan(QPointF delta, bool shift);
+    QPointF panOffset() const;
+    void updatePanOffset();
+
     friend class QVComparison;
     friend class NativeImagePresentation;
     QVComparison *comparison = nullptr;

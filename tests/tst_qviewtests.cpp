@@ -127,7 +127,11 @@
 #include "nativedialogs.h"
 
 #include "native_titlebar_probe.h"
+#include "presentationtiming.h"
 #include "scoped_hdr_test_display.h"
+
+bool sendScrollSample(QWidget *widget, QPointF delta, Qt::ScrollPhase phase, bool shift = false,
+                      bool cancel = false, bool precise = true);
 
 namespace {
 QStringList *capturedNativeDialogMessages = nullptr;
@@ -317,6 +321,20 @@ private slots:
     void testHDRBrightnessPreservesEndpointColors();
     void testHDRBrightnessLinearLightPixels();
     void testHDRBrightnessNativePresentation();
+    void testPresentationTiming()
+    {
+        PresentationTiming timing;
+        QVERIFY(timing.record(1.0, 1.01));
+        QVERIFY(!timing.record(0.0, 1.02));
+        QCOMPARE(timing.zeroPresentedTimeCount.load(), 1ULL);
+        QCOMPARE(timing.lastCallbackTimestamp.load(), 1.02);
+        QCOMPARE(timing.lastReportedPresentedTime.load(), 0.);
+        QCOMPARE(timing.lastPresentedTime.load(), 1.);
+        QCOMPARE(timing.presentedFrameCount.load(), 1ULL);
+        QVERIFY(timing.record(1.025, 1.03));
+        QCOMPARE(timing.presentedFrameCount.load(), 2ULL);
+        QCOMPARE(timing.lastPresentedIntervalMilliseconds.load(), 25.);
+    }
     void testHDRPanCoalescesAndParks_data();
     void testHDRPanCoalescesAndParks();
     void testHDRSettledSurfacePanAndRetarget_data();
@@ -3465,7 +3483,7 @@ void HDRPolicyTests::testHDRPanCoalescesAndParks()
     QCOMPARE(before.requestedFrameRatePreferred, rate);
 
     QPolygonF last = image;
-    last.translate(-36, -21);
+    last.translate(-36.25, -21.125);
     if (interruptPacing)
         qputenv("FOVELLE_TEST_INTERRUPT_HDR_DISPLAY_LINK", "1");
     renderer.render(viewport.size(), image.translated(-12, -7), 1.0, true);
@@ -3489,6 +3507,10 @@ void HDRPolicyTests::testHDRPanCoalescesAndParks()
     const auto parked = renderer.diagnostics();
     QCOMPARE(parked.presentedRenderGeneration, requested);
     QCOMPARE(parked.renderCount, after.renderCount);
+    QVERIFY(parked.submittedFrameCount
+            >= parked.presentedFrameCount + parked.zeroPresentedTimeCount);
+    QVERIFY(parked.lastSubmittedTimestamp > 0);
+    QVERIFY(parked.lastCallbackTimestamp > 0);
 }
 
 void HDRPolicyTests::testHDRSettledSurfacePanAndRetarget_data()

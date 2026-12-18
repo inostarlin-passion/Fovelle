@@ -1,4 +1,5 @@
 #include "cocoametalrenderer.h"
+#include "presentationtiming.h"
 #include "imagedecoding.h"
 #include "cocoahdr.h"
 #include "cocoaimagerendering_p.h"
@@ -233,14 +234,13 @@ struct HDRBrightnessRamp
     double elapsedMilliseconds{ 0.0 };
 };
 
-struct HDRFrameFlowState
+struct HDRFrameFlowState : PresentationTiming
 {
     std::atomic<int> framesInFlight{ 0 };
-    std::atomic<quint64> presentedFrameCount{ 0 };
     std::atomic<quint64> presentedRenderGeneration{ 0 };
     std::atomic<quint64> missedTargetDeadlineCount{ 0 };
-    std::atomic<double> lastPresentedTime{ 0.0 };
     std::atomic<float> presentedBrightnessProgress{ 0.0F };
+    std::atomic<float> confirmedBrightness{ 0.0F };
     std::atomic<float> presentedHeadroom{ 1.0F };
     std::atomic<double> firstPresentedTime{ 0.0 };
     std::atomic<float> firstPresentedHeadroom{ 1.0F };
@@ -250,7 +250,6 @@ struct HDRFrameFlowState
     std::atomic<quint64> presentedIntermediateBrightnessFrames{ 0 };
     std::atomic<quint64> presentedIntermediateBlendFrames{ 0 };
     std::atomic<double> lastGPUExecutionMilliseconds{ 0.0 };
-    std::atomic<double> lastPresentedIntervalMilliseconds{ 0.0 };
     std::atomic<double> lastRequestToPresentationMilliseconds{ 0.0 };
     std::atomic<double> maximumInteractiveRenderMilliseconds{ 0.0 };
     std::atomic<double> maximumInteractiveGPUExecutionMilliseconds{ 0.0 };
@@ -2016,6 +2015,12 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.hdrPrepared = presentationState->hdrPrepared;
         state.framesInFlight = frameFlow ? frameFlow->framesInFlight.load() : 0;
         state.frameInFlight = state.framesInFlight > 0;
+        state.submittedFrameCount = frameFlow ? frameFlow->submittedFrameCount.load() : 0;
+        state.zeroPresentedTimeCount = frameFlow ? frameFlow->zeroPresentedTimeCount.load() : 0;
+        state.lastSubmittedTimestamp = frameFlow ? frameFlow->lastSubmittedTimestamp.load() : 0;
+        state.lastCallbackTimestamp = frameFlow ? frameFlow->lastCallbackTimestamp.load() : 0;
+        state.lastReportedPresentedTime =
+                frameFlow ? frameFlow->lastReportedPresentedTime.load() : 0;
         state.presentedFrameCount = frameFlow ? frameFlow->presentedFrameCount.load() : 0;
         state.presentedRenderGeneration =
                 frameFlow ? frameFlow->presentedRenderGeneration.load() : 0;
@@ -2489,6 +2494,15 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
     }
 
+    void traceGeometry(quint64 generation, const QPolygonF &corners) const
+    {
+        static const bool trace = qEnvironmentVariableIsSet("FOVELLE_PAN_TRACE");
+        if (trace)
+            qInfo() << qSetRealNumberPrecision(16) << "FOVELLE_COMMIT" << viewport
+                    << "time=" << CACurrentMediaTime() << "generation=" << generation
+                    << "origin=" << corners.first();
+    }
+
     void render(const QSize &viewportSize, const QPolygonF &corners, const qreal linearProgress,
                 const bool interactive)
     {
@@ -2517,25 +2531,17 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             revealPersistentSDRTileSurface(corners);
             [CATransaction commit];
             const double elapsedMilliseconds = geometryTimer.nsecsElapsed() / 1000000.0;
-            const double now = CACurrentMediaTime();
+            traceGeometry(geometryGeneration, corners);
             state.submittedRenderGeneration = geometryGeneration;
             state.lastRenderMilliseconds = elapsedMilliseconds;
             state.lastGPUExecutionMilliseconds = 0.0;
-            state.lastRequestToPresentationMilliseconds = elapsedMilliseconds;
             ++state.renderCount;
             if (interactive)
                 ++state.compositorInteractiveSubmissionCount;
             if (frameFlow) {
-                // These timestamps acknowledge a Core Animation transaction
-                // commit. Only Metal drawables supply actual presentation time.
-                const double previous = frameFlow->lastPresentedTime.exchange(now);
-                frameFlow->lastPresentedIntervalMilliseconds.store(
-                        previous > 0.0 ? (now - previous) * 1000.0 : 0.0);
-                frameFlow->lastRequestToPresentationMilliseconds.store(elapsedMilliseconds);
-                frameFlow->lastGPUExecutionMilliseconds.store(0.0);
+                // The transaction acknowledges geometry only. No drawable
+                // exists from which to obtain a presentation timestamp.
                 frameFlow->presentedRenderGeneration.store(geometryGeneration);
-                frameFlow->presentedFrameCount.fetch_add(1);
-                frameFlow->sdrAuthoritativePresentedFrameCount.fetch_add(1);
                 if (interactive)
                     updateAtomicMaximum(frameFlow->maximumInteractiveRenderMilliseconds,
                                         elapsedMilliseconds);
@@ -2562,6 +2568,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             ++state.renderRequestCount;
             const quint64 geometryGeneration = ++state.requestedRenderGeneration;
             updatePersistentSurfaceGeometry(viewportSize, corners, geometryGeneration);
+            traceGeometry(geometryGeneration, corners);
             state.lastRenderMilliseconds = geometryTimer.nsecsElapsed() / 1000000.0;
             ++state.renderCount;
             if (interactive)
@@ -2650,6 +2657,12 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 #endif
         ++state.displayLinkCallbackCount;
         lastDisplayLinkUpdate = CACurrentMediaTime();
+        static const bool trace = qEnvironmentVariableIsSet("FOVELLE_PAN_TRACE");
+        if (trace)
+            qInfo() << qSetRealNumberPrecision(16) << "FOVELLE_DISPLAY_LINK" << viewport
+                    << "time=" << lastDisplayLinkUpdate << "target=" << update.targetTimestamp
+                    << "pending=" << renderPending << "generation=" << pendingRenderGeneration
+                    << "in_flight=" << frameFlow->framesInFlight.load();
         const bool keepAlive = interactiveKeepAliveUntil > lastDisplayLinkUpdate;
         if (!renderPending) {
             if (!keepAlive)
@@ -2746,8 +2759,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     {
         state.targetHeadroom = 1.0F;
         state.transitionProgress = imageIsHDR ? 0.0F : 1.0F;
-        const double firstPresentedAt = frameFlow->firstPresentedTime.load();
-        if (!imageIsHDR || !presentationState->firstFramePresented || firstPresentedAt <= 0.0)
+        if (!imageIsHDR || !presentationState->firstFramePresented
+            || frameFlow->lastCallbackTimestamp.load() <= 0.0)
             return;
 
         const float target = displayTargetHeadroom();
@@ -2951,39 +2964,49 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 }
                 const bool presentationLogging =
                         qEnvironmentVariableIsSet("FOVELLE_HDR_DIAGNOSTIC_LOG")
-                        || qEnvironmentVariableIsSet("FOVELLE_HDR_PRESENTATION_LOG");
+                        || qEnvironmentVariableIsSet("FOVELLE_HDR_PRESENTATION_LOG")
+                        || qEnvironmentVariableIsSet("FOVELLE_PAN_TRACE");
                 [drawable addPresentedHandler:^(id<MTLDrawable> presentedDrawable) {
                     if (!submittedFlow)
                         return;
-                    const double reportedPresentedTime = presentedDrawable.presentedTime;
-                    // Some CAMetalDrawable implementations report zero even
-                    // inside addPresentedHandler. The handler invocation itself
-                    // is the documented post-presentation observation point,
-                    // so use its monotonic timestamp as the auditable fallback.
-                    const double presentedTime = reportedPresentedTime > 0.0 ? reportedPresentedTime
-                                                                             : CACurrentMediaTime();
+                    const double presentedTime = presentedDrawable.presentedTime;
+                    const double callbackTime = CACurrentMediaTime();
+                    const quint64 presentedCount =
+                            submittedFlow->record(presentedTime, callbackTime);
+                    if (presentationLogging)
+                        std::fprintf(stderr,
+                                     "FOVELLE_DRAWABLE generation=%llu request=%.9f "
+                                     "target=%.9f submit=%.9f callback=%.9f reported=%.9f\n",
+                                     static_cast<unsigned long long>(renderGeneration),
+                                     requestTimestamp, targetTimestamp,
+                                     presentationCallTimestamp->load(), callbackTime,
+                                     presentedTime);
+                    // Recovery layers may acknowledge every drawable with a
+                    // zero time. Keep lifecycle progress independent of FPS
+                    // so the watchdog doesn't resubmit the same geometry forever.
+                    updateAtomicMaximum(submittedFlow->presentedRenderGeneration, renderGeneration);
                     submittedFlow->presentedHeadroom.store(submittedHeadroom);
                     submittedFlow->presentedHDRBlend.store(submittedHDRBlend);
-                    const double previousTime =
-                            submittedFlow->lastPresentedTime.exchange(presentedTime);
+                    submittedFlow->presentedBrightnessProgress.store(submittedBrightness);
+                    const bool missedDeadline = targetTimestamp > 0.0
+                            && presentationCallTimestamp->load() > targetTimestamp;
+                    if (missedDeadline)
+                        submittedFlow->missedTargetDeadlineCount.fetch_add(1);
+                    if (!presentedCount)
+                        return;
                     const double intervalMilliseconds =
-                            previousTime > 0.0 ? (presentedTime - previousTime) * 1000.0 : 0.0;
+                            submittedFlow->lastPresentedIntervalMilliseconds.load();
                     const double requestToPresentationMilliseconds =
                             std::max(0.0, (presentedTime - requestTimestamp) * 1000.0);
-                    submittedFlow->lastPresentedIntervalMilliseconds.store(intervalMilliseconds);
                     submittedFlow->lastRequestToPresentationMilliseconds.store(
                             requestToPresentationMilliseconds);
-                    const quint64 presentedCount =
-                            submittedFlow->presentedFrameCount.fetch_add(1) + 1;
                     if (presentedCount == 1) {
                         submittedFlow->firstPresentedTime.store(presentedTime);
                         submittedFlow->firstPresentedHeadroom.store(submittedHeadroom);
                         submittedFlow->firstPresentedHDRBlend.store(submittedHDRBlend);
                     }
-                    updateAtomicMaximum(submittedFlow->presentedRenderGeneration, renderGeneration);
                     const float previousBrightness =
-                            submittedFlow->presentedBrightnessProgress.exchange(
-                                    submittedBrightness);
+                            submittedFlow->confirmedBrightness.exchange(submittedBrightness);
                     if (presentedCount > 1)
                         updateAtomicMaximum(submittedFlow->maximumPresentedBrightnessStep,
                                             std::abs(submittedBrightness - previousBrightness));
@@ -2993,11 +3016,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                         submittedFlow->presentedIntermediateBlendFrames.fetch_add(1);
                     if (usesAuthoritativeSDRFrame)
                         submittedFlow->sdrAuthoritativePresentedFrameCount.fetch_add(1);
-                    const double presentationCallTime = presentationCallTimestamp->load();
-                    const bool missedDeadline =
-                            targetTimestamp > 0.0 && presentationCallTime > targetTimestamp;
-                    if (missedDeadline)
-                        submittedFlow->missedTargetDeadlineCount.fetch_add(1);
 #ifdef FOVELLE_HDR_SURFACE_TESTING
                     if (pixelSamples) {
                         std::array<double, sampleCount> peak;
@@ -3078,7 +3096,12 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 // CAMetalDisplayLink must use ordinary present; targetTimestamp
                 // is the deadline by which present needs to be called, not a
                 // time to pass to a timed-presentation selector.
-                presentationCallTimestamp->store(CACurrentMediaTime());
+                const double submittedAt = CACurrentMediaTime();
+                presentationCallTimestamp->store(submittedAt);
+                if (submittedFlow) {
+                    submittedFlow->lastSubmittedTimestamp.store(submittedAt);
+                    ++submittedFlow->submittedFrameCount;
+                }
                 [encodedCommandBuffer presentDrawable:encodedDrawable];
                 [encodedCommandBuffer commit];
                 const double elapsedMilliseconds = timer.nsecsElapsed() / 1000000.0;

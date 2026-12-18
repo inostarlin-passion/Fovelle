@@ -38,6 +38,7 @@ macx:SOURCES += \
     $$PWD/cocoaimagedecoder.mm \
     $$PWD/cocoaimageutils.mm \
     $$PWD/cocoametalrenderer.mm \
+    $$PWD/cocoatrackpad.mm \
     $$PWD/cocoawindow.mm \
     $$PWD/heifsequence.mm \
     $$PWD/rawpreview.mm

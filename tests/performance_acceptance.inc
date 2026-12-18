@@ -8,11 +8,14 @@ class InteractionPaintCounter final : public QObject
 {
 public:
     int paints = 0;
+    int wheels = 0;
 
     bool eventFilter(QObject *object, QEvent *event) override
     {
         if (event->type() == QEvent::Paint)
             ++paints;
+        if (event->type() == QEvent::Wheel)
+            ++wheels;
         return QObject::eventFilter(object, event);
     }
 };
@@ -355,11 +358,50 @@ static void runGestureCase(const QString &backend, GestureCase mode)
                                      5000);
         const auto level = view->getZoomLevel();
         const QRectF source(QPointF(), details.loadedPixmapSize);
+        const auto itemBounds = [&] {
+            return view->viewportTransform().mapRect(
+                    view->scene()->items().first()->sceneBoundingRect());
+        };
+        const auto bounds = [&] { return native ? state().submittedImageBounds : itemBounds(); };
+        auto *port = view->viewport();
+        const auto origin = view->viewportTransform().mapRect(source).topLeft();
+        const auto generation = state().compositorGeometryUpdateCount;
+        QVERIFY(!sendScrollSample(port, { 1, 1 }, Qt::NoScrollPhase));
+        QVERIFY(!sendScrollSample(port, { 1, 1 }, Qt::ScrollBegin, false, false, false));
+        QVERIFY(!sendScrollSample(x, { 1, 1 }, Qt::ScrollBegin));
+        InteractionPaintCounter deliveries;
+        port->installEventFilter(&deliveries);
+        const QPointF step(.4, -.1);
+        for (int i = 1; i <= 6; ++i) {
+            QVERIFY(sendScrollSample(port, step, i == 1 ? Qt::ScrollBegin : Qt::ScrollUpdate,
+                                     true));
+            QCOMPARE(bounds().topLeft(), origin + step.transposed() * i);
+            if (native)
+                QCOMPARE(state().compositorGeometryUpdateCount, generation + i);
+        }
+        QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd, true));
+        QVERIFY(sendScrollSample(port, -step * 6, Qt::ScrollMomentum));
+        QCOMPARE(bounds().topLeft(), origin);
+        QVERIFY(sendScrollSample(port, { 9, 3 }, Qt::ScrollEnd, false, true));
+        QCOMPARE(bounds().topLeft(), origin);
+        QCOMPARE(view->getZoomLevel(), level);
+        // Allow the delayed constraint and vector refinement to run with a
+        // non-integral final position, then reverse it on the next gesture.
+        const QPointF tail(.25, -.25);
+        QVERIFY(sendScrollSample(port, tail, Qt::ScrollBegin));
+        QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+        QTest::qWait(550);
+        QCOMPARE(bounds().topLeft(), origin + tail);
+        QVERIFY(sendScrollSample(port, -tail, Qt::ScrollBegin));
+        QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+        QCOMPARE(bounds().topLeft(), origin);
+        QCOMPARE(deliveries.wheels, 0);
+        if (backend == "sdr") {
+            QCOMPARE(state().presentedFrameCount, 0ULL);
+            QCOMPARE(state().submittedFrameCount, 0ULL);
+        }
         const auto submitted = [&] {
-            return view->getZoomLevel() == level
-                    && (!native
-                        || state().submittedImageBounds
-                                == view->viewportTransform().mapRect(source));
+            return view->getZoomLevel() == level && (!native || bounds() == itemBounds());
         };
         QVERIFY(TrackpadStart::run(*view, backend, submitted));
         return;
@@ -569,7 +611,10 @@ void WindowBehaviorTests::testTrackpadPan()
     }
     InteractionPaintCounter counter;
     view->viewport()->installEventFilter(&counter);
+    const bool fractional = qgetenv("FOVELLE_TRACKPAD_PACING").startsWith("native");
     const int steps = paced ? 108 : 24;
+    const auto origin = state().submittedImageBounds;
+    QPointF displacement;
     int late[2] = { };
     QList<double> inputs[2];
     bool moved = true;
@@ -582,13 +627,26 @@ void WindowBehaviorTests::testTrackpadPan()
         const QPoint delta(-speed, -qMax(1, speed / 3));
         const auto start = position();
         const auto generation = state().compositorGeometryUpdateCount;
-        moved &= wheel(phase ? Qt::ScrollMomentum : Qt::ScrollUpdate, delta);
-        moved &= position() == start - delta && view->getZoomLevel() == zoom;
+        const auto stage = phase ? Qt::ScrollMomentum : Qt::ScrollUpdate;
+        if (fractional) {
+            const QPointF precise = phase ? QPointF(-.5, .25) : QPointF(-.25, -.5);
+            moved &= sendScrollSample(view->viewport(), precise, stage);
+            displacement += precise;
+        } else {
+            moved &= wheel(stage, delta);
+            moved &= position() == start - delta;
+        }
+        moved &= view->getZoomLevel() == zoom;
         const auto after = state();
         late[phase] += after.compositorGeometryUpdateCount != generation + 1;
-        boundsMatch &= after.submittedImageBounds == view->viewportTransform().mapRect(sourceRect);
+        boundsMatch &= after.submittedImageBounds
+                == (fractional ? origin.translated(displacement)
+                               : view->viewportTransform().mapRect(sourceRect));
     };
-    QVERIFY(wheel(Qt::ScrollBegin, { }));
+    if (fractional)
+        QVERIFY(sendScrollSample(view->viewport(), { }, Qt::ScrollBegin));
+    else
+        QVERIFY(wheel(Qt::ScrollBegin, { }));
     if (paced) {
         QVERIFY(PerformanceDisplayProbe::driveFrames(window.windowHandle()->winId(), steps * 2,
                                                      input));
@@ -598,7 +656,10 @@ void WindowBehaviorTests::testTrackpadPan()
     }
     const auto finalPosition = position();
     const auto submitted = state().compositorGeometryUpdateCount;
-    QVERIFY(wheel(Qt::ScrollEnd, { }));
+    if (fractional)
+        QVERIFY(sendScrollSample(view->viewport(), { }, Qt::ScrollEnd));
+    else
+        QVERIFY(wheel(Qt::ScrollEnd, { }));
     QTest::qWait(120);
     QCOMPARE(position(), finalPosition);
     const auto settled = state();
@@ -611,8 +672,13 @@ void WindowBehaviorTests::testTrackpadPan()
                            qint64(settled.compositorGeometryUpdateCount - submitted) } };
     if (paced) {
         const auto times = probe->changedFrameTimes();
-        const double hz = settled.displayMaximumFramesPerSecond;
-        metrics.insert("display_hz", hz);
+        const double hz = qgetenv("FOVELLE_TRACKPAD_PACING") == "native60"
+                ? 60
+                : settled.displayMaximumFramesPerSecond;
+        metrics.insert("display_hz", settled.displayMaximumFramesPerSecond);
+        metrics.insert("driver_hz", hz);
+        metrics.insert("fractional", fractional);
+        metrics.insert("capture_available", probe->available());
         for (int phase : { 0, 1 }) {
             const QString key = phase ? "momentum" : "update";
             // Only measure steady motion, allowing the preceding phase to drain.
@@ -631,6 +697,11 @@ void WindowBehaviorTests::testTrackpadPan()
     QVERIFY(boundsMatch);
     QCOMPARE(settled.compositorGeometryUpdateCount, submitted);
     QCOMPARE(counter.paints, 0);
+    if (fractional) {
+        QCOMPARE(counter.wheels, 0);
+        QVERIFY(probe->available());
+        QVERIFY(!probe->changedFrameTimes().isEmpty());
+    }
 
     // Some Cocoa sequences start a separate phase for momentum.
     QVERIFY(wheel(Qt::ScrollBegin, { }));

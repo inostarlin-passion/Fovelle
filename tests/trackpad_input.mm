@@ -1,0 +1,95 @@
+#include "cocoatrackpad.h"
+#include <QWidget>
+#include <QWindow>
+#import <AppKit/AppKit.h>
+
+// CGEvent's pixel wheel constructor takes integers. Provide the fractional
+// AppKit properties explicitly and dispatch through the real local monitor.
+@interface FovelleScrollSample : NSEvent {
+@public
+    NSWindow *target;
+    NSPoint point;
+    QPointF delta;
+    NSEventPhase finger, inertia;
+    BOOL precise, shift;
+}
+@end
+
+@implementation FovelleScrollSample
+- (NSEventType)type
+{
+    return NSEventTypeScrollWheel;
+}
+- (NSWindow *)window
+{
+    return target;
+}
+- (NSInteger)windowNumber
+{
+    return target.windowNumber;
+}
+- (NSPoint)locationInWindow
+{
+    return point;
+}
+- (BOOL)hasPreciseScrollingDeltas
+{
+    return precise;
+}
+- (NSEventPhase)phase
+{
+    return finger;
+}
+- (NSEventPhase)momentumPhase
+{
+    return inertia;
+}
+- (NSEventModifierFlags)modifierFlags
+{
+    return shift ? NSEventModifierFlagShift : 0;
+}
+- (CGFloat)scrollingDeltaX
+{
+    return delta.x();
+}
+- (CGFloat)scrollingDeltaY
+{
+    return delta.y();
+}
+- (NSTimeInterval)timestamp
+{
+    return NSProcessInfo.processInfo.systemUptime;
+}
+@end
+
+bool sendScrollSample(QWidget *widget, QPointF delta, Qt::ScrollPhase phase, bool shift,
+                      bool cancel, bool precise)
+{
+    auto *root = widget->window();
+    NSView *view = reinterpret_cast<NSView *>(root->windowHandle()->winId());
+    auto *sample = [[FovelleScrollSample alloc] init];
+    sample->target = view.window;
+    const QPoint p = widget->mapTo(root, widget->rect().center());
+    sample->point = [view convertPoint:NSMakePoint(p.x(), p.y()) toView:nil];
+    sample->delta = delta;
+    sample->precise = precise;
+    sample->shift = shift;
+    if (phase == Qt::ScrollMomentum)
+        sample->inertia = NSEventPhaseChanged;
+    else if (phase == Qt::ScrollBegin)
+        sample->finger = NSEventPhaseBegan;
+    else if (phase == Qt::ScrollUpdate)
+        sample->finger = NSEventPhaseChanged;
+    else if (phase == Qt::ScrollEnd)
+        sample->finger = cancel ? NSEventPhaseCancelled : NSEventPhaseEnded;
+
+    // Inspect rejected samples directly so a synthetic test event never
+    // triggers unrelated native controls.
+    bool handled = true;
+    if (!precise || phase == Qt::NoScrollPhase || widget->inherits("QScrollBar"))
+        handled = CocoaTrackpad().handle(sample);
+    else
+        [NSApp sendEvent:sample];
+    [sample release];
+    return handled;
+}

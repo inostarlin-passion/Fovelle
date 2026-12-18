@@ -29,7 +29,7 @@ def main() -> int:
     scroll_cpp = (repo / "src/scrollhelper.cpp").read_text(encoding="utf-8")
     scroll_header = (repo / "src/scrollhelper.h").read_text(encoding="utf-8")
     view_cpp = (repo / "src/qvgraphicsview.cpp").read_text(encoding="utf-8")
-    tests_cpp = (repo / "tests/tst_qviewtests.cpp").read_text(encoding="utf-8")
+    tests_cpp = (repo / "tests/tst_scrollhelper.cpp").read_text(encoding="utf-8")
 
     checks: list[dict] = []
     clamp_contract = (
@@ -97,14 +97,18 @@ def main() -> int:
         "AC-RB-INTERIOR-MOTION",
         "AC-RB-CONSTRAINT-OPT-OUT",
     )
+    cmake = (repo / "tests/CMakeLists.txt").read_text(encoding="utf-8")
+    suite_registered = (
+        "QTEST_MAIN(ScrollHelperTests)" in tests_cpp
+        and "add_executable(fovelle_scrollhelper_tests tst_scrollhelper.cpp)" in cmake
+        and "add_test(NAME FovelleScrollHelper COMMAND fovelle_scrollhelper_tests)" in cmake
+    )
     test_markers = {test_id: test_id in tests_cpp for test_id in test_ids}
     add_check(
         checks,
         "ST-RB-04",
-        all(test_markers.values())
-        and "ScrollHelperTests" in tests_cpp
-        and "runSuite(\"ScrollHelperTests\"" in tests_cpp,
-        {"markers": test_markers, "suite_registered": "runSuite(\"ScrollHelperTests\"" in tests_cpp},
+        all(test_markers.values()) and suite_registered,
+        {"markers": test_markers, "suite_registered": suite_registered},
         "every atomic acceptance criterion has executable QtTest coverage",
     )
 

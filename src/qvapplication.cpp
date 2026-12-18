@@ -2,6 +2,7 @@
 #include "conversiondialog.h"
 #include "qvoptionsdialog.h"
 #include "cocoawindow.h"
+#include "cocoatrackpad.h"
 #include "imageformats.h"
 #include "simplefonticonengine.h"
 #include "updatechecker.h"
@@ -90,6 +91,7 @@ QVApplication::QVApplication(int &argc, char **argv) : QApplication(argc, argv)
 
     // Set mac-specific application settings
     QVCocoaFunctions::setUserDefaults();
+    CocoaTrackpad::install(*this);
     QVCocoaFunctions::registerWillPowerOffObserver(*this, [this] { onSystemInitiatedQuit(); });
 
     hideIncompatibleActions();

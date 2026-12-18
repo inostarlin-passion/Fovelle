@@ -690,6 +690,20 @@ void WindowBehaviorTests::testCompareTrackpadPan()
                 .nativeMetalRendererDiagnostics()
                 .compositorGeometryUpdateCount;
     };
+    const auto bounds = [](QVGraphicsView *view) {
+        return view->nativePresentation().nativeMetalRendererDiagnostics().submittedImageBounds;
+    };
+    const auto initialA = bounds(a);
+    const auto initialB = bounds(b);
+    const QPointF delta(.25, -.125);
+    QVERIFY(sendScrollSample(a->viewport(), delta, Qt::ScrollBegin));
+    QVERIFY(sendScrollSample(b->viewport(), delta, Qt::ScrollUpdate));
+    QVERIFY(sendScrollSample(b->viewport(), { }, Qt::ScrollEnd));
+    QCOMPARE(bounds(a).topLeft(), initialA.topLeft() + delta * 2);
+    QCOMPARE(bounds(b).topLeft(),
+             initialB.topLeft()
+                     + QPointF(.5 * initialB.width() / initialA.width(),
+                               -.25 * initialB.height() / initialA.height()));
     QPointingDevice pad("trackpad", 77, QInputDevice::DeviceType::TouchPad,
                         QPointingDevice::PointerType::Finger, QInputDevice::Capability::PixelScroll,
                         5, 0);

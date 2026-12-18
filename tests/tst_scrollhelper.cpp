@@ -10,6 +10,7 @@ class ScrollHelperTests : public QObject
 
 private slots:
     void testFractionalStart();
+    void testContinuousPosition();
     void testMinimumEdgesAreHardClamped();
     void testMaximumEdgesAreHardClamped();
     void testEdgePositionDoesNotReboundAfterRelease();
@@ -41,6 +42,37 @@ public:
         scrollArea.verticalScrollBar()->setValue(vertical);
     }
 };
+
+void ScrollHelperTests::testContinuousPosition()
+{
+    ScrollHelperTestHarness h;
+    h.setPosition(200, 200);
+    QPointF expected(200, 200);
+    for (qreal step : { 0.1, 0.25, -0.4, 0.5, -0.75, 1.25, -2.5 }) {
+        const QPointF delta(step, -step);
+        for (int i = 0; i < 7; ++i) {
+            expected += delta;
+            QCOMPARE(h.helper.move(delta), delta);
+            QCOMPARE(h.helper.visualPosition(), expected);
+            h.helper.constrain();
+            QCOMPARE(h.helper.visualPosition(), expected);
+        }
+    }
+    h.setPosition(0, 500);
+    QCOMPARE(h.helper.visualPosition(), QPointF(0, 500));
+    h.helper.move({ .2, -.2 });
+    QCOMPARE(h.helper.move({ -5, 5 }), QPointF(-.2, .2));
+    QCOMPARE(h.helper.visualPosition(), QPointF(0, 500));
+    h.helper.move({ .1, -.1 });
+    QCOMPARE(h.helper.visualPosition(), QPointF(.1, 499.9));
+    h.helper.move({ .2, -.2 }, ScrollHelper::Motion::Layout);
+    QCOMPARE(h.helper.visualPosition(), QPointF(0, 500));
+    h.parameters.shouldConstrain = false;
+    h.setPosition(2000, -2000);
+    QCOMPARE(h.helper.move({ .3, -.3 }), QPointF());
+    h.helper.move({ -.1, .1 });
+    QCOMPARE(h.helper.visualPosition(), QPointF(1999.9, -1999.9));
+}
 
 void ScrollHelperTests::testFractionalStart()
 {
