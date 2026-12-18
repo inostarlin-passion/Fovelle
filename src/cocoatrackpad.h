@@ -26,6 +26,7 @@ public:
 
 private:
     void tick();
+    void setFrameWindow(double target, double period);
     void schedule();
     void drain(double switchTime = 0);
     CADisplayLink *link = nullptr;
@@ -33,8 +34,8 @@ private:
     QList<QPointer<NativeImagePresentation>> pending;
     double unusedUntil = 0;
     double frameSwitchTime = 0;
+    double framePeriod = 0;
     bool scheduled = false;
-    int idleTicks = 0;
 };
 
 class CocoaTrackpad

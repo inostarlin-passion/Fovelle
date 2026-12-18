@@ -305,7 +305,8 @@ void NativeImagePresentation::submitInteractionGeometry(CocoaPanClock *clock)
         return;
     hdrFrameRequestTimer->stop();
     if (clock && canPacePan()) {
-        clock->wake();
+        if (!clock->running())
+            clock->wake();
         if (clock->running()) {
             ++panFrameRequests;
             if (!panFramePending || panClock != clock) {

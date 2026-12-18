@@ -10,6 +10,11 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
+namespace {
+constexpr int panIdleMs = 100;
+constexpr int panStallMs = 50;
+} // namespace
+
 @interface FovellePanClockTarget : NSObject
 @property (nonatomic, copy) void (^onFrame)(void);
 - (void)frame:(CADisplayLink *)sender;
@@ -44,7 +49,7 @@ CocoaPanClock::CocoaPanClock(QWidget *window) : QObject(window)
 
     // A hidden window may stop receiving ticks before the last delta drains.
     watchdog.setSingleShot(true);
-    watchdog.setInterval(50);
+    watchdog.setTimerType(Qt::PreciseTimer);
     connect(&watchdog, &QTimer::timeout, this, [this] {
         link.paused = YES;
         drain();
@@ -64,21 +69,31 @@ bool CocoaPanClock::running() const
 
 void CocoaPanClock::wake()
 {
-    idleTicks = 0;
-    if (!link || !link.paused)
+    if (!link)
+        return;
+    // Keep the link warm across MayBegin, finger lift and sparse momentum.
+    // A second begin must never extend the deadline for an outstanding move.
+    if (pending.isEmpty())
+        watchdog.start(panIdleMs);
+    if (!link.paused)
         return;
     auto *window = static_cast<QWidget *>(parent());
     auto *view = reinterpret_cast<NSView *>(window->winId());
-    const float hz = view.window.screen.maximumFramesPerSecond;
+    NSScreen *screen = view.window.screen;
+    const float hz = screen.maximumFramesPerSecond;
     if (hz > 0)
         link.preferredFrameRateRange = CAFrameRateRangeMake(hz, hz, hz);
-    unusedUntil = 0;
+    // A moving Began can arrive inside this refresh's input callback. Waiting
+    // for the first link tick would merge it with the next refresh's delta.
+    const double period = screen.minimumRefreshInterval;
+    setFrameWindow(screen.lastDisplayUpdateTimestamp + period, period);
     link.paused = NO;
-    watchdog.start();
 }
 
 void CocoaPanClock::request(NativeImagePresentation *pane)
 {
+    if (pending.isEmpty())
+        watchdog.start(panStallMs);
     if (!pending.contains(pane))
         pending.append(pane);
     // Input can arrive immediately after an empty display callback. Reuse
@@ -90,10 +105,15 @@ void CocoaPanClock::request(NativeImagePresentation *pane)
 void CocoaPanClock::tick()
 {
     const double target = link.targetTimestamp;
-    const double period = target - link.timestamp;
+    setFrameWindow(target, target - link.timestamp);
+    schedule();
+}
+
+void CocoaPanClock::setFrameWindow(double target, double period)
+{
+    framePeriod = period;
     frameSwitchTime = target + period / 2;
     unusedUntil = target - period / 3;
-    schedule();
 }
 
 void CocoaPanClock::schedule()
@@ -116,16 +136,15 @@ void CocoaPanClock::schedule()
 void CocoaPanClock::drain(double switchTime)
 {
     if (pending.isEmpty()) {
-        if (++idleTicks >= 3) {
-            link.paused = YES;
-            watchdog.stop();
-        }
+        // An input arriving after this turn can still write its geometry now,
+        // but the compositor will pick it up with the next display turn.
+        frameSwitchTime += framePeriod;
         return;
     }
     unusedUntil = 0;
     // Keep an idle timeout even if hiding the window suppresses all future ticks.
     if (running())
-        watchdog.start();
+        watchdog.start(panIdleMs);
     const auto panes = std::exchange(pending, { });
     [CATransaction begin];
     [CATransaction setDisableActions:YES];

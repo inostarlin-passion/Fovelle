@@ -1,3 +1,4 @@
+#include "cocoatrackpad.h"
 #include "performance_display_probe.h"
 #include "trackpad_trajectory.h"
 #include "trackpad_start.h"
@@ -417,6 +418,31 @@ static void runGestureCase(const QString &backend, GestureCase mode)
         };
         QVERIFY(TrackpadStart::run(*view, backend, submitted));
         if (native) {
+            // Cross both the former three-tick limit and the 50 ms watchdog.
+            const auto start = bounds();
+            const auto writes = state().compositorGeometryUpdateCount;
+            QVERIFY(sendBoundary(port, ScrollBoundary::MayBegin));
+            QTest::qWait(70);
+            QVERIFY(state().panClockRunning);
+            QCOMPARE(state().compositorGeometryUpdateCount, writes);
+            QVERIFY(sendScrollSample(port, tail * 8, Qt::ScrollBegin));
+            QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+            QTest::qWait(75);
+            QVERIFY(state().panClockRunning);
+            QCOMPARE(bounds(), start.translated(tail * 8));
+            QCOMPARE(state().compositorGeometryUpdateCount, writes + 1);
+            QVERIFY(sendBoundary(port, ScrollBoundary::MomentumBegin, tail * 4));
+            QTest::qWait(65);
+            QVERIFY(state().panClockRunning);
+            QCOMPARE(bounds(), start.translated(tail * 12));
+            QCOMPARE(state().compositorGeometryUpdateCount, writes + 2);
+            QVERIFY(sendScrollSample(port, tail * 2, Qt::ScrollMomentum));
+            QVERIFY(sendBoundary(port, ScrollBoundary::MomentumEnd, tail));
+            QTRY_VERIFY_WITH_TIMEOUT(!state().panClockRunning, 500);
+            QVERIFY(!state().panFramePending);
+            QCOMPARE(bounds(), start.translated(tail * 15));
+            QCOMPARE(state().compositorGeometryUpdateCount, writes + 3);
+
             // A zoom supersedes queued pan geometry, even if no tick has fired.
             QVERIFY(sendScrollSample(port, tail, Qt::ScrollBegin));
             QVERIFY(state().panFramePending);
@@ -695,6 +721,8 @@ void WindowBehaviorTests::testTrackpadPan()
     InteractionPaintCounter counter;
     view->viewport()->installEventFilter(&counter);
     const bool fractional = qgetenv("FOVELLE_TRACKPAD_PACING").startsWith("native");
+    const auto gesture = qgetenv("FOVELLE_PAN_GESTURE");
+    const bool decelerate = fractional && (gesture == "cold" || gesture == "warm");
     const int steps = paced ? 108 : 24;
     const auto initial = state();
     const auto origin = initial.submittedImageBounds;
@@ -722,8 +750,19 @@ void WindowBehaviorTests::testTrackpadPan()
         QElapsedTimer timer;
         timer.start();
         if (fractional) {
-            const QPointF precise = phase ? QPointF(-.5, .25) : QPointF(-.25, -.5);
-            moved &= sendScrollSample(view->viewport(), precise, stage);
+            QPointF precise = phase ? QPointF(-.5, .25) : QPointF(-.25, -.5);
+            if (decelerate) {
+                // Binary fractions keep the reference displacement exact through the tail.
+                const int units = phase ? 1 + (2 * steps - 1 - i) / 12 : 9;
+                precise = QPointF(-units / 8., -units / 16.);
+            }
+            if (decelerate && i == steps) {
+                moved &= sendScrollSample(view->viewport(), { }, Qt::ScrollEnd);
+                moved &= sendBoundary(view->viewport(), ScrollBoundary::MomentumBegin, precise);
+            } else {
+                moved &= sendScrollSample(view->viewport(), precise,
+                                          decelerate && !i ? Qt::ScrollBegin : stage);
+            }
             displacement += precise;
         } else {
             moved &= wheel(stage, delta);
@@ -744,7 +783,18 @@ void WindowBehaviorTests::testTrackpadPan()
                     after.submittedImageBounds == view->viewportTransform().mapRect(sourceRect);
         }
     };
-    if (fractional)
+    if (decelerate) {
+        if (gesture == "warm") {
+            QVERIFY(sendBoundary(view->viewport(), ScrollBoundary::MayBegin));
+            // Keep dispatching display callbacks throughout the touch-down gap.
+            QEventLoop warmup;
+            QTimer::singleShot(65, Qt::PreciseTimer, &warmup, &QEventLoop::quit);
+            warmup.exec();
+            // The pane only acquires its clock on the first nonzero move.
+            const auto *clock = window.findChild<CocoaPanClock *>(Qt::FindDirectChildrenOnly);
+            QVERIFY(clock && clock->running());
+        }
+    } else if (fractional)
         QVERIFY(sendScrollSample(view->viewport(), { }, Qt::ScrollBegin));
     else
         QVERIFY(wheel(Qt::ScrollBegin, { }));
@@ -757,7 +807,9 @@ void WindowBehaviorTests::testTrackpadPan()
     }
     const auto finalPosition = position();
     const auto submitted = initial.compositorGeometryUpdateCount + 2 * steps;
-    if (fractional)
+    if (decelerate)
+        QVERIFY(sendBoundary(view->viewport(), ScrollBoundary::MomentumEnd));
+    else if (fractional)
         QVERIFY(sendScrollSample(view->viewport(), { }, Qt::ScrollEnd));
     else
         QVERIFY(wheel(Qt::ScrollEnd, { }));

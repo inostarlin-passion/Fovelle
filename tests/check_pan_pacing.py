@@ -18,12 +18,15 @@ def main():
                        FOVELLE_DISABLE_AUTO_UPDATE_CHECK="1", FOVELLE_STRICT_PAN="1")
     runs = [("native120", 0), ("native60", 0)] * 3
     runs += [("native120", phase) for phase in (1, 2, 4, 6)] + [("nativeTimer", 0)]
+    runs = [(mode, phase, "uniform") for mode, phase in runs]
+    runs += [("native120", 0, gesture) for gesture in ("cold", "warm")]
     failed = []
     fingerprints = {}
     print("run backend changes gaps input_gaps writes first_ms p50_ms p95_ms max_gap_ms initial_image ordered_images")
-    for index, (mode, phase) in enumerate(runs, 1):
-        name = f"{index:02}-{mode}-{phase}"
-        env = dict(environment, FOVELLE_TRACKPAD_PACING=mode, FOVELLE_PAN_PHASE_MS=str(phase))
+    for index, (mode, phase, gesture) in enumerate(runs, 1):
+        name = f"{index:02}-{mode}-{phase}-{gesture}"
+        env = dict(environment, FOVELLE_TRACKPAD_PACING=mode, FOVELLE_PAN_PHASE_MS=str(phase),
+                   FOVELLE_PAN_GESTURE=gesture)
         path = dest / f"{name}.log"
         with path.open("w") as log:
             result = subprocess.run([binary, "testTrackpadPan"], env=env, stdout=log,
@@ -45,7 +48,7 @@ def main():
                       and motion["intervals"] == 215 and motion["long_gaps"] == 0
                       and row["input"]["long_gaps"] == 0 and None not in delays)
             if valid:
-                key = (row["hdr"], row["initial_image"])
+                key = (gesture == "uniform", row["hdr"], row["initial_image"])
                 valid &= row["initial_image"] != "0"
                 reference = fingerprints.setdefault(key, row["ordered_images"])
                 valid &= row["distinct_images"] == 216 and reference == row["ordered_images"]

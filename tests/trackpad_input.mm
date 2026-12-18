@@ -1,3 +1,4 @@
+#include "trackpad_input.h"
 #include "cocoatrackpad.h"
 #include <QWidget>
 #include <QWindow>
@@ -64,7 +65,8 @@
 @end
 
 bool sendScrollSample(QWidget *widget, QPointF delta, Qt::ScrollPhase phase, bool shift,
-                      bool cancel, bool precise, std::optional<QPoint> position)
+                      bool cancel, bool precise, std::optional<QPoint> position,
+                      ScrollBoundary boundary)
 {
     auto *root = widget->window();
     NSView *view = reinterpret_cast<NSView *>(root->windowHandle()->winId());
@@ -75,7 +77,13 @@ bool sendScrollSample(QWidget *widget, QPointF delta, Qt::ScrollPhase phase, boo
     sample->delta = delta;
     sample->precise = precise;
     sample->shift = shift;
-    if (phase == Qt::ScrollMomentum)
+    if (boundary == ScrollBoundary::MayBegin)
+        sample->finger = NSEventPhaseMayBegin;
+    else if (boundary == ScrollBoundary::MomentumBegin)
+        sample->inertia = NSEventPhaseBegan;
+    else if (boundary == ScrollBoundary::MomentumEnd)
+        sample->inertia = NSEventPhaseEnded;
+    else if (phase == Qt::ScrollMomentum)
         sample->inertia = NSEventPhaseChanged;
     else if (phase == Qt::ScrollBegin)
         sample->finger = NSEventPhaseBegan;

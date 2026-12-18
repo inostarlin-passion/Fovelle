@@ -129,10 +129,7 @@
 #include "native_titlebar_probe.h"
 #include "presentationtiming.h"
 #include "scoped_hdr_test_display.h"
-
-bool sendScrollSample(QWidget *widget, QPointF delta, Qt::ScrollPhase phase, bool shift = false,
-                      bool cancel = false, bool precise = true,
-                      std::optional<QPoint> position = { });
+#include "trackpad_input.h"
 
 namespace {
 QStringList *capturedNativeDialogMessages = nullptr;
