@@ -131,7 +131,8 @@
 #include "scoped_hdr_test_display.h"
 
 bool sendScrollSample(QWidget *widget, QPointF delta, Qt::ScrollPhase phase, bool shift = false,
-                      bool cancel = false, bool precise = true);
+                      bool cancel = false, bool precise = true,
+                      std::optional<QPoint> position = { });
 
 namespace {
 QStringList *capturedNativeDialogMessages = nullptr;
@@ -634,6 +635,8 @@ private slots:
     void testCompareExitRestoresDragging();
     void testCompareExitRestoresZ();
     void testThumbnailTransition();
+    void testThumbnailTrackpad_data();
+    void testThumbnailTrackpad();
     void testThumbnailWheelBrowse();
     void testThumbnailScrollMomentum();
     void testThumbnailPhasedScrollDirection_data();

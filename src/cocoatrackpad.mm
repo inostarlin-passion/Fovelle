@@ -1,6 +1,7 @@
 #include "cocoatrackpad.h"
 #include "qvgraphicsview.h"
 #include "qvcomparison.h"
+#include "qvthumbnailstrip.h"
 #include <QApplication>
 #include <cmath>
 #include <memory>
@@ -8,18 +9,22 @@
 #import <QuartzCore/QuartzCore.h>
 
 namespace {
-QVGraphicsView *imageAt(NSEvent *event, QPoint &viewportPoint)
+QPoint windowPoint(NSEvent *event)
+{
+    const auto point = [event.window.contentView convertPoint:event.locationInWindow fromView:nil];
+    return QPoint(qFloor(point.x), qFloor(point.y));
+}
+
+QVGraphicsView *viewportAt(NSEvent *event, QPoint &viewportPoint)
 {
     NSView *content = event.window.contentView;
     auto *root = QWidget::find(reinterpret_cast<WId>(content));
     if (!root || !root->isEnabled() || !root->isVisible())
         return nullptr;
-    const auto point = [content convertPoint:event.locationInWindow fromView:nil];
-    const QPoint position(qFloor(point.x), qFloor(point.y));
+    const QPoint position = windowPoint(event);
     auto *hit = root->childAt(position);
     auto *view = hit ? qobject_cast<QVGraphicsView *>(hit->parentWidget()) : nullptr;
-    if (!view || hit != view->viewport() || !hit->isEnabled()
-        || !view->getCurrentFileDetails().isPixmapLoaded)
+    if (!view || hit != view->viewport() || !hit->isEnabled())
         return nullptr;
     viewportPoint = hit->mapFrom(root, position);
     return view;
@@ -59,17 +64,34 @@ bool CocoaTrackpad::handle(NSEvent *event)
         return false;
     }
 
-    // Keep the original viewport across pane crossings and the gap between
-    // finger lift and momentum. A gesture starting on a control stays there.
-    if (begin || (!scrolling && !inertia)) {
-        QPoint position;
-        receiver = imageAt(event, position);
-        if (receiver && !receiver->getUsableViewportRect().contains(position))
-            receiver.clear();
+    // Both strips are mouse-transparent children of the viewport. Resolve
+    // their panel before claiming an image pan, then keep one owner through
+    // pointer crossings and the gap between finger lift and momentum.
+    const bool start = begin || (!scrolling && !inertia);
+    QPoint position;
+    if (start) {
+        receiver.clear();
+        auto *view = viewportAt(event, position);
+        if (view && view->getUsableViewportRect().contains(position)) {
+            if (view->getCurrentFileDetails().isPixmapLoaded)
+                receiver = view;
+            for (auto *child : view->viewport()->children()) {
+                auto *strip = qobject_cast<QVThumbnailStrip *>(child);
+                if (strip && strip->canBrowseAt(position)) {
+                    receiver = strip;
+                    break;
+                }
+            }
+        }
     }
     scrolling = !end;
-    if (!receiver || !receiver->isVisible() || !receiver->isEnabled()
+    if (!receiver || !receiver->isEnabled()
         || reinterpret_cast<NSView *>(receiver->window()->winId()).window != event.window)
+        return false;
+    auto *strip = qobject_cast<QVThumbnailStrip *>(receiver.data());
+    // A hidden strip still consumes the tail of its own sequence.
+    auto *host = strip ? strip->parentWidget() : receiver.data();
+    if (!host || !host->isVisible())
         return false;
 
     if (!inertia)
@@ -91,10 +113,17 @@ bool CocoaTrackpad::handle(NSEvent *event)
                 : begin        ? Qt::ScrollBegin
                 : inertia      ? Qt::ScrollMomentum
                                : Qt::ScrollUpdate;
-        auto *target = receiver->comparison ? receiver->comparison->wheelTarget(receiver, stage)
-                                            : receiver.data();
-        if (target && !cancel)
-            target->trackpadPan(delta, shift);
+        if (strip) {
+            if (!start)
+                position = host->mapFrom(receiver->window(), windowPoint(event));
+            strip->trackpadScroll(position, cancel ? QPointF() : delta,
+                                  start && !end ? Qt::ScrollBegin : stage);
+        } else {
+            auto *view = static_cast<QVGraphicsView *>(receiver.data());
+            auto *target = view->comparison ? view->comparison->wheelTarget(view, stage) : view;
+            if (target && !cancel)
+                target->trackpadPan(delta, shift);
+        }
     }
     if (cancel || (end && inertia))
         receiver.clear();

@@ -2,7 +2,7 @@
 
 #include <QPointer>
 
-class QVGraphicsView;
+class QWidget;
 #ifdef __OBJC__
 @class NSEvent;
 #else
@@ -16,7 +16,7 @@ public:
     bool handle(NSEvent *event);
 
 private:
-    QPointer<QVGraphicsView> receiver;
+    QPointer<QWidget> receiver;
     bool shift = false;
     bool scrolling = false;
 };

@@ -25,7 +25,6 @@ class QAbstractScrollArea;
 class QVImageCore;
 class QPainter;
 class ThumbnailWatch;
-class QWheelEvent;
 class QNativeGestureEvent;
 
 class QVThumbnailStrip : public QWidget
@@ -74,6 +73,8 @@ public:
     bool available() const;
     bool canOfferFocus() const;
     bool hitTest(const QPoint &pos) const;
+    bool canBrowseAt(const QPointF &position) const;
+    void trackpadScroll(const QPointF &position, const QPointF &delta, Qt::ScrollPhase phase);
     qreal opacity() const { return opacityValue; }
     const QList<Cell> &cells() const { return visibleCells; }
     int previewCount() const;
@@ -174,8 +175,8 @@ private:
     void refreshVisible(bool imageCommitted);
     void finishTransition();
     void updateSelectionRendering();
-    bool canBrowseAt(const QPointF &position) const;
-    bool handleWheel(QWheelEvent *event);
+    bool handleWheel(const QPointF &position, const QPointF &delta, Qt::ScrollPhase phase,
+                     bool pixel, bool precise);
     bool handleNativeBrowse(QNativeGestureEvent *event);
     void scrollBy(qreal slotDelta);
     bool shiftVisibleCells(qreal previous, qreal next);

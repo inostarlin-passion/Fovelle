@@ -156,7 +156,8 @@ add_test(NAME FovellePreloadVisible COMMAND fovelle_tests testPreloadVisibleLate
 set_tests_properties(FovellePreloadVisible PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovelleGestureBursts COMMAND fovelle_tests testGestureBursts
-    testInteractionFrames testTrackpadStart testTrackpadTrajectory testTrackpadEvidence testTrackpadPan testCompareTrackpadPan -v1)
+    testInteractionFrames testTrackpadStart testTrackpadTrajectory testTrackpadEvidence testTrackpadPan testCompareTrackpadPan
+    testThumbnailTrackpad -v1)
 set_tests_properties(FovelleGestureBursts PROPERTIES RUN_SERIAL TRUE LABELS "viewport;performance"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 

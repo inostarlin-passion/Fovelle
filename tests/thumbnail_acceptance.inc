@@ -2516,6 +2516,100 @@ void WindowBehaviorTests::testThumbnailOrdinals()
     QCOMPARE(lastPainted()->tileOrdinal, QStringLiteral("6/6"));
 }
 
+void WindowBehaviorTests::testThumbnailTrackpad_data()
+{
+    QTest::addColumn<QByteArray>("scenario");
+    for (const auto *name : { "horizontal", "vertical-padding", "frames" })
+        QTest::newRow(name) << QByteArray(name);
+}
+
+void WindowBehaviorTests::testThumbnailTrackpad()
+{
+    QFETCH(QByteArray, scenario);
+    ScopedOptionValues options({ { "thumbnailhoverenabled", true },
+                                 { "framethumbnailhoverenabled", true },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    ThumbnailWindow fixture(8, QSize(1200, 800));
+    auto *view = fixture.view;
+    auto *viewport = view->viewport();
+    const auto send = [&](QPoint at, QPointF delta, Qt::ScrollPhase phase, bool cancel = false) {
+        return sendScrollSample(viewport, delta, phase, false, cancel, true, at);
+    };
+    if (scenario == "frames") {
+        const auto gif = createBase64Image(fixture.dir, "00", "gif", loopedMenuGif);
+        QVERIFY(!gif.isEmpty());
+        fixture.window.openFile(gif);
+        auto *frames = fixture.window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+        QVERIFY(frames);
+        QTRY_VERIFY(frames->available());
+        const auto &movie = view->getLoadedMovie();
+        view->seekFrame(2);
+        QTRY_COMPARE(movie.currentFrameNumber(), 2);
+        QTRY_VERIFY(fixture.window.isActiveWindow());
+        moveToFrameThumbnailBand(fixture.window, *view);
+        QTRY_COMPARE(frames->opacity(), 1.0);
+        const QPoint at = frames->panelRect().center();
+        QCOMPARE(frames->browseIndex(), 2.0);
+        QVERIFY(send(at, { 76, 0 }, Qt::ScrollBegin));
+        QVERIFY(send(at, { }, Qt::ScrollEnd));
+        QCOMPARE(frames->browseIndex(), 1.5);
+        QCOMPARE(movie.currentFrameNumber(), 2);
+        QCOMPARE(movie.state(), QVMovie::Paused);
+        return;
+    }
+
+    auto *strip = fixture.strip;
+    QTRY_VERIFY(strip->available());
+    QTest::qWait(200);
+    view->zoomAbsolute(3.0, Qv::CalculateViewportCenterPos);
+    auto *x = view->horizontalScrollBar();
+    auto *y = view->verticalScrollBar();
+    for (auto *bar : { x, y }) {
+        QVERIFY(bar->maximum() - bar->minimum() > 400);
+        bar->setValue((bar->minimum() + bar->maximum()) / 2);
+    }
+    fixture.hover();
+    QTRY_COMPARE(strip->opacity(), 1.0);
+    const bool vertical = scenario == "vertical-padding";
+    const auto movement = [vertical](double amount) {
+        return vertical ? QPointF(0, -amount) : QPointF(-amount, 0);
+    };
+    const auto panel = strip->panelRect();
+    const QPoint at = vertical ? QPoint(panel.left() + 1, panel.center().y()) : panel.center();
+    QCOMPARE(strip->hitTest(at), !vertical);
+    const auto outside = viewport->rect().center();
+    const QPoint original(x->value(), y->value());
+    const qreal zoom = view->getZoomLevel();
+    QVERIFY(send(at, { }, Qt::ScrollBegin));
+    QVERIFY(send(at, movement(.25), Qt::ScrollUpdate));
+    QCOMPARE(strip->browseIndex(), .25 / 152);
+    QVERIFY(send(outside, movement(75.75), Qt::ScrollUpdate));
+    QCOMPARE(strip->browseIndex(), .5);
+    QVERIFY(send(outside, { }, Qt::ScrollEnd));
+    QVERIFY(send(outside, movement(76), Qt::ScrollMomentum));
+    QCOMPARE(strip->browseIndex(), 1.0);
+    QVERIFY(send(at, movement(76), Qt::ScrollBegin));
+    QVERIFY(send(at, movement(76), Qt::ScrollEnd, true));
+    QCOMPARE(strip->browseIndex(), 1.5);
+    QCOMPARE(QPoint(x->value(), y->value()), original);
+    QCOMPARE(view->getZoomLevel(), zoom);
+    QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), fixture.first);
+
+    // A fresh gesture beginning on the image cannot be stolen by the panel.
+    QVERIFY(send(outside, { }, Qt::ScrollBegin));
+    QVERIFY(send(at, { -12, -9 }, Qt::ScrollUpdate));
+    QVERIFY(send(at, { }, Qt::ScrollEnd));
+    QCOMPARE(QPoint(x->value(), y->value()), original + QPoint(12, 9));
+    QCOMPARE(strip->browseIndex(), 1.5);
+
+    QVERIFY(send(at, { }, Qt::ScrollBegin));
+    strip->suppress(true);
+    QVERIFY(send(outside, movement(76), Qt::ScrollUpdate));
+    QVERIFY(send(outside, { }, Qt::ScrollEnd));
+    QVERIFY(send(outside, movement(76), Qt::ScrollMomentum));
+    QCOMPARE(QPoint(x->value(), y->value()), original + QPoint(12, 9));
+}
+
 void WindowBehaviorTests::testFrameThumbnailsPlayback_data()
 {
     QTest::addColumn<QString>("scenario");

@@ -1,54 +1,36 @@
-# macOS 触控板平移掉帧修复设计
+# macOS 触控板滚动缩略图条
 
-基线为 3e61f42。依据用户提供的 20261218-2135 分析稿及本机复测，目标是降低持续平移错过合成截止点的概率，消除动态 HDR 编码对输入线程的同步等待，并能从测试结果辨别缺样和画面未变化。旧版一次 120 Hz HDR 运行中输入最长间隔小于 8.4 ms，屏幕变化最长约 25 ms，逐步几何均正确。这个观测不能唯一定位物理漏帧。
+基线 f850ef4。目标是让触控板在底部文件条和顶部动画帧条上都能横向或纵向滚动浏览。主图平移、缩放、文件选择和播放帧不能被条内滚动改变。保留滚轮、原生手势、比较模式、惯性和上一轮浮点平移优化，不改渲染器、列表、预览缓存和系统设置。
 
-## 检索和调用图
+## 调用图及根因
 
-从本地监听器沿调用、信号、定时器和回调边向前遍历，再从 changedFrameTimes 逆向追到 SCStream 的过滤条件。核对 render 的提前返回和异步任务的资源所有者。
+从 AppKit 入口向前遍历，再从 browsePosition 的写入点反向追踪。旧版的精确滚动在监听器中调用 trackpadPan 后返回 nil，下面的虚线分支缺失。原测试直接向视口发送 QWheelEvent，绕过了故障点。
 
 ```mermaid
 graph TD
-  A[CocoaTrackpad handle / Qt wheel] --> B[trackpadPan]
-  B --> C[panFromInput]
-  C --> D[QVComparison pan]
-  D --> E[moveForPan]
-  C --> E
+  A[NSApp sendEvent] --> B[CocoaTrackpad handle]
+  B -->|精确且带阶段| C[窗口 childAt 及视口定位]
+  C --> D[图片或比较窗格]
+  D --> E[trackpadPan]
   E --> F[ScrollHelper move]
-  F -->|valueChanged 或小数补偿| G[requestHDRRendererUpdate]
-  F --> H[Qt 位图或矢量重绘]
-  E --> I[submitInteractionGeometry]
-  G -->|合并零定时器| I
-  I --> J[updateHDRRenderer / render]
-  J --> K[SDR tile transform]
-  J --> L[持久 HDR transform]
-  J -->|亮度过渡或无缓存| M[CAMetalDisplayLink / recovery]
-  M --> N[renderToDrawable / CI / Metal]
-  N --> O[scheduled / completed / presented]
-  O -->|亮度稳定| L
-  H -->|macOS 背板| P[Core Animation]
-  K --> P
-  L --> P
-  N --> P
-  P --> Q[WindowServer]
-  Q --> R[ScreenCaptureKit 样本与区域哈希]
-  Q --> S[屏幕]
+  B -->|放行| G[Qt QWheelEvent]
+  G --> H[QVThumbnailStrip eventFilter]
+  H --> I[handleWheel]
+  C -.->|补上面板命中| J[文件条或帧条]
+  J --> I
+  I --> K[WheelMotion filterDirection]
+  K --> L[scrollBy]
+  L --> M[browsePosition 和单元几何]
+  M --> N[queuePreviewRendering]
 ```
 
-对图中的 24 条边做广度优先遍历，输入可达全部 19 个节点。从屏幕采样逆向可达 18 个节点，无法回溯到物理屏幕。两者共享上游，独立验证仍有必要。
+[AppKit 本地监听器](https://developer.apple.com/documentation/appkit/nsevent/addlocalmonitorforevents%28matching%3Ahandler%3A%29) 可以在派发前截断事件。再查 [momentumPhase](https://developer.apple.com/documentation/appkit/nsevent/momentumphase) 及 [Qt 滚动阶段](https://doc.qt.io/qt-6/qwheelevent.html)，起止包可能没有位移，手指抬起后仍可有惯性。两条均在 MainWindow::ensureThumbnailStrip 创建，为视口直接子控件，设置了 [WA_TransparentForMouseEvents](https://doc.qt.io/qt-6/qt.html#WidgetAttribute-enum)，仅用 childAt 得到的视口不能判定图片独占输入。继续沿 [直接子控件查找](https://doc.qt.io/qt-6/qobject.html#findChildren) 和 [QPointer 生命周期](https://doc.qt.io/qt-6/qpointer.html) 核对实现边界。
 
-由 [AppKit 显示链路](https://developer.apple.com/videos/play/wwdc2023/10054/) 查到 [周期计算](https://developer.apple.com/documentation/quartzcore/cadisplaylink/duration) 和 [频率偏好](https://developer.apple.com/documentation/quartzcore/cadisplaylink/preferredframeraterange)。再由 [Metal 截止点](https://developer.apple.com/documentation/quartzcore/cametaldisplaylink/update/targettimestamp) 追到 [命令缓冲区呈现顺序](https://developer.apple.com/documentation/metal/mtlcommandbuffer/present%28_%3A%29) 和 [异步队列](https://developer.apple.com/documentation/dispatch/dispatch_async)。[屏幕时间](https://developer.apple.com/documentation/screencapturekit/scstreamframeinfo/displaytime) 属于 WindowServer，[idle](https://developer.apple.com/documentation/screencapturekit/scframestatus/idle) 需与完整样本分开统计。
+## 方案与正确性
 
-## 方案及正确性论证
+1. 仅在开始或缺少起始包的首次非惯性输入定位视口。用视口坐标对直接子控件调用 canBrowseAt。这个现有条件要求已显示且可浏览，覆盖面板间隙和留白。点击使用的 hitTest 还要求命中有效单元，不适合滚动。未命中条时保留原来的图片与控件路径。
+2. 一次只锁定一个目标，用受保护的指针跨越更新、抬手和惯性。指针位置变化不重新分配目标。取消包不应用位移，结束惯性或取消后释放。隐藏的条继续吞掉已拥有的尾包，禁止把手势中途转给主图。新开始重新命中。比较所有权只在图片路径更新。普通鼠标、无阶段事件及 Qt 旁路沿用原分发。
+3. 将现有滚轮浏览算法的输入改为位置、阶段、浮点增量及单位和设备信息。原生精确滚动直接使用点数，Qt 保持像素优先、角度回退。共用主轴锁定、反向阈值、同伴互斥、超时、边界、循环和合并绘制。零位移开始也建立所有权。若首个有效分量为 d，槽距为 w，每个有效样本增量为 −d/w。未触边时由逐步相加得到总位移 −Σd/w，取消包贡献零。两路只调用一次同一算法，不产生第二个 Qt 滚轮事件。
+4. 从任一已拥有的条内事件出发，终点只能是浏览更新或消费后停止，没有切图、跳帧或平移调用边。图片起始时保持原目标，不会中途命中条。新查找只发生在选定目标时，连续图片输入不遍历控件树。
 
-1. 保持首动、连续运动和惯性每步立即写入最终几何。两个轴和余量沿用原有累计与限位，未触边时每步 B' + r' = B + r + d。没有新定时器持有旧位置，因此任意事件前缀保留原位移，停止后不会递推。保留比较、方向、Qt 旁路、矢量精修和全部采样策略。对已经由显示回调驱动的输入再等一次回调会增加延迟，当前证据不足以采用这种调度。
-2. 持久 HDR 首次安装内容时设置源尺寸、原点和锚点。后续几何只更新仿射变换，视口背景随容器调整。源尺寸只在替换表面时改变，锚点恒为零，故任一点映射仍为同一个 Ax + t。沿用禁用隐式动画的事务，像 SDR 一样在写入后确认几何代际，首显交接单独保留。稳定交互复用显示信息，由原有 100 ms 监视器跟进 HDR 亮度与屏幕变化。切换、非交互和亮度过渡仍走完整路径。减少逐事件 AppKit 查询和事务工作，为系统合成留出时间。
-3. 动态路径在主线程校验、取 drawable、构造不可变 CI 图并占用在途名额。将编码、按序呈现与提交放入高优先级串行队列。工作块持有图、纹理相关资源、颜色空间和本代计数，不读取视图或裸 renderer。换图后旧任务不能修改新代诊断，已提交帧仍由原有代际和图层校验控制揭示。完成回调释放名额。HDR 上限仍为 1，满时只保存最新待绘位置，串行队列保持顺序，输入线程无需等 CI 返回。分别记录提交和调度证据，调度回调时间只能作为延迟线索。
-4. 测试按输入序号记录实际回调周期、输入处理耗时和屏幕样本，退出交互后汇总。区分完整重复、idle、无中间样本。不能由抓屏缺样推断原因，也不能用事务完成证明真实显示。
-
-## 验收边界
-
-应用侧要求准确累计、无漏交、重复、停止漂移和额外代理绘制，人工阻塞编码时主线程仍能处理后续输入，最终几何和亮度正确，空闲停车。显示侧标出超过同期预期周期 1.5 倍的每个间隔，检查 60/120 Hz 与变化周期、处理和显示延迟分布。无可归因证据的长间隔保留为未通过项。真实手指及面板的零漏帧、端到端 P50/P95/P99 无回退需要独立实测。
-
-## 首轮验证后的补充
-
-旧程序的增强探针在一轮中发现 11 个带重复完整样本的长间隔，随后三轮均为零。进一步保持同一轨迹，用精确定时器改变回调至注入的偏移，检查截止点敏感性。仅当运动开始后变化样本与输入数量完全相同、逐项顺序配对的时间差非负时，输出配对时差分位数作为代理量。数量相同仍不能证明像素与序号的一一对应。工作队列还要覆盖慢编码期间换图，退役任务在进入编码和提交之前检查代际。
+验收要求两种条均可精确滚动，横纵轴、跨区、惯性、取消、空白、隐藏和新序列目标正确。主图原生平移及比较、Qt 滚轮和缩略图现有行为通过回归。实际硬件操作与合成 AppKit 测试分开记录。

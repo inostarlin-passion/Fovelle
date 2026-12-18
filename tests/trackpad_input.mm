@@ -1,6 +1,7 @@
 #include "cocoatrackpad.h"
 #include <QWidget>
 #include <QWindow>
+#include <optional>
 #import <AppKit/AppKit.h>
 
 // CGEvent's pixel wheel constructor takes integers. Provide the fractional
@@ -63,13 +64,13 @@
 @end
 
 bool sendScrollSample(QWidget *widget, QPointF delta, Qt::ScrollPhase phase, bool shift,
-                      bool cancel, bool precise)
+                      bool cancel, bool precise, std::optional<QPoint> position)
 {
     auto *root = widget->window();
     NSView *view = reinterpret_cast<NSView *>(root->windowHandle()->winId());
     auto *sample = [[FovelleScrollSample alloc] init];
     sample->target = view.window;
-    const QPoint p = widget->mapTo(root, widget->rect().center());
+    const QPoint p = widget->mapTo(root, position.value_or(widget->rect().center()));
     sample->point = [view convertPoint:NSMakePoint(p.x(), p.y()) toView:nil];
     sample->delta = delta;
     sample->precise = precise;

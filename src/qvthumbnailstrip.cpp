@@ -1862,17 +1862,26 @@ qreal QVThumbnailStrip::WheelMotion::filterDirection(qreal slotDelta, bool allow
     return slotDelta;
 }
 
-bool QVThumbnailStrip::handleWheel(QWheelEvent *event)
+void QVThumbnailStrip::trackpadScroll(const QPointF &position, const QPointF &delta,
+                                      Qt::ScrollPhase phase)
 {
-    const auto phase = event->phase();
+    handleWheel(position, delta, phase, true, true);
+}
+
+bool QVThumbnailStrip::handleWheel(const QPointF &position, const QPointF &delta,
+                                   Qt::ScrollPhase phase, bool pixel, bool precise)
+{
     const bool unphased = phase == Qt::NoScrollPhase;
-    const bool inside = canBrowseAt(event->position());
+    const bool inside = canBrowseAt(position);
     bool ownsEvent = inside;
     if (!unphased) {
         if ((phase != Qt::ScrollBegin && wheelOwner == ScrollOwner::ExpiredStrip)
             || (phase == Qt::ScrollMomentum && wheelOwner == ScrollOwner::None && inside)) {
-            event->accept();
             return true;
+        }
+        if (phase == Qt::ScrollBegin && inside && peer) {
+            peer->wheelOwner = ScrollOwner::None;
+            peer->wheelSequenceTimer.stop();
         }
         if (phase == Qt::ScrollBegin || wheelOwner == ScrollOwner::None) {
             wheelOwner = inside ? ScrollOwner::Strip : ScrollOwner::Viewport;
@@ -1895,11 +1904,6 @@ bool QVThumbnailStrip::handleWheel(QWheelEvent *event)
         if (inside)
             leaveTimer.stop();
         auto &motion = unphased ? unphasedWheelMotion : phasedWheelMotion;
-        const auto *device = event->device();
-        const bool precise = !unphased
-                || (device
-                    && (device->type() == QInputDevice::DeviceType::TouchPad
-                        || device->capabilities().testFlag(QInputDevice::Capability::PixelScroll)));
         if (unphased) {
             if (!unphasedWheelTime.isValid() || unphasedWheelTime.elapsed() >= UnphasedWheelInterval
                 || unphasedWheelIsPrecise != precise) {
@@ -1909,8 +1913,6 @@ bool QVThumbnailStrip::handleWheel(QWheelEvent *event)
             unphasedWheelTime.start();
         }
 
-        const bool pixel = !event->pixelDelta().isNull();
-        const QPoint delta = pixel ? event->pixelDelta() : event->angleDelta();
         // Discrete wheels can start a new axis on any single-axis tick.
         if (!precise && (!delta.x() || !delta.y()))
             motion.axis.reset();
@@ -1922,7 +1924,6 @@ bool QVThumbnailStrip::handleWheel(QWheelEvent *event)
         const bool allowReversal = phase != Qt::ScrollMomentum && phase != Qt::ScrollEnd;
         scrollBy(precise ? motion.filterDirection(slotDelta, allowReversal) : slotDelta);
     }
-    event->accept();
     return true;
 }
 
@@ -2549,13 +2550,19 @@ bool QVThumbnailStrip::eventFilter(QObject *watched, QEvent *event)
                 if ((!ongoing || !owned)
                     && (peer->canBrowseAt(wheel->position()) || (ongoing && ownedByPeer)))
                     return false;
-                if (phase == Qt::ScrollBegin && canBrowseAt(wheel->position())) {
-                    peer->wheelOwner = ScrollOwner::None;
-                    peer->wheelSequenceTimer.stop();
-                }
             }
-            if (handleWheel(wheel))
+            const auto *device = wheel->device();
+            const bool precise = phase != Qt::NoScrollPhase
+                    || (device
+                        && (device->type() == QInputDevice::DeviceType::TouchPad
+                            || device->capabilities().testFlag(
+                                    QInputDevice::Capability::PixelScroll)));
+            const bool pixel = !wheel->pixelDelta().isNull();
+            const QPoint delta = pixel ? wheel->pixelDelta() : wheel->angleDelta();
+            if (handleWheel(wheel->position(), delta, phase, pixel, precise)) {
+                wheel->accept();
                 return true;
+            }
             if (wheel->phase() != Qt::NoScrollPhase) {
                 lastPointer = wheel->position().toPoint();
                 gestureTimer.start(wheel->phase() == Qt::ScrollEnd ? 80 : 250);
