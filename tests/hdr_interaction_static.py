@@ -30,6 +30,19 @@ class HDRInteractionContracts(unittest.TestCase):
         self.assertNotIn("persistentImageLayer.bounds =", geometry)
         self.assertNotIn("setCompletionBlock:", geometry)
 
+    def test_pan_paces_both_surfaces_at_display_rate(self):
+        hold = RENDERER.split("void holdPanTransform(", 1)[1].split(
+            "void updatePersistentSDRTileGeometry(", 1
+        )[0]
+        self.assertIn("hold.preferredFrameRateRange", hold)
+        self.assertIn("state.requestedFrameRatePreferred", hold)
+        self.assertIn("hold.calculationMode = kCAAnimationDiscrete", hold)
+        self.assertIn("hold.keyTimes = @[ @0, @0.75, @1 ]", hold)
+        self.assertIn("hold.duration = (switchTime - now) / 0.75", hold)
+        self.assertIn("[layer removeAnimationForKey:key]", hold)
+        for surface in ("persistentImageLayer", "persistentSDRTileLayer"):
+            self.assertIn(f"holdPanTransform({surface}, transform, panSwitchTime)", RENDERER)
+
     def test_idle_interaction_never_encodes_duplicate_geometry(self):
         callback = RENDERER.split("void renderDisplayLinkUpdate(", 1)[1].split(
             "void refreshDisplayHeadroom(", 1

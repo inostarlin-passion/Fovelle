@@ -1,36 +1,59 @@
-# macOS 触控板滚动缩略图条
+# macOS 原生触控板平移调度
 
-基线 f850ef4。目标是让触控板在底部文件条和顶部动画帧条上都能横向或纵向滚动浏览。主图平移、缩放、文件选择和播放帧不能被条内滚动改变。保留滚轮、原生手势、比较模式、惯性和上一轮浮点平移优化，不改渲染器、列表、预览缓存和系统设置。
+基线 b2b3739。目标是让稳定 SDR 和 HDR 平移在屏幕采样中的长间隔数归零，同时保留小数精度、最终位置和图片质量，不用整帧排队换取流畅度。范围为原生 AppKit 精确滚动和惯性、已显示的静态持久表面以及联动比较。普通 Qt 滚轮、鼠标、缩放、矢量、缩略图、播放、HDR 准备及恢复仍由原路径负责。保持系统显示设置和现有采样、色彩、亮度策略。
 
-## 调用图及根因
+## 实现概要
 
-从 AppKit 入口向前遍历，再从 browsePosition 的写入点反向追踪。旧版的精确滚动在监听器中调用 trackpadPan 后返回 nil，下面的虚线分支缺失。原测试直接向视口发送 QWheelEvent，绕过了故障点。
+原生滚动事件仍逐包改变逻辑位置。每个窗口共用一个显示回调，同一显示机会只处理一次最新位置，比较窗格在同一事务内更新。为减少提前到达和正常到达的提交交错时发生的重复画面，合成器在预测分界前暂时保留上次变换。短动画在分界处切换到新位置，结束后自动移除，不预测坐标，不插入位移。验收要求受控轨迹每段 216 个不同画面、首尾位置正确、长间隔数为零，且默认相位不增加一帧延迟。详见[测试方案](test_plan.md)。
+
+## 从两端遍历调用图
+
+从输入向前搜索至持久图层变换，再从变换反查能触发写入的全部入口。滚动条与小数余量会各自申请同一个零定时器，原来的 moveForPan 在两轴更新后立即消费。缩放也调用 submitInteractionGeometry。仅改定时器会留下直接入口，仅改直接入口会留下定时器写入。
 
 ```mermaid
 graph TD
-  A[NSApp sendEvent] --> B[CocoaTrackpad handle]
-  B -->|精确且带阶段| C[窗口 childAt 及视口定位]
-  C --> D[图片或比较窗格]
-  D --> E[trackpadPan]
-  E --> F[ScrollHelper move]
-  B -->|放行| G[Qt QWheelEvent]
-  G --> H[QVThumbnailStrip eventFilter]
-  H --> I[handleWheel]
-  C -.->|补上面板命中| J[文件条或帧条]
-  J --> I
-  I --> K[WheelMotion filterDirection]
-  K --> L[scrollBy]
-  L --> M[browsePosition 和单元几何]
-  M --> N[queuePreviewRendering]
+  A[CocoaTrackpad.handle] --> B[trackpadPan]
+  B --> C[panFromInput / QVComparison.pan]
+  C --> D[moveForPan / ScrollHelper.move]
+  D --> E[整数滚动条与小数余量]
+  E --> F[requestHDRRendererUpdate]
+  F --> G[hdrFrameRequestTimer]
+  D --> H[submitInteractionGeometry]
+  H -->|稳定原生平移| I[窗口的 CADisplayLink]
+  I --> N[CFRunLoopPerformBlock]
+  N --> J[updateHDRRenderer]
+  I -->|回调停滞| O[看门狗]
+  O --> J
+  G --> J
+  H -->|其他交互| J
+  J --> K[HDRRenderer.render]
+  K --> L[SDR 瓦片容器或 HDR 持久图层]
+  L --> M[Core Animation / WindowServer]
 ```
 
-[AppKit 本地监听器](https://developer.apple.com/documentation/appkit/nsevent/addlocalmonitorforevents%28matching%3Ahandler%3A%29) 可以在派发前截断事件。再查 [momentumPhase](https://developer.apple.com/documentation/appkit/nsevent/momentumphase) 及 [Qt 滚动阶段](https://doc.qt.io/qt-6/qwheelevent.html)，起止包可能没有位移，手指抬起后仍可有惯性。两条均在 MainWindow::ensureThumbnailStrip 创建，为视口直接子控件，设置了 [WA_TransparentForMouseEvents](https://doc.qt.io/qt-6/qt.html#WidgetAttribute-enum)，仅用 childAt 得到的视口不能判定图片独占输入。继续沿 [直接子控件查找](https://doc.qt.io/qt-6/qobject.html#findChildren) 和 [QPointer 生命周期](https://doc.qt.io/qt-6/qpointer.html) 核对实现边界。
+检索从“平移掉帧”展开到提交截止时间、视图刷新回调、事务嵌套与冲刷。[Apple 的渲染循环说明](https://developer.apple.com/documentation/xcode/understanding-hitches-in-your-app)区分提交窗口、渲染阶段和显示时刻。[NSView 的显示链路](https://developer.apple.com/documentation/appkit/nsview/displaylink%28target%3Aselector%3A%29)跟随视图所在显示器，视图隐藏时可能不回调。[事务冲刷文档](https://developer.apple.com/documentation/quartzcore/catransaction/flush%28%29)建议让运行循环管理隐式事务。前次实验显示在回调后等待下一次回调会增加一周期，固定延迟四分之一周期在 216 步内出现过 53 个长间隔。因此不强制 flush、不定时延迟固定毫秒数、不补插未发生的运动。
 
-## 方案与正确性
+## 设计和正确性
 
-1. 仅在开始或缺少起始包的首次非惯性输入定位视口。用视口坐标对直接子控件调用 canBrowseAt。这个现有条件要求已显示且可浏览，覆盖面板间隙和留白。点击使用的 hitTest 还要求命中有效单元，不适合滚动。未命中条时保留原来的图片与控件路径。
-2. 一次只锁定一个目标，用受保护的指针跨越更新、抬手和惯性。指针位置变化不重新分配目标。取消包不应用位移，结束惯性或取消后释放。隐藏的条继续吞掉已拥有的尾包，禁止把手势中途转给主图。新开始重新命中。比较所有权只在图片路径更新。普通鼠标、无阶段事件及 Qt 旁路沿用原分发。
-3. 将现有滚轮浏览算法的输入改为位置、阶段、浮点增量及单位和设备信息。原生精确滚动直接使用点数，Qt 保持像素优先、角度回退。共用主轴锁定、反向阈值、同伴互斥、超时、边界、循环和合并绘制。零位移开始也建立所有权。若首个有效分量为 d，槽距为 w，每个有效样本增量为 −d/w。未触边时由逐步相加得到总位移 −Σd/w，取消包贡献零。两路只调用一次同一算法，不产生第二个 Qt 滚轮事件。
-4. 从任一已拥有的条内事件出发，终点只能是浏览更新或消费后停止，没有切图、跳帧或平移调用边。图片起始时保持原目标，不会中途命中条。新查找只发生在选定目标时，连续图片输入不遍历控件树。
+1. 让原生图片手势携带一个绑定窗口的显示时钟。开始包允许预热，同一比较操作把时钟传给双方。每个非零输入仍经过原有的轴交换、夹紧、小数累积和比较映射。只合并渲染请求。若第 i 步计算后的视图状态是 S(i)，调度器不参与 S(i+1) 的计算，按归纳法所有输入后的模型位置与同步实现相同。
+2. 已有零定时器请求在两轴处理后被接管，待呈现集合按视图去重，模型本身保存最新绝对位置。显示时钟在主线程公共模式运行，用 [CFRunLoopPerformBlock](https://developer.apple.com/documentation/corefoundation/cfrunloopperformblock%28_%3A_%3A_%3A%29) 在主运行循环的公共模式安排一次消费，允许同轮随后到达的输入合并。它不承诺在特定截止时间执行。消费取出当前集合并禁用隐式动画，在一个外层事务中读取两个窗格的最新几何。这里的外层仅指两个窗格共享的应用事务，系统还可能存在更外层的事务。因同一视图在集合中最多一次，任意同轮突发只写入一次，内存随窗口中的视图数有界。
+3. 普通几何更新优先并取消对应待处理状态。缩放、换图、清空不会回放旧坐标。回调只保留受保护对象引用，窗口析构时注销显示链路。存活的旧回调不携带旧图片或几何。末位移保留到消费，零位移结束、取消和惯性衔接不清掉已接受的位置。连续三个空回调后暂停。隐藏或回调停止时以50 ms 单次看门狗排空待处理状态，恢复时使用当前模型。看门狗不作为正常帧节拍。
+4. 区分模型更新、真实图层写入和采集画面。只有 renderer 实际执行时才增加原有几何计数。加入待处理状态、请求及消费统计，以检测漏更新和额外更新。每周期一包的受控输入下，若每个回调消费一个新位置且合成与采集分别在相应周期完成，则相邻变化间隔是一个周期，超过 1.5 周期的次数为零。该结论对系统调度有前提，应用不能证明任意负载下 WindowServer 或屏幕采集一定按时完成。用独立严格观测检验前提，保留失败样本。
 
-验收要求两种条均可精确滚动，横纵轴、跨区、惯性、取消、空白、隐藏和新序列目标正确。主图原生平移及比较、Qt 滚轮和缩略图现有行为通过回归。实际硬件操作与合成 AppKit 测试分开记录。
+## 迭代决策
+
+主队列派发和运行循环合并都曾在写入完整时观察到长间隔。追加试验在显示回调给出的一周期和两周期显示机会之间切换位置。设显示链路上次刷新时间为 t，预测下一显示时间为 t + P。对本机 120 Hz 下观察到的两种到达时间，选 t + 1.5P 作为分界。在此之前看到上一位置，之后看到新位置。如果本次提交提前到达，暂时保留上一位置。如果晚一个周期到达，直接显示新位置。如果下一次提前到达，下一次的上一位置也就是这次的新位置。三种情形在 t + 2P 取值相同。推导要求合成器按对应媒体时间求值且最多晚一周期，需以屏幕测量检验。
+
+最初的原型使用 [Core Animation 离散关键帧](https://developer.apple.com/documentation/quartzcore/caanimationcalculationmode/discrete) 的两个真实变换，无插值。立即写入最终模型，动画有界、同键替换、结束自动移除。普通渲染移除该键。看门狗不附加动画。若末帧缺失或首帧稳定增加一个周期则拒绝此方案。
+
+独立时钟在回调前后交错时，空回调和下一次合并可能交替出现。第一版空回调仅保留前三分之一周期。独立定时器仍有一次漏交，最终版本保留至周期的三分之二，为后续工作预留三分之一。新请求在窗口内到达时通过同一运行循环入口消费，首次消费前关闭机会，后续请求等下一回调。该策略没有额外定时器，不会对已消费的周期补交。三分之一是工程余量，需以边界输入测试验证。
+
+最初的两值关键帧版本在切换后还会继续运行到约第三个周期。60 Hz 供给下有完整轨迹间隔达到 25 ms，追加试验将动画缩短至分界即结束。此试验以 [CABasicAnimation](https://developer.apple.com/documentation/quartzcore/cabasicanimation) 的相同起止值保留旧变换，实际新变换仍立即写入模型。分界由 [targetTimestamp](https://developer.apple.com/documentation/quartzcore/cadisplaylink/targettimestamp) 和上次刷新时间计算。动画移除后直接呈现模型，无须再次由主线程设置终值。
+
+## 帧率策略
+
+窗口的 CADisplayLink 负责安排提交，合成器负责对保留旧位置的动画求值。二者有各自的偏好设置。按照本机 QuartzCore 的 CAAnimation.h 以及 [Apple 的动画帧率属性](https://developer.apple.com/documentation/quartzcore/caanimation/preferredframeraterange)，将短动画的帧率请求与渲染器当前显示器的策略对齐。系统仍可根据其他动画及资源动态调节。短动画在同键替换、超时或者普通几何更新时退出。模型立即应用最终的 affineTransform，停止手势不依赖最后一帧之后还有输入。
+
+## 两个离散位置的切换时刻
+
+恒值动画在独立定时器测试中仍有写入完整但屏幕出现多次空闲的情况。改回显式离散的两个值，缩短动画活跃期。设主线程处理时刻为 a，切换时刻为 b。动画运行时长为 4(b − a)/3，切换点取 3/4，因此切换的媒体时间仍是 b。在 a ≥ t 且 b = t + 1.5P 时，结束时间不超过 t + 2P。终值和模型相同，动画移除时不会再改变位置。只在显示回调内读取时间戳，空回调后的补充请求沿用同一次计算的时间。阈值是当前显示周期的函数，无固定帧数推演。

@@ -1,0 +1,61 @@
+"""Run the opt-in macOS trackpad screen tests with strict whole-gesture checks."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", type=Path, default=Path("build"))
+    args = parser.parse_args()
+    binary = args.build / "tests" / "fovelle_tests"
+    dest = Path(tempfile.mkdtemp(prefix="pan-screen-", dir=args.build))
+    print(f"Logs in {dest}", flush=True)
+    environment = dict(os.environ, QT_QPA_PLATFORM="cocoa", FOVELLE_TEST_SUITE="WindowBehaviorTests",
+                       FOVELLE_DISABLE_AUTO_UPDATE_CHECK="1", FOVELLE_STRICT_PAN="1")
+    runs = [("native120", 0), ("native60", 0)] * 3
+    runs += [("native120", phase) for phase in (1, 2, 4, 6)] + [("nativeTimer", 0)]
+    failed = []
+    fingerprints = {}
+    print("run backend changes gaps input_gaps writes first_ms p50_ms p95_ms max_gap_ms initial_image ordered_images")
+    for index, (mode, phase) in enumerate(runs, 1):
+        name = f"{index:02}-{mode}-{phase}"
+        env = dict(environment, FOVELLE_TRACKPAD_PACING=mode, FOVELLE_PAN_PHASE_MS=str(phase))
+        path = dest / f"{name}.log"
+        with path.open("w") as log:
+            result = subprocess.run([binary, "testTrackpadPan"], env=env, stdout=log,
+                                    stderr=subprocess.STDOUT, timeout=60)
+        rows = [json.loads(line.split(" TRACKPAD_PAN ", 1)[1])
+                for line in path.read_text().splitlines() if " TRACKPAD_PAN {" in line]
+        valid = result.returncode == 0 and [row["hdr"] for row in rows] == [False, True]
+        for row in rows:
+            motion = row["motion"]
+            delays = [row.get(key) for key in ("first_change_ms", "ordered_capture_p50_ms",
+                                                "ordered_capture_p95_ms")]
+            print(name, "HDR" if row["hdr"] else "SDR", motion["intervals"] + 1,
+                  motion["long_gaps"], row["input"]["long_gaps"], row["geometry_writes"],
+                  *("-" if v is None else f"{v:.3f}" for v in delays),
+                  round(motion.get("max_ms", 0), 3), row["initial_image"], row["ordered_images"], flush=True)
+            valid &= (row["driver_hz"] == (60 if mode == "native60" else 120)
+                      and row["capture_available"] and not row["clock_running"]
+                      and row["pan_requests"] == row["geometry_writes"] == 216
+                      and motion["intervals"] == 215 and motion["long_gaps"] == 0
+                      and row["input"]["long_gaps"] == 0 and None not in delays)
+            if valid:
+                key = (row["hdr"], row["initial_image"])
+                valid &= row["initial_image"] != "0"
+                reference = fingerprints.setdefault(key, row["ordered_images"])
+                valid &= row["distinct_images"] == 216 and reference == row["ordered_images"]
+            if not phase and mode != "nativeTimer" and None not in delays:
+                valid &= max(delays[:2]) < 1000 / 60 + 500 / row["driver_hz"]
+        if not valid:
+            failed.append(name)
+    if failed:
+        raise SystemExit(f"Failed screen tests: {', '.join(failed)}")
+
+
+if __name__ == "__main__":
+    main()

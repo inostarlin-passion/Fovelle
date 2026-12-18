@@ -45,10 +45,10 @@ using Status = PerformanceDisplayProbe::Status;
     mach_timebase_info_data_t scale;
     mach_timebase_info(&scale);
     const double seconds = displayTime.unsignedLongLongValue * 1e-9 * scale.numer / scale.denom;
-    const auto record = [&](Status kind) {
+    const auto record = [&](Status kind, quint64 hash = 0) {
         @synchronized(self) {
             if (times.size() < 2048)
-                times.append(Sample{ seconds, kind });
+                times.append(Sample{ seconds, kind, hash });
         }
     };
     if (!status || status.integerValue != SCFrameStatusComplete) {
@@ -77,7 +77,10 @@ using Status = PerformanceDisplayProbe::Status;
     CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
     if (hasFrame && hash != previousHash)
         self.frames->fetch_add(1);
-    record(!hasFrame ? Status::Other : hash == previousHash ? Status::Repeated : Status::Changed);
+    record(!hasFrame                      ? Status::Other
+                   : hash == previousHash ? Status::Repeated
+                                          : Status::Changed,
+           hash);
     previousHash = hash;
     hasFrame = true;
 }
@@ -272,7 +275,7 @@ bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     };
     QTimer::singleShot(12000, &loop, &QEventLoop::quit);
-    if (mode == "timer" && hz > 0) {
+    if ((mode == "timer" || mode == "nativeTimer") && hz > 0) {
         NSTimer *timer = [NSTimer timerWithTimeInterval:1. / hz
                                                 repeats:YES
                                                   block:^(NSTimer *) { step(nil); }];

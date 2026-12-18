@@ -51,6 +51,9 @@ struct HDRRendererDiagnostics
     bool usesCAMetalDisplayLink{ false };
     bool usesRecoveryDisplayLink{ false };
     bool displayLinkPaused{ true };
+    bool panClockRunning{ false };
+    bool panFramePending{ false };
+    quint64 panFrameRequests{ 0 };
     bool encodesMetalOffMainThread{ false };
     bool frameInFlight{ false };
     bool metalEncoding{ false };
@@ -180,6 +183,7 @@ public:
     HDRRenderer &operator=(const HDRRenderer &) = delete;
 
     bool isAvailable() const;
+    bool canPacePan() const;
     bool setImage(const HDRImagePtr &image, bool retainPrevious = true);
     bool setSequenceFrame(const HDRImagePtr &image);
     bool setSDRImage(const SDRImagePtr &image, bool retainPrevious = true);
@@ -191,7 +195,7 @@ public:
     void refreshViewportFrame();
     void clear();
     void render(const QSize &viewportSize, const QPolygonF &imageCorners, qreal transitionProgress,
-                bool interactive = false);
+                bool interactive = false, double panSwitchTime = 0);
     void setNavigationOverlay(int index, const QRectF &viewportRect, qreal opacity, bool previous,
                               bool hovered, bool pressed, bool enabled);
     void clearNavigationOverlays();

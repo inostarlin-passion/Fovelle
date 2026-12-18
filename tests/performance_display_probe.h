@@ -14,6 +14,7 @@ public:
     {
         double time;
         Status status;
+        quint64 hash = 0;
     };
     struct Tick
     {

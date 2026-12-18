@@ -110,6 +110,7 @@ fovelle_component(fovelle_ui
     src/qvaboutdialog.cpp
     src/qvaboutdialog.ui
     src/qvapplication.cpp
+    src/cocoatrackpad.h
     src/cocoatrackpad.mm
     src/qvcomparison.cpp
     src/qvgraphicsimageitem.cpp

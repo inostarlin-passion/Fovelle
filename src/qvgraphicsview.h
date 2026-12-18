@@ -18,6 +18,7 @@
 #include <QFileInfo>
 #include <QBrush>
 
+class CocoaPanClock;
 class MainWindow;
 class NativeImagePresentation;
 class QVComparison;
@@ -377,7 +378,7 @@ private:
     };
 
     friend class CocoaTrackpad;
-    void trackpadPan(QPointF delta, bool shift);
+    void trackpadPan(QPointF delta, bool shift, CocoaPanClock *clock = nullptr);
     QPointF panOffset() const;
     void updatePanOffset();
 
@@ -385,8 +386,8 @@ private:
     friend class NativeImagePresentation;
     QVComparison *comparison = nullptr;
     qreal boundedViewZoom(qreal level) const;
-    void panFromInput(QPointF delta);
-    QPointF moveForPan(QPointF delta);
+    void panFromInput(QPointF delta, CocoaPanClock *clock = nullptr);
+    QPointF moveForPan(QPointF delta, CocoaPanClock *clock = nullptr);
     void routeWheel(QWheelEvent *event, const QPoint &viewportPosition);
     void processWheel(QWheelEvent *event, const QPoint &position);
     bool processNativeGesture(QNativeGestureEvent *event, const QPoint &position);

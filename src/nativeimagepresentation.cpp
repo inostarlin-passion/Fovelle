@@ -1,4 +1,5 @@
 #include "nativeimagepresentation.h"
+#include "cocoatrackpad.h"
 #include "qvgraphicsimageitem.h"
 #include "qvgraphicsview.h"
 #include "cocoawindow.h"
@@ -20,7 +21,11 @@ bool NativeImagePresentation::usesNativeSDRMetalRenderer() const
 QVCocoaFunctions::HDRRendererDiagnostics
 NativeImagePresentation::nativeMetalRendererDiagnostics() const
 {
-    return renderer ? renderer->diagnostics() : QVCocoaFunctions::HDRRendererDiagnostics{ };
+    auto state = renderer ? renderer->diagnostics() : QVCocoaFunctions::HDRRendererDiagnostics{ };
+    state.panClockRunning = panClock && panClock->running();
+    state.panFramePending = panFramePending;
+    state.panFrameRequests = panFrameRequests;
+    return state;
 }
 
 bool NativeImagePresentation::usesNativeHDRNavigationOverlay() const
@@ -223,8 +228,10 @@ void NativeImagePresentation::stageHDRGeometry(const QSize &viewportSize,
     logHDRState(hdrActivationCompleted ? "geometry-reused" : "geometry-staged");
 }
 
-void NativeImagePresentation::updateHDRRenderer()
+void NativeImagePresentation::updateHDRRenderer(double panSwitchTime)
 {
+    // Any geometry update reads the current viewport and supersedes a queued pan.
+    panFramePending = false;
     if (!hdrLayoutReady || imageChangePending || !hdrRendererActive || !renderer)
         return;
 
@@ -246,7 +253,7 @@ void NativeImagePresentation::updateHDRRenderer()
     const auto scalingMode = view.isSmoothScalingRequested() ? view.smoothScalingMode
                                                              : Qv::SmoothScalingMode::Disabled;
     renderer->setSmoothScalingMode(scalingMode);
-    renderer->render(viewportSize, viewportCorners, 1.0, interactive);
+    renderer->render(viewportSize, viewportCorners, 1.0, interactive, panSwitchTime);
     logHDRState("render");
 }
 
@@ -283,7 +290,13 @@ void NativeImagePresentation::resumeProxyAfterPinch()
     view.viewport()->setUpdatesEnabled(true);
 }
 
-void NativeImagePresentation::submitInteractionGeometry()
+bool NativeImagePresentation::canPacePan() const
+{
+    return hdrActivationCompleted && hdrRendererActive && !imageChangePending
+            && !view.getCurrentFileDetails().isMovieLoaded && renderer && renderer->canPacePan();
+}
+
+void NativeImagePresentation::submitInteractionGeometry(CocoaPanClock *clock)
 {
     // Scrollbars and scaling share a zero timer. Consume it only after both
     // axes and the zoom anchor are final, in time for this run-loop commit.
@@ -291,6 +304,18 @@ void NativeImagePresentation::submitInteractionGeometry()
         || !hdrLayoutReady || !hdrRendererActive || !renderer)
         return;
     hdrFrameRequestTimer->stop();
+    if (clock && canPacePan()) {
+        clock->wake();
+        if (clock->running()) {
+            ++panFrameRequests;
+            if (!panFramePending || panClock != clock) {
+                panClock = clock;
+                panFramePending = true;
+                clock->request(this);
+            }
+            return;
+        }
+    }
     updateHDRRenderer();
 }
 
@@ -482,6 +507,8 @@ void NativeImagePresentation::updateQtProxyVisibility()
 void NativeImagePresentation::prepareImageChange()
 {
     resumeProxyAfterPinch();
+    panFramePending = false;
+    panClock.clear();
     imageChangePending = true;
     imageCommitRequested = false;
     view.loadedPixmapItem->setVisible(false);

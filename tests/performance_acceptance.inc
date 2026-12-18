@@ -363,6 +363,8 @@ static void runGestureCase(const QString &backend, GestureCase mode)
                     view->scene()->items().first()->sceneBoundingRect());
         };
         const auto bounds = [&] { return native ? state().submittedImageBounds : itemBounds(); };
+        if (native)
+            QTRY_COMPARE_WITH_TIMEOUT(bounds(), itemBounds(), 1000);
         auto *port = view->viewport();
         const auto origin = view->viewportTransform().mapRect(source).topLeft();
         const auto generation = state().compositorGeometryUpdateCount;
@@ -375,15 +377,20 @@ static void runGestureCase(const QString &backend, GestureCase mode)
         for (int i = 1; i <= 6; ++i) {
             QVERIFY(sendScrollSample(port, step, i == 1 ? Qt::ScrollBegin : Qt::ScrollUpdate,
                                      true));
-            QCOMPARE(bounds().topLeft(), origin + step.transposed() * i);
+            QCOMPARE(itemBounds().topLeft(), origin + step.transposed() * i);
             if (native)
-                QCOMPARE(state().compositorGeometryUpdateCount, generation + i);
+                QCOMPARE(state().compositorGeometryUpdateCount, generation);
         }
         QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd, true));
+        QTRY_COMPARE_WITH_TIMEOUT(bounds().topLeft(), origin + step.transposed() * 6, 500);
+        if (native)
+            QCOMPARE(state().compositorGeometryUpdateCount, generation + 1);
         QVERIFY(sendScrollSample(port, -step * 6, Qt::ScrollMomentum));
-        QCOMPARE(bounds().topLeft(), origin);
+        QCOMPARE(itemBounds().topLeft(), origin);
         QVERIFY(sendScrollSample(port, { 9, 3 }, Qt::ScrollEnd, false, true));
-        QCOMPARE(bounds().topLeft(), origin);
+        QTRY_COMPARE_WITH_TIMEOUT(bounds().topLeft(), origin, 500);
+        if (native)
+            QCOMPARE(state().compositorGeometryUpdateCount, generation + 2);
         QCOMPARE(view->getZoomLevel(), level);
         // Allow the delayed constraint and vector refinement to run with a
         // non-integral final position, then reverse it on the next gesture.
@@ -394,8 +401,13 @@ static void runGestureCase(const QString &backend, GestureCase mode)
         QCOMPARE(bounds().topLeft(), origin + tail);
         QVERIFY(sendScrollSample(port, -tail, Qt::ScrollBegin));
         QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
-        QCOMPARE(bounds().topLeft(), origin);
+        QTRY_COMPARE_WITH_TIMEOUT(bounds().topLeft(), origin, 500);
         QCOMPARE(deliveries.wheels, 0);
+        if (native) {
+            QTRY_VERIFY_WITH_TIMEOUT(!state().panClockRunning, 500);
+            QVERIFY(!state().panFramePending);
+            QCOMPARE(state().compositorGeometryUpdateCount, generation + 4);
+        }
         if (backend == "sdr") {
             QCOMPARE(state().presentedFrameCount, 0ULL);
             QCOMPARE(state().submittedFrameCount, 0ULL);
@@ -404,6 +416,28 @@ static void runGestureCase(const QString &backend, GestureCase mode)
             return view->getZoomLevel() == level && (!native || bounds() == itemBounds());
         };
         QVERIFY(TrackpadStart::run(*view, backend, submitted));
+        if (native) {
+            // A zoom supersedes queued pan geometry, even if no tick has fired.
+            QVERIFY(sendScrollSample(port, tail, Qt::ScrollBegin));
+            QVERIFY(state().panFramePending);
+            view->zoomAbsolute(level * 1.125, Qv::CalculateViewportCenterPos);
+            QVERIFY(!state().panFramePending);
+            const auto zoomed = bounds();
+            QCOMPARE(zoomed, itemBounds());
+            QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+            QTRY_VERIFY_WITH_TIMEOUT(!state().panClockRunning, 500);
+            QCOMPARE(bounds(), zoomed);
+
+            // Hiding the window can suppress the very next display tick.
+            QVERIFY(sendScrollSample(port, -tail, Qt::ScrollBegin));
+            QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+            QVERIFY(state().panFramePending);
+            const auto last = itemBounds();
+            QVERIFY(last != zoomed);
+            window.hide();
+            QTRY_VERIFY_WITH_TIMEOUT(!state().panFramePending && !state().panClockRunning, 500);
+            QCOMPARE(bounds(), last);
+        }
         return;
     }
     if (mode == GestureCase::Trajectory)
@@ -662,7 +696,8 @@ void WindowBehaviorTests::testTrackpadPan()
     view->viewport()->installEventFilter(&counter);
     const bool fractional = qgetenv("FOVELLE_TRACKPAD_PACING").startsWith("native");
     const int steps = paced ? 108 : 24;
-    const auto origin = state().submittedImageBounds;
+    const auto initial = state();
+    const auto origin = initial.submittedImageBounds;
     QPointF displacement;
     int late[2] = { };
     QList<double> inputs[2];
@@ -677,7 +712,12 @@ void WindowBehaviorTests::testTrackpadPan()
         const int speed = phase ? 18 - (i - steps) * 18 / steps : 18;
         const QPoint delta(-speed, -qMax(1, speed / 3));
         const auto start = position();
-        const auto generation = state().compositorGeometryUpdateCount;
+        const auto before = state();
+        if (fractional && i > 0) {
+            late[phase] += before.compositorGeometryUpdateCount
+                    != initial.compositorGeometryUpdateCount + i;
+            boundsMatch &= before.submittedImageBounds == origin.translated(displacement);
+        }
         const auto stage = phase ? Qt::ScrollMomentum : Qt::ScrollUpdate;
         QElapsedTimer timer;
         timer.start();
@@ -692,10 +732,17 @@ void WindowBehaviorTests::testTrackpadPan()
         dispatchMs.append(timer.nsecsElapsed() / 1e6);
         moved &= view->getZoomLevel() == zoom;
         const auto after = state();
-        late[phase] += after.compositorGeometryUpdateCount != generation + 1;
-        boundsMatch &= after.submittedImageBounds
-                == (fractional ? origin.translated(displacement)
-                               : view->viewportTransform().mapRect(sourceRect));
+        if (fractional) {
+            moved &= after.panFramePending && after.panFrameRequests == before.panFrameRequests + 1;
+            boundsMatch &= view->viewportTransform().mapRect(
+                                   view->scene()->items().first()->sceneBoundingRect())
+                    == origin.translated(displacement);
+        } else {
+            late[phase] +=
+                    after.compositorGeometryUpdateCount != before.compositorGeometryUpdateCount + 1;
+            boundsMatch &=
+                    after.submittedImageBounds == view->viewportTransform().mapRect(sourceRect);
+        }
     };
     if (fractional)
         QVERIFY(sendScrollSample(view->viewport(), { }, Qt::ScrollBegin));
@@ -709,7 +756,7 @@ void WindowBehaviorTests::testTrackpadPan()
             input(i, 0);
     }
     const auto finalPosition = position();
-    const auto submitted = state().compositorGeometryUpdateCount;
+    const auto submitted = initial.compositorGeometryUpdateCount + 2 * steps;
     if (fractional)
         QVERIFY(sendScrollSample(view->viewport(), { }, Qt::ScrollEnd));
     else
@@ -717,13 +764,20 @@ void WindowBehaviorTests::testTrackpadPan()
     QTest::qWait(120);
     QCOMPARE(position(), finalPosition);
     const auto settled = state();
-    QJsonObject metrics{ { "hdr", hdr },
-                         { "steps_per_phase", steps },
-                         { "late_update", late[0] },
-                         { "late_momentum", late[1] },
-                         { "paints", counter.paints },
-                         { "extra_submissions",
-                           qint64(settled.compositorGeometryUpdateCount - submitted) } };
+    if (fractional)
+        boundsMatch &= settled.submittedImageBounds == origin.translated(displacement);
+    QJsonObject metrics{
+        { "hdr", hdr },
+        { "steps_per_phase", steps },
+        { "pan_requests", qint64(settled.panFrameRequests - initial.panFrameRequests) },
+        { "geometry_writes",
+          qint64(settled.compositorGeometryUpdateCount - initial.compositorGeometryUpdateCount) },
+        { "clock_running", settled.panClockRunning },
+        { "late_update", late[0] },
+        { "late_momentum", late[1] },
+        { "paints", counter.paints },
+        { "extra_submissions", qint64(settled.compositorGeometryUpdateCount - submitted) }
+    };
     bool continuous = true;
     if (paced) {
         QCOMPARE(ticks.size(), steps * 2);
@@ -775,9 +829,33 @@ void WindowBehaviorTests::testTrackpadPan()
         for (double time : std::as_const(times))
             if (time >= ticks.first().input)
                 motion.append(time);
+        QList<double> inputTimes;
+        for (const auto &tick : ticks)
+            inputTimes.append(tick.input);
+        // Verify the same ordered images across phases, even if a skipped
+        // position and an extra screen change would cancel in the count.
+        quint64 initialHash = 0;
+        QSet<quint64> distinct;
+        quint64 fingerprint = 14695981039346656037ULL;
+        for (const auto &sample : samples) {
+            if (sample.time < ticks.first().input && sample.hash)
+                initialHash = sample.hash;
+            if (sample.time >= ticks.first().input && sample.status == Probe::Status::Changed) {
+                distinct.insert(sample.hash);
+                fingerprint = (fingerprint ^ sample.hash) * 1099511628211ULL;
+            }
+        }
+        metrics.insert("initial_image", QString::number(initialHash, 16));
+        metrics.insert("distinct_images", distinct.size());
+        metrics.insert("ordered_images", QString::number(fingerprint, 16));
+        const auto fullInput = trackpadIntervals(inputTimes, ticks, 1. / hz);
+        metrics.insert("input", fullInput);
+        if (!motion.isEmpty())
+            metrics.insert("first_change_ms", (motion.first() - ticks.first().input) * 1000);
         const auto all = trackpadIntervals(motion, ticks, 1. / hz, samples);
         metrics.insert("motion", all);
-        continuous = motion.size() == ticks.size() && !all["long_gaps"].toInt();
+        continuous = motion.size() == ticks.size() && !all["long_gaps"].toInt()
+                && !fullInput["long_gaps"].toInt();
         if (motion.size() == ticks.size()) {
             QList<double> delay;
             for (int i = 0; i < ticks.size(); ++i)
@@ -817,6 +895,8 @@ void WindowBehaviorTests::testTrackpadPan()
     QCOMPARE(settled.compositorGeometryUpdateCount, submitted);
     QCOMPARE(counter.paints, 0);
     if (fractional) {
+        QVERIFY(!settled.panFramePending);
+        QVERIFY(!settled.panClockRunning);
         QCOMPARE(counter.wheels, 0);
         QVERIFY(probe->available());
         QVERIFY(!probe->changedFrameTimes().isEmpty());

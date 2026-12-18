@@ -695,11 +695,17 @@ void WindowBehaviorTests::testCompareTrackpadPan()
     };
     const auto initialA = bounds(a);
     const auto initialB = bounds(b);
+    const auto submittedA = submissions(a);
+    const auto submittedB = submissions(b);
     const QPointF delta(.25, -.125);
     QVERIFY(sendScrollSample(a->viewport(), delta, Qt::ScrollBegin));
     QVERIFY(sendScrollSample(b->viewport(), delta, Qt::ScrollUpdate));
     QVERIFY(sendScrollSample(b->viewport(), { }, Qt::ScrollEnd));
-    QCOMPARE(bounds(a).topLeft(), initialA.topLeft() + delta * 2);
+    QCOMPARE(submissions(a), submittedA);
+    QCOMPARE(submissions(b), submittedB);
+    QTRY_COMPARE_WITH_TIMEOUT(bounds(a).topLeft(), initialA.topLeft() + delta * 2, 500);
+    QCOMPARE(submissions(a), submittedA + 1);
+    QCOMPARE(submissions(b), submittedB + 1);
     QCOMPARE(bounds(b).topLeft(),
              initialB.topLeft()
                      + QPointF(.5 * initialB.width() / initialA.width(),

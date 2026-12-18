@@ -1,12 +1,140 @@
 #include "cocoatrackpad.h"
+#include "nativeimagepresentation.h"
 #include "qvgraphicsview.h"
 #include "qvcomparison.h"
 #include "qvthumbnailstrip.h"
 #include <QApplication>
 #include <cmath>
 #include <memory>
+#include <utility>
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+
+@interface FovellePanClockTarget : NSObject
+@property (nonatomic, copy) void (^onFrame)(void);
+- (void)frame:(CADisplayLink *)sender;
+@end
+
+@implementation FovellePanClockTarget
+- (void)frame:(CADisplayLink *)sender
+{
+    Q_UNUSED(sender);
+    self.onFrame();
+}
+- (void)dealloc
+{
+    self.onFrame = nil;
+    [super dealloc];
+}
+@end
+
+CocoaPanClock::CocoaPanClock(QWidget *window) : QObject(window)
+{
+    auto *view = reinterpret_cast<NSView *>(window->winId());
+    auto *target = [[FovellePanClockTarget alloc] init];
+    const QPointer<CocoaPanClock> guard(this);
+    target.onFrame = ^{
+        if (guard)
+            guard->tick();
+    };
+    link = [[view displayLinkWithTarget:target selector:@selector(frame:)] retain];
+    [target release];
+    link.paused = YES;
+    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+
+    // A hidden window may stop receiving ticks before the last delta drains.
+    watchdog.setSingleShot(true);
+    watchdog.setInterval(50);
+    connect(&watchdog, &QTimer::timeout, this, [this] {
+        link.paused = YES;
+        drain();
+    });
+}
+
+CocoaPanClock::~CocoaPanClock()
+{
+    [link invalidate];
+    [link release];
+}
+
+bool CocoaPanClock::running() const
+{
+    return link && !link.paused;
+}
+
+void CocoaPanClock::wake()
+{
+    idleTicks = 0;
+    if (!link || !link.paused)
+        return;
+    auto *window = static_cast<QWidget *>(parent());
+    auto *view = reinterpret_cast<NSView *>(window->winId());
+    const float hz = view.window.screen.maximumFramesPerSecond;
+    if (hz > 0)
+        link.preferredFrameRateRange = CAFrameRateRangeMake(hz, hz, hz);
+    unusedUntil = 0;
+    link.paused = NO;
+    watchdog.start();
+}
+
+void CocoaPanClock::request(NativeImagePresentation *pane)
+{
+    if (!pending.contains(pane))
+        pending.append(pane);
+    // Input can arrive immediately after an empty display callback. Reuse
+    // that opportunity only while there is still time to commit this turn.
+    if (unusedUntil && CACurrentMediaTime() < unusedUntil)
+        schedule();
+}
+
+void CocoaPanClock::tick()
+{
+    const double target = link.targetTimestamp;
+    const double period = target - link.timestamp;
+    frameSwitchTime = target + period / 2;
+    unusedUntil = target - period / 3;
+    schedule();
+}
+
+void CocoaPanClock::schedule()
+{
+    if (scheduled || !running())
+        return;
+    // Let input callbacks from this same display turn join the batch, even
+    // when AppKit invokes the window's display link before delivering input.
+    scheduled = true;
+    const QPointer<CocoaPanClock> guard(this);
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+        if (!guard)
+            return;
+        guard->scheduled = false;
+        if (guard->running())
+            guard->drain(guard->frameSwitchTime);
+    });
+}
+
+void CocoaPanClock::drain(double switchTime)
+{
+    if (pending.isEmpty()) {
+        if (++idleTicks >= 3) {
+            link.paused = YES;
+            watchdog.stop();
+        }
+        return;
+    }
+    unusedUntil = 0;
+    // Keep an idle timeout even if hiding the window suppresses all future ticks.
+    if (running())
+        watchdog.start();
+    const auto panes = std::exchange(pending, { });
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (const auto &pane : panes) {
+        if (pane && pane->panClock == this && pane->panFramePending)
+            pane->updateHDRRenderer(switchTime);
+    }
+    [CATransaction commit];
+}
 
 namespace {
 QPoint windowPoint(NSEvent *event)
@@ -121,8 +249,19 @@ bool CocoaTrackpad::handle(NSEvent *event)
         } else {
             auto *view = static_cast<QVGraphicsView *>(receiver.data());
             auto *target = view->comparison ? view->comparison->wheelTarget(view, stage) : view;
-            if (target && !cancel)
-                target->trackpadPan(delta, shift);
+            if (target && !cancel) {
+                auto *window = target->window();
+                if (clock && clock->parent() != window)
+                    clock.clear();
+                if (!clock && target->nativePresentation().canPacePan()) {
+                    clock = window->findChild<CocoaPanClock *>(Qt::FindDirectChildrenOnly);
+                    if (!clock)
+                        clock = new CocoaPanClock(window);
+                }
+                if (clock && begin && target->nativePresentation().canPacePan())
+                    clock->wake();
+                target->trackpadPan(delta, shift, clock);
+            }
         }
     }
     if (cancel || (end && inertia))

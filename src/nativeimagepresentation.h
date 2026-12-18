@@ -6,7 +6,9 @@
 #include "qvnamespace.h"
 #include <QElapsedTimer>
 #include <QObject>
+#include <QPointer>
 
+class CocoaPanClock;
 class QVGraphicsView;
 class QTimer;
 
@@ -35,6 +37,13 @@ public:
 
 private:
     friend class QVGraphicsView;
+    friend class CocoaPanClock;
+    friend class CocoaTrackpad;
+
+    QPointer<CocoaPanClock> panClock;
+    bool panFramePending = false;
+    quint64 panFrameRequests = 0;
+    bool canPacePan() const;
 
     QTimer *pinchRepaintTimer{ nullptr };
     QTimer *hdrPresentationTimer;
@@ -53,9 +62,9 @@ private:
     QPolygonF hdrPendingImageCorners;
     void ensureHDRRenderer();
     void stageHDRGeometry(const QSize &viewportSize, const QPolygonF &imageCorners);
-    void updateHDRRenderer();
+    void updateHDRRenderer(double panSwitchTime = 0);
     void requestHDRRendererUpdate();
-    void submitInteractionGeometry();
+    void submitInteractionGeometry(CocoaPanClock *clock = nullptr);
     void pauseProxyForPinch();
     void resumeProxyAfterPinch();
     void logHDRState(const char *phase) const;

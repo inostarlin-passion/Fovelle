@@ -1274,8 +1274,38 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         return persistentSDRTileSurfaceReady;
     }
 
+    void holdPanTransform(CALayer *layer, CGAffineTransform transform, double switchTime) const
+    {
+        NSString *key = @"FovellePanTransform";
+        const double now = switchTime > 0 ? CACurrentMediaTime() : 0;
+        if (switchTime <= now) {
+            [layer removeAnimationForKey:key];
+            return;
+        }
+
+        // A commit can reach the compositor one refresh earlier than its
+        // neighbours. Before the boundary keep the preceding model transform.
+        // After it both this and the following commit agree on the same pose.
+        CAKeyframeAnimation *hold = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
+        hold.preferredFrameRateRange = CAFrameRateRangeMake(state.requestedFrameRateMinimum,
+                                                            state.requestedFrameRateMaximum,
+                                                            state.requestedFrameRatePreferred);
+        hold.calculationMode = kCAAnimationDiscrete;
+        hold.values = @[
+            [NSValue valueWithCATransform3D:layer.transform],
+            [NSValue valueWithCATransform3D:CATransform3DMakeAffineTransform(transform)]
+        ];
+        // Switch at 1.5 refresh periods and finish by the second refresh.
+        hold.keyTimes = @[ @0, @0.75, @1 ];
+        hold.fillMode = kCAFillModeBackwards;
+        hold.beginTime = [layer convertTime:now fromLayer:nil];
+        hold.duration = (switchTime - now) / 0.75;
+        [layer addAnimation:hold forKey:key];
+    }
+
     void updatePersistentSDRTileGeometry(const NativeSDRGraph &nativeImage,
-                                         const QSize &viewportSize, const QPolygonF &corners)
+                                         const QSize &viewportSize, const QPolygonF &corners,
+                                         double panSwitchTime)
     {
         if (!persistentSDRTileSurfaceReady || viewportSize.isEmpty() || corners.size() < 4)
             return;
@@ -1299,6 +1329,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                                      viewportBounds))
                 ++visibleTileCount;
         }
+        holdPanTransform(persistentSDRTileLayer, transform, panSwitchTime);
         persistentSDRTileLayer.affineTransform = transform;
         state.sdrVisibleTileCount = visibleTileCount;
         state.submittedImageBounds = corners.boundingRect();
@@ -1368,7 +1399,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     }
 
     void updatePersistentSurfaceGeometry(const QSize &viewportSize, const QPolygonF &corners,
-                                         const quint64 geometryGeneration)
+                                         const quint64 geometryGeneration, double panSwitchTime = 0)
     {
         if (!persistentSurfaceReady || !persistentImage || viewportSize.isEmpty()
             || corners.size() < 4)
@@ -1390,6 +1421,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
+        holdPanTransform(persistentImageLayer, transform, panSwitchTime);
         persistentImageLayer.affineTransform = transform;
         [CATransaction commit];
         // Like the SDR tile path this acknowledges geometry, not scanout.
@@ -2507,7 +2539,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     }
 
     void render(const QSize &viewportSize, const QPolygonF &corners, const qreal linearProgress,
-                const bool interactive)
+                const bool interactive, double panSwitchTime = 0)
     {
         if (!state.rendererAvailable || !image || state.hdrPreparationFailed
             || viewportSize.isEmpty() || corners.size() < 4)
@@ -2536,7 +2568,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             const quint64 geometryGeneration = ++state.requestedRenderGeneration;
             [CATransaction begin];
             [CATransaction setDisableActions:YES];
-            updatePersistentSDRTileGeometry(*nativeSDR, viewportSize, corners);
+            updatePersistentSDRTileGeometry(*nativeSDR, viewportSize, corners, panSwitchTime);
             revealPersistentSDRTileSurface(corners);
             [CATransaction commit];
             const double elapsedMilliseconds = geometryTimer.nsecsElapsed() / 1000000.0;
@@ -2576,7 +2608,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             geometryTimer.start();
             ++state.renderRequestCount;
             const quint64 geometryGeneration = ++state.requestedRenderGeneration;
-            updatePersistentSurfaceGeometry(viewportSize, corners, geometryGeneration);
+            updatePersistentSurfaceGeometry(viewportSize, corners, geometryGeneration,
+                                            panSwitchTime);
             traceGeometry(geometryGeneration, corners);
             frameFlow->lastRenderMilliseconds = geometryTimer.nsecsElapsed() / 1000000.0;
             ++frameFlow->renderCount;
@@ -3251,6 +3284,14 @@ bool QVCocoaFunctions::HDRRenderer::isAvailable() const
     return impl && impl->state.rendererAvailable;
 }
 
+bool QVCocoaFunctions::HDRRenderer::canPacePan() const
+{
+    return impl
+            && (impl->persistentSDRTileSurfaceReady
+                || (impl->persistentSurfaceReady && !impl->settledHDRSurfaceHandoff
+                    && !impl->needsHDRBrightnessUpdate()));
+}
+
 bool QVCocoaFunctions::HDRRenderer::setImage(const HDRImagePtr &image, bool retainPrevious)
 {
     return impl && impl->setImage(image, retainPrevious);
@@ -3309,10 +3350,11 @@ void QVCocoaFunctions::HDRRenderer::clear()
 }
 
 void QVCocoaFunctions::HDRRenderer::render(const QSize &viewportSize, const QPolygonF &imageCorners,
-                                           const qreal transitionProgress, const bool interactive)
+                                           const qreal transitionProgress, const bool interactive,
+                                           double panSwitchTime)
 {
     if (impl)
-        impl->render(viewportSize, imageCorners, transitionProgress, interactive);
+        impl->render(viewportSize, imageCorners, transitionProgress, interactive, panSwitchTime);
 }
 
 void QVCocoaFunctions::HDRRenderer::setNavigationOverlay(const int index,

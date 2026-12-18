@@ -10,6 +10,7 @@
 #include <QWidget>
 #include <optional>
 
+class CocoaPanClock;
 class QCheckBox;
 class QLabel;
 class QPushButton;
@@ -44,7 +45,7 @@ public:
     const QJsonObject &originalSession() const { return referenceSession; }
 
     void activate(QVGraphicsView *view);
-    void pan(QVGraphicsView *source, QPointF delta);
+    void pan(QVGraphicsView *source, QPointF delta, CocoaPanClock *clock = nullptr);
     void relativeZoom(QVGraphicsView *source, qreal factor, std::optional<QPoint> anchor);
     void absoluteZoom(QVGraphicsView *source, qreal level);
     void calculatedZoom(QVGraphicsView *source, Qv::CalculatedZoomMode mode);

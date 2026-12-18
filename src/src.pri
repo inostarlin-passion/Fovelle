@@ -53,6 +53,7 @@ HEADERS += \
     $$PWD/mainwindow.h \
     $$PWD/openwith.h \
     $$PWD/qvfileenumerator.h \
+    $$PWD/cocoatrackpad.h \
     $$PWD/qvgraphicsview.h \
     $$PWD/qvcomparison.h \
     $$PWD/qvpngthumbnail.h \

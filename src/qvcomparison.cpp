@@ -638,13 +638,13 @@ void QVComparison::rememberCenter(QVGraphicsView *view)
     (view == reference ? referenceCenter : candidateCenter) = view->comparisonImageCenter();
 }
 
-void QVComparison::pan(QVGraphicsView *source, QPointF delta)
+void QVComparison::pan(QVGraphicsView *source, QPointF delta, CocoaPanClock *clock)
 {
     if (!hasImage(source) || delta.isNull())
         return;
     activate(source);
     const QSizeF sourceSize = source->imageViewportRect().size();
-    const QPointF used = source->moveForPan(delta);
+    const QPointF used = source->moveForPan(delta, clock);
     if (used.isNull())
         return;
     rememberCenter(source);
@@ -655,7 +655,7 @@ void QVComparison::pan(QVGraphicsView *source, QPointF delta)
     const QPointF mapped(used.x() * peerSize.width() / sourceSize.width() * source->getRtlFlip()
                                  * peer->getRtlFlip(),
                          used.y() * peerSize.height() / sourceSize.height());
-    if (!peer->moveForPan(mapped).isNull())
+    if (!peer->moveForPan(mapped, clock).isNull())
         rememberCenter(peer);
 }
 

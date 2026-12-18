@@ -1730,13 +1730,14 @@ void QVGraphicsView::cancelComparisonInput()
     scrollHelper->resetRounding();
 }
 
-void QVGraphicsView::trackpadPan(QPointF delta, bool shift)
+void QVGraphicsView::trackpadPan(QPointF delta, bool shift, CocoaPanClock *clock)
 {
     if (delta.isNull())
         return;
     cancelPostLayoutZoomAnchor();
     panFromInput(ViewportInput::nativeGesturePanScrollDelta(shift ? delta.transposed() : delta,
-                                                            isRightToLeft()));
+                                                            isRightToLeft()),
+                 clock);
     scheduleAfterInput(constrainBoundsTimer, lastConstraintRequest);
 }
 
@@ -1764,22 +1765,22 @@ void QVGraphicsView::updatePanOffset()
     }
 }
 
-void QVGraphicsView::panFromInput(QPointF delta)
+void QVGraphicsView::panFromInput(QPointF delta, CocoaPanClock *clock)
 {
     if (comparison)
-        comparison->pan(this, delta);
+        comparison->pan(this, delta, clock);
     else
-        moveForPan(delta);
+        moveForPan(delta, clock);
 }
 
-QPointF QVGraphicsView::moveForPan(QPointF delta)
+QPointF QVGraphicsView::moveForPan(QPointF delta, CocoaPanClock *clock)
 {
     zoomRemainder.reset();
     const QPointF used = scrollHelper->move(delta);
     // A fractional-only move has no scrollbar signal, but updatePanOffset
-    // also arms the shared geometry request. Flush once after both axes.
+    // also arms the shared geometry request. Schedule once after both axes.
     if (!used.isNull() && presentation->hdrActivationCompleted)
-        presentation->submitInteractionGeometry();
+        presentation->submitInteractionGeometry(clock);
     if (tracePan())
         qInfo() << qSetRealNumberPrecision(16) << "FOVELLE_PAN" << this << "input=" << delta
                 << "used=" << used << "position=" << scrollHelper->visualPosition()
