@@ -237,6 +237,11 @@ struct HDRBrightnessRamp
 struct HDRFrameFlowState : PresentationTiming
 {
     std::atomic<int> framesInFlight{ 0 };
+    std::atomic<bool> retired{ false };
+    std::atomic<bool> metalEncoding{ false };
+    std::atomic<double> lastScheduledTimestamp{ 0 };
+    std::atomic<double> lastRenderMilliseconds{ 0 };
+    std::atomic<quint64> renderCount{ 0 };
     std::atomic<quint64> presentedRenderGeneration{ 0 };
     std::atomic<quint64> missedTargetDeadlineCount{ 0 };
     std::atomic<float> presentedBrightnessProgress{ 0.0F };
@@ -357,7 +362,10 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             return;
 
         commandQueue = [device newCommandQueue];
-        renderQueue = dispatch_queue_create("com.fovelle.hdr-render-encode", DISPATCH_QUEUE_SERIAL);
+        renderQueue = dispatch_queue_create(
+                "com.fovelle.hdr-render-encode",
+                dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                        QOS_CLASS_USER_INTERACTIVE, 0));
         persistentSurfaceQueue =
                 dispatch_queue_create("com.fovelle.hdr-persistent-surface",
                                       dispatch_queue_attr_make_with_qos_class(
@@ -610,8 +618,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             [displayLink invalidate];
         }
         [displayLinkDelegate invalidate];
-        if (renderQueue)
-            dispatch_sync(renderQueue, ^{ });
+        frameFlow->retired = true;
         [presentationState setMetalDisplayLink:nil];
         [presentationState invalidate];
         clearPreparedImages();
@@ -642,12 +649,10 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         [context release];
         [persistentContext release];
         [commandQueue release];
-#if !OS_OBJECT_USE_OBJC
         if (renderQueue)
             dispatch_release(renderQueue);
         if (persistentSurfaceQueue)
             dispatch_release(persistentSurfaceQueue);
-#endif
         [device release];
         if (outputColorSpace)
             CGColorSpaceRelease(outputColorSpace);
@@ -1365,9 +1370,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     void updatePersistentSurfaceGeometry(const QSize &viewportSize, const QPolygonF &corners,
                                          const quint64 geometryGeneration)
     {
-        latestViewportSize = viewportSize;
-        latestCorners = corners;
-        syncViewportLayerGeometry();
         if (!persistentSurfaceReady || !persistentImage || viewportSize.isEmpty()
             || corners.size() < 4)
             return;
@@ -1388,17 +1390,10 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        const auto visibleFlow = frameFlow;
-        // Persistent layers can present geometry without a Metal drawable.
-        [CATransaction setCompletionBlock:^{
-            updateAtomicMaximum(visibleFlow->presentedRenderGeneration, geometryGeneration);
-        }];
-        viewportBackgroundLayer.frame = presentationContainerLayer.bounds;
-        persistentImageLayer.bounds = CGRectMake(0.0, 0.0, sourceWidth, sourceHeight);
-        persistentImageLayer.anchorPoint = CGPointZero;
-        persistentImageLayer.position = CGPointZero;
         persistentImageLayer.affineTransform = transform;
         [CATransaction commit];
+        // Like the SDR tile path this acknowledges geometry, not scanout.
+        updateAtomicMaximum(frameFlow->presentedRenderGeneration, geometryGeneration);
         state.submittedRenderGeneration = geometryGeneration;
         state.submittedImageBounds = corners.boundingRect();
         if (qEnvironmentVariableIsSet("FOVELLE_HDR_DIAGNOSTIC_LOG")) {
@@ -1446,6 +1441,11 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         if (@available(macOS 15.0, *))
             persistentImageLayer.toneMapMode =
                     imageIsHDR ? CAToneMapModeNever : CAToneMapModeAutomatic;
+        // Only replacing the surface changes the layer's source rectangle.
+        persistentImageLayer.bounds = CGRectMake(0, 0, CGImageGetWidth(persistentImage),
+                                                 CGImageGetHeight(persistentImage));
+        persistentImageLayer.anchorPoint = CGPointZero;
+        persistentImageLayer.position = CGPointZero;
         persistentImageLayer.contents = reinterpret_cast<id>(persistentImage);
         state.layerContentsHeadroom = std::max(1.0F, CGImageGetContentHeadroom(persistentImage));
         state.targetHeadroom = state.layerContentsHeadroom;
@@ -1853,6 +1853,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         pendingRequestTimestamp = 0.0;
         pendingInteractive = false;
         interactiveKeepAliveUntil = 0.0;
+        frameFlow->retired = true;
         frameFlow = std::make_shared<HDRFrameFlowState>();
         clearPreparedImages();
         [CATransaction begin];
@@ -1931,8 +1932,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.usesLayerContentsHeadroomTag = false;
         state.layerContentsHeadroom = 0.0F;
         state.targetHeadroom = 1.0F;
-        state.renderCount = 0;
-        state.lastRenderMilliseconds = 0.0;
         state.lastGPUExecutionMilliseconds = 0.0;
         state.lastPresentedIntervalMilliseconds = 0.0;
         state.lastRequestToPresentationMilliseconds = 0.0;
@@ -2015,6 +2014,10 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.hdrPrepared = presentationState->hdrPrepared;
         state.framesInFlight = frameFlow ? frameFlow->framesInFlight.load() : 0;
         state.frameInFlight = state.framesInFlight > 0;
+        state.metalEncoding = frameFlow->metalEncoding.load();
+        state.lastScheduledTimestamp = frameFlow->lastScheduledTimestamp.load();
+        state.renderCount = frameFlow->renderCount.load();
+        state.lastRenderMilliseconds = frameFlow->lastRenderMilliseconds.load();
         state.submittedFrameCount = frameFlow ? frameFlow->submittedFrameCount.load() : 0;
         state.zeroPresentedTimeCount = frameFlow ? frameFlow->zeroPresentedTimeCount.load() : 0;
         state.lastSubmittedTimestamp = frameFlow ? frameFlow->lastSubmittedTimestamp.load() : 0;
@@ -2510,7 +2513,13 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             || viewportSize.isEmpty() || corners.size() < 4)
             return;
 
-        if (maximumFramesPerSecondForCurrentDisplay() != state.displayMaximumFramesPerSecond)
+        // The 100 ms headroom monitor already tracks both display properties
+        // during steady HDR motion. Avoid synchronous NSScreen queries per delta.
+        const bool steadyHDR = interactive && imageIsHDR && persistentSurfaceReady
+                && presentationState->firstFramePresented && !settledHDRSurfaceHandoff
+                && !needsHDRBrightnessUpdate() && pendingInteractive;
+        if (!steadyHDR
+            && maximumFramesPerSecondForCurrentDisplay() != state.displayMaximumFramesPerSecond)
             configureDisplayLinkFrameRate(displayLink);
 
         syncViewportLayerGeometry();
@@ -2533,9 +2542,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             const double elapsedMilliseconds = geometryTimer.nsecsElapsed() / 1000000.0;
             traceGeometry(geometryGeneration, corners);
             state.submittedRenderGeneration = geometryGeneration;
-            state.lastRenderMilliseconds = elapsedMilliseconds;
+            frameFlow->lastRenderMilliseconds = elapsedMilliseconds;
             state.lastGPUExecutionMilliseconds = 0.0;
-            ++state.renderCount;
+            ++frameFlow->renderCount;
             if (interactive)
                 ++state.compositorInteractiveSubmissionCount;
             if (frameFlow) {
@@ -2552,7 +2561,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             setDisplayLinkPaused(true);
             return;
         }
-        if (imageIsHDR)
+        if (imageIsHDR && !steadyHDR)
             refreshDisplayHeadroom();
         if (!imageIsHDR && image->sequenceSurface() && !persistentSurfaceReady) {
             installPersistentSurface(image->sequenceSurface(), 0.0);
@@ -2569,8 +2578,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             const quint64 geometryGeneration = ++state.requestedRenderGeneration;
             updatePersistentSurfaceGeometry(viewportSize, corners, geometryGeneration);
             traceGeometry(geometryGeneration, corners);
-            state.lastRenderMilliseconds = geometryTimer.nsecsElapsed() / 1000000.0;
-            ++state.renderCount;
+            frameFlow->lastRenderMilliseconds = geometryTimer.nsecsElapsed() / 1000000.0;
+            ++frameFlow->renderCount;
             if (interactive)
                 ++state.compositorInteractiveSubmissionCount;
             if (!imageIsHDR || (!needsHDRBrightnessUpdate() && !settledHDRSurfaceHandoff)) {
@@ -2929,8 +2938,12 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             const auto releaseSamples = qScopeGuard([pixelSamples] { [pixelSamples release]; });
 #endif
             const auto presentationCallTimestamp = std::make_shared<std::atomic<double>>(0.0);
-            if (submittedFlow)
-                submittedFlow->framesInFlight.fetch_add(1);
+            submittedFlow->framesInFlight.fetch_add(1);
+            [commandBuffer addScheduledHandler:^(id<MTLCommandBuffer>) {
+                // Callback delivery may lag scheduling. Keep it separate from
+                // the CPU submission timestamp and the drawable display time.
+                submittedFlow->lastScheduledTimestamp.store(CACurrentMediaTime());
+            }];
             [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> completedBuffer) {
                 if (submittedFlow) {
                     const double gpuStart = completedBuffer.GPUStartTime;
@@ -3053,67 +3066,84 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                     }
                 }];
             }
-            // Complete encoding, present, and commit before returning from the
-            // display-link callback. Running the CI work synchronously on the
-            // dedicated serial queue keeps it off the AppKit thread without
-            // introducing the post-callback scheduling bubble that misses the
-            // display link's targetTimestamp deadline.
+            // Reserve the in-flight slot before queueing. The copied block
+            // owns the Objective-C objects and leases independently of Impl.
+            const auto sourceGraph = image;
+            const auto textureLease = preparedHDRResources;
+            const auto drawableLease = drawableResources;
             CIImage *encodedSource = source;
             id<CAMetalDrawable> encodedDrawable = drawable;
             id<MTLCommandBuffer> encodedCommandBuffer = commandBuffer;
             CIContext *renderContext = context;
             CGColorSpaceRef renderColorSpace = CGColorSpaceRetain(outputColorSpace);
-            dispatch_sync(renderQueue, ^{
-                QElapsedTimer timer;
-                timer.start();
-                [renderContext render:encodedSource
-                         toMTLTexture:encodedDrawable.texture
-                        commandBuffer:encodedCommandBuffer
-                               bounds:destinationBounds
-                           colorSpace:renderColorSpace];
 #ifdef FOVELLE_HDR_SURFACE_TESTING
-                if (pixelSamples) {
-                    auto blit = [encodedCommandBuffer blitCommandEncoder];
-                    const auto texture = encodedDrawable.texture;
-                    for (size_t i = 0; i < sampleCount; ++i) {
-                        const auto x = std::min(texture.width - 1,
-                                                texture.width * (2 * i + 1) / (2 * sampleCount));
-                        [blit copyFromTexture:texture
-                                             sourceSlice:0
-                                             sourceLevel:0
-                                            sourceOrigin:MTLOriginMake(x, texture.height / 2, 0)
-                                              sourceSize:MTLSizeMake(1, 1, 1)
-                                                toBuffer:pixelSamples
-                                       destinationOffset:i * sampleStride
-                                  destinationBytesPerRow:sampleStride
-                                destinationBytesPerImage:sampleStride];
-                    }
-                    [blit endEncoding];
-                }
+            const bool slowEncode =
+                    interactive && qEnvironmentVariableIsSet("FOVELLE_TEST_SLOW_METAL_ENCODE");
 #endif
-                // Presentation is ordered after every Core Image command
-                // encoded in this command buffer. A drawable supplied by
-                // CAMetalDisplayLink must use ordinary present; targetTimestamp
-                // is the deadline by which present needs to be called, not a
-                // time to pass to a timed-presentation selector.
-                const double submittedAt = CACurrentMediaTime();
-                presentationCallTimestamp->store(submittedAt);
-                if (submittedFlow) {
+            dispatch_async(renderQueue, ^{
+                @autoreleasepool {
+                    Q_UNUSED(sourceGraph);
+                    Q_UNUSED(textureLease);
+                    Q_UNUSED(drawableLease);
+                    const auto cleanup = qScopeGuard([&] {
+                        submittedFlow->metalEncoding = false;
+                        CGColorSpaceRelease(renderColorSpace);
+                    });
+                    submittedFlow->metalEncoding = true;
+#ifdef FOVELLE_HDR_SURFACE_TESTING
+                    if (slowEncode)
+                        QThread::msleep(160);
+#endif
+                    if (submittedFlow->retired)
+                        return;
+                    QElapsedTimer timer;
+                    timer.start();
+                    [renderContext render:encodedSource
+                             toMTLTexture:encodedDrawable.texture
+                            commandBuffer:encodedCommandBuffer
+                                   bounds:destinationBounds
+                               colorSpace:renderColorSpace];
+#ifdef FOVELLE_HDR_SURFACE_TESTING
+                    if (pixelSamples) {
+                        auto blit = [encodedCommandBuffer blitCommandEncoder];
+                        const auto texture = encodedDrawable.texture;
+                        for (size_t i = 0; i < sampleCount; ++i) {
+                            const auto x =
+                                    std::min(texture.width - 1,
+                                             texture.width * (2 * i + 1) / (2 * sampleCount));
+                            [blit copyFromTexture:texture
+                                                 sourceSlice:0
+                                                 sourceLevel:0
+                                                sourceOrigin:MTLOriginMake(x, texture.height / 2, 0)
+                                                  sourceSize:MTLSizeMake(1, 1, 1)
+                                                    toBuffer:pixelSamples
+                                           destinationOffset:i * sampleStride
+                                      destinationBytesPerRow:sampleStride
+                                    destinationBytesPerImage:sampleStride];
+                        }
+                        [blit endEncoding];
+                    }
+#endif
+                    if (submittedFlow->retired)
+                        return;
+                    // Presentation is ordered after every Core Image command
+                    // encoded in this command buffer. A drawable supplied by
+                    // CAMetalDisplayLink must use ordinary present; targetTimestamp
+                    // is the deadline by which present needs to be called, not a
+                    // time to pass to a timed-presentation selector.
+                    const double submittedAt = CACurrentMediaTime();
+                    presentationCallTimestamp->store(submittedAt);
                     submittedFlow->lastSubmittedTimestamp.store(submittedAt);
                     ++submittedFlow->submittedFrameCount;
+                    [encodedCommandBuffer presentDrawable:encodedDrawable];
+                    [encodedCommandBuffer commit];
+                    const double elapsedMilliseconds = timer.nsecsElapsed() / 1000000.0;
+                    submittedFlow->lastRenderMilliseconds = elapsedMilliseconds;
+                    ++submittedFlow->renderCount;
+                    if (interactive)
+                        updateAtomicMaximum(submittedFlow->maximumInteractiveRenderMilliseconds,
+                                            elapsedMilliseconds);
                 }
-                [encodedCommandBuffer presentDrawable:encodedDrawable];
-                [encodedCommandBuffer commit];
-                const double elapsedMilliseconds = timer.nsecsElapsed() / 1000000.0;
-                {
-                    const std::lock_guard<std::mutex> lock(telemetryMutex);
-                    state.lastRenderMilliseconds = elapsedMilliseconds;
-                    ++state.renderCount;
-                }
-                if (interactive && submittedFlow)
-                    updateAtomicMaximum(submittedFlow->maximumInteractiveRenderMilliseconds,
-                                        elapsedMilliseconds);
-                CGColorSpaceRelease(renderColorSpace);
             });
             return true;
         }
@@ -3122,7 +3152,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
     HDRRendererDiagnostics diagnostics()
     {
-        const std::lock_guard<std::mutex> lock(telemetryMutex);
         syncPresentationDiagnostics();
         return state;
     }
@@ -3207,7 +3236,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     CFTimeInterval lastDisplayLinkUpdate{ 0.0 };
     CFTimeInterval interactiveKeepAliveUntil{ 0.0 };
     quint64 pendingRenderGeneration{ 0 };
-    std::mutex telemetryMutex;
     HDRRendererDiagnostics state;
 };
 

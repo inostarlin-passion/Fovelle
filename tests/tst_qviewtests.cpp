@@ -335,6 +335,7 @@ private slots:
         QCOMPARE(timing.presentedFrameCount.load(), 2ULL);
         QCOMPARE(timing.lastPresentedIntervalMilliseconds.load(), 25.);
     }
+    void testSlowMetalPan();
     void testHDRPanCoalescesAndParks_data();
     void testHDRPanCoalescesAndParks();
     void testHDRSettledSurfacePanAndRetarget_data();
@@ -593,6 +594,7 @@ private slots:
     void testCompareLargeReference();
     void testCompareAnimatedCandidate();
     void testCompareAnimatedReference();
+    void testTrackpadEvidence();
     void testTrackpadPan_data();
     void testTrackpadPan();
     void testCompareTrackpadPan();
@@ -3450,6 +3452,59 @@ void HDRPolicyTests::testHDRBrightnessNativePresentation()
     QVERIFY(!state().imageActive);
 }
 
+void HDRPolicyTests::testSlowMetalPan()
+{
+    ScopedHDRTestDisplay display(3.0F);
+    ScopedEnvironmentValue forceMetal("FOVELLE_TEST_HDR_FORCE_METAL");
+    ScopedEnvironmentValue slow("FOVELLE_TEST_SLOW_METAL_ENCODE");
+    qputenv("FOVELLE_TEST_HDR_FORCE_METAL", "1");
+    const auto decoded = QVCocoaFunctions::readImageWithImageIO(
+            QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg"), 512);
+    QVERIFY(decoded.hdrImage);
+    QWidget viewport;
+    viewport.resize(320, 160);
+    QVERIFY(showActiveHDRTestViewport(viewport));
+    QVCocoaFunctions::HDRRenderer renderer(&viewport);
+    const QPolygonF image{ QPointF(-100, -60), QPointF(540, -60), QPointF(540, 260),
+                           QPointF(-100, 260) };
+    QVERIFY(renderer.setImage(decoded.hdrImage));
+    renderer.render(viewport.size(), image, 1.0);
+    QTRY_COMPARE_WITH_TIMEOUT(renderer.diagnostics().presentedBrightnessProgress, 1.0F, 4000);
+    QTRY_VERIFY(renderer.diagnostics().displayLinkPaused);
+    const auto before = renderer.diagnostics();
+    qputenv("FOVELLE_TEST_SLOW_METAL_ENCODE", "1");
+    renderer.render(viewport.size(), image.translated(-1.5, 2.25), 1.0, true);
+    // Only an asynchronous encoder lets the UI thread observe this interval.
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().metalEncoding, 1500);
+    qunsetenv("FOVELLE_TEST_SLOW_METAL_ENCODE");
+    const auto last = image.translated(-4.75, 8.125);
+    renderer.render(viewport.size(), last, 1.0, true);
+    const auto during = renderer.diagnostics();
+    QVERIFY(during.metalEncoding);
+    QCOMPARE(during.framesInFlight, 1);
+    QCOMPARE(during.submittedFrameCount, before.submittedFrameCount);
+    QCOMPARE(during.requestedRenderGeneration, before.requestedRenderGeneration + 2);
+    QTRY_COMPARE_WITH_TIMEOUT(renderer.diagnostics().presentedRenderGeneration,
+                              during.requestedRenderGeneration, 2000);
+    QTRY_VERIFY(renderer.diagnostics().displayLinkPaused);
+    const auto parked = renderer.diagnostics();
+    QCOMPARE(parked.submittedImageBounds, last.boundingRect());
+    QCOMPARE(parked.framesInFlight, 0);
+    QVERIFY(parked.lastScheduledTimestamp > before.lastScheduledTimestamp);
+    QVERIFY(parked.deferredDisplayLinkCallbackCount > before.deferredDisplayLinkCallbackCount);
+
+    qputenv("FOVELLE_TEST_SLOW_METAL_ENCODE", "1");
+    renderer.render(viewport.size(), image, 1.0, true);
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().metalEncoding, 1500);
+    QVERIFY(!renderer.setImage({ }));
+    QTest::qWait(250);
+    const auto cleared = renderer.diagnostics();
+    QVERIFY(!cleared.imageActive);
+    QCOMPARE(cleared.framesInFlight, 0);
+    QCOMPARE(cleared.submittedFrameCount, 0ULL);
+    QCOMPARE(cleared.lastScheduledTimestamp, 0.0);
+}
+
 void HDRPolicyTests::testHDRPanCoalescesAndParks_data()
 {
     QTest::addColumn<bool>("interruptPacing");
@@ -3541,8 +3596,14 @@ void HDRPolicyTests::testHDRSettledSurfacePanAndRetarget()
     QTRY_COMPARE_WITH_TIMEOUT(state().presentedBrightnessProgress, 1.0F, 6000);
     QTRY_VERIFY_WITH_TIMEOUT(state().persistentHDRSurfaceReady, 3000);
     const auto before = state();
-    for (int i = 1; i <= 3; ++i)
-        renderer.render(viewport.size(), image.translated(-12 * i, -7 * i), 1.0, true);
+    for (int i = 1; i <= 3; ++i) {
+        const auto step = image.translated(-12 * i, -7 * i);
+        renderer.render(viewport.size(), step, 1.0, true);
+        const auto current = state();
+        QCOMPARE(current.submittedImageBounds, step.boundingRect());
+        QCOMPARE(current.presentedRenderGeneration, current.requestedRenderGeneration);
+        QCOMPARE(current.submittedFrameCount, before.submittedFrameCount);
+    }
     QTest::qWait(200);
     const auto panned = state();
     QCOMPARE(panned.submittedImageBounds, image.translated(-36, -21).boundingRect());

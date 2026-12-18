@@ -1,71 +1,81 @@
-# 触控板平移测试完成报告
+# macOS 触控板平移测试完成报告
 
-2026-12-18。基线 5e0f403，Apple M3 Pro，macOS 27.2.1，Qt 6.12.1，CMake / Ninja Release。机器只有一块在线的内置 Retina XDR 屏，系统报告最高 120 Hz。
+2026-12-18，基线 3e61f42，Apple M3 Pro，macOS 27.2.1，Qt 6.12.1，Release，Cocoa。只运行与本次修复相关的测试。未改系统刷新率，60 和 120 Hz 均为在最高 120 Hz 的同一内屏上请求的回调频率。
 
-## 结论
+## 结果与边界
 
-原生小数接收、连续位置、逐步提交、比较联动与 Metal 计时分离的自动化验收通过。**显示端零漏帧尚未证实**。部分 120 Hz HDR 测量中，屏幕变化间隔超过了 12.5 ms，即使应用提交间隔正常。用户已选择把真实手指操作留待复测。没有修改系统刷新率、降低图像采样设置或增加预测。
+应用侧验收通过。已消除显示回调等待 Core Image 编码的同步调用，减少稳定 HDR 平移中重复的屏幕查询和图层属性写入。实际手指和面板零漏帧仍未验证。屏幕探针曾记录到缺样和重复，不能把应用测试通过等同于所有显示时序问题已消失。
 
-## 修复与反例
+- 新静态测试在原渲染器的同步等待处失败。修改后 6 项 HDR 静态检查通过。注入 160 ms 编码延迟时主线程可在编码未完成前接受另一位置，HDR 在途为 1，最终代际和位置正确，停止后显示链路暂停。第二次延迟中清空图片，新代提交、调度时间和在途数均为零。
+- Release 构建 Fovelle、fovelle_tests、fovelle_scrollhelper_tests 通过。相关 CTest 15/15，54.17 秒，QtTest 无跳过。覆盖手势、比较、亮度和恢复链路、序列播放、导航、滚动条、显示计时与性能契约。额外 HDR 像素与原生显示 6 项、鼠标与缩放 8 项、SVG/EPS 15 项、比较与所有权 5 项通过，计数含初始化与清理。架构边界 8 项、防回弹 4 项通过。
+- 构建有既有 QtSvg 最低系统版本及 QDragEnterEvent 弃用警告。未验证 macOS 15 部署。没有降低采样质量或增加 HDR 在途预算。稳定交互中屏幕亮度变化可能等到下一次原有 100 ms 监测才被发现。
 
-- 先写测试。旧实现缺少 visualPosition，测试构建在新断言处失败。实现后 ScrollHelper 的 9 项 QtTest 结果全部通过，含初始化与清理。
-- 用 AppKit 测试子类派发双轴原生值 (0.4, −0.1)，Shift 后期望首帧从 (−1108, −712) 到 (−1108.1, −711.6)。设置 FOVELLE_INTEGER_PAN=1 的负对照在首步如预期失败，图像保持原位。相同 SDR 用例启用默认补偿后通过。分别检查连续六步、惯性返回、取消、停在小数位置 550 ms 和反向归位。
-- Qt 位图、SVG、EPS、SDR、HDR 五种后端均通过位置检查，接管序列中观察到的 Qt 滚轮数为零。无阶段、非精确与滚动条样本经处理函数检查均放行。跨比较窗格后仍按起始图片及双方尺寸比例移动。
-- 早期实现直接跳过整个零时间回调，恢复场景中代际停在 3，预期为 6。分离回调进度和有效时间后，正常及恢复显示链路均通过。带日志的专项运行共观察到 10 个零时间回调和 105 个有效时间回报。正、零、正序列只计 2 帧，有效间隔 25 ms。持久 SDR 图层提交不会增加 Metal 有效帧数。
-- 旧边界静态检查仍查找已拆出的单体测试入口。已改为检查独立测试文件的五个标记、QTEST_MAIN 和 CMake 注册，保留全部边界断言。
+## 同机对照
 
-## 执行结果
+每轮 216 个合成的 AppKit 小数输入，更新和惯性各 108 步。先在原二进制复测，一轮准备持久表面超过 5 秒，另三轮稳态变化长间隔分别为 2、0、1，最后一轮还发生了两次代理绘制。增强探针与旧生产代码组合的四轮为 11、0、0、0，首轮 11 个间隔均包含完整重复样本。
 
-|检查|结果|
-|---|---|
-|Fovelle、fovelle_tests、fovelle_scrollhelper_tests|Release 构建通过|
-|选定的 CTest 回归|14/14 通过，52.57 s，QtTest 无跳过|
-|额外鼠标、缩放、重绘回归|8 通过|
-|额外 SVG 与 EPS 像素网格、局部瓦片与耗时|15 通过|
-|额外比较平移和手势所有权|5 通过|
-|架构边界与防回弹静态检查|8 项与 4 项均通过|
-|改动的 C++、Objective-C++ 及头文件格式，git diff --check|通过|
+改动后交替运行新旧版本各 6 轮。每步图层更新与累计位置相符，均无额外提交、代理绘制、重复 Qt 滚轮或稳态长间隔。下表为各轮分位数的中位数，单位为毫秒。测量从调用测试事件派发到返回，包含合成事件的构造，不包含真实设备排队或屏幕显示。
 
-额外 QtTest 计数含各进程的初始化与清理。只运行相关回归，未跑整个项目所有测试。构建有既有警告，本机 QtSvg 构建目标为 macOS 27，高于项目的 15.0 部署目标，转换测试还使用已弃用的 QDragEnterEvent 构造函数。本轮没有验证旧系统部署。
-
-## 屏幕测量
-
-每组 216 个合成移动事件。更新阶段每步 (−0.25, −0.5)，惯性阶段每步 (−0.5, 0.25)，单位为逻辑像素。真实 CADisplayLink 驱动测试输入，ScreenCaptureKit 记录中心区域变化。下表列出两轮观测，长间隔按驱动周期的 1.5 倍筛查。60 Hz 是在同一屏上请求的测试回调频率，未切换硬件模式。每组均验证逐事件几何、零延迟提交次数异常、零额外提交、零代理重绘和零重复 Qt 滚轮。
-
-|驱动及后端|变化间隔中位数|首轮更新 / 惯性长间隔数|复测更新 / 惯性长间隔数|复测最大间隔|
+|120 Hz HDR|派发 P50|P95|P99|稳态最长变化间隔|
 |---|---:|---:|---:|---:|
-|60 Hz SDR|16.67 ms|1 / 0|0 / 0|16.673 ms|
-|60 Hz HDR|16.67 ms|0 / 0|0 / 0|24.998 ms|
-|120 Hz SDR|8.33 ms|0 / 0|0 / 0|8.339 ms|
-|120 Hz HDR|8.33 ms|0 / 0|8 / 12|25.002 ms|
+|原版|0.113|0.237|0.272|8.338|
+|修复版|0.105|0.200|0.244|8.339|
 
-首轮 60 Hz SDR 最大值为 25.00004 ms。另一次早期 Qt 整数输入测试中，SDR 惯性采样出现 2 个长间隔。仅靠采样无法辨别所有显示与捕获环节的延迟。
+这组对照中 P95 降低约 16%。两组都没有复现长间隔，不能据此估算物理掉帧改善比例。
 
-### 120 Hz HDR 追查
+## 整段严格检查
 
-- 单独连续运行四次，屏幕变化长间隔总数依次为 28、30、50、28。第四轮打开跟踪，216 次非零输入均找到对应图层提交，监听器派发至提交的中位数 0.322 ms，P95 为 0.432 ms，最大 0.510 ms。215 个相邻提交间隔在 7.960 至 8.677 ms 内。该轮排除了输入空窗、滚动条停步、应用漏提交和长时间提交阻塞。
-- 补充对照在 Qt 整数快速移动和原生小数慢速移动中分别观察到 32 和 31 个 HDR 长间隔，SDR 均为 0。两组速度不同，只用于确认现象能在两条路径出现。
-- 临时简化持久 HDR 图层事务后，三轮分别为 36、0、0。恢复原事务并重新构建后为 1、0、0，其中第一次输入也存在长间隔。没有稳定证据支持修改事务完成语义，实验改动已撤回。
-- 持久 HDR 使用 Core Animation。事务提交时间不证明屏幕扫描输出，屏幕采样也可能缺失。尚不能把上述间隔归因为实际丢帧、合成调度或抓屏漏采。输入与提交在跟踪轮均匀，缺少采用插值或预测的依据。
+增加整段检查后，从首个输入到末帧排空，要求变化样本数等于输入数，并检查跨阶段和阶段内部间隔。屏幕变化依据中央区域缩小后的像素哈希，阈值取同期回调周期的 1.5 倍。完整重复、idle 和缺少中间样本是三类不同证据。以下为默认相位的修复版测量，长间隔均未从统计中移除。
+
+|请求及后端|变化样本|长间隔|最长间隔 ms|结果|
+|---|---:|---:|---:|---|
+|60 Hz SDR|216|0|16.673|通过|
+|60 Hz HDR|216|0|16.673|通过|
+|120 Hz SDR|212|4|16.667|未通过|
+|120 Hz HDR|216|0|8.339|通过|
+|120 Hz SDR 追加三轮|每轮 216|0|8.339|通过|
+|120 Hz HDR 追加三轮|每轮 216|0|8.339|通过|
+
+120 Hz SDR 的四处异常在变化序号 10、16、17、18，区间内无任何中间样本，输入无长间隔。无法确认是采集遗漏还是显示未更新。之后的复测不能抹去这一轮。
+
+## 相位实验
+
+使用相同测试目标，另将基线的 cocoametalrenderer.mm 按同样的 Release 参数编译并优先链接，保持探针和其他代码一致。以下保留调试探针时的异常。
+
+1. 回调内阻塞 6 ms 时，旧版和新版分别产生 30、47 个阶段内输入长间隔，整段分别有 39、55 个变化长间隔。该方式直接干扰了输入供应。阻塞 0、2、4 ms 的旧版变化长间隔为 19、0、1，新版为 0、0、0。
+2. 换用 Qt 单次定时器，0、2、4 ms 下新旧版本均无长间隔。6 ms 下双方均在序号 2 记录一次 idle 和一次超目标回调。新版追加三轮有两轮出现相同异常，一轮通过。打开日志的独立跟踪轮有两处异常，第三个事件在前一事件约 11 ms 后才派发，下一间隔约 6 ms。该轮不参与耗时比较。
+3. 最终版本用 NSRunLoop 单次定时器相对显示时间戳派发，避免在回调中休眠。零偏移仍在显示回调内立即派发。再次构建测试目标，重跑手势和 HDR 静态与动态三组 CTest，3/3 通过，30.64 秒。下表为最终探针的首轮 120 Hz HDR 对照。时间单位为毫秒，每格按 P50 / P95 / P99 排列。
+
+|请求偏移|实测偏移中位数（新版）|旧版长间隔|新版长间隔|旧版顺序配对时差|新版顺序配对时差|
+|---|---:|---:|---:|---|---|
+|0|0.565|0|0|16.605 / 16.613 / 16.615|16.605 / 16.612 / 16.614|
+|2|2.227|0|0|23.278 / 23.300 / 23.409|23.273 / 23.315 / 23.453|
+|4|4.235|0|0|21.260 / 21.377 / 21.432|21.265 / 21.298 / 21.425|
+|6|6.712|0|27|18.796 / 19.356 / 19.368|样本不足|
+
+顺序配对时差只在变化数与输入数相等时计算，无法识别恰好互相抵消的漏采和额外变化。6 ms 新版异常轮收到了 188 次变化，27 个长间隔均包含完整重复样本，最长 16.671 ms。输入阶段内最长间隔 8.939 ms，216 步几何无延迟提交，没有测试回调晚于目标时间。这个目标时间不能等同于 Core Animation 实际合成截止点。
+
+异常轮的变化序号为 3、6、7、8、83、86、89、100、103、138、141、144、147、148、149、152、155、158、161、164、167、170、173、176、179、182、185。各间隔内均有一个重复样本，不能据此确定物理面板是否重复扫描。
+
+保持 6 ms 偏移交替复测新旧版本各 5 轮，10 轮全部通过，每轮 216 次变化，最长间隔 8.340 ms。新版的顺序配对时差 P95 为 19.346 至 19.362 ms，旧版为 19.337 至 19.363 ms。没有观测到整帧量级的额外延迟。单轮异常仍然无法归因，不足以证明显示侧掉帧率下降或上升。未完成每组 30 轮的硬件矩阵、真实手指输入、固定硬件刷新率与独立物理扫描验证。显示侧严格验收保持未通过。
 
 ## 复现
 
-在仓库根目录执行以下命令。两个 native 模式需要可用的屏幕捕获权限，仅测试进程采样。可在单独的诊断轮加 FOVELLE_PAN_TRACE=1 关联事件和提交。详细对照变量见设计文档。
+在仓库根目录执行。采样模式需要屏幕捕获权限和无遮挡的测试窗口。默认 CTest 不启动屏幕采集。设置 FOVELLE_STRICT_PAN=1 后，样本数不符、长间隔、无效的顺序配对会使测试失败。TRACKPAD_PAN 行中的 motion 覆盖整段，update_capture 和 momentum_capture 单列各阶段的稳态区间，late_ticks 记录显示驱动回调超目标情况。偏移范围为 0 至 8 ms。开启 FOVELLE_PAN_TRACE 会引入逐事件日志开销，仅用于独立诊断。
 
 ```bash
 cmake --build build --target Fovelle fovelle_tests fovelle_scrollhelper_tests -j 8
-ctest --test-dir build --output-on-failure -R 'GestureBursts|ScrollHelper|HDRInteraction|ComparisonStability|NativeZoomUpdateBudget|ViewportInteraction|PerformanceContracts|PerformanceVectorReuse|HDRNavigation|DefaultFitScrollBars|ScrollBarSeparation|ApplicationEvents|HdrHeifPlayback'
-export QT_QPA_PLATFORM=cocoa FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1
-FOVELLE_TEST_SUITE=GraphicsViewTests build/tests/fovelle_tests testMousePanKeepsOverflowRangeAndContinuity testRasterPanUsesCompleteRepaintOnMacOS testVectorPanRepaintsOnlyExposedStrip testMouseWheelUsesOneDiscreteStep testTouchpadWheelCanUseFractionalSteps testWheelZoomCrossesHorizontalScrollbarWithoutPositionJump
-FOVELLE_TEST_SUITE=ImageLoaderTests build/tests/fovelle_tests testSvgPanPixelGrid testSvgPanPartialTile testSvgPanOpaqueTile testEpsPanPixelGrid testEpsPanPartialTile testEpsPanPaintBudget
-FOVELLE_TEST_SUITE=WindowBehaviorTests build/tests/fovelle_tests testComparePan testCompareGestureOwnership testCompareWheelOwnershipEnds
-for mode in native60 native120; do
-    FOVELLE_TEST_SUITE=WindowBehaviorTests FOVELLE_TRACKPAD_PACING=$mode build/tests/fovelle_tests testTrackpadPan
-done
+ctest --test-dir build --output-on-failure -R 'GestureBursts|ScrollHelper|HDRInteraction|ComparisonStability|NativeZoomUpdateBudget|ViewportInteraction|PerformanceContracts|PerformanceVectorReuse|HDRNavigation|DefaultFitScrollBars|ScrollBarSeparation|ApplicationEvents|HdrHeifPlayback|PerformanceFrameStatistics'
 python3 tests/architecture_boundaries.py
 python3 tests/rubber_band_acceptance_static.py --output build/pan-rubber.json
+export QT_QPA_PLATFORM=cocoa FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1
+export FOVELLE_TEST_SUITE=WindowBehaviorTests FOVELLE_STRICT_PAN=1
+for mode in native60 native120; do
+    FOVELLE_TRACKPAD_PACING=$mode build/tests/fovelle_tests testTrackpadPan
+done
+for ms in 0 2 4 6; do
+    FOVELLE_PAN_PHASE_MS=$ms FOVELLE_TRACKPAD_PACING=native120 build/tests/fovelle_tests testTrackpadPan:hdr
+done
 ```
 
-## 待复测
-
-真实触控板的输入分布、自然方向、惯性衔接、Magic Mouse 和精密滚轮实物兼容性，以及不同硬件刷新模式下的终端呈现仍待复测。按测试方案比较 A、B、C，在 HDR 下同步采集独立显示证据，核对可变周期及屏幕捕获是否缺样。
+改动的 C++、Objective-C++、头文件及测试片段通过 clang-format 检查，git diff --check 通过。未运行全部仓库测试或旧版整套 HDR 质量审计脚本。

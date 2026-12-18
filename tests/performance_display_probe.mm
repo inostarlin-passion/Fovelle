@@ -5,23 +5,27 @@
 #include <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <atomic>
 #include <QEventLoop>
+#include <QPointer>
 #include <QTimer>
 #include <QThread>
 #include <mach/mach_time.h>
 #import <QuartzCore/QuartzCore.h>
 
+using Sample = PerformanceDisplayProbe::Sample;
+using Status = PerformanceDisplayProbe::Status;
+
 @interface FovellePerformanceStreamOutput : NSObject <SCStreamOutput>
 @property (nonatomic, assign) std::atomic<unsigned> *frames;
-- (QList<double>)changedFrameTimes;
+- (QList<Sample>)samples;
 @end
 
 @implementation FovellePerformanceStreamOutput {
     quint64 previousHash;
     bool hasFrame;
-    QList<double> times;
+    QList<Sample> times;
 }
 
-- (QList<double>)changedFrameTimes
+- (QList<Sample>)samples
 {
     @synchronized(self) {
         return times;
@@ -37,12 +41,26 @@
         return;
     NSArray *attachments = (NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
     NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
-    if (!status || status.integerValue != SCFrameStatusComplete)
+    NSNumber *displayTime = attachments.firstObject[SCStreamFrameInfoDisplayTime];
+    mach_timebase_info_data_t scale;
+    mach_timebase_info(&scale);
+    const double seconds = displayTime.unsignedLongLongValue * 1e-9 * scale.numer / scale.denom;
+    const auto record = [&](Status kind) {
+        @synchronized(self) {
+            if (times.size() < 2048)
+                times.append(Sample{ seconds, kind });
+        }
+    };
+    if (!status || status.integerValue != SCFrameStatusComplete) {
+        record(status && status.integerValue == SCFrameStatusIdle ? Status::Idle : Status::Other);
         return;
+    }
     auto pixels = CMSampleBufferGetImageBuffer(sample);
     if (!pixels
-        || CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess)
+        || CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+        record(Status::Other);
         return;
+    }
 
     const auto *data = static_cast<const uchar *>(CVPixelBufferGetBaseAddress(pixels));
     const auto stride = CVPixelBufferGetBytesPerRow(pixels);
@@ -57,20 +75,9 @@
         }
     }
     CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
-    if (hasFrame && hash != previousHash) {
+    if (hasFrame && hash != previousHash)
         self.frames->fetch_add(1);
-        NSNumber *displayTime = attachments.firstObject[SCStreamFrameInfoDisplayTime];
-        if (displayTime) {
-            mach_timebase_info_data_t scale;
-            mach_timebase_info(&scale);
-            const double seconds =
-                    displayTime.unsignedLongLongValue * 1e-9 * scale.numer / scale.denom;
-            @synchronized(self) {
-                if (times.size() < 2048)
-                    times.append(seconds);
-            }
-        }
-    }
+    record(!hasFrame ? Status::Other : hash == previousHash ? Status::Repeated : Status::Changed);
     previousHash = hash;
     hasFrame = true;
 }
@@ -194,24 +201,34 @@ double PerformanceDisplayProbe::maximumFramesPerSecond() const
 
 QList<double> PerformanceDisplayProbe::changedFrameTimes() const
 {
-    return state->output ? [state->output changedFrameTimes] : QList<double>();
+    QList<double> times;
+    const auto frames = samples();
+    for (const auto &sample : frames)
+        if (sample.status == Status::Changed && sample.time > 0)
+            times.append(sample.time);
+    return times;
+}
+
+QList<Sample> PerformanceDisplayProbe::samples() const
+{
+    return state->output ? [state->output samples] : QList<Sample>();
 }
 
 @interface FovellePanDriver : NSObject
-@property (nonatomic, copy) void (^step)(void);
+@property (nonatomic, copy) void (^step)(CADisplayLink *);
 - (void)tick:(CADisplayLink *)link;
 @end
 
 @implementation FovellePanDriver
 - (void)tick:(CADisplayLink *)link
 {
-    Q_UNUSED(link);
-    self.step();
+    self.step(link);
 }
 @end
 
 bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
-                                          const std::function<void(int, double)> &input)
+                                          const std::function<void(int, double)> &input,
+                                          QList<Tick> *ticks)
 {
     NSView *view = reinterpret_cast<NSView *>(windowId);
     int index = 0;
@@ -219,27 +236,53 @@ bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
     const auto mode = qgetenv("FOVELLE_TRACKPAD_PACING");
     const float hz = mode == "native60" ? 60 : view.window.screen.maximumFramesPerSecond;
     const bool busy = mode == "busy";
-    auto step = [&] {
+    const int phaseMs =
+            ticks ? qBound(0, qEnvironmentVariableIntValue("FOVELLE_PAN_PHASE_MS"), 8) : 0;
+    if (ticks)
+        ticks->reserve(count);
+    auto step = [&](CADisplayLink *link) {
         // Queue other main-thread work ahead of any zero timers armed by the input.
         if (busy && hz > 0 && index % 12 == 6)
             QTimer::singleShot(0, &loop, [hz] { QThread::usleep(qRound(650000. / hz)); });
-        if (index < count)
-            input(index++, CACurrentMediaTime());
-        if (index == count)
-            loop.quit();
+        const double target = link.targetTimestamp;
+        const double period = target - link.timestamp;
+        auto deliver = [&, target, period] {
+            if (index >= count)
+                return;
+            const double start = CACurrentMediaTime();
+            input(index++, start);
+            if (ticks)
+                ticks->append(Tick{ start, period, target, CACurrentMediaTime() });
+            if (index == count)
+                loop.quit();
+        };
+        // Delay the input without holding up the run-loop commit or next tick.
+        if (!phaseMs || !link) {
+            deliver();
+            return;
+        }
+        const QPointer<QEventLoop> active(&loop);
+        const double delay = link.timestamp + phaseMs / 1000. - CACurrentMediaTime();
+        NSTimer *timer = [NSTimer timerWithTimeInterval:qMax(0., delay)
+                                                repeats:NO
+                                                  block:^(NSTimer *) {
+                                                      if (active)
+                                                          deliver();
+                                                  }];
+        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     };
     QTimer::singleShot(12000, &loop, &QEventLoop::quit);
     if (mode == "timer" && hz > 0) {
         NSTimer *timer = [NSTimer timerWithTimeInterval:1. / hz
                                                 repeats:YES
-                                                  block:^(NSTimer *) { step(); }];
+                                                  block:^(NSTimer *) { step(nil); }];
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
         loop.exec();
         [timer invalidate];
     } else {
         FovellePanDriver *driver = [[FovellePanDriver alloc] init];
         CADisplayLink *link = [view displayLinkWithTarget:driver selector:@selector(tick:)];
-        driver.step = ^{ step(); };
+        driver.step = ^(CADisplayLink *tick) { step(tick); };
         if (hz > 0)
             link.preferredFrameRateRange = CAFrameRateRangeMake(hz, hz, hz);
         [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];

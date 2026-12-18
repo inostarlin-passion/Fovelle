@@ -9,6 +9,20 @@
 class PerformanceDisplayProbe
 {
 public:
+    enum class Status { Changed, Repeated, Idle, Other };
+    struct Sample
+    {
+        double time;
+        Status status;
+    };
+    struct Tick
+    {
+        double input;
+        double period;
+        double target;
+        double finished;
+    };
+    QList<Sample> samples() const;
     explicit PerformanceDisplayProbe(const QRect &globalViewport);
     ~PerformanceDisplayProbe();
     bool available() const;
@@ -16,7 +30,8 @@ public:
     double maximumFramesPerSecond() const;
     QList<double> changedFrameTimes() const;
     static bool driveFrames(quintptr windowId, int count,
-                            const std::function<void(int, double)> &input);
+                            const std::function<void(int, double)> &input,
+                            QList<Tick> *ticks = nullptr);
 
 private:
     struct State;

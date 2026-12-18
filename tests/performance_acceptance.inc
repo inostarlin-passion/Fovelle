@@ -522,24 +522,73 @@ void WindowBehaviorTests::testTrackpadTrajectory()
 }
 
 namespace {
-QJsonObject trackpadIntervals(const QList<double> &times, double periodMs)
+using Probe = PerformanceDisplayProbe;
+
+QJsonObject trackpadIntervals(const QList<double> &times, const QList<Probe::Tick> &ticks,
+                              double fallback, const QList<Probe::Sample> &samples = { })
 {
-    if (times.size() < 10)
-        return { };
     QList<double> intervals;
-    int longGaps = 0;
+    QJsonArray gaps;
+    int tick = 0;
     for (int i = 1; i < times.size(); ++i) {
-        const auto ms = (times[i] - times[i - 1]) * 1000.;
-        intervals.append(ms);
-        longGaps += ms > 1.5 * periodMs;
+        const double start = times[i - 1];
+        while (tick + 1 < ticks.size() && ticks[tick + 1].input <= start)
+            ++tick;
+        const double period = ticks[tick].period > 0 ? ticks[tick].period : fallback;
+        const double elapsed = times[i] - start;
+        intervals.append(elapsed * 1000);
+        if (elapsed <= 1.5 * period)
+            continue;
+        QJsonObject gap{ { "index", i },
+                         { "ms", elapsed * 1000 },
+                         { "period_ms", period * 1000 },
+                         { "tick", tick },
+                         { "start", start } };
+        if (!samples.isEmpty()) {
+            int repeats = 0, idle = 0, other = 0;
+            for (const auto &sample : samples) {
+                if (sample.time <= start || sample.time >= times[i])
+                    continue;
+                repeats += sample.status == Probe::Status::Repeated;
+                idle += sample.status == Probe::Status::Idle;
+                other += sample.status == Probe::Status::Other;
+            }
+            gap.insert("repeated", repeats);
+            gap.insert("idle", idle);
+            gap.insert("other", other);
+            gap.insert("no_sample", repeats + idle + other == 0);
+        }
+        gaps.append(gap);
     }
-    return { { "intervals", intervals.size() },
-             { "p50_ms", vectorPercentile(intervals, .5) },
-             { "p95_ms", vectorPercentile(intervals, .95) },
-             { "max_ms", vectorPercentile(intervals, 1) },
-             { "long_gaps", longGaps } };
+    QJsonObject result{ { "intervals", intervals.size() },
+                        { "long_gaps", gaps.size() },
+                        { "gaps", gaps } };
+    if (!intervals.isEmpty()) {
+        result.insert("p50_ms", vectorPercentile(intervals, .5));
+        result.insert("p95_ms", vectorPercentile(intervals, .95));
+        result.insert("max_ms", vectorPercentile(intervals, 1));
+    }
+    return result;
 }
 } // namespace
+
+void WindowBehaviorTests::testTrackpadEvidence()
+{
+    const QList<Probe::Tick> ticks{ { 0, .008, .008, .001 }, { .016, .016, .032, .017 } };
+    const QList<double> changes{ 0, .016, .032 };
+    for (auto kind : { Probe::Status::Repeated, Probe::Status::Idle, Probe::Status::Changed }) {
+        QList<Probe::Sample> samples{ { .016, Probe::Status::Changed } };
+        if (kind != Probe::Status::Changed)
+            samples.prepend(Probe::Sample{ .008, kind });
+        const auto result = trackpadIntervals(changes, ticks, .008, samples);
+        QCOMPARE(result["long_gaps"].toInt(), 1);
+        const auto gap = result["gaps"].toArray().first().toObject();
+        QCOMPARE(gap["index"].toInt(), 1);
+        QCOMPARE(gap["no_sample"].toBool(), kind == Probe::Status::Changed);
+        QCOMPARE(gap["repeated"].toInt(), int(kind == Probe::Status::Repeated));
+        QCOMPARE(gap["idle"].toInt(), int(kind == Probe::Status::Idle));
+    }
+}
 
 void WindowBehaviorTests::testTrackpadPan_data()
 {
@@ -617,6 +666,8 @@ void WindowBehaviorTests::testTrackpadPan()
     QPointF displacement;
     int late[2] = { };
     QList<double> inputs[2];
+    QList<Probe::Tick> ticks;
+    QList<double> dispatchMs;
     bool moved = true;
     bool boundsMatch = true;
     const auto sourceRect = QRectF(QPointF(), view->getCurrentFileDetails().loadedPixmapSize);
@@ -628,6 +679,8 @@ void WindowBehaviorTests::testTrackpadPan()
         const auto start = position();
         const auto generation = state().compositorGeometryUpdateCount;
         const auto stage = phase ? Qt::ScrollMomentum : Qt::ScrollUpdate;
+        QElapsedTimer timer;
+        timer.start();
         if (fractional) {
             const QPointF precise = phase ? QPointF(-.5, .25) : QPointF(-.25, -.5);
             moved &= sendScrollSample(view->viewport(), precise, stage);
@@ -636,6 +689,7 @@ void WindowBehaviorTests::testTrackpadPan()
             moved &= wheel(stage, delta);
             moved &= position() == start - delta;
         }
+        dispatchMs.append(timer.nsecsElapsed() / 1e6);
         moved &= view->getZoomLevel() == zoom;
         const auto after = state();
         late[phase] += after.compositorGeometryUpdateCount != generation + 1;
@@ -649,7 +703,7 @@ void WindowBehaviorTests::testTrackpadPan()
         QVERIFY(wheel(Qt::ScrollBegin, { }));
     if (paced) {
         QVERIFY(PerformanceDisplayProbe::driveFrames(window.windowHandle()->winId(), steps * 2,
-                                                     input));
+                                                     input, &ticks));
     } else {
         for (int i = 0; i < steps * 2; ++i)
             input(i, 0);
@@ -670,13 +724,72 @@ void WindowBehaviorTests::testTrackpadPan()
                          { "paints", counter.paints },
                          { "extra_submissions",
                            qint64(settled.compositorGeometryUpdateCount - submitted) } };
+    bool continuous = true;
     if (paced) {
-        const auto times = probe->changedFrameTimes();
+        QCOMPARE(ticks.size(), steps * 2);
+        const auto samples = probe->samples();
+        QList<double> times;
+        int missingTime = 0;
+        for (const auto &sample : samples) {
+            if (sample.time <= 0)
+                ++missingTime;
+            else if (sample.status == Probe::Status::Changed)
+                times.append(sample.time);
+        }
+        metrics.insert("untimed_samples", missingTime);
+        metrics.insert("dispatch_p50_ms", vectorPercentile(dispatchMs, .5));
+        metrics.insert("dispatch_p95_ms", vectorPercentile(dispatchMs, .95));
+        metrics.insert("dispatch_p99_ms", vectorPercentile(dispatchMs, .99));
+        QList<double> periods;
+        QList<double> offsets;
+        QJsonArray lateTicks;
+        for (int i = 0; i < ticks.size(); ++i) {
+            const auto &tick = ticks.at(i);
+            if (tick.period <= 0)
+                continue;
+            periods.append(tick.period * 1000);
+            const double offset = (tick.input - tick.target + tick.period) * 1000;
+            offsets.append(offset);
+            if (tick.finished > tick.target)
+                lateTicks.append(
+                        QJsonObject{ { "index", i },
+                                     { "offset_ms", offset },
+                                     { "finish_ms", (tick.finished - tick.target) * 1000 } });
+        }
+        metrics.insert("past_target", lateTicks.size());
+        metrics.insert("late_ticks", lateTicks);
+        if (!offsets.isEmpty())
+            metrics.insert("phase_p50_ms", vectorPercentile(offsets, .5));
+        if (!periods.isEmpty())
+            metrics.insert("period_p50_ms", vectorPercentile(periods, .5));
         const double hz = qgetenv("FOVELLE_TRACKPAD_PACING") == "native60"
                 ? 60
                 : settled.displayMaximumFramesPerSecond;
         metrics.insert("display_hz", settled.displayMaximumFramesPerSecond);
         metrics.insert("driver_hz", hz);
+        metrics.insert("phase_ms",
+                       qBound(0, qEnvironmentVariableIntValue("FOVELLE_PAN_PHASE_MS"), 8));
+        // Include the update/momentum boundary and allow the final changes to
+        // drain. Order matching is only a proxy, never pair across lost samples.
+        QList<double> motion;
+        for (double time : std::as_const(times))
+            if (time >= ticks.first().input)
+                motion.append(time);
+        const auto all = trackpadIntervals(motion, ticks, 1. / hz, samples);
+        metrics.insert("motion", all);
+        continuous = motion.size() == ticks.size() && !all["long_gaps"].toInt();
+        if (motion.size() == ticks.size()) {
+            QList<double> delay;
+            for (int i = 0; i < ticks.size(); ++i)
+                delay.append((motion[i] - ticks[i].input) * 1000);
+            if (*std::min_element(delay.begin(), delay.end()) >= 0) {
+                metrics.insert("ordered_capture_p50_ms", vectorPercentile(delay, .5));
+                metrics.insert("ordered_capture_p95_ms", vectorPercentile(delay, .95));
+                metrics.insert("ordered_capture_p99_ms", vectorPercentile(delay, .99));
+            } else {
+                continuous = false;
+            }
+        }
         metrics.insert("fractional", fractional);
         metrics.insert("capture_available", probe->available());
         for (int phase : { 0, 1 }) {
@@ -686,11 +799,17 @@ void WindowBehaviorTests::testTrackpadPan()
             for (double time : times)
                 if (time >= inputs[phase][4] && time <= inputs[phase].last())
                     captured.append(time);
-            metrics.insert(key + "_input", trackpadIntervals(inputs[phase], 1000. / hz));
-            metrics.insert(key + "_capture", trackpadIntervals(captured, 1000. / hz));
+            const auto driver = trackpadIntervals(inputs[phase], ticks, 1. / hz);
+            const auto screen = trackpadIntervals(captured, ticks, 1. / hz, samples);
+            continuous &= captured.size() >= steps - 6 && !driver["long_gaps"].toInt()
+                    && !screen["long_gaps"].toInt();
+            metrics.insert(key + "_input", driver);
+            metrics.insert(key + "_capture", screen);
         }
     }
     qInfo().noquote() << "TRACKPAD_PAN" << QJsonDocument(metrics).toJson(QJsonDocument::Compact);
+    if (paced && qEnvironmentVariableIsSet("FOVELLE_STRICT_PAN"))
+        QVERIFY2(continuous, "Insufficient coverage or a long interval in TRACKPAD_PAN");
     QVERIFY(moved);
     QCOMPARE(late[0], 0);
     QCOMPARE(late[1], 0);

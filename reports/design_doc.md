@@ -1,63 +1,54 @@
-# 触控板平移设计
+# macOS 触控板平移掉帧修复设计
 
-## 任务和边界
+基线为 3e61f42。依据用户提供的 20261218-2135 分析稿及本机复测，目标是降低持续平移错过合成截止点的概率，消除动态 HDR 编码对输入线程的同步等待，并能从测试结果辨别缺样和画面未变化。旧版一次 120 Hz HDR 运行中输入最长间隔小于 8.4 ms，屏幕变化最长约 25 ms，逐步几何均正确。这个观测不能唯一定位物理漏帧。
 
-基于 5e0f403 和用户提供的《解决方案.md》，消除 AppKit 到图片坐标间可以证明的两次量化，给显示节奏问题提供可验证的证据。保留鼠标拖动、无阶段普通及高精度滚轮、捏合、双轴、惯性、自然方向、Shift、RTL、比较模式和边界行为。兼容 Retina、ProMotion、SDR、HDR、Qt 位图及矢量。保持刷新率策略、静态采样设置和矢量精修，缺少实测依据时不做预测、平滑或额外定时驱动。
+## 检索和调用图
 
-## 证据与调用图
-
-从 [Qt wheel 接口](https://doc.qt.io/qt-6/qwheelevent.html) 追到 [Qt 6.12.1 Cocoa 转换](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/cocoa/qnsview_mouse.mm#L648-L741) 和 [窗口系统派发](https://github.com/qt/qtbase/blob/v6.12.1/src/gui/kernel/qwindowsysteminterface.cpp#L527-L532)。两轴分别取整 d 和 2d，双轴角增量皆为零的 Update 被过滤。0.4 DIP 可在派发前消失。该例为构造输入。
-
-从 wheelEvent 广度优先遍历调用边，再沿计时器、绘制和回调核对跨事件循环的边。
+从本地监听器沿调用、信号、定时器和回调边向前遍历，再从 changedFrameTimes 逆向追到 SCStream 的过滤条件。核对 render 的提前返回和异步任务的资源所有者。
 
 ```mermaid
 graph TD
-  A[NSEvent] --> B{精确且有阶段且命中图片}
-  B -->|否或旁路| C[Qt routeWheel / processWheel]
-  B -->|是| D[浮点输入]
-  C --> D
-  D --> E[panFromInput]
-  E --> F[QVComparison::pan]
-  F -->|源和联动窗| G[moveForPan]
-  E --> G
-  G --> H[ScrollHelper::move]
-  H --> I[Qt 图片项位置与视口更新]
-  H --> J[requestHDRRendererUpdate]
-  G --> K[submitInteractionGeometry]
-  J --> K
-  K --> L[updateHDRRenderer / render]
-  L --> M[持久 SDR 或 HDR 图层变换]
-  L --> N[最新待绘几何]
-  N --> O[CAMetalDisplayLink / renderToDrawable]
-  O --> P[MTLDrawable 回调]
+  A[CocoaTrackpad handle / Qt wheel] --> B[trackpadPan]
+  B --> C[panFromInput]
+  C --> D[QVComparison pan]
+  D --> E[moveForPan]
+  C --> E
+  E --> F[ScrollHelper move]
+  F -->|valueChanged 或小数补偿| G[requestHDRRendererUpdate]
+  F --> H[Qt 位图或矢量重绘]
+  E --> I[submitInteractionGeometry]
+  G -->|合并零定时器| I
+  I --> J[updateHDRRenderer / render]
+  J --> K[SDR tile transform]
+  J --> L[持久 HDR transform]
+  J -->|亮度过渡或无缓存| M[CAMetalDisplayLink / recovery]
+  M --> N[renderToDrawable / CI / Metal]
+  N --> O[scheduled / completed / presented]
+  O -->|亮度稳定| L
+  H -->|macOS 背板| P[Core Animation]
+  K --> P
+  L --> P
+  N --> P
+  P --> Q[WindowServer]
+  Q --> R[ScreenCaptureKit 样本与区域哈希]
+  Q --> S[屏幕]
 ```
 
-原有提交依赖滚动条 valueChanged 启动零定时器。只有小数变化时，单改位置比较仍会漏交。持久表面直接交给 Core Animation 合成，强制再等一帧会推迟首动。
+对图中的 24 条边做广度优先遍历，输入可达全部 19 个节点。从屏幕采样逆向可达 18 个节点，无法回溯到物理屏幕。两者共享上游，独立验证仍有必要。
 
-## 方案及正确性
+由 [AppKit 显示链路](https://developer.apple.com/videos/play/wwdc2023/10054/) 查到 [周期计算](https://developer.apple.com/documentation/quartzcore/cadisplaylink/duration) 和 [频率偏好](https://developer.apple.com/documentation/quartzcore/cadisplaylink/preferredframeraterange)。再由 [Metal 截止点](https://developer.apple.com/documentation/quartzcore/cametaldisplaylink/update/targettimestamp) 追到 [命令缓冲区呈现顺序](https://developer.apple.com/documentation/metal/mtlcommandbuffer/present%28_%3A%29) 和 [异步队列](https://developer.apple.com/documentation/dispatch/dispatch_async)。[屏幕时间](https://developer.apple.com/documentation/screencapturekit/scstreamframeinfo/displaytime) 属于 WindowServer，[idle](https://developer.apple.com/documentation/screencapturekit/scframestatus/idle) 需与完整样本分开统计。
 
-1. 在 Cocoa 应用注册单个 [AppKit 本地监听器](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/EventOverview/MonitoringEvents/MonitoringEvents.html)。只接管 precise 且带 phase 或 momentumPhase 的图片视口手势。首事件按事件窗口与控件命中选择，按序列锁定，取消清理，惯性继承目标与 Shift，弹窗和其他控件保留原路。Magic Mouse 沿用 Qt 的精确且有阶段规则。接管返回 nil，其他情况返回原事件。两返回分支互斥，受理事件不会再经 Qt。直接取 CGFloat 双轴值，复用方向变换，取消包忽略异常增量。支持 Qt 旁路采样和整数视觉对照。
-2. ScrollHelper 按轴保存连续位置的分解 B + r，B 是现有整数滚动条，r 是浮点余量。将 d 限制到可达区间得到 u，再选整数步长 k，置 B' = B + k，r' = r + u − k。代入得 B' + r' = B + r + u。由归纳法，任意前缀均保留累计有效位移，误差限于浮点运算。边界处舍弃越界部分，反向首步即生效。布局余量不参与平移绘制，外部改条及换图、缩放等重建状态时清理失效余量。
-3. 视口平移补偿为 (−rtlFlip × r.x, −r.y)。Qt 对图片项施加逆线性变换后的场景位移，原生角点直接加视口位移。因逆变换取消旋转与缩放，设备比例只由后端应用一次。联动按源实际 u 和两图尺寸比传播。小数变化也触发更新，两轴完成后一次提交。无输入时不递推速度，无尾漂。
-4. 沿用 Qt 合并重绘、持久图层事务和 Metal 最新几何覆盖策略。在途受限时保留最新请求。记录输入、提交、回调、[实际呈现时间](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime?language=objc) 和延迟回调。只有正的呈现时间进入帧数及间隔，零值单列。图层事务与真实显示分开。真实显示节奏仍依赖系统调度和输入供应。
+## 方案及正确性论证
 
-## 验收
+1. 保持首动、连续运动和惯性每步立即写入最终几何。两个轴和余量沿用原有累计与限位，未触边时每步 B' + r' = B + r + d。没有新定时器持有旧位置，因此任意事件前缀保留原位移，停止后不会递推。保留比较、方向、Qt 旁路、矢量精修和全部采样策略。对已经由显示回调驱动的输入再等一次回调会增加延迟，当前证据不足以采用这种调度。
+2. 持久 HDR 首次安装内容时设置源尺寸、原点和锚点。后续几何只更新仿射变换，视口背景随容器调整。源尺寸只在替换表面时改变，锚点恒为零，故任一点映射仍为同一个 Ax + t。沿用禁用隐式动画的事务，像 SDR 一样在写入后确认几何代际，首显交接单独保留。稳定交互复用显示信息，由原有 100 ms 监视器跟进 HDR 亮度与屏幕变化。切换、非交互和亮度过渡仍走完整路径。减少逐事件 AppKit 查询和事务工作，为系统合成留出时间。
+3. 动态路径在主线程校验、取 drawable、构造不可变 CI 图并占用在途名额。将编码、按序呈现与提交放入高优先级串行队列。工作块持有图、纹理相关资源、颜色空间和本代计数，不读取视图或裸 renderer。换图后旧任务不能修改新代诊断，已提交帧仍由原有代际和图层校验控制揭示。完成回调释放名额。HDR 上限仍为 1，满时只保存最新待绘位置，串行队列保持顺序，输入线程无需等 CI 返回。分别记录提交和调度证据，调度回调时间只能作为延迟线索。
+4. 测试按输入序号记录实际回调周期、输入处理耗时和屏幕样本，退出交互后汇总。区分完整重复、idle、无中间样本。不能由抓屏缺样推断原因，也不能用事务完成证明真实显示。
 
-对未触边、持续输入的每一步，要求额外零位移、重复执行、方向错误、边界粘滞及停止漂移均为零。验证首次更新、两轴小数、反转和渲染提交。真实触控板在 60 Hz、120 Hz 及可变刷新率下与屏幕采样对照，连续运动期间超过实际周期 1.5 倍的间隔逐项归因，要求无已确认的意外呈现缺失。自动化只能证明所覆盖的输入与后端，硬件验收独立记录。
+## 验收边界
 
-## 实现核对与观测方式
+应用侧要求准确累计、无漏交、重复、停止漂移和额外代理绘制，人工阻塞编码时主线程仍能处理后续输入，最终几何和亮度正确，空闲停车。显示侧标出超过同期预期周期 1.5 倍的每个间隔，检查 60/120 Hz 与变化周期、处理和显示延迟分布。无可归因证据的长间隔保留为未通过项。真实手指及面板的零漏帧、端到端 P50/P95/P99 无回退需要独立实测。
 
-比较模式沿用现有 wheelTarget 与 pan。二者已经接受阶段和浮点量。单个图片项的场景矩形随 setPos 一起移动，comparisonImageCenter 和缩放锚点因而能读到补偿后的矩形。原生四角从原图尺寸计算，只加一次视口偏移。Qt 矢量精修仍由原有定时器负责。
+## 首轮验证后的补充
 
-初测发现恢复显示链路时 drawable 可以持续报告零时间。若在整个回调入口返回，监控器会重复提交同一代几何。保留渲染生命周期的代际确认及亮度推进，把有效时间、间隔、已显示帧计数与亮度采样单独门控。presentedRenderGeneration 仍表示渲染器内部确认进度，含图层事务和无时间回调。presentedFrameCount 专指有正时间戳的 drawable。deferredDisplayLinkCallbackCount 按被推迟的回调计数，多次推迟可属于同一请求。
-
-启动前设置以下环境变量，未设置时使用原生输入与小数补偿。
-
-|对照|变量|用途|
-|---|---|---|
-|A|FOVELLE_QT_TRACKPAD=1 和 FOVELLE_INTEGER_PAN=1|保留 Qt 转换和整数显示|
-|B|FOVELLE_INTEGER_PAN=1|保留原生输入，关闭显示补偿|
-|C|均不设置|原生输入及浮点显示|
-|跟踪|FOVELLE_PAN_TRACE=1|记录原生事件时间与派发时间、实际进入 Qt 的滚轮事件、平移结果、绘制、图层提交、DisplayLink 和 drawable 回报|
-
-仅在旁路模式关联原生与 Qt 记录，原生秒数乘 1000 取整后与 Qt 毫秒及事件顺序交叉核对。直接接管时不应收到对应的 Qt 滚轮事件。详细日志会引入 I/O，正式性能测试关闭跟踪。屏幕采样由测试进程按需启用，应用自身不采集屏幕。
+旧程序的增强探针在一轮中发现 11 个带重复完整样本的长间隔，随后三轮均为零。进一步保持同一轨迹，用精确定时器改变回调至注入的偏移，检查截止点敏感性。仅当运动开始后变化样本与输入数量完全相同、逐项顺序配对的时间差非负时，输出配对时差分位数作为代理量。数量相同仍不能证明像素与序号的一一对应。工作队列还要覆盖慢编码期间换图，退役任务在进入编码和提交之前检查代际。

@@ -16,6 +16,20 @@ class HDRInteractionContracts(unittest.TestCase):
         self.assertIn("displayFrameRatePolicy(displayMaximum)", policy)
         self.assertIn("CAFrameRateRangeMake(static_cast<float>(policy.minimum)", policy)
 
+    def test_pan_does_not_wait_for_encoding_or_reinstall_surface(self):
+        encode = RENDERER.split("bool renderToDrawable(", 1)[1].split(
+            "HDRRendererDiagnostics diagnostics()", 1
+        )[0]
+        self.assertNotIn("dispatch_sync(renderQueue", encode)
+        self.assertLess(encode.index("framesInFlight.fetch_add"), encode.index("dispatch_async(renderQueue"))
+        self.assertIn("addScheduledHandler:", encode)
+        geometry = RENDERER.split("void updatePersistentSurfaceGeometry(", 1)[1].split(
+            "void presentPersistentSurface()", 1
+        )[0]
+        self.assertIn("persistentImageLayer.affineTransform = transform", geometry)
+        self.assertNotIn("persistentImageLayer.bounds =", geometry)
+        self.assertNotIn("setCompletionBlock:", geometry)
+
     def test_idle_interaction_never_encodes_duplicate_geometry(self):
         callback = RENDERER.split("void renderDisplayLinkUpdate(", 1)[1].split(
             "void refreshDisplayHeadroom(", 1

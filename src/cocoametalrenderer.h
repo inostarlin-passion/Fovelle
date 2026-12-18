@@ -53,6 +53,7 @@ struct HDRRendererDiagnostics
     bool displayLinkPaused{ true };
     bool encodesMetalOffMainThread{ false };
     bool frameInFlight{ false };
+    bool metalEncoding{ false };
     bool usesNativeNavigationOverlay{ false };
     bool nativeBoundaryHintVisible{ false };
     bool nativeThumbnailVisible{ false };
@@ -116,6 +117,7 @@ struct HDRRendererDiagnostics
     quint64 submittedFrameCount{ 0 };
     quint64 zeroPresentedTimeCount{ 0 };
     double lastSubmittedTimestamp{ 0 };
+    double lastScheduledTimestamp{ 0 };
     double lastCallbackTimestamp{ 0 };
     double lastReportedPresentedTime{ 0 };
     quint64 presentedFrameCount{ 0 };

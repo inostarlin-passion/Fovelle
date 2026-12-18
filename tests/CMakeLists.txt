@@ -156,7 +156,7 @@ add_test(NAME FovellePreloadVisible COMMAND fovelle_tests testPreloadVisibleLate
 set_tests_properties(FovellePreloadVisible PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovelleGestureBursts COMMAND fovelle_tests testGestureBursts
-    testInteractionFrames testTrackpadStart testTrackpadTrajectory testTrackpadPan testCompareTrackpadPan -v1)
+    testInteractionFrames testTrackpadStart testTrackpadTrajectory testTrackpadEvidence testTrackpadPan testCompareTrackpadPan -v1)
 set_tests_properties(FovelleGestureBursts PROPERTIES RUN_SERIAL TRUE LABELS "viewport;performance"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
@@ -287,7 +287,7 @@ set_tests_properties(FovelleHDRNavigation PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
 add_test(NAME FovelleHDRInteractionStatic
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hdr_interaction_static.py)
 add_test(NAME FovelleHDRInteractionDynamic COMMAND fovelle_tests
-    testPresentationTiming testDisplayFrameRatePolicy testHDRPanCoalescesAndParks testHDRSettledSurfacePanAndRetarget
+    testPresentationTiming testDisplayFrameRatePolicy testSlowMetalPan testHDRPanCoalescesAndParks testHDRSettledSurfacePanAndRetarget
     testHDRSettledSurfaceReusesTextureBudget testHDRBrightnessWaitsForStableHeadroom
     testHDRBrightnessFollowsRisingHeadroom
     testHDRPresentationBudgetIsBounded testHDRBrightnessRepeatsAfterStall

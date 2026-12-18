@@ -546,7 +546,8 @@ def main() -> int:
         ),
         "core_image_encoding_uses_dedicated_serial_queue": (
             "com.fovelle.hdr-render-encode" in renderer
-            and "dispatch_sync(renderQueue" in render_to_drawable
+            and "dispatch_async(renderQueue" in render_to_drawable
+            and "dispatch_sync(renderQueue" not in render_to_drawable
             and "[renderContext render:encodedSource" in render_to_drawable
         ),
     })
