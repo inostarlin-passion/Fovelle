@@ -1295,11 +1295,14 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             [NSValue valueWithCATransform3D:layer.transform],
             [NSValue valueWithCATransform3D:CATransform3DMakeAffineTransform(transform)]
         ];
-        // Switch at 1.5 refresh periods and finish by the second refresh.
-        hold.keyTimes = @[ @0, @0.75, @1 ];
+        // Keep the new value active through the refresh after the switch,
+        // even when sparse input leaves no following transform to replace it.
+        // For a write before D and a switch at D + T/2, end = 2*switch - now > D + T.
+        constexpr double switchFraction = 0.5;
+        hold.keyTimes = @[ @0, @(switchFraction), @1 ];
         hold.fillMode = kCAFillModeBackwards;
         hold.beginTime = [layer convertTime:now fromLayer:nil];
-        hold.duration = (switchTime - now) / 0.75;
+        hold.duration = (switchTime - now) / switchFraction;
         [layer addAnimation:hold forKey:key];
     }
 

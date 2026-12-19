@@ -54,6 +54,9 @@ struct HDRRendererDiagnostics
     bool panClockRunning{ false };
     bool panFramePending{ false };
     quint64 panFrameRequests{ 0 };
+    double panArrival{ 0 };
+    int panMomentumPhase{ 0 };
+    bool panBatchEnded{ false };
     double panTarget{ 0 };
     double panPeriod{ 0 };
     double panSwitch{ 0 };

@@ -26,6 +26,9 @@ NativeImagePresentation::nativeMetalRendererDiagnostics() const
     state.panFramePending = panFramePending;
     state.panFrameRequests = panFrameRequests;
     if (panClock) {
+        state.panArrival = panClock->lastArrival;
+        state.panMomentumPhase = panClock->lastMomentumPhase;
+        state.panBatchEnded = panClock->lastBatchEnded;
         state.panTarget = panClock->lastTarget;
         state.panPeriod = panClock->lastPeriod;
         state.panSwitch = panClock->lastSwitch;

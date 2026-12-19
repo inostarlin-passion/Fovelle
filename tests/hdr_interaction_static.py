@@ -37,8 +37,12 @@ class HDRInteractionContracts(unittest.TestCase):
         self.assertIn("hold.preferredFrameRateRange", hold)
         self.assertIn("state.requestedFrameRatePreferred", hold)
         self.assertIn("hold.calculationMode = kCAAnimationDiscrete", hold)
-        self.assertIn("hold.keyTimes = @[ @0, @0.75, @1 ]", hold)
-        self.assertIn("hold.duration = (switchTime - now) / 0.75", hold)
+        # Both sides of the discrete switch must use the same time scale.
+        # At S >= target + T/2, a write before target then ends after target + T.
+        self.assertIn("constexpr double switchFraction = 0.5", hold)
+        self.assertIn("hold.keyTimes = @[ @0, @(switchFraction), @1 ]", hold)
+        self.assertIn("hold.duration = (switchTime - now) / switchFraction", hold)
+        self.assertIn("hold.beginTime = [layer convertTime:now fromLayer:nil]", hold)
         self.assertIn("[layer removeAnimationForKey:key]", hold)
         for surface in ("persistentImageLayer", "persistentSDRTileLayer"):
             self.assertIn(f"holdPanTransform({surface}, transform, panSwitchTime)", RENDERER)

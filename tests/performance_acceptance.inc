@@ -762,7 +762,8 @@ void WindowBehaviorTests::testTrackpadPan()
     view->viewport()->installEventFilter(&counter);
     const bool fractional = qgetenv("FOVELLE_TRACKPAD_PACING").startsWith("native");
     const auto gesture = qgetenv("FOVELLE_PAN_GESTURE");
-    const bool decelerate = fractional && (gesture == "cold" || gesture == "warm");
+    const bool handoff = fractional && gesture == "handoff";
+    const bool decelerate = handoff || (fractional && (gesture == "cold" || gesture == "warm"));
     const int steps = paced ? 108 : 24;
     const auto initial = state();
     const auto origin = initial.submittedImageBounds;
@@ -772,10 +773,21 @@ void WindowBehaviorTests::testTrackpadPan()
     QList<Probe::Tick> ticks;
     QList<double> dispatchMs;
     QList<double> refreshPeriods;
+    QList<double> switches;
+    QJsonArray decisions;
     QJsonArray writes;
+    bool inputsMatch = true;
     refreshPeriods.reserve(steps * 2);
     const auto recordWrite = [&](const auto &state) {
+        const auto &tick = ticks.at(writes.size());
+        inputsMatch &= state.panArrival >= tick.input && state.panArrival <= tick.finished
+                && bool(state.panMomentumPhase) == (writes.size() >= steps);
+        if (handoff && (writes.size() == steps - 1 || writes.size() == steps))
+            inputsMatch &= state.panBatchEnded;
         refreshPeriods.append(state.panPeriod);
+        switches.append(state.panSwitch);
+        decisions.append(QJsonArray{ state.panArrival, state.panMomentumPhase, state.panBatchEnded,
+                                     state.panSwitch > state.panTarget + state.panPeriod });
         writes.append(QJsonArray{ state.panTarget, state.panPeriod, state.panSwitch, state.panWrite,
                                   state.submittedImageBounds.x(), state.submittedImageBounds.y() });
     };
@@ -874,6 +886,7 @@ void WindowBehaviorTests::testTrackpadPan()
         { "geometry_writes",
           qint64(settled.compositorGeometryUpdateCount - initial.compositorGeometryUpdateCount) },
         { "clock_running", settled.panClockRunning },
+        { "bounds_match", boundsMatch },
         { "late_update", late[0] },
         { "late_momentum", late[1] },
         { "paints", counter.paints },
@@ -956,6 +969,9 @@ void WindowBehaviorTests::testTrackpadPan()
         if (fractional) {
             recordWrite(settled);
             metrics.insert("timed_writes", refreshPeriods.size() - refreshPeriods.count(0.));
+            metrics.insert("inputs_match", inputsMatch);
+            metrics.insert("plan",
+                           trackpadIntervals(switches, ticks, 1. / hz, { }, refreshPeriods));
             QJsonArray events, frames;
             for (const auto &tick : ticks)
                 events.append(QJsonArray{ tick.input, tick.target, tick.finished });
@@ -963,6 +979,7 @@ void WindowBehaviorTests::testTrackpadPan()
                 frames.append(QJsonArray{ sample.time, int(sample.status),
                                           QString::number(sample.hash, 16) });
             const QJsonObject timeline{ { "events", events },
+                                        { "decisions", decisions },
                                         { "writes", writes },
                                         { "frames", frames } };
             qInfo().noquote() << "PAN_TIMELINE"
@@ -1011,6 +1028,7 @@ void WindowBehaviorTests::testTrackpadPan()
     QCOMPARE(settled.compositorGeometryUpdateCount, submitted);
     QCOMPARE(counter.paints, 0);
     if (fractional) {
+        QVERIFY(inputsMatch);
         QVERIFY(!settled.panFramePending);
         QVERIFY(!settled.panClockRunning);
         QCOMPARE(counter.wheels, 0);

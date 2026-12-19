@@ -239,6 +239,7 @@ bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
     const auto mode = qgetenv("FOVELLE_TRACKPAD_PACING");
     const float hz = mode == "native60" ? 60 : view.window.screen.maximumFramesPerSecond;
     const bool busy = mode == "busy";
+    const bool handoff = ticks && qgetenv("FOVELLE_PAN_GESTURE") == "handoff";
     const int phaseMs =
             ticks ? qBound(0, qEnvironmentVariableIntValue("FOVELLE_PAN_PHASE_MS"), 8) : 0;
     if (ticks)
@@ -260,7 +261,10 @@ bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
                 loop.quit();
         };
         // Delay the input without holding up the run-loop commit or next tick.
-        if (!phaseMs || !link) {
+        // Move exactly the last finger sample and the first momentum sample
+        // to the next run-loop turn. Keep the rest in the display callback.
+        const bool atLift = index == count / 2 - 1 || index == count / 2;
+        if (!phaseMs || !link || (handoff && !atLift)) {
             deliver();
             return;
         }

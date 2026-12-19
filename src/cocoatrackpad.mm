@@ -89,8 +89,10 @@ void CocoaPanClock::wake()
         return;
     // Keep the link warm across MayBegin, finger lift and sparse momentum.
     // A second begin must never extend the deadline for an outstanding move.
-    if (pending.isEmpty())
+    if (pending.isEmpty()) {
+        timing.beginGesture();
         watchdog.start(panIdleMs);
+    }
     if (!link.paused)
         return;
     auto *window = static_cast<QWidget *>(parent());
@@ -163,6 +165,9 @@ void CocoaPanClock::drain(double switchTime)
 {
     if (pending.isEmpty())
         return;
+    lastArrival = inputTime;
+    lastMomentumPhase = momentumPhase;
+    lastBatchEnded = timing.afterBatch();
     lastTarget = timing.targetTime();
     lastPeriod = timing.refreshPeriod();
     lastSwitch = switchTime;
@@ -174,14 +179,30 @@ void CocoaPanClock::drain(double switchTime)
     else
         link.paused = YES;
     const auto panes = std::exchange(pending, { });
+    bool updated = false;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     for (const auto &pane : panes) {
-        if (pane && pane->panClock == this && pane->panFramePending)
+        if (pane && pane->panClock == this && pane->panFramePending) {
             pane->updateHDRRenderer(switchTime);
+            updated = true;
+        }
     }
     [CATransaction commit];
+    // Normally let AppKit commit. Only close a missed batch after all panes
+    // have updated together, at most once for this display opportunity.
+    if (updated && timing.needsImmediateCommit())
+        [CATransaction flush];
     lastWrite = CACurrentMediaTime();
+    static const bool trace = qEnvironmentVariableIsSet("FOVELLE_PAN_TRACE");
+    if (trace)
+        qInfo().nospace() << qSetRealNumberPrecision(16)
+                          << "FOVELLE_PAN_FRAME arrival=" << lastArrival
+                          << " momentum=" << lastMomentumPhase << " batchEnded=" << lastBatchEnded
+                          << " target=" << lastTarget << " period=" << lastPeriod
+                          << " switchTime=" << lastSwitch
+                          << " deferred=" << (lastSwitch > lastTarget + lastPeriod)
+                          << " write=" << lastWrite;
 }
 
 namespace {
@@ -309,10 +330,12 @@ bool CocoaTrackpad::handle(NSEvent *event)
                 }
                 if (clock && begin && target->nativePresentation().canPacePan())
                     clock->wake();
-                // Geometry computation can straddle the callback batch cutoff.
-                // Both comparison panes belong to the same input sample.
-                if (clock)
+                // A zero-delta lift must not overwrite the last moving sample
+                // before its queued submission. Both panes share that sample.
+                if (clock && !delta.isNull()) {
                     clock->inputTime = arrival;
+                    clock->momentumPhase = int(momentum);
+                }
                 target->trackpadPan(delta, shift, clock);
             }
         }

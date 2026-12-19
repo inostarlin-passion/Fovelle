@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <limits>
 
 namespace {
 void check(bool condition, int line)
@@ -15,6 +16,158 @@ void check(bool condition, int line)
 #define CHECK(condition) check((condition), __LINE__)
 
 constexpr double period = 1. / 120;
+constexpr int steps = 216;
+
+// Keep the target and the input cadence independent of the delivery order.
+// Count failing trajectories, so a regression reports both sides of the gap.
+bool replay(int stride, int at, bool reverse, bool reorder)
+{
+    PanFrameTiming timing;
+    double previous = 0;
+    bool correct = true;
+    for (int i = 0; i < steps; ++i) {
+        const double target = 10 + i * stride * period;
+        if (stride == 2)
+            timing.open(target - period, period);
+        const auto turn = timing.open(target, period);
+        const bool changed = i == at || (reorder && i == at + 1);
+        const bool after = changed != reverse;
+        if (reorder && after)
+            timing.endBatch(turn);
+        const double phase = reorder ? .00060 : after ? .00110 : .00100;
+        const double arrival = target - period + phase;
+        const auto ticket = timing.schedule(arrival, true);
+        CHECK(ticket);
+        CHECK(!timing.needsImmediateCommit());
+        if (reorder && !after)
+            timing.endBatch(turn);
+        const double boundary = timing.consume(ticket, arrival + .00020);
+        CHECK(boundary > 0);
+        // Only a post-batch write on the early timeline needs a commit
+        // before the normal transaction at the next display callback.
+        CHECK(timing.needsImmediateCommit() == (reorder && after && !reverse));
+        const double expected = target + (reverse ? 1.5 : .5) * period;
+        correct &= std::abs(boundary - expected) < 1e-9;
+        if (i)
+            correct &= std::abs(boundary - previous - stride * period) < 1e-9;
+        previous = boundary;
+    }
+    return correct;
+}
+
+void checkPerturbations()
+{
+    int failures = 0;
+    for (int stride : { 1, 2 }) {
+        for (bool reverse : { false, true }) {
+            for (bool reorder : { false, true }) {
+                int failed = 0;
+                const int count = steps - (reorder ? 3 : 2);
+                for (int i = 1; i <= count; ++i)
+                    failed += !replay(stride, i, reverse, reorder);
+                std::printf("%d Hz, %s start, %s: %d/%d failed\n", 120 / stride,
+                            reverse ? "late" : "early", reorder ? "two reorders" : "phase", failed,
+                            count);
+                failures += failed;
+            }
+        }
+    }
+    CHECK(!failures);
+}
+
+void checkMomentum(bool startLate)
+{
+    PanFrameTiming timing;
+    double target = 10;
+    double last = 0;
+    for (int i = 0; i < steps; ++i) {
+        // Finger at 120 Hz, lift, 60 Hz momentum, then increasingly sparse samples.
+        const int stride = i < 108 ? 1 : i == 108 ? 9 : i < 180 ? 2 : 3 + (i - 180) / 6;
+        for (int k = 1; k < stride; ++k) {
+            const auto empty = timing.open(target + k * period, period);
+            timing.endBatch(empty);
+            CHECK(!timing.schedule(target + k * period, false));
+        }
+        target += stride * period;
+        const auto turn = timing.open(target, period);
+        if (i && (i / 3) % 2)
+            timing.endBatch(turn);
+        // Sweep across the old T/8 threshold in both directions.
+        const double phase = .0008 + std::abs(i % 40 - 20) * .000025;
+        const double arrival = target - period + (!i && !startLate ? .0008 : phase);
+        const auto ticket = timing.schedule(arrival, true);
+        CHECK(ticket);
+        const double boundary = timing.consume(ticket, arrival + .0004);
+        CHECK(std::abs(boundary - target - (startLate ? 1.5 : .5) * period) < 1e-9);
+        CHECK(!i || std::abs(boundary - last - stride * period) < 1e-9);
+        last = boundary;
+    }
+}
+
+void checkRateChange()
+{
+    PanFrameTiming timing;
+    double target = 10;
+    double last = 0;
+    for (int factor : { 1, 1, 2, 2, 1, 1, 5, 1, 1, 1 }) {
+        const double interval = factor * period;
+        target += interval;
+        timing.open(target, interval);
+        const double arrival = target - interval + .0006;
+        const auto ticket = timing.schedule(arrival, true);
+        CHECK(ticket);
+        const double boundary = timing.consume(ticket, arrival + .0003);
+        const double earliest = target + interval / 2;
+        CHECK(boundary >= earliest - 1e-9);
+        CHECK(boundary >= last + interval / 4 - 1e-9);
+        CHECK(boundary < std::fmax(earliest, last + interval / 4) + interval - 1e-9);
+        last = boundary;
+    }
+}
+
+void checkDeadlines()
+{
+    PanFrameTiming timing;
+    const double invalid = std::numeric_limits<double>::quiet_NaN();
+    CHECK(!timing.open(invalid, period));
+    timing.open(.5, period);
+    CHECK(!timing.schedule(invalid, true));
+    CHECK(!timing.recover(.5, invalid));
+    const auto invalidExecution = timing.schedule(.495, true);
+    CHECK(invalidExecution && !timing.consume(invalidExecution, invalid));
+
+    timing.open(1, period);
+    CHECK(!timing.schedule(1 - period / 3, true));
+    const auto expired = timing.schedule(1 - period / 3 - 1e-6, true);
+    CHECK(expired && !timing.consume(expired, 1 - period / 8));
+    CHECK(!timing.needsImmediateCommit());
+
+    // A failed late start cannot allocate a slot or set the phase.
+    timing.open(1 + period, period);
+    const auto onTime = timing.schedule(1.0005, true);
+    CHECK(onTime);
+    CHECK(std::abs(timing.consume(onTime, 1 + period * .875 - 1e-6) - 1 - 1.5 * period) < 1e-9);
+
+    // A new finger gesture can start before the window's clock goes idle.
+    timing.beginGesture();
+    timing.open(1 + 3 * period, period);
+    const auto delayed = timing.schedule(1 + 2.5 * period, true);
+    CHECK(std::abs(timing.consume(delayed, 1 + 2.6 * period) - 1 - 4.5 * period) < 1e-9);
+    timing.beginGesture();
+    timing.open(1 + 4 * period, period);
+    const auto busy = timing.schedule(1 + 3 * period, true);
+    CHECK(std::abs(timing.consume(busy, 1 + 3.1 * period) - 1 - 5.5 * period) < 1e-9);
+    // The occupied first slot determines this gesture's actual phase. The
+    // first sparse update must not shorten its two refreshes to one.
+    timing.open(1 + 6 * period, period);
+    const auto sparse = timing.schedule(1 + 5 * period, true);
+    CHECK(std::abs(timing.consume(sparse, 1 + 5.1 * period) - 1 - 7.5 * period) < 1e-9);
+    timing.beginGesture();
+    timing.open(1 + 8 * period, period);
+    const auto fresh = timing.schedule(1 + 7 * period, true);
+    CHECK(std::abs(timing.consume(fresh, 1 + 7.1 * period) - 1 - 8.5 * period) < 1e-9);
+}
+
 void trajectory(int stride, int perturb, double phase = .00055, bool usuallyAfter = false)
 {
     PanFrameTiming timing;
@@ -57,6 +210,12 @@ void trajectory(int stride, int perturb, double phase = .00055, bool usuallyAfte
 
 int main()
 {
+    checkPerturbations();
+    checkMomentum(false);
+    checkMomentum(true);
+    checkRateChange();
+    checkDeadlines();
+
     for (int stride : { 1, 2 }) {
         for (int i = 1; i < 215; ++i) {
             trajectory(stride, i);

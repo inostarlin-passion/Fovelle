@@ -37,6 +37,10 @@ private:
     QList<QPointer<NativeImagePresentation>> pending;
     PanFrameTiming timing;
     double inputTime = 0;
+    int momentumPhase = 0;
+    double lastArrival = 0;
+    int lastMomentumPhase = 0;
+    bool lastBatchEnded = false;
     double lastTarget = 0;
     double lastPeriod = 0;
     double lastSwitch = 0;
