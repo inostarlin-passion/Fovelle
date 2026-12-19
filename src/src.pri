@@ -54,6 +54,7 @@ HEADERS += \
     $$PWD/openwith.h \
     $$PWD/qvfileenumerator.h \
     $$PWD/cocoatrackpad.h \
+    $$PWD/panframetiming.h \
     $$PWD/qvgraphicsview.h \
     $$PWD/qvcomparison.h \
     $$PWD/qvpngthumbnail.h \

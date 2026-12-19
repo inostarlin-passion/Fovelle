@@ -443,6 +443,21 @@ static void runGestureCase(const QString &backend, GestureCase mode)
             QCOMPARE(bounds(), start.translated(tail * 15));
             QCOMPARE(state().compositorGeometryUpdateCount, writes + 3);
 
+            // Simulate a stalled main loop crossing the pending timeout.
+            // Draining the last move must preserve the remaining handoff time.
+            const auto beforeStall = state();
+            QVERIFY(sendScrollSample(port, -tail, Qt::ScrollBegin));
+            QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+            QTest::qSleep(60);
+            QTest::qWait(15);
+            QVERIFY(state().panClockRunning);
+            QVERIFY(!state().panFramePending);
+            QCOMPARE(bounds(), beforeStall.submittedImageBounds.translated(-tail));
+            QTest::qWait(45);
+            QVERIFY(!state().panClockRunning);
+            QCOMPARE(state().compositorGeometryUpdateCount,
+                     beforeStall.compositorGeometryUpdateCount + 1);
+
             // A zoom supersedes queued pan geometry, even if no tick has fired.
             QVERIFY(sendScrollSample(port, tail, Qt::ScrollBegin));
             QVERIFY(state().panFramePending);
@@ -585,10 +600,12 @@ namespace {
 using Probe = PerformanceDisplayProbe;
 
 QJsonObject trackpadIntervals(const QList<double> &times, const QList<Probe::Tick> &ticks,
-                              double fallback, const QList<Probe::Sample> &samples = { })
+                              double fallback, const QList<Probe::Sample> &samples = { },
+                              const QList<double> &refreshPeriods = { })
 {
     QList<double> intervals;
     QJsonArray gaps;
+    int catchUps = 0;
     int tick = 0;
     for (int i = 1; i < times.size(); ++i) {
         const double start = times[i - 1];
@@ -597,13 +614,22 @@ QJsonObject trackpadIntervals(const QList<double> &times, const QList<Probe::Tic
         const double period = ticks[tick].period > 0 ? ticks[tick].period : fallback;
         const double elapsed = times[i] - start;
         intervals.append(elapsed * 1000);
-        if (elapsed <= 1.5 * period)
+        // Keep the original threshold. On a stable display also reject a
+        // missed refresh just below it and the following short catch-up.
+        const double refresh = refreshPeriods.value(i - 1);
+        const int expected = refresh > 0 ? qRound(period / refresh) : 0;
+        const int actual = refresh > 0 ? qRound(elapsed / refresh) : 0;
+        if (elapsed <= 1.5 * period && (!expected || actual == expected))
             continue;
         QJsonObject gap{ { "index", i },
                          { "ms", elapsed * 1000 },
                          { "period_ms", period * 1000 },
                          { "tick", tick },
                          { "start", start } };
+        gap.insert("expected_refreshes", expected);
+        gap.insert("actual_refreshes", actual);
+        if (actual < expected)
+            ++catchUps;
         if (!samples.isEmpty()) {
             int repeats = 0, idle = 0, other = 0;
             for (const auto &sample : samples) {
@@ -617,11 +643,14 @@ QJsonObject trackpadIntervals(const QList<double> &times, const QList<Probe::Tic
             gap.insert("idle", idle);
             gap.insert("other", other);
             gap.insert("no_sample", repeats + idle + other == 0);
+            if (refresh > 0)
+                gap.insert("missing_samples", qMax(0, actual - 1 - repeats - idle - other));
         }
         gaps.append(gap);
     }
     QJsonObject result{ { "intervals", intervals.size() },
-                        { "long_gaps", gaps.size() },
+                        { "long_gaps", gaps.size() - catchUps },
+                        { "catch_ups", catchUps },
                         { "gaps", gaps } };
     if (!intervals.isEmpty()) {
         result.insert("p50_ms", vectorPercentile(intervals, .5));
@@ -634,6 +663,17 @@ QJsonObject trackpadIntervals(const QList<double> &times, const QList<Probe::Tic
 
 void WindowBehaviorTests::testTrackpadEvidence()
 {
+    const double refresh = 1. / 120;
+    const QList<Probe::Tick> sparse{ { 0, 2 * refresh, 2 * refresh, .001 } };
+    for (double dt : { .024999917, .025, .025000083 }) {
+        const auto result = trackpadIntervals({ 0, dt, dt + refresh, dt + 3 * refresh }, sparse,
+                                              2 * refresh, { }, { refresh, refresh, refresh });
+        QCOMPARE(result["long_gaps"].toInt(), 1);
+        QCOMPARE(result["catch_ups"].toInt(), 1);
+        const auto gaps = result["gaps"].toArray();
+        QCOMPARE(gaps.at(0).toObject()["actual_refreshes"].toInt(), 3);
+        QCOMPARE(gaps.at(1).toObject()["actual_refreshes"].toInt(), 1);
+    }
     const QList<Probe::Tick> ticks{ { 0, .008, .008, .001 }, { .016, .016, .032, .017 } };
     const QList<double> changes{ 0, .016, .032 };
     for (auto kind : { Probe::Status::Repeated, Probe::Status::Idle, Probe::Status::Changed }) {
@@ -731,6 +771,14 @@ void WindowBehaviorTests::testTrackpadPan()
     QList<double> inputs[2];
     QList<Probe::Tick> ticks;
     QList<double> dispatchMs;
+    QList<double> refreshPeriods;
+    QJsonArray writes;
+    refreshPeriods.reserve(steps * 2);
+    const auto recordWrite = [&](const auto &state) {
+        refreshPeriods.append(state.panPeriod);
+        writes.append(QJsonArray{ state.panTarget, state.panPeriod, state.panSwitch, state.panWrite,
+                                  state.submittedImageBounds.x(), state.submittedImageBounds.y() });
+    };
     bool moved = true;
     bool boundsMatch = true;
     const auto sourceRect = QRectF(QPointF(), view->getCurrentFileDetails().loadedPixmapSize);
@@ -742,6 +790,7 @@ void WindowBehaviorTests::testTrackpadPan()
         const auto start = position();
         const auto before = state();
         if (fractional && i > 0) {
+            recordWrite(before);
             late[phase] += before.compositorGeometryUpdateCount
                     != initial.compositorGeometryUpdateCount + i;
             boundsMatch &= before.submittedImageBounds == origin.translated(displacement);
@@ -904,10 +953,25 @@ void WindowBehaviorTests::testTrackpadPan()
         metrics.insert("input", fullInput);
         if (!motion.isEmpty())
             metrics.insert("first_change_ms", (motion.first() - ticks.first().input) * 1000);
-        const auto all = trackpadIntervals(motion, ticks, 1. / hz, samples);
+        if (fractional) {
+            recordWrite(settled);
+            metrics.insert("timed_writes", refreshPeriods.size() - refreshPeriods.count(0.));
+            QJsonArray events, frames;
+            for (const auto &tick : ticks)
+                events.append(QJsonArray{ tick.input, tick.target, tick.finished });
+            for (const auto &sample : samples)
+                frames.append(QJsonArray{ sample.time, int(sample.status),
+                                          QString::number(sample.hash, 16) });
+            const QJsonObject timeline{ { "events", events },
+                                        { "writes", writes },
+                                        { "frames", frames } };
+            qInfo().noquote() << "PAN_TIMELINE"
+                              << QJsonDocument(timeline).toJson(QJsonDocument::Compact);
+        }
+        const auto all = trackpadIntervals(motion, ticks, 1. / hz, samples, refreshPeriods);
         metrics.insert("motion", all);
         continuous = motion.size() == ticks.size() && !all["long_gaps"].toInt()
-                && !fullInput["long_gaps"].toInt();
+                && !all["catch_ups"].toInt() && !fullInput["long_gaps"].toInt();
         if (motion.size() == ticks.size()) {
             QList<double> delay;
             for (int i = 0; i < ticks.size(); ++i)

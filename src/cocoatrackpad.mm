@@ -47,12 +47,28 @@ CocoaPanClock::CocoaPanClock(QWidget *window) : QObject(window)
     link.paused = YES;
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 
+    refreshCheck.setSingleShot(true);
+    refreshCheck.setTimerType(Qt::PreciseTimer);
+    connect(&refreshCheck, &QTimer::timeout, this, [this] {
+        if (!running() || pending.isEmpty())
+            return;
+        auto *window = static_cast<QWidget *>(parent());
+        auto *view = reinterpret_cast<NSView *>(window->winId());
+        const double last = view.window.screen.lastDisplayUpdateTimestamp;
+        if (timing.recover(last, CACurrentMediaTime()))
+            schedule();
+    });
+
     // A hidden window may stop receiving ticks before the last delta drains.
     watchdog.setSingleShot(true);
     watchdog.setTimerType(Qt::PreciseTimer);
     connect(&watchdog, &QTimer::timeout, this, [this] {
-        link.paused = YES;
-        drain();
+        refreshCheck.stop();
+        timing.reset();
+        if (pending.isEmpty())
+            link.paused = YES;
+        else
+            drain();
     });
 }
 
@@ -86,7 +102,7 @@ void CocoaPanClock::wake()
     // A moving Began can arrive inside this refresh's input callback. Waiting
     // for the first link tick would merge it with the next refresh's delta.
     const double period = screen.minimumRefreshInterval;
-    setFrameWindow(screen.lastDisplayUpdateTimestamp + period, period);
+    timing.open(screen.lastDisplayUpdateTimestamp + period, period);
     link.paused = NO;
 }
 
@@ -96,55 +112,67 @@ void CocoaPanClock::request(NativeImagePresentation *pane)
         watchdog.start(panStallMs);
     if (!pending.contains(pane))
         pending.append(pane);
-    // Input can arrive immediately after an empty display callback. Reuse
-    // that opportunity only while there is still time to commit this turn.
-    if (unusedUntil && CACurrentMediaTime() < unusedUntil)
-        schedule();
+    schedule();
+    const double check = timing.checkTime(inputTime);
+    if (check && !refreshCheck.isActive())
+        refreshCheck.start(qMax(0, qCeil((check - CACurrentMediaTime()) * 1000)));
 }
 
 void CocoaPanClock::tick()
 {
     const double target = link.targetTimestamp;
-    setFrameWindow(target, target - link.timestamp);
-    schedule();
+    const auto turn = timing.open(target, target - link.timestamp, CACurrentMediaTime());
+    if (!pending.isEmpty()) {
+        // Both axes and comparison panes are already queued.
+        schedule(true);
+    } else if (turn) {
+        // Mark the end of this callback batch without reserving a frame.
+        const QPointer<CocoaPanClock> guard(this);
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+            if (guard)
+                guard->timing.endBatch(turn);
+        });
+    }
 }
 
-void CocoaPanClock::setFrameWindow(double target, double period)
+void CocoaPanClock::schedule(bool onTick)
 {
-    framePeriod = period;
-    frameSwitchTime = target + period / 2;
-    unusedUntil = target - period / 3;
-}
-
-void CocoaPanClock::schedule()
-{
-    if (scheduled || !running())
+    if (!running())
         return;
-    // Let input callbacks from this same display turn join the batch, even
-    // when AppKit invokes the window's display link before delivering input.
-    scheduled = true;
+    const auto ticket = timing.schedule(inputTime, !pending.isEmpty());
+    if (!ticket)
+        return;
+    refreshCheck.stop();
+    // A later tick can overtake this block. Only the owner of the current
+    // opportunity may consume it, and only while there is still commit time.
     const QPointer<CocoaPanClock> guard(this);
-    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
-        if (!guard)
+    auto submit = ^{
+        if (!guard || !guard->running())
             return;
-        guard->scheduled = false;
-        if (guard->running())
-            guard->drain(guard->frameSwitchTime);
-    });
+        const double boundary = guard->timing.consume(ticket, CACurrentMediaTime());
+        if (boundary)
+            guard->drain(boundary);
+    };
+    if (onTick)
+        submit();
+    else
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, submit);
 }
 
 void CocoaPanClock::drain(double switchTime)
 {
-    if (pending.isEmpty()) {
-        // An input arriving after this turn can still write its geometry now,
-        // but the compositor will pick it up with the next display turn.
-        frameSwitchTime += framePeriod;
+    if (pending.isEmpty())
         return;
-    }
-    unusedUntil = 0;
-    // Keep an idle timeout even if hiding the window suppresses all future ticks.
-    if (running())
-        watchdog.start(panIdleMs);
+    lastTarget = timing.targetTime();
+    lastPeriod = timing.refreshPeriod();
+    lastSwitch = switchTime;
+    // A missing tick must not cut the handoff short, nor extend it by
+    // another full idle interval after the stall timeout.
+    const int remaining = panIdleMs - qFloor((CACurrentMediaTime() - inputTime) * 1000);
+    if (remaining > 0)
+        watchdog.start(remaining);
+    else
+        link.paused = YES;
     const auto panes = std::exchange(pending, { });
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -153,6 +181,7 @@ void CocoaPanClock::drain(double switchTime)
             pane->updateHDRRenderer(switchTime);
     }
     [CATransaction commit];
+    lastWrite = CACurrentMediaTime();
 }
 
 namespace {
@@ -200,6 +229,7 @@ bool CocoaTrackpad::handle(NSEvent *event)
         || (phase == NSEventPhaseNone && momentum == NSEventPhaseNone))
         return false;
 
+    const double arrival = CACurrentMediaTime();
     const bool begin = phase == NSEventPhaseBegan || phase == NSEventPhaseMayBegin;
     const bool cancel = phase == NSEventPhaseCancelled || momentum == NSEventPhaseCancelled;
     const bool end = cancel || phase == NSEventPhaseEnded || momentum == NSEventPhaseEnded;
@@ -279,6 +309,10 @@ bool CocoaTrackpad::handle(NSEvent *event)
                 }
                 if (clock && begin && target->nativePresentation().canPacePan())
                     clock->wake();
+                // Geometry computation can straddle the callback batch cutoff.
+                // Both comparison panes belong to the same input sample.
+                if (clock)
+                    clock->inputTime = arrival;
                 target->trackpadPan(delta, shift, clock);
             }
         }

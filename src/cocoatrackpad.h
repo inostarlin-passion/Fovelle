@@ -1,5 +1,6 @@
 #pragma once
 
+#include "panframetiming.h"
 #include <QPointer>
 #include <QTimer>
 
@@ -25,17 +26,21 @@ public:
     void request(NativeImagePresentation *pane);
 
 private:
+    friend class NativeImagePresentation;
+    friend class CocoaTrackpad;
     void tick();
-    void setFrameWindow(double target, double period);
-    void schedule();
+    void schedule(bool onTick = false);
     void drain(double switchTime = 0);
     CADisplayLink *link = nullptr;
     QTimer watchdog;
+    QTimer refreshCheck;
     QList<QPointer<NativeImagePresentation>> pending;
-    double unusedUntil = 0;
-    double frameSwitchTime = 0;
-    double framePeriod = 0;
-    bool scheduled = false;
+    PanFrameTiming timing;
+    double inputTime = 0;
+    double lastTarget = 0;
+    double lastPeriod = 0;
+    double lastSwitch = 0;
+    double lastWrite = 0;
 };
 
 class CocoaTrackpad

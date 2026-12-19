@@ -54,6 +54,10 @@ struct HDRRendererDiagnostics
     bool panClockRunning{ false };
     bool panFramePending{ false };
     quint64 panFrameRequests{ 0 };
+    double panTarget{ 0 };
+    double panPeriod{ 0 };
+    double panSwitch{ 0 };
+    double panWrite{ 0 };
     bool encodesMetalOffMainThread{ false };
     bool frameInFlight{ false };
     bool metalEncoding{ false };

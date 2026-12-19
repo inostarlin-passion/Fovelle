@@ -155,6 +155,10 @@ set_tests_properties(FovellePreloadWindow PROPERTIES RUN_SERIAL TRUE
 add_test(NAME FovellePreloadVisible COMMAND fovelle_tests testPreloadVisibleLatency -v1)
 set_tests_properties(FovellePreloadVisible PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+add_executable(fovelle_pan_timing_tests panframetiming.cpp)
+target_include_directories(fovelle_pan_timing_tests PRIVATE ../src)
+add_test(NAME FovellePanTiming COMMAND fovelle_pan_timing_tests)
+
 add_test(NAME FovelleGestureBursts COMMAND fovelle_tests testGestureBursts
     testInteractionFrames testTrackpadStart testTrackpadTrajectory testTrackpadEvidence testTrackpadPan testCompareTrackpadPan
     testThumbnailTrackpad -v1)
