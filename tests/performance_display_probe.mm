@@ -16,6 +16,7 @@ using Status = PerformanceDisplayProbe::Status;
 
 @interface FovellePerformanceStreamOutput : NSObject <SCStreamOutput>
 @property (nonatomic, assign) std::atomic<unsigned> *frames;
+@property (nonatomic) BOOL windowOnly;
 - (QList<Sample>)samples;
 @end
 
@@ -47,7 +48,8 @@ using Status = PerformanceDisplayProbe::Status;
     const double seconds = displayTime.unsignedLongLongValue * 1e-9 * scale.numer / scale.denom;
     const auto record = [&](Status kind, quint64 hash = 0) {
         @synchronized(self) {
-            if (times.size() < 2048)
+            // Two minutes at up to 320 Hz, plus startup and shutdown.
+            if (times.size() < (self.windowOnly ? 65536 : 2048))
                 times.append(Sample{ seconds, kind, hash });
         }
     };
@@ -67,9 +69,13 @@ using Status = PerformanceDisplayProbe::Status;
     const auto height = CVPixelBufferGetHeight(pixels);
     const auto width = CVPixelBufferGetWidth(pixels);
     quint64 hash = 14695981039346656037ULL;
-    for (size_t y = 0; y < height; ++y) {
+    // ScreenCaptureKit ignores sourceRect for desktop-independent windows.
+    // Exclude chrome and edge controls from the hash in that case.
+    const size_t top = self.windowOnly ? height / 4 : 0;
+    const size_t left = self.windowOnly ? width / 4 : 0;
+    for (size_t y = top; y < height - top; ++y) {
         const auto *row = data + y * stride;
-        for (size_t x = 0; x < width * 4; ++x) {
+        for (size_t x = left * 4; x < (width - left) * 4; ++x) {
             hash ^= row[x];
             hash *= 1099511628211ULL;
         }
@@ -123,25 +129,34 @@ struct PerformanceDisplayProbe::State
         }
 
         auto *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+        // Select the middle of the viewport, away from navigation and the title bar.
+        const CGRect source =
+                CGRectMake(captureRect.x() - display.frame.origin.x + captureRect.width() / 4,
+                           captureRect.y() - display.frame.origin.y + captureRect.height() / 4,
+                           captureRect.width() / 2, captureRect.height() / 2);
+        capture(probe, filter, source);
+        [filter release];
+    }
+
+    static void capture(std::shared_ptr<State> probe, SCContentFilter *filter, CGRect source)
+    {
+        const bool windowOnly = CGRectIsNull(source);
         auto *configuration = [[SCStreamConfiguration alloc] init];
-        configuration.width = 192;
-        configuration.height = 128;
+        configuration.width = windowOnly ? 384 : 192;
+        configuration.height = windowOnly ? 256 : 128;
         configuration.minimumFrameInterval = CMTimeMake(1, 320);
         configuration.queueDepth = 3;
         configuration.showsCursor = NO;
         configuration.pixelFormat = kCVPixelFormatType_32BGRA;
-        // Select the middle of the viewport, away from navigation and the title bar.
-        configuration.sourceRect =
-                CGRectMake(captureRect.x() - display.frame.origin.x + captureRect.width() / 4,
-                           captureRect.y() - display.frame.origin.y + captureRect.height() / 4,
-                           captureRect.width() / 2, captureRect.height() / 2);
+        if (!windowOnly)
+            configuration.sourceRect = source;
         probe->output = [[FovellePerformanceStreamOutput alloc] init];
+        probe->output.windowOnly = windowOnly;
         probe->output.frames = &probe->frames;
         probe->stream = [[SCStream alloc] initWithFilter:filter
                                            configuration:configuration
                                                 delegate:nil];
         [configuration release];
-        [filter release];
         if (![probe->stream addStreamOutput:probe->output
                                        type:SCStreamOutputTypeScreen
                          sampleHandlerQueue:probe->queue
@@ -176,6 +191,32 @@ PerformanceDisplayProbe::PerformanceDisplayProbe(const QRect &globalViewport)
                                              State::start(probe, content, captureRect);
                                          });
                                      }];
+}
+
+PerformanceDisplayProbe::PerformanceDisplayProbe(quintptr windowId)
+    : state(std::make_shared<State>())
+{
+    auto *window = reinterpret_cast<NSView *>(windowId).window;
+    const auto number = window.windowNumber;
+    if (number <= 0)
+        return;
+    state->maximumHz = window.screen.maximumFramesPerSecond;
+    const auto probe = state;
+    [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:^(
+                                SCShareableContent *content, NSError *) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (probe->closed)
+                return;
+            for (SCWindow *candidate in content.windows) {
+                if (candidate.windowID != number)
+                    continue;
+                auto *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:candidate];
+                State::capture(probe, filter, CGRectNull);
+                [filter release];
+                break;
+            }
+        });
+    }];
 }
 
 PerformanceDisplayProbe::~PerformanceDisplayProbe()
@@ -241,7 +282,8 @@ bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
     const bool busy = mode == "busy";
     const auto gesture = qgetenv("FOVELLE_PAN_GESTURE");
     const bool handoff = ticks && gesture == "handoff";
-    const bool deadline = ticks && gesture == "deadline";
+    const bool earlyDeadline = ticks && gesture == "earlyDeadline";
+    const bool deadline = earlyDeadline || (ticks && gesture == "deadline");
     const int phaseMs =
             ticks ? qBound(0, qEnvironmentVariableIntValue("FOVELLE_PAN_PHASE_MS"), 8) : 0;
     if (ticks)
@@ -266,7 +308,7 @@ bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
         // Move exactly the last finger sample and the first momentum sample
         // to the next run-loop turn. Keep the rest in the display callback.
         const bool atLift = index == count / 2 - 1 || index == count / 2;
-        if ((!phaseMs && !deadline) || !link || (handoff && !atLift)) {
+        if ((!phaseMs && !deadline) || !link || (handoff && !atLift) || (earlyDeadline && !index)) {
             deliver();
             return;
         }
@@ -274,8 +316,18 @@ bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
         // Straddle 5.56 ms on a 120 Hz screen, with both isolated and
         // consecutive misses. Leave some slack for actual timer delivery.
         double phase = phaseMs / 1000.;
-        if (deadline)
-            phase = (index % 7 == 1 || index % 7 == 2 || index % 7 == 5) ? .00584 : .0048;
+        if (deadline) {
+            const bool late = index % 7 == 1 || index % 7 == 2 || index % 7 == 5;
+            // Establish the early slot in the first callback. Drift towards
+            // the cutoff, then cross it during deceleration. A timer can
+            // arrive over 1 ms late, so leave room on the near side.
+            if (!earlyDeadline)
+                phase = late ? .00584 : .0048;
+            else if (index < count / 2)
+                phase = .0008 + .0032 * index / (count / 2 - 1);
+            else
+                phase = late ? .00560 : .0040;
+        }
         const double delay = link.timestamp + phase - CACurrentMediaTime();
         NSTimer *timer = [NSTimer timerWithTimeInterval:qMax(0., delay)
                                                 repeats:NO

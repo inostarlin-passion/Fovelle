@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 
-def crossed_deadline(timeline):
+def crossed_deadline(timeline, early=False):
     # NSTimer can fire late. Check the actual arrivals against the window's
     # refresh grid, including samples served on the following tick.
     sides = []
@@ -15,10 +15,17 @@ def crossed_deadline(timeline):
         target, period = write[:2]
         if period <= 0:
             return False
+        if early:
+            # A retry can also look early relative to its write target.
+            # Require the original refresh, not a backdated switch.
+            if not (target - period <= decision[0] <= write[3] < target
+                    and abs(write[2] - target - period / 2) < 1e-9):
+                return False
         phase = (decision[0] - target) % period
         sides.append(phase >= 2 * period / 3)
-    # Require at least one crossing in each direction.
-    return len(sides) == 216 and sum(a != b for a, b in zip(sides, sides[1:])) >= 2
+    # Require both directions during momentum for the early-start case.
+    measured = sides[108:] if early else sides
+    return len(sides) == 216 and sum(a != b for a, b in zip(measured, measured[1:])) >= 2
 
 
 def main():
@@ -31,7 +38,7 @@ def main():
     special.add_argument("--handoff-only", action="store_true",
                          help="compare a cold start with two delayed samples at finger lift")
     special.add_argument("--deadline-only", action="store_true",
-                         help="alternate arrivals across the admission cutoff at 60 and 120 Hz")
+                         help="cross the admission cutoff after early and late starts at 60 and 120 Hz")
     args = parser.parse_args()
     if args.rounds < 1 or args.stress < 0:
         parser.error("expected positive rounds and nonnegative stress")
@@ -49,7 +56,8 @@ def main():
     if args.handoff_only:
         runs = [("native120", 0, "cold"), ("native120", 1, "handoff")]
     if args.deadline_only:
-        runs = [("native60", 0, "deadline"), ("native120", 0, "deadline")]
+        runs = [(mode, 0, gesture) for gesture in ("deadline", "earlyDeadline")
+                for mode in ("native60", "native120")]
     runs *= args.rounds
     for mode in ("native60", "nativeTimer"):
         runs += [(mode, 0, "uniform")] * (args.stress - sum(m == mode for m, _, _ in runs))
@@ -72,8 +80,9 @@ def main():
         if args.deadline_only:
             traces = [json.loads(line.split(" PAN_TIMELINE ", 1)[1])
                       for line in lines if " PAN_TIMELINE {" in line]
-            if len(traces) != 2 or not all(map(crossed_deadline, traces)):
-                print(name, "missing deadline crossings", flush=True)
+            if len(traces) != 2 or not all(crossed_deadline(t, gesture == "earlyDeadline")
+                                           for t in traces):
+                print(name, "missing deadline crossings or missed early slot", flush=True)
                 valid = False
         for row in rows:
             motion = row["motion"]
@@ -97,7 +106,7 @@ def main():
                       and motion["intervals"] == 215 and motion["long_gaps"] == 0
                       and row["input"]["long_gaps"] == 0 and None not in delays)
             if row["distinct_images"] == 216:
-                key = (gesture == "uniform", row["hdr"], row["initial_image"])
+                key = (gesture in ("uniform", "deadline"), row["hdr"], row["initial_image"])
                 valid &= row["initial_image"] != "0"
                 reference = fingerprints.setdefault(key, row["ordered_images"])
                 valid &= reference == row["ordered_images"]

@@ -1,5 +1,53 @@
 # 触控板平移测试方案
 
+## 真人采集程序 FovellePanTest
+
+目标是记录自由平移、松手减速和捏合缩放，能从一次主观卡顿追溯到原始输入、显示回调和实际写入。使用独立的 Fovelle 测试窗口和临时偏好设置。保持原生事件、图层及调度策略，不启用 Instruments，不逐包打印。正式运行不注入手势。
+
+### 运行
+
+在已构建的仓库根目录执行以下命令，也可以在 Finder 中双击 `build/tests/FovellePanTest.app`。
+
+```sh
+open -n build/tests/FovellePanTest.app
+```
+
+默认打开 `~/Downloads/HZuOutKaMAAHTUC.jpeg`，居中并放大至两轴都能移动。可自由平移、快速松手、反向和捏合缩放。感觉卡顿时可轻按一次 **M**，允许多次标记。按 **⌘W** 或点红色关闭按钮结束。窗口启动满 120 秒自动结束，操作不会延长时限。每次结果独立保存在 `~/Downloads/Fovelle-Pan-Tests/pan-日期-时间-毫秒-进程号/`。采集期间数据暂存在内存，正常结束后写文件，强制杀进程会丢失这次记录。
+
+|文件|用途|
+|---|---|
+|`summary.txt`|手指和惯性分开统计，含写入余量不足的次数、输入与计划间隔、手动标记时间。|
+|`session.json`|版本、原图文件名和像素尺寸、初始倍率、显示参数、渲染路径、采样状态、各项计数与结束原因。|
+|`timeline.jsonl`|逐行记录事件、刷新回调、排队任务执行、提交、缩放、焦点、窗口尺寸和标记。|
+|`frames.csv`|只取本进程测试窗口的变化时间、状态及中央区域摘要，不保存截图、视频或音频。采样不可用时仅有表头。|
+|`pan.log`|兼容附件 `fovelle_pan_trace.py`，可离线复查惯性停顿和追赶候选。|
+
+先以 `mark.ms` 向前查找附近的 `write`，用 `input_seq` 回到最后一个有效的 `input`。再从该输入沿 `requests`、`tick`、`attempt` 和 `write` 顺查，核对两轴位置、惯性阶段、提交余量和附近的窗口变化。空抬手、合并和碰到边界时，输入与提交数量可能不同。不要把窗口变化按下标强行配对到每次提交。没有标记也会记录完整时间线。
+
+`ms` 是相对本轮起点的毫秒，`ca_s`、`target_s` 和 `switch_s` 使用 Core Animation 秒。AppKit 的 `event_s` 单独计算相邻差值。手指与松手按 [NSEvent.momentumPhase](https://developer.apple.com/documentation/appkit/nsevent/momentumphase) 区分。`bounds` 为视口内的图像矩形，顺序为左、上、宽、高。窗口采样使用 [ScreenCaptureKit 单窗口过滤](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28desktopindependentwindow%3A%29)，[显示时间](https://developer.apple.com/documentation/screencapturekit/scstreamframeinfo/displaytime)来自窗口服务器。自由手势会改变速度和方向。计划比相邻有效输入多至少半个刷新周期只记为候选，不能推算物理掉帧率。
+
+### 构建与自检
+
+需要重建时，在已配置本机依赖的仓库根目录运行下列命令。测试目标独立于正式应用，默认构建不会自动运行。
+
+```sh
+cmake -S . -B build -DBUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target FovellePanTest -j 8
+python3 tests/check_manual_pan.py
+```
+
+可选参数通过 `open -n build/tests/FovellePanTest.app --args` 传入。`--image` 指定其他文件，`--seconds` 仅接受 1 至 120，`--output` 更换结果父目录，`--no-capture` 关闭窗口采样。`--self-test` 只用于程序自检，输出目录以 `synthetic-` 开头。
+
+验收要求默认图片加载后两轴均有平移空间，保留手指和惯性的非整数位移，写入可按时间反查输入，缩放与标记可追溯，提前关窗和超时均能保存五个文件并退出。自检校验真实窗口路径和合成手势，不能计入真人手势轮次。
+
+## 早起步和惯性截止点回归
+
+对照版本为 `b26b7e3`。执行 `ctest --test-dir build --output-on-failure -R PanTiming`。在原晚起步轨迹之外，手指前 108 步从刷新后 0.80 ms 开始，逐步推迟到正常测试相位，松手后每隔 1 或 2 次刷新移动。五组到达与执行时刻覆盖对照、入队、执行和两档实测抖动。每组枚举惯性全部 108 个位置，另测连续和交替扰动。每步必须在原刷新完成调度，切换点 D + T/2 和间隔的误差均须小于 1 ns。独立核对时，用 C++17 和 `-Isrc` 编译外部 `fovelle_pan_probe.cpp`，给生成的程序传入 `--check`，检查 106 个内部位置的单次扰动。
+
+另在 60、120、240 Hz 检查同一刷新内的第二次移动和排队后超时的移动。两者都须保留漏回调检查，当前刷新不得重复写入。剩余时间恰好为 T/16 时须拒绝执行，下一次刷新重试后，后续稀疏移动不得追赶。
+
+`python3 tests/check_pan_pacing.py --deadline-only --rounds 3` 同时覆盖原来的晚起步和新增的 `earlyDeadline`。新增用例在首次回调内发送带位移的开始事件，后续手指分派逐步移至 4.00 ms，松手后用 4.00 和 5.60 ms 驱动减速。按实测时间确认惯性阶段在 2T/3 两侧双向穿越。要求每次有效输入属于当前刷新、事务在 D 前返回、计划落在 D + T/2，禁止用下一回调倒填时间。保留下方整段判据，匀速与减速分别核对画面摘要。合成事件、真人手势和照片 App 的同图同倍率对照分别记录。
+
 ## 截止点回归
 
 对照版本为 `543111a`。先运行 `ctest --test-dir build --output-on-failure -R 'PanTiming|GestureBursts'`。除原有用例外，`PanTiming` 在 120 Hz 显示时钟下分别模拟 60 Hz 和 120 Hz 输入。每条轨迹 216 步，枚举 214 个内部扰动点、正反两个方向，另测连续与交替扰动。四种输入分别为不跨门槛、跨入队截止、跨执行截止和本机观察到的较大抖动。检查全部绝对切换点与间隔，误差须小于 1 ns。另测合并覆盖、过期票、刷新确认、变频、抢占和稀疏写入节奏。`GestureBursts` 检查到达边界后无效惯性包不会取代已排队的手指移动，缩放后不会记入虚假的平移写入。

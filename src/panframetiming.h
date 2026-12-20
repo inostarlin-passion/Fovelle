@@ -86,17 +86,17 @@ public:
             return 0;
         }
         available = false;
-        // The run-loop wait is over. Only the layer write and commit remain.
-        if (!std::isfinite(now) || now >= target - period / 8)
+        // Check actual remaining time after queueing and any coalescing.
+        if (!std::isfinite(now)
+            || (now >= target - period / 8 && !canCommitEarly(queuedArrival, now)))
             return 0;
 
         // Keep one phase through finger lift, sparse momentum and empty ticks.
         // A change of input batch alone must never move a pose by a refresh.
         const bool aligned = sameDisplayCadence();
-        // Use the refresh containing the latest effective input. Only a
-        // single retry with matching input spacing can retain a late slot:
-        // D + 1.5T == (D + T) + 0.5T. Keep D as the phase reference so
-        // the first on-time sparse input doesn't catch up by a whole frame.
+        // A retry can only reach the late slot: D + 1.5T == (D + T) + 0.5T.
+        // Even after a genuine miss on the early timeline, remember D as
+        // the input target so the next sparse move doesn't catch up by 1T.
         const bool retry =
                 retryTarget && queuedArrival >= retryTarget - period && queuedArrival < retryTarget;
         const double inputTarget = retry ? retryTarget : target;
@@ -104,7 +104,7 @@ public:
         const double reference = sameCadence ? lastInputTarget : lastTarget;
         const bool deferred = aligned ? lastSwitch > reference + lastPeriod
                                       : batchEnded || queuedArrival > batchEnd;
-        const bool carry = retry && (!aligned || (sameCadence && deferred));
+        const bool carry = retry && (!aligned || sameCadence);
         double boundary = target + (deferred && !carry ? 1.5 : .5) * period;
 
         // A faster display may need several of its shorter periods to clear
@@ -121,11 +121,13 @@ public:
         return boundary;
     }
 
-    // A request straddling the deadline can wait for the next tick. Check
-    // once, partway into that refresh, in case the link skipped the callback.
+    // An occupied or expired turn also needs the next tick, even when
+    // the input itself was early enough. Check once if the link skips it.
     double checkTime(double arrival) const
     {
-        return period && !queued && waitForTick(arrival) ? target + period / 3 : 0;
+        if (!period || queued || !std::isfinite(arrival))
+            return 0;
+        return !available || waitForTick(arrival) ? target + period / 3 : 0;
     }
 
     bool recover(double lastRefresh, double now)
@@ -158,19 +160,32 @@ private:
                 && std::abs(std::remainder(target - lastTarget, period)) <= period / 4;
     }
 
-    // Use the display alignment margin for input spacing, too. The narrower
-    // execution budget is a deadline, not a jitter limit.
+    // A retry belongs to the same cadence while the arrival interval is
+    // closer to this number of refreshes than to either neighbour. At a
+    // half-period tie there is no unambiguous match.
     bool matchesInput(double inputTarget, double arrival) const
     {
         const double gap = inputTarget - lastInputTarget;
-        return gap > period / 2 && std::abs(gap - (arrival - lastArrival)) <= period / 4;
+        return gap > period / 2 && std::abs(gap - (arrival - lastArrival)) < period / 2;
+    }
+
+    // Only a post-batch move continuing the early phase needs this refresh
+    // and will be flushed immediately. Reserve T/16 for the layer transaction.
+    // Compare against the input target: a late slot served on retry also
+    // looks early at the write. Current-turn moves need no retry matching.
+    bool canCommitEarly(double arrival, double now) const
+    {
+        return batchEnded && arrival >= target - period && arrival <= now
+                && now < target - period / 16 && lastSwitch < lastInputTarget + lastPeriod
+                && sameDisplayCadence();
     }
 
     bool waitForTick(double arrival) const
     {
-        // Leave time for both the run-loop block and the transaction.
+        // Normally reserve T/3 for queueing and committing. If waiting for
+        // a tick would forfeit the slot, let the block try while it can.
         if (arrival >= target - period / 3)
-            return true;
+            return !canCommitEarly(arrival, arrival);
         // Once sparse input has crossed the cutoff, alternating between
         // post-batch writes and ticks gives the compositor uneven updates
         // even with evenly spaced switches. Stay on the tick while it can

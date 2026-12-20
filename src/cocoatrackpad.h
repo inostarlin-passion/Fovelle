@@ -14,6 +14,24 @@ class NSEvent;
 class CADisplayLink;
 #endif
 
+#ifdef FOVELLE_PAN_TESTING
+class QVGraphicsView;
+class QRectF;
+
+// Main thread only. Observe the actual clock without running a second display link.
+struct CocoaPanObserver
+{
+    inline static CocoaPanObserver *active = nullptr;
+    virtual ~CocoaPanObserver() = default;
+    virtual void input(QVGraphicsView *, NSEvent *, double arrival, bool shift,
+                       const QRectF &bounds, quint64 requests) = 0;
+    virtual void tick(QWidget *, double callback, double target, double period) = 0;
+    virtual void attempt(QWidget *, double arrival, double now, double target, double period,
+                         bool onTick, bool accepted) = 0;
+    virtual void write(QWidget *) = 0;
+};
+#endif
+
 // A window's native image panes share a single display opportunity.
 class CocoaPanClock final : public QObject
 {
@@ -31,6 +49,7 @@ private:
     bool hasPending();
     void tick();
     void schedule(bool onTick = false);
+    void armRefreshCheck();
     void drain(double switchTime = 0);
     CADisplayLink *link = nullptr;
     QTimer watchdog;

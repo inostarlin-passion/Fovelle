@@ -25,6 +25,8 @@ public:
     };
     QList<Sample> samples() const;
     explicit PerformanceDisplayProbe(const QRect &globalViewport);
+    // Restrict interactive measurements to our own window, even when it moves.
+    explicit PerformanceDisplayProbe(quintptr windowId);
     ~PerformanceDisplayProbe();
     bool available() const;
     unsigned frameCount() const;

@@ -782,7 +782,9 @@ void WindowBehaviorTests::testTrackpadPan()
     const bool fractional = qgetenv("FOVELLE_TRACKPAD_PACING").startsWith("native");
     const auto gesture = qgetenv("FOVELLE_PAN_GESTURE");
     const bool handoff = fractional && gesture == "handoff";
-    const bool decelerate = handoff || (fractional && (gesture == "cold" || gesture == "warm"));
+    const bool decelerate = handoff
+            || (fractional
+                && (gesture == "cold" || gesture == "warm" || gesture == "earlyDeadline"));
     const int steps = paced ? 108 : 24;
     const auto initial = state();
     const auto origin = initial.submittedImageBounds;

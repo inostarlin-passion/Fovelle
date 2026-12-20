@@ -22,6 +22,22 @@ target_link_libraries(fovelle_tests PRIVATE fovelle_ui Qt${QT_VERSION_MAJOR}::Te
     "-framework Cocoa" "-framework ImageIO" "-framework CoreImage" "-framework ColorSync"
     "-framework ScreenCaptureKit" "-framework CoreMedia" "-framework CoreVideo")
 set_property(TARGET fovelle_tests APPEND PROPERTY BUILD_RPATH "${FOVELLE_SPARKLE_ROOT}")
+
+# Interactive, foreground-only tool. Never launch it in the default test suite.
+add_executable(FovellePanTest MACOSX_BUNDLE EXCLUDE_FROM_ALL
+    manual_pan.mm manual_pan_report.cpp performance_display_probe.mm trackpad_input.mm
+    "${app_icon_macos}" $<TARGET_OBJECTS:fovelle_resources>)
+set_source_files_properties("${app_icon_macos}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+target_link_libraries(FovellePanTest PRIVATE fovelle_ui "-framework Cocoa"
+    "-framework ScreenCaptureKit" "-framework CoreMedia" "-framework CoreVideo")
+target_compile_definitions(FovellePanTest PRIVATE FOVELLE_PAN_TESTING QT_NO_FOREACH)
+set_target_properties(FovellePanTest PROPERTIES
+    BUILD_RPATH "${FOVELLE_SPARKLE_ROOT}"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.inostarlin-passion.FovellePanTest"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_BUNDLE_NAME "FovellePanTest")
+
 target_compile_definitions(fovelle_tests PRIVATE
     "FOVELLE_TEST_FIXTURE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/data\""
     QT_DEPRECATED_WARNINGS

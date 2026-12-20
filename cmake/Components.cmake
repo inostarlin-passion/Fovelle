@@ -148,6 +148,8 @@ if(DEFINED NIGHTLY)
 endif()
 
 if(BUILD_TESTS)
+    # Only the interactive pan test attaches an observer to the native clock.
+    set_property(SOURCE src/cocoatrackpad.mm APPEND PROPERTY COMPILE_DEFINITIONS FOVELLE_PAN_TESTING)
     # Share the same class layouts and instrumented implementations throughout
     # this test build. Release builds without test targets omit the probes.
     target_compile_definitions(fovelle_platform_imaging PUBLIC FOVELLE_HDR_SURFACE_TESTING)

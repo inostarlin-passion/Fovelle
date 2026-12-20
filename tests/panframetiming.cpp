@@ -127,6 +127,40 @@ bool replayDeadlines(Delivery a, Delivery b, int stride, int at, bool reverse)
     return correct;
 }
 
+// Start inside the display callback, then drift towards the admission
+// deadline before lift. The early slot cannot be served by the next tick.
+bool replayEarlyMomentum(Delivery a, Delivery b, int stride, int at)
+{
+    constexpr int lift = steps / 2;
+    PanFrameTiming timing;
+    double last = 0;
+    for (int i = 0; i < steps; ++i) {
+        const int tick = i < lift ? i : lift - 1 + (i - lift + 1) * stride;
+        const double start = 10 + tick * period;
+        if (i >= lift && stride == 2)
+            timing.endBatch(timing.open(start, period));
+        const auto turn = timing.open(start + period, period, start + .0004);
+        if (i)
+            timing.endBatch(turn);
+        const bool changed = at < 0 ? (i % 7 == 1 || i % 7 == 2 || i % 7 == 5) : i == at;
+        Delivery move = changed ? b : a;
+        if (i < lift) {
+            const double phase = .0008 + (a.arrival - .0008) * i / (lift - 1);
+            move = { phase, phase + .0002 };
+        }
+        const auto ticket = timing.schedule(start + move.arrival, true);
+        if (!i)
+            timing.endBatch(turn);
+        const double boundary = timing.consume(ticket, start + move.execution);
+        if (std::abs(boundary - start - 1.5 * period) >= 1e-9)
+            return false;
+        CHECK(timing.needsImmediateCommit() == (i != 0));
+        CHECK(!i || std::abs(boundary - last - (i < lift ? 1 : stride) * period) < 1e-9);
+        last = boundary;
+    }
+    return true;
+}
+
 void checkDeadlineJitter()
 {
     int failures = 0;
@@ -137,6 +171,9 @@ void checkDeadlineJitter()
                     failures += !replayDeadlines(a, b, stride, i, reverse);
                 failures += !replayDeadlines(a, b, stride, -1, reverse);
             }
+            for (int i = steps / 2; i < steps; ++i)
+                failures += !replayEarlyMomentum(a, b, stride, i);
+            failures += !replayEarlyMomentum(a, b, stride, -1);
         }
     };
     checkCase({ .0050, .0052 }, { .0051, .0053 }); // control
@@ -145,8 +182,61 @@ void checkDeadlineJitter()
     // Measured timer delivery on a 120 Hz screen. The gap between input
     // phases can exceed T/8 even though both are near the admission cutoff.
     checkCase({ .00543, .0057 }, { .00661, .0069 });
+    // Timer coalescing can move arrival past the old execution cutoff too.
+    checkCase({ .00490, .0053 }, { .00740, .00765 });
     std::printf("Deadline jitter: %d failed\n", failures);
     CHECK(!failures);
+}
+
+void checkEarlyCommitBudget()
+{
+    for (double interval : { 1. / 60, period, 1. / 240 }) {
+        PanFrameTiming timing;
+        const double start = 10;
+        timing.open(start, interval);
+        const auto first = timing.schedule(start - .9 * interval, true);
+        CHECK(std::abs(timing.consume(first, start - .8 * interval) - start - interval / 2) < 1e-9);
+        timing.endBatch(timing.open(start + interval, interval));
+        const auto second = timing.schedule(start + .5 * interval, true);
+        CHECK(std::abs(timing.consume(second, start + .6 * interval) - start - 1.5 * interval)
+              < 1e-9);
+
+        // A second move after this refresh's write cannot use the fast path
+        // again. If the link skips a beat it still needs the screen check.
+        auto occupied = timing;
+        const double extra = start + .7 * interval;
+        CHECK(!occupied.schedule(extra, true));
+        CHECK(occupied.checkTime(extra) > start + interval);
+        CHECK(occupied.recover(start + interval, start + 1.3 * interval));
+        const auto recovered = occupied.schedule(extra, true);
+        CHECK(std::abs(occupied.consume(recovered, start + 1.4 * interval) - start - 2.5 * interval)
+              < 1e-9);
+
+        // Only post-batch moves can rely on an immediate transaction.
+        const double target = start + 2 * interval;
+        const auto turn = timing.open(target, interval);
+        const double arrival = target - .2 * interval;
+        CHECK(!timing.schedule(target - .25 * interval, true));
+        timing.endBatch(turn);
+        const auto ticket = timing.schedule(arrival, true);
+        CHECK(ticket && !timing.checkTime(arrival));
+        CHECK(!timing.consume(ticket, target - interval / 16));
+        CHECK(timing.checkTime(arrival) > target);
+        CHECK(!timing.needsImmediateCommit());
+
+        // A true miss necessarily costs one refresh. From the retry on,
+        // keep the new phase even when the next sparse sample is on time.
+        timing.open(target + interval, interval);
+        const auto retry = timing.schedule(arrival, true);
+        const double boundary = timing.consume(retry, target + .1 * interval);
+        CHECK(std::abs(boundary - target - 1.5 * interval) < 1e-9);
+        CHECK(!timing.needsImmediateCommit());
+        timing.endBatch(timing.open(target + 2 * interval, interval));
+        const auto next = timing.schedule(target + 1.4 * interval, true);
+        CHECK(std::abs(timing.consume(next, target + 1.5 * interval) - boundary - 2 * interval)
+              < 1e-9);
+        CHECK(!timing.needsImmediateCommit());
+    }
 }
 
 void checkRetryOwnership()
@@ -308,6 +398,7 @@ void checkDeadlines()
     CHECK(!timing.recover(.5, invalid));
     const auto invalidExecution = timing.schedule(.495, true);
     CHECK(invalidExecution && !timing.consume(invalidExecution, invalid));
+    CHECK(!timing.checkTime(invalid));
 
     timing.open(1, period);
     CHECK(!timing.schedule(1 - period / 3, true));
@@ -385,6 +476,7 @@ int main()
 {
     checkPerturbations();
     checkDeadlineJitter();
+    checkEarlyCommitBudget();
     checkRetryOwnership();
     checkSparseCommits();
     checkMomentum(false);

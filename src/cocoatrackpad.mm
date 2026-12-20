@@ -127,6 +127,11 @@ void CocoaPanClock::request(NativeImagePresentation *pane)
     if (!pending.contains(pane))
         pending.append(pane);
     schedule();
+    armRefreshCheck();
+}
+
+void CocoaPanClock::armRefreshCheck()
+{
     const double check = timing.checkTime(pendingSample.arrival);
     if (check && !refreshCheck.isActive())
         refreshCheck.start(qMax(0, qCeil((check - CACurrentMediaTime()) * 1000)));
@@ -135,7 +140,13 @@ void CocoaPanClock::request(NativeImagePresentation *pane)
 void CocoaPanClock::tick()
 {
     const double target = link.targetTimestamp;
-    const auto turn = timing.open(target, target - link.timestamp, CACurrentMediaTime());
+    const double period = target - link.timestamp;
+    const double now = CACurrentMediaTime();
+    const auto turn = timing.open(target, period, now);
+#ifdef FOVELLE_PAN_TESTING
+    if (auto *probe = CocoaPanObserver::active)
+        probe->tick(static_cast<QWidget *>(parent()), now, target, period);
+#endif
     if (hasPending()) {
         // Both axes and comparison panes are already queued.
         schedule(true);
@@ -163,10 +174,18 @@ void CocoaPanClock::schedule(bool onTick)
     auto submit = ^{
         if (!guard || !guard->running())
             return;
-        const double boundary =
-                guard->timing.consume(ticket, CACurrentMediaTime(), guard->hasPending());
+        const double now = CACurrentMediaTime();
+        const double boundary = guard->timing.consume(ticket, now, guard->hasPending());
+#ifdef FOVELLE_PAN_TESTING
+        if (auto *probe = CocoaPanObserver::active)
+            probe->attempt(static_cast<QWidget *>(guard->parent()), guard->pendingSample.arrival,
+                           now, guard->timing.targetTime(), guard->timing.refreshPeriod(), onTick,
+                           boundary != 0);
+#endif
         if (boundary)
             guard->drain(boundary);
+        else if (!guard->pending.isEmpty())
+            guard->armRefreshCheck();
     };
     if (onTick)
         submit();
@@ -207,6 +226,10 @@ void CocoaPanClock::drain(double switchTime)
     if (updated && timing.needsImmediateCommit())
         [CATransaction flush];
     lastWrite = CACurrentMediaTime();
+#ifdef FOVELLE_PAN_TESTING
+    if (auto *probe = CocoaPanObserver::active)
+        probe->write(static_cast<QWidget *>(parent()));
+#endif
     static const bool trace = qEnvironmentVariableIsSet("FOVELLE_PAN_TRACE");
     if (trace)
         qInfo().nospace() << qSetRealNumberPrecision(16)
@@ -347,6 +370,12 @@ bool CocoaTrackpad::handle(NSEvent *event)
                     clock->eventSample = { arrival, int(momentum) };
                 target->trackpadPan(delta, shift, clock);
             }
+#ifdef FOVELLE_PAN_TESTING
+            if (target && CocoaPanObserver::active)
+                CocoaPanObserver::active->input(target, event, arrival, shift,
+                                                target->imageViewportRect(),
+                                                target->nativePresentation().panFrameRequests);
+#endif
         }
     }
     if (cancel || (end && inertia))
