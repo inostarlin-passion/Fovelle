@@ -52,10 +52,7 @@ CocoaPanClock::CocoaPanClock(QWidget *window) : QObject(window)
     connect(&refreshCheck, &QTimer::timeout, this, [this] {
         if (!running() || !hasPending())
             return;
-        auto *window = static_cast<QWidget *>(parent());
-        auto *view = reinterpret_cast<NSView *>(window->winId());
-        const double last = view.window.screen.lastDisplayUpdateTimestamp;
-        if (timing.recover(last, CACurrentMediaTime()))
+        if (recoverRefresh())
             schedule();
     });
 
@@ -121,7 +118,13 @@ void CocoaPanClock::request(NativeImagePresentation *pane)
 {
     // Only a move that changed geometry can replace the pending sample.
     // A lift or a delta clamped at the edge must not retime it.
+    const auto previous = pendingSample;
     pendingSample = eventSample;
+    if (!pending.isEmpty() && previous.momentum && pendingSample.momentum
+        && !pendingSample.beginsMomentum) {
+        pendingSample.firstStamp = previous.firstStamp;
+        pendingSample.beginsMomentum = previous.beginsMomentum;
+    }
     if (pending.isEmpty())
         watchdog.start(panStallMs);
     if (!pending.contains(pane))
@@ -133,8 +136,23 @@ void CocoaPanClock::request(NativeImagePresentation *pane)
 void CocoaPanClock::armRefreshCheck()
 {
     const double check = timing.checkTime(pendingSample.arrival);
-    if (check && !refreshCheck.isActive())
-        refreshCheck.start(qMax(0, qCeil((check - CACurrentMediaTime()) * 1000)));
+    if (!check || refreshCheck.isActive())
+        return;
+    const double remaining = check - CACurrentMediaTime();
+    // If a sparse packet already arrived past the check, waiting another
+    // event-loop turn can exhaust the remaining commit budget.
+    if (remaining <= 0 && recoverRefresh())
+        schedule();
+    else
+        refreshCheck.start(qMax(0, qCeil(remaining * 1000)));
+}
+
+bool CocoaPanClock::recoverRefresh()
+{
+    auto *window = static_cast<QWidget *>(parent());
+    auto *view = reinterpret_cast<NSView *>(window->winId());
+    const double last = view.window.screen.lastDisplayUpdateTimestamp;
+    return timing.recover(last, CACurrentMediaTime());
 }
 
 void CocoaPanClock::tick()
@@ -216,7 +234,9 @@ void CocoaPanClock::drain(double switchTime)
     [CATransaction setDisableActions:YES];
     for (const auto &pane : panes) {
         if (pane && pane->panClock == this && pane->panFramePending) {
-            pane->updateHDRRenderer(switchTime);
+            pane->updateHDRRenderer({ switchTime, lastPeriod, pendingSample.stamp,
+                                      pendingSample.firstStamp, pendingSample.beginsMomentum,
+                                      pendingSample.endsMomentum });
             updated = true;
         }
     }
@@ -366,9 +386,16 @@ bool CocoaTrackpad::handle(NSEvent *event)
                 }
                 if (clock && begin && target->nativePresentation().canPacePan())
                     clock->wake();
-                if (clock)
-                    clock->eventSample = { arrival, int(momentum) };
+                if (clock) {
+                    const double stamp = inertia ? event.timestamp : 0;
+                    clock->eventSample = { arrival, int(momentum), stamp, stamp,
+                                           momentum == NSEventPhaseBegan };
+                }
                 target->trackpadPan(delta, shift, clock);
+                // The final zero-delta packet can follow the last move
+                // before the tick. Finish it on time, without retiming it.
+                if (clock && inertia && end && clock->pendingSample.momentum)
+                    clock->pendingSample.endsMomentum = true;
             }
 #ifdef FOVELLE_PAN_TESTING
             if (target && CocoaPanObserver::active)

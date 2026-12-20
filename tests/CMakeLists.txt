@@ -174,6 +174,11 @@ set_tests_properties(FovellePreloadVisible PROPERTIES RUN_SERIAL TRUE
 add_executable(fovelle_pan_timing_tests panframetiming.cpp)
 target_include_directories(fovelle_pan_timing_tests PRIVATE ../src)
 add_test(NAME FovellePanTiming COMMAND fovelle_pan_timing_tests)
+add_executable(fovelle_pan_motion_tests panmotion.cpp)
+target_include_directories(fovelle_pan_motion_tests PRIVATE ../src)
+target_link_libraries(fovelle_pan_motion_tests PRIVATE Qt${QT_VERSION_MAJOR}::Core)
+add_test(NAME FovellePanMotion COMMAND fovelle_pan_motion_tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/data/pan")
 
 add_test(NAME FovelleGestureBursts COMMAND fovelle_tests testGestureBursts
     testInteractionFrames testTrackpadStart testTrackpadTrajectory testTrackpadEvidence testTrackpadPan testCompareTrackpadPan

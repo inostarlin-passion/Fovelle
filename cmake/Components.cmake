@@ -44,6 +44,7 @@ target_link_libraries(fovelle_platform_imaging
 
 fovelle_component(fovelle_platform
     src/cocoametalrenderer.mm
+    src/panmotion.h
     src/cocoawindow.mm
     src/iconcache.cpp
 )

@@ -2,6 +2,7 @@
 #define COCOAMETALRENDERER_H
 
 #include "imageresources.h"
+#include "panmotion.h"
 #include "thumbnailpresentation.h"
 #include <QColor>
 #include <QPolygonF>
@@ -202,7 +203,7 @@ public:
     void refreshViewportFrame();
     void clear();
     void render(const QSize &viewportSize, const QPolygonF &imageCorners, qreal transitionProgress,
-                bool interactive = false, double panSwitchTime = 0);
+                bool interactive = false, PanFrame pan = { });
     void setNavigationOverlay(int index, const QRectF &viewportRect, qreal opacity, bool previous,
                               bool hovered, bool pressed, bool enabled);
     void clearNavigationOverlays();

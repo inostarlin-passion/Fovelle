@@ -49,6 +49,7 @@ private:
     bool hasPending();
     void tick();
     void schedule(bool onTick = false);
+    bool recoverRefresh();
     void armRefreshCheck();
     void drain(double switchTime = 0);
     CADisplayLink *link = nullptr;
@@ -60,6 +61,10 @@ private:
     {
         double arrival = 0;
         int momentum = 0;
+        double stamp = 0;
+        double firstStamp = 0;
+        bool beginsMomentum = false;
+        bool endsMomentum = false;
     };
     Sample eventSample;
     Sample pendingSample;

@@ -62,7 +62,7 @@ private:
     QPolygonF hdrPendingImageCorners;
     void ensureHDRRenderer();
     void stageHDRGeometry(const QSize &viewportSize, const QPolygonF &imageCorners);
-    void updateHDRRenderer(double panSwitchTime = 0);
+    void updateHDRRenderer(PanFrame pan = { });
     void requestHDRRendererUpdate();
     void submitInteractionGeometry(CocoaPanClock *clock = nullptr);
     void pauseProxyForPinch();

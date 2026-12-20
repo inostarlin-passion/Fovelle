@@ -13,6 +13,7 @@
     NSPoint point;
     QPointF delta;
     NSEventPhase finger, inertia;
+    NSTimeInterval stamp;
     BOOL precise, shift;
 }
 @end
@@ -60,13 +61,13 @@
 }
 - (NSTimeInterval)timestamp
 {
-    return NSProcessInfo.processInfo.systemUptime;
+    return stamp > 0 ? stamp : NSProcessInfo.processInfo.systemUptime;
 }
 @end
 
 bool sendScrollSample(QWidget *widget, QPointF delta, Qt::ScrollPhase phase, bool shift,
                       bool cancel, bool precise, std::optional<QPoint> position,
-                      ScrollBoundary boundary)
+                      ScrollBoundary boundary, double timestamp)
 {
     auto *root = widget->window();
     NSView *view = reinterpret_cast<NSView *>(root->windowHandle()->winId());
@@ -75,6 +76,7 @@ bool sendScrollSample(QWidget *widget, QPointF delta, Qt::ScrollPhase phase, boo
     const QPoint p = widget->mapTo(root, position.value_or(widget->rect().center()));
     sample->point = [view convertPoint:NSMakePoint(p.x(), p.y()) toView:nil];
     sample->delta = delta;
+    sample->stamp = timestamp;
     sample->precise = precise;
     sample->shift = shift;
     if (boundary == ScrollBoundary::MayBegin)

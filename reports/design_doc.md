@@ -1,5 +1,25 @@
 # macOS 触控板平移的连续显示节奏
 
+## 2026-12-20 真人惯性回放与晚切换重复画面
+
+基线为 `fceac38`。本节更新下方历史版本关于两个关键帧和不插值的描述。目标是在原有提交时限内显示已经收到的惯性位移，保留原生终点、双轴小数和手指的最早切换机会。实现不合成输入，不推测尚未收到的位移，不启用 Instruments。
+
+### 从输入到画面，再从异常画面反查
+
+沿 AppKit 时间戳、主线程分派、每窗口调度、每图层关键帧、窗口画面摘要正向核对。发现缺口时，按相反顺序核对该次刷新是否有样本、前后画面是否相同、对应的关键帧是否被替换、几何写入是否按期以及该轮有哪些原始输入。D 表示当前显示回调的目标时间，T 表示这一轮的刷新周期。[Apple 显示目标时间](https://developer.apple.com/documentation/quartzcore/cadisplaylink/targettimestamp)
+
+- 第 101、102 段的前两个惯性事件几乎同时抵达主线程，原生时间戳却相隔约一次刷新。后续事件覆盖的时间和抵达间隔也不总相同。保留原生惯性阶段，独立计算相邻事件的时间差，绝不拿事件时间和图层时间直接相减。[AppKit 惯性阶段](https://developer.apple.com/documentation/appkit/nsevent/momentumphase) [AppKit 事件时间戳](https://developer.apple.com/documentation/appkit/nsevent/timestamp)
+- 第 11、33、68 段的惯性写入间隔均匀，晚切换下仍有重复画面。Core Animation 每个键只能关联一个动画。新提交直接从上次模型层终值开始时，先前尚未到点的画面可能被越过。修复保留当前显示值和新切换点之前所有未到期的位置。[Apple 同键动画](https://developer.apple.com/documentation/quartzcore/calayer/add%28_%3Aforkey%3A%29)
+- 显示回调偶发缺失时，沿用原有屏幕时间戳与剩余时间检查。检查时刻已到就立即核实，否则等待单次定时器。屏幕确认的下一次刷新没有正常回调批次，只对已获准的早切换在所有窗格一起更新后提交。正常回调、晚切换和超时拒绝规则保持原样。[Apple 屏幕更新时间](https://developer.apple.com/documentation/appkit/nsscreen/lastdisplayupdatetimestamp)
+
+### 位置与时序约束
+
+1. 逻辑视图和模型层按原路径接收完整位移。SDR 瓦片层与 HDR 图像层各自使用 `PanMotion` 保存绝对时刻和双精度坐标。期满后取实际模型值，普通几何更新和换图清空记录。
+2. `switch_s` 是本次写入可用的切换点。手指和稳定输入保持原切换点。只有已收到的惯性移动覆盖多个时段且确有可分配的位移时，才沿双轴共同的比例拆分。正常移动最多向后覆盖两个周期。连续的不规则惯性减到每轴至多 1 点时，按观测间隔做二次减速，含本轮至多 8 个位置。位移终点直接赋原值，避免逐步取整。下次接触、反向或刷新率改变可从自己的切换点接手，最后的零位移结束包与末次移动同批时直接收束。
+3. 图层同键替换沿用绝对时间，新动画起点为写入时刻 W，时长为末次切换距 W 的两倍。各位置按绝对时间换算为比例，最后补 1，使用离散模式。即使相邻事务在不同刷新到达合成器，公共时段内两份动画仍选中同一位置。无需额外几何写入、重绘或常驻计时器。[Apple 离散模式](https://developer.apple.com/documentation/quartzcore/caanimationcalculationmode/discrete) [关键帧时刻](https://developer.apple.com/documentation/quartzcore/cakeyframeanimation/keytimes)
+
+对没有可用位移的任意长输入停顿不保证每次刷新都移动。回放、时间窗口和采样限制见[测试方案](test_plan.md)与[实测记录](test_completion_report.md)。
+
 ## 2026-12-20 早起步后跨越截止点
 
 从 `b26b7e3` 出发，修复手指平移先占用早切换点、松手后提交波动导致的整帧停顿。沿下方链路从 AppKit 追到两条原生图层，再从屏幕变化按画面摘要、写入、切换点和输入时间反查。保持系统惯性、双轴小数、夹紧、比较同步、画质和刷新率，不增加固定延迟。验收见[测试方案](test_plan.md)和[实测结果](test_completion_report.md)。

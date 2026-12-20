@@ -237,7 +237,7 @@ void NativeImagePresentation::stageHDRGeometry(const QSize &viewportSize,
     logHDRState(hdrActivationCompleted ? "geometry-reused" : "geometry-staged");
 }
 
-void NativeImagePresentation::updateHDRRenderer(double panSwitchTime)
+void NativeImagePresentation::updateHDRRenderer(PanFrame pan)
 {
     // Any geometry update reads the current viewport and supersedes a queued pan.
     panFramePending = false;
@@ -262,7 +262,7 @@ void NativeImagePresentation::updateHDRRenderer(double panSwitchTime)
     const auto scalingMode = view.isSmoothScalingRequested() ? view.smoothScalingMode
                                                              : Qv::SmoothScalingMode::Disabled;
     renderer->setSmoothScalingMode(scalingMode);
-    renderer->render(viewportSize, viewportCorners, 1.0, interactive, panSwitchTime);
+    renderer->render(viewportSize, viewportCorners, 1.0, interactive, pan);
     logHDRState("render");
 }
 

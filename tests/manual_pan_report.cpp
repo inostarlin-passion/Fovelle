@@ -183,8 +183,10 @@ bool PanRecording::save(const QDir &directory) const
     meta["window_sampling"] = !meta["window_sampling_requested"].toBool() ? "disabled"
             : frames.isEmpty()                                            ? "unavailable"
                                                                           : "recorded";
-    out << (meta["synthetic"].toBool() ? "Fovelle 合成自检" : "Fovelle 真人平移测试") << "    "
-        << meta["started"].toString() << "\n"
+    out << (meta.value("replay").toBool()        ? "Fovelle 真人轨迹回放"
+                    : meta["synthetic"].toBool() ? "Fovelle 合成自检"
+                                                 : "Fovelle 真人平移测试")
+        << "    " << meta["started"].toString() << "\n"
         << meta["image"].toString() << "    " << meta["width"].toInt() << " × "
         << meta["height"].toInt() << "    " << meta["backend"].toString() << "    屏幕最高 "
         << meta["max_hz"].toInt() << " Hz\n"
@@ -194,10 +196,11 @@ bool PanRecording::save(const QDir &directory) const
     out << "\n松手惯性\n";
     inertia.describe(out);
     out << "\n手指到惯性交接 " << handoffs << " 次，缩放变化 " << zoomChanges << " 次，未匹配写入 "
-        << unmatched << " 次\n窗口采样 " << frames.size() << " 次，中央区域变化 " << changes
-        << " 次\n";
+        << unmatched << " 次\n"
+        << (meta.value("display_sample").toBool() ? "屏幕区域采样 " : "窗口采样 ") << frames.size()
+        << " 次，中央区域变化 " << changes << " 次\n";
     if (frames.isEmpty())
-        out << "本轮未取得窗口采样，输入与调度记录仍可使用。\n";
+        out << "本轮未取得画面采样，输入与调度记录仍可使用。\n";
     if (!meta["loaded"].toBool())
         out << "图片未完成加载。\n";
     if (inertia.arrivals.empty())
@@ -205,7 +208,8 @@ bool PanRecording::save(const QDir &directory) const
     out << "手动标记 " << marks.size() << " 个";
     for (const auto t : marks)
         out << "    " << QString::number(t.toDouble() / 1000, 'f', 3) << " s";
-    out << "\n\n候选按同阶段相邻有效输入与计划间隔之差筛查。窗口变化可能受缩放、"
+    out << "\n\nswitch_s 记录本次写入可用的切换点。惯性位移可分多次显示，计划间隔不能代表画面间隔。"
+           "候选按同阶段相邻有效输入与计划间隔之差筛查。窗口变化可能受缩放、"
            "遮挡或采样影响，不能由此计算物理屏幕掉帧率。\n";
     // Attempt every file even if one write fails. No stdout logs in the hot path.
     bool ok = saveFile(directory, "timeline.jsonl", timeline);

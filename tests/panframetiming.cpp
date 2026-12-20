@@ -525,6 +525,11 @@ int main()
         CHECK(ticket && !recovery.checkTime(1 + offset));
         CHECK(!recovery.recover(1, 1.0031));
         CHECK(std::abs(recovery.consume(ticket, 1.0032) - 1 - 1.5 * period) < 1e-9);
+        CHECK(!recovery.afterBatch() && recovery.needsImmediateCommit());
+        recovery.open(1 + 2 * period, period);
+        const auto regular = recovery.schedule(1 + period + .0005, true);
+        CHECK(regular && recovery.consume(regular, 1 + period + .0007));
+        CHECK(!recovery.needsImmediateCommit());
     }
     // The first display target can be unusually close when leaving idle.
     PanFrameTiming transition;

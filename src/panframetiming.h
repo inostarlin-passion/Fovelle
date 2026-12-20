@@ -14,7 +14,7 @@ public:
     void reset()
     {
         ++generation;
-        available = queued = batchEnded = false;
+        available = queued = batchEnded = recovered = false;
         target = period = lastSwitch = 0;
         beginGesture();
     }
@@ -53,7 +53,7 @@ public:
         // Only used to establish the first presentation after a start or resync.
         batchEnd = std::max(target - 7 * period / 8, callbackTime + period / 32);
         available = true;
-        batchEnded = false;
+        batchEnded = recovered = false;
         return generation;
     }
 
@@ -139,6 +139,9 @@ public:
             || now >= target + 2 * period / 3)
             return false;
         open(target + period, period);
+        // There was no display-link batch to commit this turn's changes.
+        // Keep the normal admission cutoff, but flush an accepted early pose.
+        recovered = true;
         return true;
     }
 
@@ -150,7 +153,7 @@ public:
     // the earlier slot. Waiting for the next callback can lose this pose.
     bool needsImmediateCommit() const
     {
-        return batchEnded && lastTarget == target && lastSwitch < target + period;
+        return (batchEnded || recovered) && lastTarget == target && lastSwitch < target + period;
     }
 
 private:
@@ -207,6 +210,7 @@ private:
     double batchEnd = 0;
     double queuedArrival = 0;
     bool batchEnded = false;
+    bool recovered = false;
     bool available = false;
     bool queued = false;
 };

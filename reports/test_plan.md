@@ -1,5 +1,30 @@
 # 触控板平移测试方案
 
+## 第 101、102 段惯性与独立晚切换回归
+
+使用 2026-12-20 15:27 真人记录，原始会话只读。先运行确定性测试，再在 macOS 120 Hz 前台串行运行窗口采样，保持指定 JPEG 和原显示比例。不启用 Instruments。
+
+```sh
+cmake --build build --target Fovelle FovellePanTest fovelle_pan_timing_tests fovelle_pan_motion_tests fovelle_tests -j 8
+ctest --test-dir build --output-on-failure -R 'FovellePan(Timing|Motion)'
+python3 -u tests/check_pan_replay.py --rounds 3 \
+  --session "$HOME/Downloads/Fovelle-Pan-Tests/pan-20261220-152718-727-62227"
+python3 -u tests/check_pan_replay.py --rounds 3 --display-sample
+python3 tests/check_manual_pan.py
+python3 tests/check_pan_pacing.py --handoff-only
+python3 tests/check_pan_pacing.py --deadline-only
+python3 tests/check_pan_pacing.py
+```
+
+- `tests/data/pan/*.txt` 每份记录一段手势。以非惯性 Began 从 1 编号，保留非零位移、抬指和惯性结束。首行为缩放倍率、移动前图像左上角 x 和 y。随后各行为相对分派纳秒、相对 AppKit 事件纳秒、dx、dy、手指阶段和惯性阶段。两套时间各以首包为零。`--session` 可选，提供时逐条校验两个时钟、位移、阶段、初始几何和最终坐标。
+- 确定性测试按记录的分派时刻和刷新分组运行真实调度器，模拟本次、下次及两种交替到达顺序。早晚两种切换均应得到同一轨迹。第 101、102 段保留原先 36、41 个超过 1.5T 的写入间隔，分别覆盖 144、143 个互异的惯性位置。前 500 ms 相邻步长比小于 1.5，任一轴不反向，终点位移为 (0, −2004) 和 (−725, +2060)。手指、稳定输入、小数位移、反向、变频和重新接触单独验证。
+- 窗口回放用第二个输入对齐 120 Hz 刷新，首包允许在两次刷新之间起步。保留原事件时间差和同轮合并关系，主线程实际分派随本机刷新对齐。首包前至多用四次回调寻找足够早的起点，`--late-start` 只延后首包约 2 ms。一旦开始，后续输入始终使用同一个时间原点。测试验证每个输入的视图位置、对应的几何写入、真实切换时段、提交余量、结束停钟以及每个预期刷新点前后半周期内恰有一个变化样本。缺样、重复、乱序、提前或延后一个周期均失败。
+- 同一轨迹按首包前的像素摘要分组，同组的有序画面摘要必须一致。多轮时，每段都要有可比较的同初图样本。第 33 段每轮的早晚对照还必须从同一初图开始。复核保存的数据时，在原命令后加 `--verify-only` 和该次输出根目录，保留相同的轮数和采样选项。
+- 第 33 段在 D + 0.5T 和 D + 1.5T 下必须同序且各有 96 次变化。第 11、68 段在 D + 1.5T 下分别需要 51、62 次。第 11 段以触边后的实际终点判定。所有回放均标为 `synthetic` 和 `replay`。输出写入单独的 `build/pan-replay-*` 目录。
+- 默认只采自身窗口。仅回放支持 `--display-sample`，使用原有屏幕采样权限，按视口中心的屏幕区域取摘要。保持窗口前台且无遮挡。两种方式分轮运行，均不保存像素。独立窗口按切换点判定，屏幕区域按随后一次刷新判定，即切换点加半个周期。两者容差都是前后半个周期，均不允许用后一张样本补前一个空位。结果不能等同于物理面板扫描。
+- 原有合成测试仍按完整 216 步判定。60 Hz 驱动在首个移动前确认回调间隔，输入开始后计入所有回调。系统会尽量满足请求的频率。[Apple 帧率范围](https://developer.apple.com/documentation/quartzcore/cadisplaylink/preferredframeraterange)
+- 采集队列从 3 增至 5，给处理采样留出空间。独立窗口用系统允许的最高采样率，避免对紧邻的更新再次限速。判定仍用原始显示时间。[Apple 采集队列](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/queuedepth) [采样间隔](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/minimumframeinterval) [帧时间](https://developer.apple.com/documentation/screencapturekit/scstreamframeinfo/displaytime)
+
 ## 真人采集程序 FovellePanTest
 
 目标是记录自由平移、松手减速和捏合缩放，能从一次主观卡顿追溯到原始输入、显示回调和实际写入。使用独立的 Fovelle 测试窗口和临时偏好设置。保持原生事件、图层及调度策略，不启用 Instruments，不逐包打印。正式运行不注入手势。

@@ -1,6 +1,7 @@
 #include "manual_pan_report.h"
 #include "cocoatrackpad.h"
 #include "nativeimagepresentation.h"
+#include "panreplay.h"
 #include "qvapplication.h"
 #include "trackpad_input.h"
 
@@ -10,13 +11,80 @@
 #include <QPointer>
 #include <QGraphicsItem>
 #include <QSettings>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QTemporaryDir>
 #include <QWindow>
+#include <fstream>
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
 namespace {
+void play(QPointer<MainWindow> window, QPointer<QVGraphicsView> view, const PanReplay &trace,
+          bool lateStart)
+{
+    const double start = NSProcessInfo.processInfo.systemUptime - 1.;
+    auto send = [view, start](PanReplay::Input e) {
+        if (!view)
+            return;
+        const auto phase = e.momentum ? Qt::ScrollMomentum
+                : e.finger == 1       ? Qt::ScrollBegin
+                : e.finger == 8       ? Qt::ScrollEnd
+                                      : Qt::ScrollUpdate;
+        const auto boundary = e.momentum == 1 ? ScrollBoundary::MomentumBegin
+                : e.momentum == 8             ? ScrollBoundary::MomentumEnd
+                                              : ScrollBoundary::None;
+        sendScrollSample(view->viewport(), { e.dx, e.dy }, phase, false, false, true, { }, boundary,
+                         start + e.eventNs * 1e-9);
+    };
+    // Keep the measured spacing even if the test display link skips a
+    // callback. A timer can deliver a missed input, never a second copy.
+    size_t next = 0;
+    QTimer fallback;
+    fallback.setSingleShot(true);
+    fallback.setTimerType(Qt::PreciseTimer);
+    double origin = 0;
+    auto deliver = [&](int frame) {
+        while (next < trace.inputs.size() && trace.frame(trace.inputs[next]) <= frame) {
+            const auto input = trace.inputs[next++];
+            if (next == 1 && lateStart && view)
+                QTimer::singleShot(2, Qt::PreciseTimer, view, [=] { send(input); });
+            else
+                send(input);
+        }
+        if (next < trace.inputs.size()) {
+            const auto target = origin + trace.frame(trace.inputs[next]) / 120.;
+            fallback.start(qMax(0, qCeil((target - CACurrentMediaTime()) * 1000) + 1));
+        } else {
+            fallback.stop();
+        }
+    };
+    QObject::connect(&fallback, &QTimer::timeout, &fallback, [&] {
+        if (next < trace.inputs.size())
+            deliver(trace.frame(trace.inputs[next]));
+    });
+    const auto wid = window->windowHandle()->winId();
+    // A late very first callback cannot exercise the early slot. Select
+    // a starting refresh before sending any event. Never move the origin
+    // after the first input, even when a later callback misses its target.
+    constexpr int startupTurns = 4;
+    const int count = trace.frame(trace.inputs.back()) + 1 + startupTurns;
+    PerformanceDisplayProbe::driveFrames(wid, count, [&](int i, double now) {
+        if (!window)
+            return;
+        if (!origin) {
+            auto *screen = reinterpret_cast<NSView *>(wid).window.screen;
+            const double elapsed = now - screen.lastDisplayUpdateTimestamp;
+            if (i < startupTurns && elapsed > screen.minimumRefreshInterval / 9)
+                return;
+            origin = now;
+        }
+        deliver(qRound((now - origin) * 120));
+    });
+    if (window)
+        QTimer::singleShot(250, window, &QWidget::close);
+}
+
 // Used only by --self-test. Route samples through the same native and Qt handlers
 // as live input, and label the whole session synthetic, including any real input.
 void exercise(MainWindow *window, QVGraphicsView *view)
@@ -60,8 +128,8 @@ class Session final : public QObject, public CocoaPanObserver
 {
 public:
     Session(MainWindow *window, QVGraphicsView *view, int seconds, bool sampleWindow,
-            bool synthetic)
-        : window(window), view(view)
+            bool synthetic, const PanReplay &trace, bool lateStart)
+        : window(window), view(view), trace(trace), lateStart(lateStart)
     {
         recording.records.reserve(seconds * 1024);
         recording.metadata = { { "version", VERSION_STRING },
@@ -118,6 +186,8 @@ public:
 private:
     QPointer<MainWindow> window;
     QPointer<QVGraphicsView> view;
+    const PanReplay &trace;
+    bool lateStart;
     std::unique_ptr<PerformanceDisplayProbe> probe;
     bool stopped = false;
     int marks = 0, paints = 0;
@@ -132,8 +202,16 @@ private:
         }
         const auto size = view->viewport()->size();
         const double cover = qMax(size.width() / image.width(), size.height() / image.height());
-        view->zoomAbsolute(qMax(2., 2 * cover), Qv::CalculateViewportCenterPos);
-        view->centerImage();
+        if (trace.inputs.empty()) {
+            view->zoomAbsolute(qMax(2., 2 * cover), Qv::CalculateViewportCenterPos);
+            view->centerImage();
+        } else {
+            view->zoomAbsolute(trace.zoom, Qv::CalculateViewportCenterPos);
+            view->horizontalScrollBar()->setValue(-trace.left);
+            view->verticalScrollBar()->setValue(-trace.top);
+            recording.metadata["replay"] = true;
+            recording.metadata["late_start"] = lateStart;
+        }
         auto &meta = recording.metadata;
         meta["image"] = file.fileInfo.fileName();
         meta["width"] = file.loadedPixmapSize.width();
@@ -144,8 +222,13 @@ private:
         const quintptr wid = window->windowHandle()->winId();
         auto *native = reinterpret_cast<NSView *>(wid);
         meta["max_hz"] = int(native.window.screen.maximumFramesPerSecond);
-        if (sampleWindow)
+        if (meta.value("display_sample").toBool()) {
+            auto *viewport = view->viewport();
+            probe = std::make_unique<PerformanceDisplayProbe>(
+                    QRect(viewport->mapToGlobal(QPoint()), viewport->size()));
+        } else if (sampleWindow) {
             probe = std::make_unique<PerformanceDisplayProbe>(wid);
+        }
         ready = true;
         CocoaPanObserver::active = this;
         snapshot("ready");
@@ -157,8 +240,12 @@ private:
         window->setWindowTitle(QStringLiteral("Fovelle · 平移测试 · 按 M 标记卡顿"));
         if (synthetic)
             QTimer::singleShot(700, this, [this] {
-                if (!stopped && window && view)
+                if (stopped || !window || !view)
+                    return;
+                if (trace.inputs.empty())
                     exercise(window, view);
+                else
+                    play(window, view, trace, lateStart);
             });
     }
 
@@ -313,6 +400,9 @@ int main(int argc, char **argv)
     parser.addOption({ "seconds", "Session timeout (1 to 120 seconds)", "seconds", "120" });
     parser.addOption({ "no-capture", "Disable window frame sampling" });
     parser.addOption({ "self-test", "Smoke test with synthetic input and early close" });
+    parser.addOption({ "replay", "Replay a recorded 120 Hz pan fixture", "trace" });
+    parser.addOption({ "late-start", "Begin replay after the first display callback" });
+    parser.addOption({ "display-sample", "Sample the on-screen viewport center during replay" });
     parser.process(app);
     const int seconds = parser.value("seconds").toInt();
     if (seconds < 1 || seconds > 120 || !parser.positionalArguments().isEmpty())
@@ -326,7 +416,17 @@ int main(int argc, char **argv)
     const QFileInfo image(parser.value("image"));
     if (!image.isFile() || !image.isReadable())
         return fail(QStringLiteral("无法读取图片 %1").arg(image.absoluteFilePath()));
-    const bool synthetic = parser.isSet("self-test");
+    PanReplay trace;
+    if (parser.isSet("replay")) {
+        std::ifstream file(QFile::encodeName(parser.value("replay")).constData());
+        if (parser.isSet("self-test") || !trace.read(file))
+            return fail(QStringLiteral("无法读取回放记录"));
+    } else if (parser.isSet("late-start") || parser.isSet("display-sample")) {
+        parser.showHelp(2);
+    }
+    if (parser.isSet("display-sample") && parser.isSet("no-capture"))
+        parser.showHelp(2);
+    const bool synthetic = parser.isSet("self-test") || !trace.inputs.empty();
     QDir folder(parser.value("output"));
     const QString label = (synthetic ? QStringLiteral("synthetic-") : QStringLiteral("pan-"))
             + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz-")
@@ -338,7 +438,10 @@ int main(int argc, char **argv)
     auto *view = window->findChild<QVGraphicsView *>("graphicsView");
     if (!view)
         return fail(QStringLiteral("无法初始化图像视口"));
-    Session session(window, view, seconds, !parser.isSet("no-capture"), synthetic);
+    Session session(window, view, seconds, !parser.isSet("no-capture"), synthetic, trace,
+                    parser.isSet("late-start"));
+    if (!trace.inputs.empty())
+        session.recording.metadata["display_sample"] = parser.isSet("display-sample");
     QVApplication::openFile(window, image.absoluteFilePath());
     window->activateWindow();
     const int code = app.exec();

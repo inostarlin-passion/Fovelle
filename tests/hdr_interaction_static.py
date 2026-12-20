@@ -40,12 +40,16 @@ class HDRInteractionContracts(unittest.TestCase):
         # Both sides of the discrete switch must use the same time scale.
         # At S >= target + T/2, a write before target then ends after target + T.
         self.assertIn("constexpr double switchFraction = 0.5", hold)
-        self.assertIn("hold.keyTimes = @[ @0, @(switchFraction), @1 ]", hold)
-        self.assertIn("hold.duration = (switchTime - now) / switchFraction", hold)
+        self.assertIn("motion.update(now, pan,", hold)
+        self.assertIn("const double duration = (poses.back().time - now) / switchFraction", hold)
+        self.assertIn("[times addObject:@((pose.time - now) / duration)]", hold)
+        self.assertIn("[times addObject:@1]", hold)
+        self.assertIn("hold.keyTimes = times", hold)
+        self.assertIn("hold.duration = duration", hold)
         self.assertIn("hold.beginTime = [layer convertTime:now fromLayer:nil]", hold)
         self.assertIn("[layer removeAnimationForKey:key]", hold)
         for surface in ("persistentImageLayer", "persistentSDRTileLayer"):
-            self.assertIn(f"holdPanTransform({surface}, transform, panSwitchTime)", RENDERER)
+            self.assertIn(f"holdPanTransform({surface}, transform, pan)", RENDERER)
 
     def test_idle_interaction_never_encodes_duplicate_geometry(self):
         callback = RENDERER.split("void renderDisplayLinkUpdate(", 1)[1].split(

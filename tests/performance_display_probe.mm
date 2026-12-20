@@ -144,8 +144,12 @@ struct PerformanceDisplayProbe::State
         auto *configuration = [[SCStreamConfiguration alloc] init];
         configuration.width = windowOnly ? 384 : 192;
         configuration.height = windowOnly ? 256 : 128;
-        configuration.minimumFrameInterval = CMTimeMake(1, 320);
-        configuration.queueDepth = 3;
+        // Window samples can arrive close together after a late update.
+        // Do not throttle away the next image in that case.
+        configuration.minimumFrameInterval = windowOnly ? kCMTimeZero : CMTimeMake(1, 320);
+        // Give the sampler two extra buffers for transient scheduling
+        // delays. We still check the original display time of each sample.
+        configuration.queueDepth = 5;
         configuration.showsCursor = NO;
         configuration.pixelFormat = kCVPixelFormatType_32BGRA;
         if (!windowOnly)
@@ -288,7 +292,17 @@ bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
             ticks ? qBound(0, qEnvironmentVariableIntValue("FOVELLE_PAN_PHASE_MS"), 8) : 0;
     if (ticks)
         ticks->reserve(count);
+    double previousTick = 0;
     auto step = [&](CADisplayLink *link) {
+        // A new 60 Hz driver on ProMotion can start with one 120 Hz
+        // interval. Establish the requested cadence before injecting any
+        // movement. Once started, every callback counts, even a short one.
+        if (mode == "native60" && !index) {
+            const double interval = link.timestamp - previousTick;
+            previousTick = link.timestamp;
+            if (qAbs(interval * hz - 1) > .25)
+                return;
+        }
         // Queue other main-thread work ahead of any zero timers armed by the input.
         if (busy && hz > 0 && index % 12 == 6)
             QTimer::singleShot(0, &loop, [hz] { QThread::usleep(qRound(650000. / hz)); });
