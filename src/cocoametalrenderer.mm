@@ -1611,7 +1611,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     void scheduleSettledHDRSurface(const float headroom, const float blend)
     {
         if (persistentSurfaceReady || settledHDRSurfacePreparing || settledHDRSurfaceUnavailable
-            || !imageIsHDR || image->sequenceSurface() || !preparedHDRImage || !presentationActive
+            || !imageIsHDR || image->sequenceSurface() || !preparedHDRImage
             || latestViewportSize.isEmpty() || needsHDRBrightnessUpdate()
             || headroom != state.targetHeadroom || blend != metalHDRBlend.value)
             return;
@@ -1622,6 +1622,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
 #endif
 
+        // Focus selects the settled brightness, not whether the window can
+        // pan. An inactive window can reuse its SDR endpoint in the same way.
         CIImage *source = preparedHDRImage;
         const CGRect extent = CGRectIntegral(source.extent);
         if (CGRectIsEmpty(extent) || !std::isfinite(extent.size.width)
@@ -1632,32 +1634,15 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
         const auto footprint =
                 ImageDecoding::estimate(QSize(extent.size.width, extent.size.height), 8, 256);
-        if (footprint.state != ImageDecoding::SizeState::Known
-            || footprint.bytes > 512ULL * 1024 * 1024) {
+        if (footprint.state != ImageDecoding::SizeState::Known) {
             settledHDRSurfaceUnavailable = true;
             return;
         }
         const quint64 cacheBytes = footprint.bytes * 2;
-        auto reservation = QvImage::reserveResources(cacheBytes, false);
-        if (!reservation && preparedHDRTextureBytes > 0) {
-            const quint64 available = QvImage::presentationHeadroom();
-            CIImage *decoded = image->hdrCIImage();
-            // The opening texture speeds up the ramp. Once the image has
-            // settled, prefer spending that budget on the compositor surface.
-            if (!QvImage::underMemoryPressure() && available + preparedHDRTextureBytes >= cacheBytes
-                && decoded && CGRectEqualToRect(decoded.extent, source.extent)) {
-                clearPreparedImages();
-                preparedHDRImage = [decoded retain];
-                source = preparedHDRImage;
-                reservation = QvImage::reserveResources(cacheBytes, false);
-            }
-        }
-        if (!reservation)
-            reservation = QvImage::reservePresentationResources(cacheBytes);
+        // This surface backs visible interaction. Account for both copies
+        // without making display depend on other windows' preload headroom.
+        const auto reservation = QvImage::reserveResources(cacheBytes, true);
         if (!reservation) {
-            if (qEnvironmentVariableIsSet("FOVELLE_HDR_DIAGNOSTIC_LOG"))
-                qInfo() << "FOVELLE_HDR_SURFACE budget" << cacheBytes
-                        << QvImage::speculativeHeadroom();
             settledHDRSurfaceUnavailable = true;
             return;
         }
@@ -1691,14 +1676,11 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                         if (owner && gate->surfaceSerial.load() == serial) {
                             owner->settledHDRSurfacePreparing = false;
                             owner->refreshDisplayHeadroom();
-                            if (!surface
-                                || !reservation->tryResize(2 * CGImageGetBytesPerRow(surface)
-                                                           * CGImageGetHeight(surface))) {
+                            if (!surface) {
                                 if (qEnvironmentVariableIsSet("FOVELLE_HDR_DIAGNOSTIC_LOG"))
                                     qInfo() << "FOVELLE_HDR_SURFACE allocation" << bool(surface);
                                 owner->settledHDRSurfaceUnavailable = true;
-                            } else if (owner->presentationActive
-                                       && !owner->latestViewportSize.isEmpty()
+                            } else if (!owner->latestViewportSize.isEmpty()
                                        && !owner->needsHDRBrightnessUpdate()
                                        && owner->state.targetHeadroom == headroom
                                        && owner->metalHDRBlend.value == blend) {
@@ -2090,7 +2072,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         [preparedHDRImage release];
         preparedHDRImage = nil;
         preparedHDRResources.reset();
-        preparedHDRTextureBytes = 0;
     }
 
     void syncPresentationDiagnostics()
@@ -2464,8 +2445,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             const auto footprint = ImageDecoding::estimate(graph->rendererMetadata().pixelSize, 8);
             const bool canMaterialize = !retryHDRWithoutTexture && !graph->sequenceSurface()
                     && footprint.state == ImageDecoding::SizeState::Known && footprint.bytes > 0
-                    && footprint.bytes <= 512ULL * 1024 * 1024 && extent.size.width <= 16384
-                    && extent.size.height <= 16384;
+                    && extent.size.width <= 16384 && extent.size.height <= 16384;
             const auto reservation = canMaterialize
                     ? QvImage::reserveResources(footprint.bytes, true)
                     : QvImage::ResourceReservation();
@@ -2552,7 +2532,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                                     if (ready) {
                                         owner->preparedHDRImage = [prepared retain];
                                         owner->preparedHDRResources = reservation;
-                                        owner->preparedHDRTextureBytes = retainedBytes;
                                         owner->state.persistentHDRSurfaceBytes = retainedBytes;
                                         owner->state.persistentHDRSurfacePreparationMilliseconds =
                                                 ms;
@@ -3042,7 +3021,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 }
             }];
             if ([drawable respondsToSelector:@selector(addPresentedHandler:)]) {
-                if (imageIsHDR && presentationActive && presentationState->firstFramePresented
+                if (imageIsHDR && presentationState->firstFramePresented
                     && !recoveryLayerNeedsReveal && !persistentSurfaceReady
                     && !settledHDRSurfacePreparing && !settledHDRSurfaceUnavailable
                     && !image->sequenceSurface() && finalHeadroom && !needsHDRBrightnessUpdate()) {
@@ -3292,7 +3271,6 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     QSize latestViewportSize;
     QPolygonF latestCorners;
     QvImage::ResourceReservation preparedHDRResources;
-    quint64 preparedHDRTextureBytes{ 0 };
     CIImage *preparedHDRImage{ nil };
     std::shared_ptr<const NativeMetalImageGraph> image;
     QTimer *headroomMonitor{ nullptr };

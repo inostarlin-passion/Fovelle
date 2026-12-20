@@ -1,5 +1,74 @@
 # macOS 触控板平移测试完成报告
 
+## 2026-12-20 双窗口 HDR 交互
+
+### 环境与对照
+
+在 M3 Pro、36 GiB 内存、内置 3456 × 2234 XDR 屏幕、120 Hz、Qt 6.12.1、Release 构建下对照 b0f9e0a 和本次修改。使用原目录中的 1.JPG 与 2.DNG，各 48,771,072 像素。原件未修改。按[设计](design_doc.md)和[测试方案](test_plan.md)先加回归，再改渲染器。旧代码上模拟占满预算的测试失败，余量充足的对照通过。便携双窗样图的前台正常，两行均在失焦图层就绪检查失败。大图的前台也失败，四组手势每组 192 步均未走合成路径。
+
+### 应用双窗实测
+
+应用直接接收文件路径，开启系统探针和内置交互驱动，不覆盖屏幕亮度。先后按窗口编号、文件名和焦点核对加载状态，再用同一窗口起止计数相减。每窗缩放后平移 48 步。表中每个单元的前后数字分别为旧版和修复版。
+
+| 打开顺序 | 观察窗口 | 合成几何更新 | Metal 交互提交 | 目标亮度范围倍数 |
+|---|---|---:|---:|---:|
+| 只开 DNG | DNG 前台 | 48 → 48 | 0 → 0 | 3.9696 → 3.9696 |
+| JPEG 后开 DNG | JPEG 失焦 | 0 → 48 | 23 → 0 | 1 → 1 |
+| JPEG 后开 DNG | DNG 前台 | 0 → 48 | 25 → 0 | 3.9696 → 3.9696 |
+| DNG 后开 JPEG | DNG 失焦 | 0 → 48 | 25 → 0 | 1 → 1 |
+| DNG 后开 JPEG | JPEG 前台 | 0 → 48 | 25 → 0 | 4.9473 → 4.9473 |
+
+双开时均为两个已加载的最大化窗口。两种顺序下旧版均报告 780,337,152 字节的缓存请求被拒。修复后每窗均确认稳定表面就绪，单份为 390,168,576 字节。仅凭字节数无法区分开图纹理与稳定表面，另核对就绪位和实际更新计数。原件两窗手势测试中，前台每组 48 步几何与锚点检查均通过，无迟交、重复提交或新增 Metal 帧。失焦窗保持独立位置，单独缩放也走合成。
+
+### 屏幕采样
+
+使用同一测试驱动和两张原件，在各自的前台窗口连续输入 192 步。每次从第 17 个输入附近取中间 160 次，约 1.333 秒。测试固定可用亮度范围为 4 倍，ScreenCaptureKit 采样视口中央并比较摘要。表中变化次数和超过 12.5 ms 的相邻变化间隔数来自采样时间戳。每个场景旧版测一轮，修复版测三轮。
+
+| 原件和操作 | 旧版变化次数 | 修复后三轮变化次数 | 旧版长间隔 | 修复后三轮长间隔 | 间隔 P99（毫秒，旧版 → 修复版各轮） |
+|---|---:|---:|---:|---:|---:|
+| JPEG 重新激活后平移 | 81 | 159 / 160 / 159 | 44 | 0 / 0 / 1 | 25.01 → 8.34 |
+| JPEG 重新激活后缩放 | 79 | 160 / 160 / 160 | 43 | 0 / 0 / 0 | 33.34 → 8.34 |
+| DNG 平移 | 73 | 159 / 160 / 160 | 72 | 1 / 0 / 0 | 33.34 → 8.34 |
+| DNG 缩放 | 80 | 160 / 160 / 160 | 39 | 0 / 0 / 0 | 25.01 → 8.34 |
+
+旧版 640 个采样输入期间观察到 313 次画面变化，修复版三轮 1,920 个输入期间观察到 1,917 次。四种场景每轮都超过旧版的变化次数，长间隔均更少。修复版应用端共 2,304 步有效输入，逐步检查均有一次匹配的几何更新，额外更新为 0。屏幕端少计 3 次变化，其中两段出现长间隔。采样区间边界、采集遗漏和画面重复都可能造成差额，不能据此判定面板丢了几帧。这里测的是自动手势下的屏幕变化，未做真人主观评分。
+
+### 回归与限制
+
+- 相关 CTest 共 16 项全部通过，涵盖手势、时序、缩放、比较、HDR 导航与焦点、HDR 显示、HEIF、预加载和缩略图。单独重建预加载测试程序后重跑，8 项 QtTest 计数全部通过。双 16384 × 9216 比较测试的两个持久表面均超过 512 MiB 并正常就绪。另测缓存与 Metal 的像素比对及原生亮度过渡，均通过。
+- 模拟占用超过原上限时，预加载不能再申请 1 字节，HDR 显示仍能复用图层，释放后余量恢复。HDR 交互静态检查 7 项、亮度等附加静态检查 9 项和旧质量脚本中的持久表面专项 6 条观察均通过。仅执行了相关回归，未跑完整历史发布矩阵。修改的 C++ 与 Objective-C++ 源文件通过格式检查。
+- 取消预算仅针对静态 HDR 显示。两个原件的稳定表面合计按约 1.45 GiB 记账，另有解码图、纹理和视口开销，记账值不等于实际常驻内存。更多大图、低内存设备或真实分配失败时仍可能换页或回退。保留单边 16384 像素的渲染路径限制。构建时 QtSvg 报告其构建系统版本高于 macOS 15 部署目标，本次仅在本机 macOS 27.2.1 验证。
+
+
+### 复测命令
+
+在仓库根目录运行以下命令。屏幕采样需允许屏幕录制，并且测试窗口无遮挡。
+
+```bash
+cmake --build build --target Fovelle fovelle_tests fovelle_imageloader_lifecycle_tests --parallel 8
+export QT_QPA_PLATFORM=cocoa FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1
+d='/Volumes/CRYSTAL/仓库/Fovelle App/hdr_test'
+probe() {
+    FOVELLE_SYSTEM_PROBE=1 FOVELLE_SYSTEM_PROBE_DELAY_MS=6500 \
+    FOVELLE_HDR_TEST_120HZ_INTERACTION=1 FOVELLE_HDR_DIAGNOSTIC_LOG=1 \
+    build/Fovelle.app/Contents/MacOS/Fovelle "$@"
+}
+probe "$d/1.JPG" "$d/2.DNG"
+probe "$d/2.DNG" "$d/1.JPG"
+probe "$d/2.DNG"
+(
+    export FOVELLE_TEST_SUITE=WindowBehaviorTests
+    export FOVELLE_HDR_JPEG_SAMPLE="$d/1.JPG" FOVELLE_HDR_RAW_SAMPLE="$d/2.DNG"
+    build/tests/fovelle_tests testDualHDRInteraction
+    for row in dng jpeg-reactivated; do
+        FOVELLE_MEASURE_FRAMES=1 FOVELLE_TRACKPAD_PACING=display \
+        build/tests/fovelle_tests "testDualHDRInteraction:$row"
+    done
+)
+FOVELLE_TEST_SUITE=WindowBehaviorTests build/tests/fovelle_tests testCompareMaximized16KHDR
+ctest --test-dir build -R 'Fovelle(Preload|PanTiming|PanMotion|GestureBursts|NativeZoom|ComparisonStability|HdrHeif|HDR|ViewportInteraction|ThumbnailCacheBudget|PerformanceContracts)' --output-on-failure
+```
+
 ## 2026-12-20 17:17 DNG 真人测试与修复
 
 **结论**　这轮能复现的主要问题是惯性输入节奏变化时，显示层过早用完已收到的位移。用同一份真人输入回放，第二轮屏幕采样中 9 段标记共 1,270 个刷新时刻，全部采到不同画面。修复前的真人记录中有 962 次变化、242 次明确重复、66 个缺样。缺样无法判断当时的画面，不能算作重复或通过。修复后的数字来自自动回放，尚无新一轮真人评价。

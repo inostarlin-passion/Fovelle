@@ -1337,7 +1337,11 @@ void WindowBehaviorTests::testCompareMaximized16KHDR()
 
     for (auto *view : { reference, candidate }) {
         QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+                view->nativePresentation().nativeMetalRendererDiagnostics().persistentHDRSurfaceReady,
+                30000);
         const auto diagnostics = view->nativePresentation().nativeMetalRendererDiagnostics();
+        QVERIFY(diagnostics.persistentHDRSurfaceBytes > 512ULL * 1024 * 1024);
         QVERIFY(diagnostics.imageActive);
         QVERIFY(diagnostics.usesRGBA16Float);
         QVERIFY(diagnostics.wantsExtendedDynamicRangeContent);

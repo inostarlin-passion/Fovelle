@@ -102,18 +102,16 @@ class HDRInteractionContracts(unittest.TestCase):
         focus = PRESENTATION.split("void NativeImagePresentation::setHDRPresentationActive", 1)[1]
         self.assertIn("renderer->setPresentationActive(active);", focus.split("\n}\n", 1)[0])
 
-    def test_composited_surface_obeys_budget_and_only_yields_to_a_matching_frame(self):
+    def test_visible_surface_ignores_preload_budget_and_only_yields_to_a_matching_frame(self):
         cache = RENDERER.split("void scheduleSettledHDRSurface(", 1)[1].split(
             "int maximumFramesPerSecondForCurrentDisplay(", 1
         )[0]
-        self.assertIn("reservePresentationResources(cacheBytes)", cache)
-        self.assertIn("reserveResources(cacheBytes, false)", cache)
-        visible = BUDGET.split("QvImage::reservePresentationResources", 1)[1].split(
-            "QvImage::ResourceLease::tryResize", 1
-        )[0]
-        self.assertIn("std::lock_guard lock(budget.mutex)", visible)
-        self.assertIn("budget.presentationHeadroom()", visible)
-        self.assertIn("headroom(limit / 8)", BUDGET)
+        self.assertIn("reserveResources(cacheBytes, true)", cache)
+        self.assertNotIn("tryResize", cache)
+        self.assertNotIn("reservePresentationResources", BUDGET)
+        self.assertNotIn("512ULL * 1024", RENDERER)
+        self.assertIn("extent.size.width > 16384", cache)
+        self.assertIn("extent.size.height > 16384", cache)
         self.assertIn("gate->surfaceSerial.load() == serial", cache)
         reveal = RENDERER.split("void revealAfterPresentation(", 1)[1].split(
             "void scheduleHDRPreparation(", 1

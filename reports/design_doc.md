@@ -1,5 +1,23 @@
 # macOS 触控板平移的连续显示节奏
 
+## 2026-12-20 双窗口 HDR 缩放和平移
+
+### 任务与根因
+
+同一进程打开 1.JPG 和 2.DNG，两个窗口在亮度稳定后都应能通过图层变换平移和缩放，包括切换焦点后。按补充要求取消静态 HDR 显示的内存预算门槛。保留全分辨率、焦点决定的 HDR 与 SDR 端点、缩放锚点、平移边界和原有显示调度。[验收条件](test_plan.md)和[实测](test_completion_report.md)分别记录。
+
+正向沿两条路径遍历。QVApplication::openFiles 为后续文件寻找空窗口，各窗口的解码图、开图纹理、drawable 和合成表面都在同一 ImageBudget 记账。原生手势经 QVGraphicsView、NativeImagePresentation::submitInteractionGeometry 到 HDRRenderer::render。稳定表面可直接更新 affineTransform，缺失时必须继续请求 drawable，canPacePan 也不能为 HDR 开启原有平移节奏控制。
+
+反向从 b0f9e0a 的应用探针按文件、窗口和焦点回查。单开 DNG 有 48 次合成更新，双开两种顺序的前台均为 0。两次日志均记录 780,337,152 字节的预算拒绝。每张图有 8064 × 6048 个像素，RGBAh 每像素 8 字节，按双份记账正好得到该值。仅两份 16 字节每像素的解码估计和两张开图纹理就有 2,341,011,456 字节，尚未计入视口、代理和增益图。旧上限最大为 2,415,919,104 字节（2048 + 256 MiB），即使归还一张开图纹理也放不下新申请。拒绝会把当前图标为不可缓存。另一路独立原因是失焦窗口被排除在稳定表面生成之外，亮度已降至参考白也只能重绘。
+
+### 修改和正确性论证
+
+1. 开图纹理和稳定表面均去除 512 MiB 门槛。稳定表面按可见资源申请，去掉专用预算、退还开图纹理和按预加载余量复核实际行宽的分支。保留非空、有限尺寸、单边 16384、字节估计及整数溢出保护。安装时用已有 resize 按实际行宽修正双份记账。对合法尺寸，估计值至多 2 × 16384² × 8 字节，64 位可表示。当总账可表示且系统分配成功时，其他窗口占用不参与显示准入。后台预加载仍读取实际剩余额度，释放表面时随租约归还。关闭预算后大图并开可能增加内存压力和换页。
+2. 焦点只影响目标亮度与混合值。已稳定的失焦图缓存原先的全分辨率 SDR 端点，重新激活时沿用亮度过渡。保留原来的图像代次、准备中互斥、目标亮度与混合复核。异步结果只有在图像仍有效且与当前端点一致时才能安装，安装按最新视口角点定位。过渡中继续走 Metal，匹配的替代画面就绪才撤旧层。分配失败沿用原回退。序列帧不进入静态表面生成。
+3. 对同一稳定端点，映射像素与缩放和平移无关，变化仅为源矩形到视口角点的仿射变换。因而每步复用相同内容并提交新几何即得到对应位置，避免每步重新编码整幅视口。采样质量和色彩路径沿用已有实现。此推论不保证每次提交均被面板显示。
+
+从 [Core Animation 的位图复用](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CoreAnimation_guide/CoreAnimationBasics/CoreAnimationBasics.html) 追到 [HDR 图层与亮度范围](https://developer.apple.com/videos/play/wwdc2023/10181/) 和 [Core Image 的非延迟生成接口](https://developer.apple.com/documentation/CoreImage/CIContext/createCGImage%28_%3Afrom%3Aformat%3AcolorSpace%3Adeferred%3A%29)，再核对 [Metal 推荐工作集](https://developer.apple.com/documentation/metal/mtldevice/recommendedmaxworkingsetsize) 与 [内存压力事件](https://developer.apple.com/documentation/dispatch/dispatch_source_type_memorypressure)。工作集是性能参考值。上述预算拒绝来自应用代码和本机日志。
+
 ## 2026-12-20 第二轮真人测试中的惯性间隔
 
 两轮记录中的惯性停顿都涉及原生位移如何分配到各次刷新。第一轮还发现过晚切换时替换动画会跳过尚未显示的位置。这是独立问题，沿用下节的修复。第二轮 9 个标记附近的惯性均走早切换，不能据此归因于晚切换或 DNG 解码。

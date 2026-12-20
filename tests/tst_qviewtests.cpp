@@ -369,9 +369,8 @@ private slots:
     void testHDRSettledSurfacePanAndRetarget_data();
     void testHDRSettledSurfacePanAndRetarget();
     void testHDRSettledSurfaceMatchesMetalPixels();
-    void testHDRSettledSurfaceReusesTextureBudget_data();
-    void testHDRSettledSurfaceReusesTextureBudget();
-    void testHDRPresentationBudgetIsBounded();
+    void testHDRSurfaceWithPreloadOccupancy_data();
+    void testHDRSurfaceWithPreloadOccupancy();
     void testHDRBrightnessWaitsForStableHeadroom();
     void testHDRBrightnessFollowsRisingHeadroom_data();
     void testHDRBrightnessFollowsRisingHeadroom();
@@ -630,6 +629,8 @@ private slots:
     void testTrackpadStart();
     void testTrackpadTrajectory_data();
     void testTrackpadTrajectory();
+    void testDualHDRInteraction_data();
+    void testDualHDRInteraction();
     void testInteractionFrames_data();
     void testInteractionFrames();
     void testGestureBursts_data();
@@ -3728,16 +3729,16 @@ void HDRPolicyTests::testHDRSettledSurfaceMatchesMetalPixels()
     }
 }
 
-void HDRPolicyTests::testHDRSettledSurfaceReusesTextureBudget_data()
+void HDRPolicyTests::testHDRSurfaceWithPreloadOccupancy_data()
 {
-    QTest::addColumn<bool>("needsVisibleAllowance");
-    QTest::newRow("soft-budget") << false;
-    QTest::newRow("visible-allowance") << true;
+    QTest::addColumn<bool>("exhausted");
+    QTest::newRow("available") << false;
+    QTest::newRow("above-former-presentation-limit") << true;
 }
 
-void HDRPolicyTests::testHDRSettledSurfaceReusesTextureBudget()
+void HDRPolicyTests::testHDRSurfaceWithPreloadOccupancy()
 {
-    QFETCH(bool, needsVisibleAllowance);
+    QFETCH(bool, exhausted);
     ScopedHDRTestDisplay display;
     const auto decoded = QVCocoaFunctions::readImageWithImageIO(
             QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg"), 512);
@@ -3745,49 +3746,36 @@ void HDRPolicyTests::testHDRSettledSurfaceReusesTextureBudget()
     QWidget viewport;
     viewport.resize(320, 160);
     QVERIFY(showActiveHDRTestViewport(viewport));
-    QVCocoaFunctions::HDRRenderer renderer(&viewport);
-    const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 160), QPointF(0, 160) };
-    QVERIFY(renderer.setImage(decoded.hdrImage));
-    renderer.render(viewport.size(), corners, 1.0);
-    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().firstFramePresented, 5000);
-    const auto prepared = renderer.diagnostics();
-    const auto textureBytes = prepared.persistentHDRSurfaceBytes;
-    const auto remaining = QvImage::speculativeHeadroom();
-    QVERIFY(textureBytes > 0 && remaining > textureBytes * 2);
-    const auto freeAfterInjection = needsVisibleAllowance ? textureBytes / 2 : textureBytes * 3 / 2;
-    const auto pressure = QvImage::reserveResources(remaining - freeAfterInjection, false);
-    QVERIFY(pressure);
-    QVERIFY(QvImage::speculativeHeadroom() < textureBytes * 2);
-    QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().persistentHDRSurfaceReady, 5000);
-    QCOMPARE(renderer.diagnostics().geometryGeneration, prepared.geometryGeneration);
-    QVERIFY(renderer.diagnostics().persistentHDRSurfaceBytes >= textureBytes);
-    if (needsVisibleAllowance) {
-        QCOMPARE(QvImage::speculativeHeadroom(), quint64(0));
-        QVERIFY(!QvImage::reserveResources(1, false));
-        const auto before = renderer.diagnostics();
+    const auto initial = QvImage::speculativeHeadroom();
+    QVERIFY(initial > 0);
+    {
+        // Account for another window without allocating several GiB in CI.
+        QvImage::ResourceReservation other;
+        if (exhausted) {
+            other = QvImage::reserveResources(initial + 512ULL * 1024 * 1024, true);
+            QVERIFY(other);
+            QVERIFY(!QvImage::reserveResources(1, false));
+        }
+        QVCocoaFunctions::HDRRenderer renderer(&viewport);
+        const auto state = [&] { return renderer.diagnostics(); };
+        const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 160),
+                                 QPointF(0, 160) };
+        QVERIFY(renderer.setImage(decoded.hdrImage));
+        renderer.render(viewport.size(), corners, 1.0);
+        QTRY_VERIFY_WITH_TIMEOUT(state().persistentHDRSurfaceReady, 5000);
+        const auto before = state();
+        QVERIFY(before.persistentHDRSurfaceBytes > 0);
+        if (exhausted)
+            QCOMPARE(QvImage::speculativeHeadroom(), quint64(0));
+        else
+            QVERIFY(initial - QvImage::speculativeHeadroom()
+                    >= 2 * before.persistentHDRSurfaceBytes);
         renderer.render(viewport.size(), corners.translated(7, 5), 1.0, true);
-        QCOMPARE(renderer.diagnostics().compositorGeometryUpdateCount,
-                 before.compositorGeometryUpdateCount + 1);
-        QCOMPARE(renderer.diagnostics().presentedFrameCount, before.presentedFrameCount);
-    } else {
-        QVERIFY(QvImage::speculativeHeadroom() >= textureBytes / 4);
+        QCOMPARE(state().compositorGeometryUpdateCount, before.compositorGeometryUpdateCount + 1);
+        QCOMPARE(state().submittedFrameCount, before.submittedFrameCount);
+        QCOMPARE(state().geometryGeneration, before.geometryGeneration);
     }
-}
-
-void HDRPolicyTests::testHDRPresentationBudgetIsBounded()
-{
-    const auto soft = QvImage::speculativeHeadroom();
-    const auto visible = QvImage::presentationHeadroom();
-    QVERIFY(visible > soft);
-    QVERIFY(visible - soft <= 256ULL * 1024 * 1024);
-    auto lease = QvImage::reservePresentationResources(visible);
-    QVERIFY(lease);
-    QCOMPARE(QvImage::presentationHeadroom(), quint64(0));
-    QVERIFY(!QvImage::reservePresentationResources(1));
-    QVERIFY(!QvImage::reserveResources(1, false));
-    lease.reset();
-    QCOMPARE(QvImage::presentationHeadroom(), visible);
-    QVERIFY(QvImage::reservePresentationResources(1));
+    QTRY_COMPARE_WITH_TIMEOUT(QvImage::speculativeHeadroom(), initial, 3000);
 }
 
 void HDRPolicyTests::testHDRBrightnessWaitsForStableHeadroom()

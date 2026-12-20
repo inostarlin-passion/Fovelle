@@ -89,10 +89,6 @@ static void checkInteractionFrames(MainWindow &window, QVGraphicsView &view, con
 {
     const bool native = backend == "sdr" || backend == "hdr";
     const auto state = [&] { return view.nativePresentation().nativeMetalRendererDiagnostics(); };
-    if (native)
-        QTRY_VERIFY_WITH_TIMEOUT(backend == "hdr" ? state().persistentHDRSurfaceReady
-                                                  : state().usesPersistentSDRTileSurface,
-                                 5000);
     const bool paced = qEnvironmentVariableIsSet("FOVELLE_MEASURE_FRAMES");
     std::unique_ptr<PerformanceDisplayProbe> display;
     if (paced) {
@@ -192,34 +188,110 @@ static void checkInteractionFrames(MainWindow &window, QVGraphicsView &view, con
     }
     QCOMPARE(late, 0);
     QCOMPARE(extra, 0);
-    if (native) {
-        // Missing EndNativeGesture must not leave the Qt proxy suspended.
-        QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
-        QVERIFY(sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, 0.01));
-        QVERIFY(!view.viewport()->updatesEnabled());
-        QTRY_VERIFY_WITH_TIMEOUT(view.viewport()->updatesEnabled(), 1000);
-        QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
+}
 
-        // A suspension owned by the window must survive the gesture.
-        view.viewport()->setUpdatesEnabled(false);
-        QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
-        QVERIFY(sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, 0.01));
-        QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
-        QVERIFY(!view.viewport()->updatesEnabled());
-        view.viewport()->setUpdatesEnabled(true);
+static void checkPinchProxy(QVGraphicsView &view, QPoint pivot)
+{
+    // Missing EndNativeGesture must not leave the Qt proxy suspended.
+    QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
+    QVERIFY(sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, 0.01));
+    QVERIFY(!view.viewport()->updatesEnabled());
+    QTRY_VERIFY_WITH_TIMEOUT(view.viewport()->updatesEnabled(), 1000);
+    QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
 
-        // Image replacement can interrupt a pinch before EndNativeGesture.
-        QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
-        QVERIFY(sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, 0.01));
-        QVERIFY(!view.viewport()->updatesEnabled());
-        QImage replacement(320, 240, QImage::Format_RGB32);
-        replacement.fill(Qt::green);
-        QMimeData data;
-        data.setImageData(replacement);
-        QVERIFY(view.loadMimeData(&data));
-        QVERIFY(view.viewport()->updatesEnabled());
-        QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
-    }
+    // A suspension owned by the window must survive the gesture.
+    view.viewport()->setUpdatesEnabled(false);
+    QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
+    QVERIFY(sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, 0.01));
+    QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
+    QVERIFY(!view.viewport()->updatesEnabled());
+    view.viewport()->setUpdatesEnabled(true);
+
+    // Image replacement can interrupt a pinch before EndNativeGesture.
+    QVERIFY(sendNativeGesture(&view, Qt::BeginNativeGesture, pivot));
+    QVERIFY(sendNativeGesture(&view, Qt::ZoomNativeGesture, pivot, 0.01));
+    QVERIFY(!view.viewport()->updatesEnabled());
+    QImage replacement(320, 240, QImage::Format_RGB32);
+    replacement.fill(Qt::green);
+    QMimeData data;
+    data.setImageData(replacement);
+    QVERIFY(view.loadMimeData(&data));
+    QVERIFY(view.viewport()->updatesEnabled());
+    QVERIFY(sendNativeGesture(&view, Qt::EndNativeGesture, pivot));
+}
+
+void WindowBehaviorTests::testDualHDRInteraction_data()
+{
+    QTest::addColumn<bool>("activateFirst");
+    QTest::newRow("dng") << false;
+    QTest::newRow("jpeg-reactivated") << true;
+}
+
+void WindowBehaviorTests::testDualHDRInteraction()
+{
+    QFETCH(bool, activateFirst);
+    ScopedHDRTestDisplay display;
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "thumbnailhoverenabled", false },
+              { "navresetszoom", true },
+              { "onetoonepixelsizing", false } });
+    MainWindow jpeg, raw;
+    const auto open = [](MainWindow &window, const QString &path) {
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.showMaximized();
+        QVERIFY(showActiveHDRTestViewport(window));
+        window.openFile(path);
+        QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 15000);
+        auto *view = window.findChild<QVGraphicsView *>();
+        QVERIFY(view && view->getCurrentFileDetails().isNativeHDRLoaded);
+        QTRY_COMPARE_WITH_TIMEOUT(view->viewportUpdateMode(), QGraphicsView::NoViewportUpdate,
+                                  5000);
+    };
+    open(jpeg,
+         qEnvironmentVariable(
+                 "FOVELLE_HDR_JPEG_SAMPLE",
+                 QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg")));
+    if (QTest::currentTestFailed())
+        return;
+    open(raw,
+         qEnvironmentVariable("FOVELLE_HDR_RAW_SAMPLE",
+                              QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/bayer.dng")));
+    if (QTest::currentTestFailed())
+        return;
+    MainWindow &front = activateFirst ? jpeg : raw;
+    auto *view = front.findChild<QVGraphicsView *>();
+    auto *other = (activateFirst ? raw : jpeg).findChild<QVGraphicsView *>();
+    const auto state = [&] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
+    const auto background = [&] {
+        return other->nativePresentation().nativeMetalRendererDiagnostics();
+    };
+    QVERIFY(showActiveHDRTestViewport(front));
+    QTRY_VERIFY_WITH_TIMEOUT(
+            state().presentationActiveRequested && !background().presentationActiveRequested, 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(state().presentedHDRBlend, 1.0F, 6000);
+    QCOMPARE(state().isRaw, !activateFirst);
+    QVERIFY(state().usesRGBA16Float && state().presentedHeadroom > 1);
+    view->zoomAbsolute(view->getCurrentFileDetails().loadedPixmapSize.width() < 1024 ? 24.0 : 1.0,
+                       Qv::CalculateViewportCenterPos);
+    for (auto *bar : { view->horizontalScrollBar(), view->verticalScrollBar() })
+        bar->setValue((bar->minimum() + bar->maximum()) / 2);
+    // Collect measurements even on a baseline that never reaches the fast path.
+    const bool ready = QTest::qWaitFor([&] { return state().persistentHDRSurfaceReady; }, 4000);
+    QTest::qWait(200);
+    const auto before = state();
+    const auto otherTransform = other->viewportTransform();
+    checkInteractionFrames(front, *view, "hdr", view->viewport()->rect().center());
+    QVERIFY(ready);
+    QCOMPARE(state().submittedFrameCount, before.submittedFrameCount);
+    QCOMPARE(state().geometryGeneration, before.geometryGeneration);
+    QCOMPARE(other->viewportTransform(), otherTransform);
+    QTRY_VERIFY_WITH_TIMEOUT(background().persistentHDRSurfaceReady, 5000);
+    QCOMPARE(background().presentedHDRBlend, 0.0F);
+    QCOMPARE(background().layerContentsHeadroom, 1.0F);
+    const auto cached = background().compositorGeometryUpdateCount;
+    other->zoomRelative(1.5, Qv::CalculateViewportCenterPos);
+    QCOMPARE(background().compositorGeometryUpdateCount, cached + 1);
 }
 
 void WindowBehaviorTests::testInteractionFrames_data()
@@ -543,8 +615,16 @@ static void runGestureCase(const QString &backend, GestureCase mode)
     QVERIFY(sendNativeGesture(view, Qt::ZoomNativeGesture, pivot, 0.01));
     QVERIFY(sendNativeGesture(view, Qt::EndNativeGesture, pivot));
     QTest::qWait(150);
-    if (frames)
-        return checkInteractionFrames(window, *view, backend, pivot);
+    if (frames) {
+        if (native)
+            QTRY_VERIFY_WITH_TIMEOUT(backend == "hdr" ? state().persistentHDRSurfaceReady
+                                                      : state().usesPersistentSDRTileSurface,
+                                     5000);
+        checkInteractionFrames(window, *view, backend, pivot);
+        if (native && !QTest::currentTestFailed())
+            checkPinchProxy(*view, pivot);
+        return;
+    }
     InteractionPaintCounter counter;
     view->viewport()->installEventFilter(&counter);
     const auto idle =

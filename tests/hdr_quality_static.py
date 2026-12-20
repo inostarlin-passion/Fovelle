@@ -551,38 +551,40 @@ def main() -> int:
             and "[renderContext render:encodedSource" in render_to_drawable
         ),
     })
+    presentation = (repo / "src/nativeimagepresentation.cpp").read_text(encoding="utf-8")
     case("ST-HDR-PERSISTENT-COMPOSITOR-FAST-PATH", {
         "full_hdr_surface_is_materialized_off_main_thread": (
             "com.fovelle.hdr-persistent-surface" in renderer
-            and "createCGImage:source" in renderer
+            and "createCGImage:mapped" in renderer
             and "format:kCIFormatRGBAh" in renderer
             and "deferred:NO" in renderer
         ),
-        "persistent_surface_allocation_is_bounded": (
-            "maximumPersistentBytes = 512ULL * 1024ULL * 1024ULL" in renderer
+        "persistent_surface_uses_visible_accounting_and_checks_dimensions": (
+            "reserveResources(cacheBytes, true)" in renderer
+            and "reserveResources(cacheBytes, false)" not in renderer
             and "width > 16384" in renderer
             and "height > 16384" in renderer
         ),
         "interaction_changes_only_compositor_geometry": (
             "if (persistentSurfaceReady)" in render_entry
-            and "updatePersistentSurfaceGeometry(viewportSize, corners)" in render_entry
+            and "updatePersistentSurfaceGeometry(viewportSize, corners, geometryGeneration, pan)" in render_entry
             and "persistentImageLayer.affineTransform = transform" in renderer
             and "setDisplayLinkPaused(true);" in render_entry
         ),
         "metal_fallback_is_hidden_atomically": (
-            "persistentImageLayer.contents = reinterpret_cast<id>(surface)" in renderer
+            "persistentImageLayer.contents = reinterpret_cast<id>(persistentImage)" in renderer
             and "metalLayer.hidden = YES" in renderer
             and "[CATransaction setDisableActions:YES]" in renderer
         ),
         "hidden_qt_backing_store_is_parked": (
-            "setViewportUpdateMode(QGraphicsView::NoViewportUpdate)" in view
-            and "setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate)" in view
+            "setViewportUpdateMode(QGraphicsView::NoViewportUpdate)" in presentation
+            and "setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate)" in presentation
         ),
         "focused_120hz_probe_is_observable": (
             "FOVELLE_HDR_TEST_120HZ_INTERACTION" in view
             and '"FOVELLE_HDR_120HZ"' in view
             and 'QStringLiteral("compositor_updates")' in view
-            and 'QStringLiteral("metal_presents")' in view
+            and 'QStringLiteral("presentation_updates")' in view
         ),
     })
     case("ST-HDR-PRESENTATION-TELEMETRY", {
