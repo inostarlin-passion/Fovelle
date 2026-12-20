@@ -739,7 +739,12 @@ bool dropConversionSources(QDialog *panel, const QStringList &paths)
         urls.append(QUrl::fromLocalFile(path));
     QMimeData files;
     files.setUrls(urls);
-    QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &files, Qt::LeftButton, Qt::NoModifier);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    const QPointF dropPoint(5, 5);
+#else
+    const QPoint dropPoint(5, 5);
+#endif
+    QDragEnterEvent enter(dropPoint, Qt::CopyAction, &files, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(panel, &enter);
     if (!enter.isAccepted())
         return false;
