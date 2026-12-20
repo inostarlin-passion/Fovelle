@@ -435,25 +435,53 @@ static void runGestureCase(const QString &backend, GestureCase mode)
         };
         QVERIFY(TrackpadStart::run(*view, backend, submitted));
         if (native) {
-            // Cross both the former three-tick limit and the 50 ms watchdog.
+            // The host may resume the test after the entire 100 ms handoff.
+            // Observe the first actual pause, including a premature pause
+            // followed by a wake, instead of inferring its time from a poll.
+            const auto *clock = window.findChild<CocoaPanClock *>(Qt::FindDirectChildrenOnly);
+            QVERIFY(clock);
+            QElapsedTimer gap;
+            qint64 parkedAt = -1;
+            QObject observer;
+            QObject::connect(clock, &CocoaPanClock::parked, &observer, [&] {
+                if (parkedAt < 0)
+                    parkedAt = gap.elapsed();
+            });
+            const auto startGap = [&] {
+                parkedAt = -1;
+                gap.start();
+            };
+            const auto stayedWarm = [&](int ms) {
+                qInfo() << "PAN_HANDOFF" << ms << gap.elapsed() << parkedAt
+                        << clock->watchdogInterval();
+                return parkedAt < 0 ? clock->running() : parkedAt >= ms;
+            };
             const auto start = bounds();
             const auto writes = state().compositorGeometryUpdateCount;
+            startGap();
             QVERIFY(sendBoundary(port, ScrollBoundary::MayBegin));
+            QVERIFY(clock->running());
+            QCOMPARE(clock->watchdogInterval(), 100);
             TrackpadStart::dispatchFor(70);
-            QVERIFY(state().panClockRunning);
+            QVERIFY(stayedWarm(70));
             QCOMPARE(state().compositorGeometryUpdateCount, writes);
+            startGap();
             QVERIFY(sendScrollSample(port, tail * 8, Qt::ScrollBegin));
             QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+            QCOMPARE(clock->watchdogInterval(), 50);
             TrackpadStart::dispatchFor(75);
-            QVERIFY(state().panClockRunning);
+            QTRY_VERIFY_WITH_TIMEOUT(!state().panFramePending, 500);
+            QVERIFY(stayedWarm(75));
             QCOMPARE(bounds(), start.translated(tail * 8));
             QCOMPARE(state().compositorGeometryUpdateCount, writes + 1);
+            startGap();
             QVERIFY(sendBoundary(port, ScrollBoundary::MomentumBegin, tail * 4));
             QCOMPARE(itemBounds(), start.translated(tail * 12));
             QVERIFY(state().panFramePending);
+            QCOMPARE(clock->watchdogInterval(), 50);
             TrackpadStart::dispatchFor(65);
-            QVERIFY(!state().panFramePending);
-            QVERIFY(state().panClockRunning);
+            QTRY_VERIFY_WITH_TIMEOUT(!state().panFramePending, 500);
+            QVERIFY(stayedWarm(65));
             QCOMPARE(bounds(), start.translated(tail * 12));
             QCOMPARE(state().compositorGeometryUpdateCount, writes + 2);
             QVERIFY(sendScrollSample(port, tail * 2, Qt::ScrollMomentum));
@@ -466,15 +494,18 @@ static void runGestureCase(const QString &backend, GestureCase mode)
             // Simulate a stalled main loop crossing the pending timeout.
             // Draining the last move must preserve the remaining handoff time.
             const auto beforeStall = state();
+            startGap();
             QVERIFY(sendScrollSample(port, -tail, Qt::ScrollBegin));
             QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+            QCOMPARE(clock->watchdogInterval(), 50);
             QTest::qSleep(60);
             TrackpadStart::dispatchFor(15);
-            QVERIFY(state().panClockRunning);
-            QVERIFY(!state().panFramePending);
+            QTRY_VERIFY_WITH_TIMEOUT(!state().panFramePending, 500);
+            QVERIFY(stayedWarm(75));
+            QVERIFY(clock->watchdogInterval() <= 40);
             QCOMPARE(bounds(), beforeStall.submittedImageBounds.translated(-tail));
-            TrackpadStart::dispatchFor(45);
-            QVERIFY(!state().panClockRunning);
+            QTRY_VERIFY_WITH_TIMEOUT(!state().panClockRunning, 500);
+            QVERIFY(parkedAt >= 99);
             QCOMPARE(state().compositorGeometryUpdateCount,
                      beforeStall.compositorGeometryUpdateCount + 1);
 

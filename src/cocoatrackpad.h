@@ -40,13 +40,18 @@ public:
     explicit CocoaPanClock(QWidget *window);
     ~CocoaPanClock() override;
     bool running() const;
+    int watchdogInterval() const { return watchdog.isActive() ? watchdog.interval() : 0; }
     void wake();
     void request(NativeImagePresentation *pane);
+
+signals:
+    void parked();
 
 private:
     friend class NativeImagePresentation;
     friend class CocoaTrackpad;
     bool hasPending();
+    void park();
     void tick();
     void schedule(bool onTick = false);
     bool recoverRefresh();

@@ -63,7 +63,7 @@ CocoaPanClock::CocoaPanClock(QWidget *window) : QObject(window)
         refreshCheck.stop();
         timing.reset();
         if (!hasPending())
-            link.paused = YES;
+            park();
         else
             drain();
     });
@@ -78,6 +78,13 @@ CocoaPanClock::~CocoaPanClock()
 bool CocoaPanClock::running() const
 {
     return link && !link.paused;
+}
+
+void CocoaPanClock::park()
+{
+    watchdog.stop();
+    link.paused = YES;
+    emit parked();
 }
 
 bool CocoaPanClock::hasPending()
@@ -227,7 +234,7 @@ void CocoaPanClock::drain(double switchTime)
     if (remaining > 0)
         watchdog.start(remaining);
     else
-        link.paused = YES;
+        park();
     const auto panes = std::exchange(pending, { });
     bool updated = false;
     [CATransaction begin];
