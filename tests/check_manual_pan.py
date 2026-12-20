@@ -36,20 +36,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=Path(
         "build/tests/FovellePanTest.app/Contents/MacOS/FovellePanTest"))
-    parser.add_argument("--image", type=Path, help="default is the test app's Downloads JPEG")
+    parser.add_argument("--image", type=Path, help="override the test app's default 2.DNG")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         cmd = [str(args.binary.resolve()), "--output", tmp]
         if args.image:
             cmd.extend(["--image", str(args.image.resolve())])
-        for bad in ("0", "121"):
+        for bad in ("0", "181"):
             assert subprocess.run(cmd + ["--seconds", bad], timeout=5,
                                   stdout=subprocess.DEVNULL).returncode == 2
         assert not list(Path(tmp).iterdir())
         subprocess.run(cmd + ["--self-test"], timeout=15, check=True)
         folder, = Path(tmp).glob("synthetic-*")
         meta, rows = check_files(folder)
-        assert meta["synthetic"] and meta["reason"] == "closed" and meta["limit_seconds"] == 120
+        assert meta["synthetic"] and meta["reason"] == "closed" and meta["limit_seconds"] == 180
+        assert meta["image"] == (args.image.name if args.image else "2.DNG")
+        if not args.image:
+            assert meta["backend"] == "HDR" and (meta["width"], meta["height"]) == (8064, 6048)
+            assert meta["hdr_surface_ready_ms"] < next(r["ms"] for r in rows if r["kind"] == "input")
         assert meta["finger_events"] == meta["momentum_events"] == 8
         assert meta["finger_writes"] and meta["momentum_writes"] and meta["handoffs"] == 1
         assert meta["zoom_changes"] and len(meta["markers_ms"]) == 1

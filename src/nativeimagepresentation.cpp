@@ -305,7 +305,7 @@ bool NativeImagePresentation::canPacePan() const
             && !view.getCurrentFileDetails().isMovieLoaded && renderer && renderer->canPacePan();
 }
 
-void NativeImagePresentation::submitInteractionGeometry(CocoaPanClock *clock)
+void NativeImagePresentation::submitInteractionGeometry(CocoaPanClock *clock, QPointF move)
 {
     // Scrollbars and scaling share a zero timer. Consume it only after both
     // axes and the zoom anchor are final, in time for this run-loop commit.
@@ -318,6 +318,12 @@ void NativeImagePresentation::submitInteractionGeometry(CocoaPanClock *clock)
             clock->wake();
         if (clock->running()) {
             ++panFrameRequests;
+            // A lift and the first inertial packet can share this write.
+            // Keep the actual, clipped finger movement separately per pane.
+            if (!panFramePending || panClock != clock)
+                pendingFingerDelta = { };
+            if (!clock->eventSample.momentum)
+                pendingFingerDelta += move;
             panClock = clock;
             panFramePending = true;
             // The window coalesces panes and tickets, but needs the latest

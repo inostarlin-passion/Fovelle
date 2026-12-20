@@ -42,6 +42,7 @@ private:
 
     QPointer<CocoaPanClock> panClock;
     bool panFramePending = false;
+    QPointF pendingFingerDelta;
     quint64 panFrameRequests = 0;
     bool canPacePan() const;
 
@@ -64,7 +65,7 @@ private:
     void stageHDRGeometry(const QSize &viewportSize, const QPolygonF &imageCorners);
     void updateHDRRenderer(PanFrame pan = { });
     void requestHDRRendererUpdate();
-    void submitInteractionGeometry(CocoaPanClock *clock = nullptr);
+    void submitInteractionGeometry(CocoaPanClock *clock = nullptr, QPointF move = { });
     void pauseProxyForPinch();
     void resumeProxyAfterPinch();
     void logHDRState(const char *phase) const;

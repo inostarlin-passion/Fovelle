@@ -1780,7 +1780,7 @@ QPointF QVGraphicsView::moveForPan(QPointF delta, CocoaPanClock *clock)
     // A fractional-only move has no scrollbar signal, but updatePanOffset
     // also arms the shared geometry request. Schedule once after both axes.
     if (!used.isNull() && presentation->hdrActivationCompleted)
-        presentation->submitInteractionGeometry(clock);
+        presentation->submitInteractionGeometry(clock, { -used.x() * getRtlFlip(), -used.y() });
     if (tracePan())
         qInfo() << qSetRealNumberPrecision(16) << "FOVELLE_PAN" << this << "input=" << delta
                 << "used=" << used << "position=" << scrollHelper->visualPosition()

@@ -6,12 +6,13 @@
 #include <vector>
 
 // The boundary uses media time. AppKit stamps are only compared with
-// other AppKit stamps from the same momentum stream.
+// other AppKit stamps, including the last moving finger at lift-off.
 struct PanFrame
 {
     double boundary = 0, period = 0;
     double stamp = 0, firstStamp = 0;
     bool beginsMomentum = false, endsMomentum = false;
+    QPointF fingerDelta = { };
 };
 
 // Each image layer owns its history. The view and the model layer always
@@ -29,8 +30,7 @@ public:
     {
         poses.clear();
         last = { };
-        resampling = false;
-        tailStride = 0;
+        restart({ });
     }
 
     const std::vector<Pose> &update(double now, PanFrame frame, QPointF previous, QPointF next)
@@ -57,10 +57,12 @@ public:
             while (poses.size() > 1 && poses.back().time >= first - frame.period / 32)
                 poses.pop_back();
         }
-        const QPointF from = poses.back().position;
+        // Consume the entire finger portion on its original boundary. Only
+        // the known inertial part of a shared lift can span more refreshes.
+        const QPointF from = poses.back().position + frame.fingerDelta;
         for (int i = 0; i + 1 < span.count; ++i) {
             const double t = double(i + 1) / span.count;
-            const double fraction = span.ease ? t * (2 - t) : t;
+            const double fraction = span.count == 2 ? span.weight : span.ease ? t * (2 - t) : t;
             poses.push_back({ first + i * frame.period, from + (next - from) * fraction });
         }
         // Assign the exact endpoint rather than accumulating rounded steps.
@@ -75,55 +77,139 @@ private:
     {
         int offset = 0, count = 1;
         bool ease = false;
+        double weight = .5;
     };
 
-    Span schedule(PanFrame frame, double end, QPointF delta)
+    // While packets alternate between one and two refreshes, consume
+    // slightly more than half the pending distance on every regular turn.
+    // This leaves less than one step in reserve at a constant speed.
+    static constexpr double regularWeight = .55;
+    static constexpr double recoveryStep = .05;
+    static constexpr int maxTail = 8;
+
+    void restart(QPointF delta)
+    {
+        blend = 1;
+        holdUntil = 0;
+        tailStride = 0;
+        peak = { std::abs(delta.x()), std::abs(delta.y()) };
+    }
+
+    void burst(double boundary)
+    {
+        // A quarter second without another burst starts a gradual return
+        // to direct presentation. Never drop the remaining distance at once.
+        holdUntil = boundary + .25;
+        blend = regularWeight;
+    }
+
+    static double extent(QPointF step) { return std::max(std::abs(step.x()), std::abs(step.y())); }
+
+    static bool aligned(QPointF a, QPointF b) { return a.x() * b.x() >= 0 && a.y() * b.y() >= 0; }
+
+    Span lift(const PanFrame &frame, QPointF delta)
     {
         const auto period = frame.period;
+        if (frame.beginsMomentum && last.stamp == 0 && std::abs(last.period - period) < period / 32
+            && std::abs(frame.boundary - last.boundary - period) < period / 32) {
+            if (!frame.fingerDelta.isNull()) {
+                const auto inertia = delta - frame.fingerDelta;
+                if (!aligned(inertia, frame.fingerDelta) || inertia.isNull())
+                    return { };
+                burst(frame.boundary);
+                // The finger already accounts for part of the first step.
+                return { 0, 2, false, 1. / 3 };
+            }
+            // A longer source interval can fit into a single display turn.
+            // On an accelerating lift, split just the first inertial step
+            // and start recovering immediately unless a burst follows.
+            const double interval = (frame.stamp - last.firstStamp) / period;
+            if (frame.stamp == frame.firstStamp && last.firstStamp > 0 && interval > 1 + 1. / 16
+                && interval < 1.5 && extent(delta) > extent(lastDelta) && aligned(delta, lastDelta)
+                && QPointF::dotProduct(delta, lastDelta) > 0) {
+                blend = 1 - regularWeight;
+                return { 0, 2, false, regularWeight };
+            }
+        }
+        // Two distinct momentum events can share a write even when their
+        // source timestamps are less than one refresh apart.
+        if (frame.firstStamp > 0 && frame.firstStamp < frame.stamp) {
+            const double span = (frame.stamp - frame.firstStamp) / period;
+            if (span >= .25 && span < 2.5) {
+                burst(frame.boundary);
+                return { 0, 1 + std::max(1, int(std::round(span))) };
+            }
+        }
+        return { };
+    }
+
+    Span schedule(const PanFrame &frame, double end, QPointF delta)
+    {
+        const auto period = frame.period;
+        const double step = extent(delta);
         const bool valid = frame.stamp > 0 && std::isfinite(frame.stamp) && period > 0;
         const bool continuing = valid && !frame.beginsMomentum && !last.endsMomentum
                 && last.stamp > 0 && frame.stamp > last.stamp
                 && std::abs(last.period - period) < period / 32 && frame.boundary > last.boundary
-                && delta.x() * lastDelta.x() >= 0 && delta.y() * lastDelta.y() >= 0;
+                && aligned(delta, lastDelta);
         if (!continuing || frame.endsMomentum) {
-            resampling = false;
-            tailStride = 0;
-            // Multiple momentum events can arrive together at lift-off.
-            if (valid && !frame.endsMomentum && frame.firstStamp > 0
-                && frame.firstStamp < frame.stamp) {
-                const double span = (frame.stamp - frame.firstStamp) / period;
-                if (span >= .75 && span < 2.5) {
-                    resampling = true;
-                    return { 0, 1 + int(std::round(span)) };
-                }
-            }
-            return { };
+            restart(delta);
+            return valid && !frame.endsMomentum ? lift(frame, delta) : Span{ };
         }
 
         const double elapsed = (frame.stamp - last.stamp) / period;
         const double remaining = std::round((end - frame.boundary) / period);
-        if (elapsed < .5 || elapsed > 8.5 || remaining < -8) {
-            resampling = false;
-            tailStride = 0;
+        // The longest possible arc has already run its course.
+        if (elapsed < .5 || elapsed >= maxTail - .5 || remaining < -maxTail) {
+            restart(delta);
             return { };
         }
 
-        // When an irregular stream tapers to isolated one-point moves,
-        // decelerate toward the known endpoint, never extrapolate past it.
-        // Constant deceleration stops after twice the measured travel time.
-        if (resampling && elapsed > 1.25 && std::abs(delta.x()) <= 1 && std::abs(delta.y()) <= 1) {
-            tailStride = std::max(tailStride, int(std::round(elapsed)));
-            return { 0, std::min(2 * tailStride, 8), true };
+        // Near rest, AppKit goes from unit steps every refresh to packets
+        // several refreshes apart, even after a perfectly regular stream.
+        // Only ease a decelerating, quantized tail or an already sparse
+        // stream. A new packet always replaces the unused part of the arc.
+        peak = { std::max(peak.x(), std::abs(delta.x())), std::max(peak.y(), std::abs(delta.y())) };
+        const bool resampling = holdUntil > 0;
+        const bool taper = extent(peak) >= 8 && step <= 2 && extent(lastDelta) <= 2
+                && delta.x() == std::trunc(delta.x()) && delta.y() == std::trunc(delta.y());
+        if (taper || (resampling && elapsed > 1.25 && step <= 1) || (tailStride && step <= 4)) {
+            tailStride = std::max({ 2, tailStride, int(std::round(elapsed)) });
+            // The other axis may be clamped, hiding intermediate packets.
+            if (step == 1 && elapsed > 1.5
+                && ((delta.x() == 0 && peak.x() > 0) || (delta.y() == 0 && peak.y() > 0)))
+                tailStride = std::max(tailStride, 4);
+            return { 0, std::min(2 * tailStride, maxTail), true };
         }
         tailStride = 0;
 
-        // A burst spanning multiple refreshes can cover an empty turn.
-        // Limit lookahead to two received steps. Steady input (including
-        // 60 Hz on a 120 Hz display) gets no additional frame of latency.
+        // Sometimes the large packet arrives *before* a missed turn.
+        // Its source interval and displacement must both grow. A regular
+        // 60 Hz stream on a 120 Hz display never meets this condition.
+        if (remaining >= -1 && elapsed >= 1.25 && elapsed < 1.75
+            && step > 1.5 * extent(lastDelta)) {
+            if (last.beginsMomentum && blend < .5 && remaining == -1) {
+                // Limit acceleration out of the shorter half of the lift.
+                const auto weight = std::min(.5, 1.4 * blend * extent(lastDelta) / step);
+                blend = weight + recoveryStep;
+                return { 0, 2, false, weight };
+            }
+            return { 0, 2 };
+        }
+        if (remaining == 0 && elapsed < 1.5) {
+            if (blend >= 1)
+                return { };
+            const double weight = blend;
+            if (frame.boundary > holdUntil || blend < regularWeight)
+                blend = std::min(1., blend + recoveryStep);
+            return { 0, 2, false, weight };
+        }
+        // Keep at most two received steps in flight during rapid motion.
         if (remaining > 1 || elapsed >= 3.5 || (!resampling && elapsed < 1.75))
             return { };
         const int lead = int(std::clamp(remaining + std::round(elapsed), 0., 2.));
-        resampling |= lead > 0;
+        if (lead > 0)
+            burst(frame.boundary);
         const int offset = std::min(lead, int(std::max(0., remaining + 1)));
         return { offset, lead - offset + 1 };
     }
@@ -131,6 +217,7 @@ private:
     std::vector<Pose> poses;
     PanFrame last;
     QPointF lastDelta;
-    bool resampling = false;
+    double blend = 1, holdUntil = 0;
     int tailStride = 0;
+    QPointF peak;
 };

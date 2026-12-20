@@ -236,7 +236,7 @@ void CocoaPanClock::drain(double switchTime)
         if (pane && pane->panClock == this && pane->panFramePending) {
             pane->updateHDRRenderer({ switchTime, lastPeriod, pendingSample.stamp,
                                       pendingSample.firstStamp, pendingSample.beginsMomentum,
-                                      pendingSample.endsMomentum });
+                                      pendingSample.endsMomentum, pane->pendingFingerDelta });
             updated = true;
         }
     }
@@ -388,7 +388,7 @@ bool CocoaTrackpad::handle(NSEvent *event)
                     clock->wake();
                 if (clock) {
                     const double stamp = inertia ? event.timestamp : 0;
-                    clock->eventSample = { arrival, int(momentum), stamp, stamp,
+                    clock->eventSample = { arrival, int(momentum), stamp, event.timestamp,
                                            momentum == NSEventPhaseBegan };
                 }
                 target->trackpadPan(delta, shift, clock);

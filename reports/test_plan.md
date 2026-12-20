@@ -1,5 +1,29 @@
 # 触控板平移测试方案
 
+## 2026-12-20 17:17 DNG 惯性回放
+
+**目标和约束**　用第二次真人采集定位并修复触控板惯性的停顿和跨步。保留手指响应、原生双轴位移、边界约束及当前刷新节奏。禁止外推、统一推迟一帧或启用 Instruments。原始数据只读，自动回放写到构建目录。
+
+**验收**
+
+1. 以手指 Began 分段，保留没有惯性的第 156 段的编号。核对标记前最近已开始的 9 段，以及 118、169、185、62、131、132、133、172。核对原始时间差、两轴、阶段、倍率、起点和终点。第 119 段完全受限的三包不能产生写入，第 131 段沿右边缘移动。
+2. 先从重复画面经计划切换、几何写入追溯到输入时间和实际分派，再把原输入送入相同调度器检查每个刷新位置。离线分别走 D + 0.5T、D + 1.5T，每种检查四种事务到达顺序。逐点一致，无重复或倒退，有长间隔的轨迹首 500 ms 相邻步长之比小于 1.5。实际末帧精确落在原生终点。另测同轮抬手、重新接触、反向、恢复稳定、60/120/240 Hz 和小数输入。
+3. 将整份真人时间线作为可选第二个参数，使用每次有效写入的实际时间、坐标与切换时段复算，统计每段第一次至最后一次惯性写入间的位置重复。单独报告最后一次写入后尚余的插值周期。此项用于 120 Hz 的单窗记录，不能测量物理面板。
+4. 前台回放串行运行。DNG 抽取 17 段并将第 114 段再走一次晚切换。每个刷新位置应有且只有一个对应的变化样本，哈希不能重复，早晚对照的初图及过程摘要逐个相等。缺样独立记为失败，不能用邻帧或另一次运行补齐。第 169、185 段的空结束包落在末次移动的下一个周期，包含这个收尾位置。
+5. DNG 的自动回放在 HDR 表面就绪后先用纵向滚动条移回记录起点，再静置至少四个刷新周期。准备阶段不产生触控板输入，所有正式事件沿原始时间轴运行。真人模式没有预滚动。JPEG 的 5 段 6 个用例仍按下节执行。
+
+在原 120 Hz 屏幕和原窗口尺寸运行，保持窗口无遮挡。命令中的最后两行分别采集屏幕中央和独立窗口。
+
+```sh
+session="$HOME/Downloads/Fovelle-Pan-Tests/pan-20261220-171730-465-89275"
+dng="/Volumes/CRYSTAL/仓库/Fovelle App/hdr_test/2.DNG"
+cmake --build build --target Fovelle FovellePanTest fovelle_pan_motion_tests fovelle_pan_timing_tests fovelle_tests -j 8
+ctest --test-dir build --output-on-failure -R 'FovellePan(Timing|Motion)'
+build/tests/fovelle_pan_motion_tests tests/data/pan "$session/timeline.jsonl"
+python3 -u tests/check_pan_replay.py --session "$session" --dng "$dng" --display-sample
+python3 -u tests/check_pan_replay.py --session "$session" --dng "$dng"
+```
+
 ## 第 101、102 段惯性与独立晚切换回归
 
 使用 2026-12-20 15:27 真人记录，原始会话只读。先运行确定性测试，再在 macOS 120 Hz 前台串行运行窗口采样，保持指定 JPEG 和原显示比例。不启用 Instruments。
@@ -37,12 +61,16 @@ python3 tests/check_pan_pacing.py
 open -n build/tests/FovellePanTest.app
 ```
 
-默认打开 `~/Downloads/HZuOutKaMAAHTUC.jpeg`，居中并放大至两轴都能移动。可自由平移、快速松手、反向和捏合缩放。感觉卡顿时可轻按一次 **M**，允许多次标记。按 **⌘W** 或点红色关闭按钮结束。窗口启动满 120 秒自动结束，操作不会延长时限。每次结果独立保存在 `~/Downloads/Fovelle-Pan-Tests/pan-日期-时间-毫秒-进程号/`。采集期间数据暂存在内存，正常结束后写文件，强制杀进程会丢失这次记录。
+请先接入 CRYSTAL。程序默认打开 `/Volumes/CRYSTAL/仓库/Fovelle App/hdr_test/2.DNG`，居中并放大至两轴都能移动。等标题从「正在准备 HDR」变为「平移测试」后，可自由平移、快速松手、反向和捏合缩放。感觉卡顿时轻按一次 **M**，允许多次标记。
+
+按 **⌘W** 或点红色关闭按钮提前结束。程序从窗口启动计时，满 **3 分钟（180 秒）** 自动结束，操作不会延长时限。系统忙碌时定时回调可能稍晚。[Qt 定时器精度说明](https://doc.qt.io/qt-6/qtimer.html#accuracy-and-timer-resolution)
+
+每次结果独立保存在 `~/Downloads/Fovelle-Pan-Tests/pan-日期-时间-毫秒-进程号/`。采集期间数据暂存在内存，正常结束后写文件，强制杀进程会丢失这次记录。
 
 |文件|用途|
 |---|---|
 |`summary.txt`|手指和惯性分开统计，含写入余量不足的次数、输入与计划间隔、手动标记时间。|
-|`session.json`|版本、原图文件名和像素尺寸、初始倍率、显示参数、渲染路径、采样状态、各项计数与结束原因。|
+|`session.json`|版本、原图文件名和像素尺寸、初始倍率、显示参数、渲染路径、采样状态、各项计数与结束原因。若启动期间检测到 HDR 持久图层就绪，`hdr_surface_ready_ms` 记录首次检测到它的相对时间。|
 |`timeline.jsonl`|逐行记录事件、刷新回调、排队任务执行、提交、缩放、焦点、窗口尺寸和标记。|
 |`frames.csv`|只取本进程测试窗口的变化时间、状态及中央区域摘要，不保存截图、视频或音频。采样不可用时仅有表头。|
 |`pan.log`|兼容附件 `fovelle_pan_trace.py`，可离线复查惯性停顿和追赶候选。|
@@ -61,7 +89,7 @@ cmake --build build --target FovellePanTest -j 8
 python3 tests/check_manual_pan.py
 ```
 
-可选参数通过 `open -n build/tests/FovellePanTest.app --args` 传入。`--image` 指定其他文件，`--seconds` 仅接受 1 至 120，`--output` 更换结果父目录，`--no-capture` 关闭窗口采样。`--self-test` 只用于程序自检，输出目录以 `synthetic-` 开头。
+可选参数通过 `open -n build/tests/FovellePanTest.app --args` 传入。`--image` 指定其他文件，`--seconds` 仅接受 1 至 180，`--output` 更换结果父目录，`--no-capture` 关闭窗口采样。`--self-test` 只用于程序自检，输出目录以 `synthetic-` 开头。`--replay` 仍默认使用原始轨迹对应的 `~/Downloads/HZuOutKaMAAHTUC.jpeg`，以保持原来的缩放倍率和起点。
 
 验收要求默认图片加载后两轴均有平移空间，保留手指和惯性的非整数位移，写入可按时间反查输入，缩放与标记可追溯，提前关窗和超时均能保存五个文件并退出。自检校验真实窗口路径和合成手势，不能计入真人手势轮次。
 

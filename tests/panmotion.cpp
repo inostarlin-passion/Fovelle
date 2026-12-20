@@ -2,6 +2,10 @@
 #include "panmotion.h"
 #include "panreplay.h"
 
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -37,14 +41,15 @@ struct Commit
 // Replay the real events through the scheduler, including both packets
 // received in the same turn at lift-off. Then sample the replacement
 // animations independently, as if they reached the server on different turns.
-std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF expected, int count)
+std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF expected, int count,
+                            int gaps, int extra)
 {
     std::ifstream file(path + "/" + std::to_string(id) + ".txt");
     PanReplay trace;
     CHECK(trace.read(file));
     PanFrameTiming timing;
     PanMotion motion;
-    QPointF position(trace.left, trace.top), finger;
+    QPointF position(trace.left, trace.top), finger, lastContact;
     std::vector<Commit> commits;
     double start = 0;
     int rawGaps = 0;
@@ -56,38 +61,54 @@ std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF 
         if (!index && late)
             timing.endBatch(turn);
         const auto old = position;
-        auto e = first;
+        PanFrame frame;
+        frame.period = T;
         PanFrameTiming::Ticket ticket = 0;
         double arrival = 0;
         do {
-            e = *i++;
-            position += QPointF(e.dx, e.dy);
-            // The only edge these recordings reach is the left edge in #11.
-            position.setX(std::min(0., position.x()));
-            arrival = 10 + .0006 + e.arrivalNs * 1e-9;
+            const auto input = *i++;
+            if (input.momentum == 8)
+                frame.endsMomentum = true;
+            auto next = position + QPointF(input.dx, input.dy);
+            // #11 and HDR #119 reach the left edge. HDR #131 slides
+            // along the right edge from the start. Empty lifts and fully
+            // clipped packets do not retime the pending geometry.
+            next.setX(std::min(0., next.x()));
+            if (id == 131)
+                next.setX(std::max(double(trace.left), next.x()));
+            if (position == next)
+                continue;
+            if (input.finger) {
+                frame.fingerDelta += next - position;
+                frame.firstStamp = 1 + input.eventNs * 1e-9;
+                lastContact = next;
+            } else {
+                const auto stamp = 1 + input.eventNs * 1e-9;
+                if (!frame.stamp) {
+                    frame.firstStamp = stamp;
+                    frame.beginsMomentum = input.momentum == 1;
+                }
+                frame.stamp = stamp;
+            }
+            position = next;
+            arrival = 10 + .0006 + input.arrivalNs * 1e-9;
             const auto current = timing.schedule(arrival, true);
             if (current)
                 ticket = current;
-        } while (i != trace.inputs.end() && trace.frame(*i) == index && (i->dx || i->dy));
-        const bool ends = i != trace.inputs.end() && i->momentum == 8 && trace.frame(*i) == index;
-        if (i != trace.inputs.end() && !i->dx && !i->dy)
-            ++i;
+        } while (i != trace.inputs.end() && trace.frame(*i) == index);
+        if (position == old)
+            continue;
         const double now = std::max(target - T + .0007, arrival) + .0001;
         CHECK(ticket && now < target);
         const double boundary = timing.consume(ticket, now);
         CHECK(std::abs(boundary - target - (late ? 1.5 : .5) * T) < 1e-8);
-        const PanFrame frame{ boundary,
-                              T,
-                              e.momentum ? 1 + e.eventNs * 1e-9 : 0,
-                              e.momentum ? 1 + first.eventNs * 1e-9 : 0,
-                              first.momentum == 1,
-                              ends };
+        frame.boundary = boundary;
         const auto &poses = motion.update(now, frame, old, position);
         CHECK(poses.back().position == position);
         CHECK(poses.size() >= 2 && poses.size() <= 12);
         for (size_t j = 1; j < poses.size(); ++j)
             CHECK(poses[j].time > poses[j - 1].time);
-        if (!e.momentum) {
+        if (!frame.stamp) {
             finger = position;
             CHECK(poses.back().time == boundary);
         } else if (!start) {
@@ -97,9 +118,12 @@ std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF 
         }
         commits.push_back({ target, poses });
     }
-    CHECK(position - finger == expected);
-    CHECK(rawGaps == (id == 101 ? 36 : id == 102 ? 41 : 0));
-    CHECK(std::abs(commits.back().poses.back().time - start - (count - 1) * T) < 1e-8);
+    CHECK(position - lastContact == expected);
+    CHECK(rawGaps == gaps);
+    const double lastWrite = commits.back().target + (late ? 1.5 : .5) * T;
+    CHECK(std::abs(lastWrite - start - (count - 1) * T) < 1e-8);
+    CHECK(std::abs(commits.back().poses.back().time - lastWrite - extra * T) < 1e-8);
+    count += extra;
     std::vector<QPointF> reference;
     for (int pattern = 0; pattern < 4; ++pattern) {
         size_t current = 0;
@@ -119,10 +143,17 @@ std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF 
             else
                 CHECK(point == reference[j]);
             const auto step = point - prior;
+            if (step.isNull())
+                std::fprintf(stderr, "#%d repeated at refresh %d\n", id, j);
             CHECK(!step.isNull());
+            if (!j) {
+                const auto shared = lastContact - finger;
+                CHECK((point.x() - lastContact.x()) * shared.x() >= 0);
+                CHECK((point.y() - lastContact.y()) * shared.y() >= 0);
+            }
             CHECK(step.x() * expected.x() >= 0 && step.y() * expected.y() >= 0);
             const double speed = std::hypot(step.x(), step.y());
-            if (j && j <= 60 && (id == 101 || id == 102))
+            if (j && j <= 60 && gaps)
                 CHECK(std::max(speed, priorSpeed) < 1.5 * std::min(speed, priorSpeed));
             prior = point;
             priorSpeed = speed;
@@ -132,6 +163,94 @@ std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF 
     std::printf("#%d %s: %d long intervals in source, %d distinct positions, net %.3f %.3f\n", id,
                 late ? "late" : "early", rawGaps, count, expected.x(), expected.y());
     return reference;
+}
+
+// Optional full-session check. Preserve the actual coalescing, clipping,
+// phase and switch times from the recorder. This measures scheduled poses,
+// independently of missing ScreenCaptureKit samples.
+void session(const char *timeline)
+{
+    QFile input(QString::fromLocal8Bit(timeline));
+    CHECK(input.open(QIODevice::ReadOnly));
+    PanMotion motion;
+    PanFrame pending;
+    Poses committed;
+    QPointF native, displayed;
+    double boundary = 0;
+    int requests = 0, seq = 0, gestures = 0, writes = 0, samples = 0, repeats = 0;
+    int extra = 0, longest = 0;
+    const auto visit = [&](double time) {
+        auto current = sample(committed, time + T / 2);
+        ++samples;
+        repeats += current == displayed;
+        displayed = current;
+    };
+    while (!input.atEnd()) {
+        const auto row = QJsonDocument::fromJson(input.readLine()).object();
+        CHECK(!row.isEmpty());
+        const auto kind = row["kind"].toString();
+        if (kind != "input" && kind != "write")
+            continue;
+        const auto bounds = row["bounds"].toArray();
+        const QPointF point(bounds.at(0).toDouble(), bounds.at(1).toDouble());
+        if (kind == "input") {
+            const int phase = row["phase"].toInt(), momentum = row["momentum"].toInt();
+            if (phase == 1) {
+                motion.reset();
+                boundary = 0;
+                native = point - QPointF(row["dx"].toDouble(), row["dy"].toDouble());
+            }
+            if (pending.stamp && momentum == 8)
+                pending.endsMomentum = true;
+            if (row["requests"].toInt() == requests)
+                continue;
+            requests = row["requests"].toInt();
+            seq = row["seq"].toInt();
+            const auto stamp = row["event_s"].toDouble();
+            if (!pending.stamp)
+                pending.firstStamp = stamp;
+            if (momentum) {
+                pending.beginsMomentum |= momentum == 1;
+                pending.stamp = stamp;
+            } else {
+                pending.fingerDelta = point - native;
+            }
+            continue;
+        }
+        CHECK(seq == row["input_seq"].toInt());
+        pending.boundary = row["switch_s"].toDouble();
+        pending.period = row["period_s"].toDouble();
+        CHECK(std::abs(pending.period - T) < 1e-7);
+        if (pending.stamp && boundary) {
+            // No later write can replace a switch before its own boundary.
+            const int turns = int(std::round((pending.boundary - boundary) / T));
+            CHECK(turns > 0);
+            for (int i = 1; i < turns; ++i)
+                visit(boundary + i * T);
+        }
+        committed = motion.update(row["ca_s"].toDouble(), pending, native, point);
+        CHECK(committed.back().position == point);
+        if (pending.stamp) {
+            ++writes;
+            if (!boundary) {
+                ++gestures;
+                displayed = native;
+            }
+            boundary = pending.boundary;
+            visit(boundary);
+            extra = int(std::round((committed.back().time - boundary) / T));
+        } else {
+            CHECK(committed.back().time == pending.boundary);
+            longest = std::max(longest, extra);
+            boundary = 0;
+        }
+        native = point;
+        pending = { };
+    }
+    std::printf("Session: %d gestures, %d momentum writes, %d refreshes, %d repeats, "
+                "longest final interpolation %d turns\n",
+                gestures, writes, samples, repeats, std::max(longest, extra));
+    CHECK(gestures > 0 && repeats == 0);
 }
 
 void steady(double period)
@@ -148,6 +267,52 @@ void steady(double period)
             CHECK(sample(poses, s - .5 * period) == p);
             p = next;
         }
+    }
+}
+
+void sharedLift()
+{
+    const QPointF finger(-1.125, .625), inertia(-2.25, .75);
+    const auto end = finger * 2 + inertia;
+    PanMotion motion;
+    motion.update(10 - 1.4 * T, { 10, T, 0, 1 }, { }, finger);
+    const auto &shared = motion.update(
+            10 - .4 * T, { 10 + T, T, 1 + T, 1 + T, true, false, finger }, finger, end);
+    CHECK(sample(shared, 10 + .5 * T) == finger);
+    const auto first = sample(shared, 10 + 1.5 * T);
+    CHECK(first == finger * 2 + inertia / 3);
+    CHECK(shared.back().position == end);
+    const auto &contact = motion.update(10 + .6 * T, { 10 + 2 * T, T }, end, end - finger);
+    CHECK(sample(contact, 10 + 1.5 * T) == first);
+    CHECK(contact.back().time == 10 + 2 * T && contact.back().position == end - finger);
+
+    // Opposite directions in one turn must not introduce an overshoot.
+    const auto reverse = end - finger * 2;
+    const auto &direct = motion.update(10 + 1.6 * T, { 10 + 3 * T, T, 2, 2, true, false, finger },
+                                       end - finger, reverse);
+    CHECK(direct.back().time == 10 + 3 * T && direct.back().position == reverse);
+}
+
+void recovery()
+{
+    PanMotion motion;
+    const QPointF finger(1.25, -.5), delta(2.75, -.875);
+    motion.update(10 - 1.4 * T, { 10, T, 0, 1 }, { }, finger);
+    auto native = finger * 2 + delta;
+    motion.update(10 - .4 * T, { 10 + T, T, 1 + T, 1 + T, true, false, finger }, finger, native);
+    for (int i = 2; i < 100; ++i) {
+        const auto boundary = 10 + i * T;
+        const auto stamp = 1 + i * T;
+        const auto &poses = motion.update(boundary - 1.4 * T, { boundary, T, stamp, stamp }, native,
+                                          native + delta);
+        const auto point = sample(poses, boundary + T / 2);
+        // A clean stream must recover completely, with no extra frame
+        // even if its very first write combined the lift and momentum.
+        CHECK(point.x() > native.x() && point.y() < native.y());
+        native += delta;
+        CHECK(poses.back().position == native);
+        if (i > 48)
+            CHECK(point == native && poses.back().time == boundary);
     }
 }
 
@@ -183,18 +348,43 @@ void interrupted()
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 2);
-    const auto compare = [&](int id, QPointF net, int count) {
-        const auto early = replay(argv[1], id, false, net, count);
-        const auto late = replay(argv[1], id, true, net, count);
+    CHECK(argc == 2 || argc == 3);
+    std::string path = argv[1];
+    const auto compare = [&](int id, QPointF net, int count, int gaps = 0, int extra = 0) {
+        const auto early = replay(path, id, false, net, count, gaps, extra);
+        const auto late = replay(path, id, true, net, count, gaps, extra);
         CHECK(early == late);
     };
-    compare(101, { 0, -2004 }, 144);
-    compare(102, { -725, 2060 }, 143);
+    compare(101, { 0, -2004 }, 144, 36);
+    compare(102, { -725, 2060 }, 143, 41);
     compare(33, { -2311, 0 }, 96);
     compare(11, { 308, -354 }, 51);
     compare(68, { -1290, 457 }, 62);
+    path += "/hdr";
+    // Nine marker-adjacent gestures, then the preceding flicks and controls.
+    compare(7, { 1220, -827 }, 137, 17);
+    compare(61, { -2077, 0 }, 143, 28);
+    compare(85, { 1699, 0 }, 139, 33);
+    compare(88, { 1651, -1415 }, 147, 35);
+    compare(114, { 2237, -1002 }, 151, 38);
+    compare(119, { 1847, -1032 }, 140, 14);
+    compare(168, { 828, -1169 }, 135, 17);
+    compare(170, { 661, -926 }, 130, 17);
+    compare(186, { 2598, -846 }, 148, 16);
+    compare(118, { -1405, 1247 }, 59, 13);
+    // #169 and #185 end one turn after the last displacement.
+    compare(169, { 0, 1509 }, 76, 3, 1);
+    compare(185, { -2713, 0 }, 62, 11, 1);
+    compare(62, { 1164, -547 }, 59, 0);
+    compare(131, { 0, 1294 }, 40, 1);
+    compare(132, { 2408, -756 }, 64, 1);
+    compare(133, { -1831, 1203 }, 56, 1);
+    compare(172, { -1698, 0 }, 58, 1);
     for (double hz : { 60., 120., 240. })
         steady(1 / hz);
+    sharedLift();
+    recovery();
     interrupted();
+    if (argc == 3)
+        session(argv[2]);
 }

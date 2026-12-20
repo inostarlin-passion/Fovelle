@@ -20,6 +20,9 @@
 #import <QuartzCore/QuartzCore.h>
 
 namespace {
+constexpr int maxSessionSeconds = 180;
+constexpr int hdrApproachTurns = 36;
+
 void play(QPointer<MainWindow> window, QPointer<QVGraphicsView> view, const PanReplay &trace,
           bool lateStart)
 {
@@ -64,13 +67,21 @@ void play(QPointer<MainWindow> window, QPointer<QVGraphicsView> view, const PanR
             deliver(trace.frame(trace.inputs[next]));
     });
     const auto wid = window->windowHandle()->winId();
-    // A late very first callback cannot exercise the early slot. Select
-    // a starting refresh before sending any event. Never move the origin
-    // after the first input, even when a later callback misses its target.
-    constexpr int startupTurns = 4;
+    // A cold HDR layer and an idle screen can take several callbacks
+    // to reach 120 Hz. Approach the recorded origin with the scrollbar,
+    // then let it settle before sending the first recorded input. No
+    // synthetic scroll events or pan tickets are used in this pre-roll.
+    const int approach = view->getCurrentFileDetails().isNativeHDRLoaded ? hdrApproachTurns : 0;
+    const int startupTurns = approach ? approach + 10 : 4;
     const int count = trace.frame(trace.inputs.back()) + 1 + startupTurns;
     PerformanceDisplayProbe::driveFrames(wid, count, [&](int i, double now) {
-        if (!window)
+        if (!window || !view)
+            return;
+        if (approach && i <= approach) {
+            view->verticalScrollBar()->setValue(-trace.top - (approach - i));
+            return;
+        }
+        if (approach && i < approach + 5)
             return;
         if (!origin) {
             auto *screen = reinterpret_cast<NSView *>(wid).window.screen;
@@ -211,6 +222,8 @@ private:
             view->verticalScrollBar()->setValue(-trace.top);
             recording.metadata["replay"] = true;
             recording.metadata["late_start"] = lateStart;
+            if (file.isNativeHDRLoaded)
+                recording.metadata["hdr_approach_turns"] = hdrApproachTurns;
         }
         auto &meta = recording.metadata;
         meta["image"] = file.fileInfo.fileName();
@@ -237,7 +250,34 @@ private:
         if (!items.isEmpty())
             recording.records.back().bounds =
                     view->viewportTransform().mapRect(items.first()->sceneBoundingRect());
-        window->setWindowTitle(QStringLiteral("Fovelle · 平移测试 · 按 M 标记卡顿"));
+        if (file.isNativeHDRLoaded) {
+            window->setWindowTitle(QStringLiteral("Fovelle · 正在准备 HDR · 按 M 标记卡顿"));
+            waitForHDR(synthetic);
+        } else {
+            startInteraction(synthetic);
+        }
+    }
+
+    // The decoded RAW file can be available well before the compositor
+    // surface. Live recording is already active. Only gate the test driver.
+    void waitForHDR(bool synthetic)
+    {
+        if (stopped || !window || !view)
+            return;
+        const double elapsed = (CACurrentMediaTime() - recording.start) * 1000;
+        if (view->nativePresentation().nativeMetalRendererDiagnostics().persistentHDRSurfaceReady)
+            recording.metadata["hdr_surface_ready_ms"] = elapsed;
+        else if (elapsed < 10000) {
+            QTimer::singleShot(100, this, [this, synthetic] { waitForHDR(synthetic); });
+            return;
+        }
+        startInteraction(synthetic);
+    }
+
+    void startInteraction(bool synthetic)
+    {
+        if (!marks)
+            window->setWindowTitle(QStringLiteral("Fovelle · 平移测试 · 按 M 标记卡顿"));
         if (synthetic)
             QTimer::singleShot(700, this, [this] {
                 if (stopped || !window || !view)
@@ -393,11 +433,12 @@ int main(int argc, char **argv)
     QVApplication app(argc, argv);
     QCommandLineParser parser;
     parser.addHelpOption();
-    parser.addOption({ "image", "Input image", "file",
-                       QDir::home().filePath("Downloads/HZuOutKaMAAHTUC.jpeg") });
+    parser.addOption({ "image", "Input image", "file" });
     parser.addOption({ "output", "Parent of the per-run directory", "directory",
                        QDir::home().filePath("Downloads/Fovelle-Pan-Tests") });
-    parser.addOption({ "seconds", "Session timeout (1 to 120 seconds)", "seconds", "120" });
+    parser.addOption({ "seconds",
+                       QStringLiteral("Session timeout (1 to %1 seconds)").arg(maxSessionSeconds),
+                       "seconds", QString::number(maxSessionSeconds) });
     parser.addOption({ "no-capture", "Disable window frame sampling" });
     parser.addOption({ "self-test", "Smoke test with synthetic input and early close" });
     parser.addOption({ "replay", "Replay a recorded 120 Hz pan fixture", "trace" });
@@ -405,7 +446,7 @@ int main(int argc, char **argv)
     parser.addOption({ "display-sample", "Sample the on-screen viewport center during replay" });
     parser.process(app);
     const int seconds = parser.value("seconds").toInt();
-    if (seconds < 1 || seconds > 120 || !parser.positionalArguments().isEmpty())
+    if (seconds < 1 || seconds > maxSessionSeconds || !parser.positionalArguments().isEmpty())
         parser.showHelp(2);
     const auto fail = [&parser](const QString &message) {
         qCritical().noquote() << message;
@@ -413,7 +454,11 @@ int main(int argc, char **argv)
             QMessageBox::critical(nullptr, "FovellePanTest", message);
         return 1;
     };
-    const QFileInfo image(parser.value("image"));
+    // Recorded positions and zoom levels belong to the original JPEG.
+    const QString defaultImage = parser.isSet("replay")
+            ? QDir::home().filePath("Downloads/HZuOutKaMAAHTUC.jpeg")
+            : QStringLiteral("/Volumes/CRYSTAL/仓库/Fovelle App/hdr_test/2.DNG");
+    const QFileInfo image(parser.isSet("image") ? parser.value("image") : defaultImage);
     if (!image.isFile() || !image.isReadable())
         return fail(QStringLiteral("无法读取图片 %1").arg(image.absoluteFilePath()));
     PanReplay trace;
