@@ -75,6 +75,179 @@ void checkPerturbations()
     CHECK(!failures);
 }
 
+// Submit after the display callback. The run-loop block can miss its own
+// deadline even when the input made the admission deadline. A retry runs
+// inside the next callback, before any new sample for that refresh.
+struct Delivery
+{
+    double arrival;
+    double execution;
+};
+
+bool replayDeadlines(Delivery a, Delivery b, int stride, int at, bool reverse)
+{
+    PanFrameTiming timing;
+    double pending = 0;
+    double last = 0;
+    int writes = 0;
+    bool correct = true;
+    const auto submit = [&](double now, bool retry) {
+        const auto ticket = timing.schedule(pending, true);
+        const double boundary = ticket ? timing.consume(ticket, now) : 0;
+        if (!boundary) {
+            CHECK(!retry);
+            return;
+        }
+        CHECK(now < timing.targetTime() - period / 8);
+        CHECK(boundary >= timing.targetTime() + period / 2 - 1e-9);
+        correct &= !timing.needsImmediateCommit();
+        correct &= std::abs(boundary - (10 + (writes * stride + 2.5) * period)) < 1e-9;
+        if (writes)
+            correct &= std::abs(boundary - last - stride * period) < 1e-9;
+        ++writes;
+        last = boundary;
+        pending = 0;
+    };
+    for (int tick = 0; tick <= (steps - 1) * stride + 1; ++tick) {
+        const double start = 10 + tick * period;
+        const auto turn = timing.open(start + period, period, start + .0004);
+        if (pending)
+            submit(start + .0004, true);
+        else
+            timing.endBatch(turn);
+        const int i = tick / stride;
+        if (tick % stride || i >= steps)
+            continue;
+        const bool changed = at < 0 ? (i % 7 == 1 || i % 7 == 2 || i % 7 == 5) : i == at;
+        const auto delivery = changed != reverse ? b : a;
+        pending = start + delivery.arrival;
+        submit(start + delivery.execution, false);
+    }
+    CHECK(!pending && writes == steps);
+    return correct;
+}
+
+void checkDeadlineJitter()
+{
+    int failures = 0;
+    const auto checkCase = [&](Delivery a, Delivery b) {
+        for (int stride : { 1, 2 }) {
+            for (bool reverse : { false, true }) {
+                for (int i = 1; i < steps - 1; ++i)
+                    failures += !replayDeadlines(a, b, stride, i, reverse);
+                failures += !replayDeadlines(a, b, stride, -1, reverse);
+            }
+        }
+    };
+    checkCase({ .0050, .0052 }, { .0051, .0053 }); // control
+    checkCase({ .0055, .0057 }, { .0056, .0058 }); // admission
+    checkCase({ .0055, .00724 }, { .0055, .00734 }); // execution
+    // Measured timer delivery on a 120 Hz screen. The gap between input
+    // phases can exceed T/8 even though both are near the admission cutoff.
+    checkCase({ .00543, .0057 }, { .00661, .0069 });
+    std::printf("Deadline jitter: %d failed\n", failures);
+    CHECK(!failures);
+}
+
+void checkRetryOwnership()
+{
+    PanFrameTiming timing;
+    const double start = 10;
+    const auto submit = [&](double arrival, double now, double expected) {
+        const auto ticket = timing.schedule(arrival, true);
+        CHECK(ticket);
+        CHECK(std::abs(timing.consume(ticket, now) - expected) < 1e-9);
+        CHECK(!timing.consume(ticket, now));
+    };
+
+    // A coalesced move, not the first packet, sets the initial phase.
+    timing.open(start + period, period);
+    const auto first = timing.schedule(start + .0005, true);
+    CHECK(first && !timing.schedule(start + .0055, true));
+    CHECK(std::abs(timing.consume(first, start + .0057) - start - 2.5 * period) < 1e-9);
+
+    // An overtaken block cannot steal a ticket on the confirmed refresh.
+    const double next = start + 2 * period;
+    timing.open(next + period, period);
+    const auto expired = timing.schedule(next + .0055, true);
+    timing.open(next + 2 * period, period);
+    const auto retry = timing.schedule(next + .0055, true);
+    CHECK(expired && retry && !timing.consume(expired, next + period + .0003));
+    CHECK(std::abs(timing.consume(retry, next + period + .0004) - next - 2.5 * period) < 1e-9);
+
+    // A skipped callback can be recovered once with screen confirmation.
+    const double tail = next + 3 * period;
+    timing.open(tail + period, period);
+    CHECK(!timing.schedule(tail + .0056, true));
+    CHECK(timing.recover(tail + period, tail + period + .003));
+    submit(tail + .0056, tail + period + .0031, tail + 2.5 * period);
+    timing.open(tail + 6 * period, period);
+    submit(tail + 5 * period + .0055, tail + 5 * period + .0057, tail + 7.5 * period);
+
+    // If a newer pose replaces the retry, use the new input's opportunity.
+    const double changed = tail + 7 * period;
+    timing.open(changed + period, period);
+    CHECK(!timing.schedule(changed + .0056, true));
+    timing.open(changed + 2 * period, period);
+    const auto held = timing.schedule(changed + .0056, true);
+    CHECK(held && !timing.schedule(changed + period + .0003, true));
+    CHECK(std::abs(timing.consume(held, changed + period + .0005) - changed - 3.5 * period) < 1e-9);
+
+    // Neither a stalled input nor a change of display can borrow an old slot.
+    timing.open(11, period);
+    CHECK(!timing.schedule(11 - .002, true));
+    timing.open(11 + 2 * period, period);
+    submit(11 - .002, 11 + period + .0004, 11 + 3.5 * period);
+    timing.open(12, period);
+    CHECK(!timing.schedule(12 - .002, true));
+    timing.open(12 + 2 * period, 2 * period);
+    submit(12 - .002, 12.0004, 12 + 3 * period);
+
+    // Zoom removed all pending panes. A new gesture on the warm clock can
+    // still use the first slot, without reviving the cancelled block.
+    timing.open(13, period);
+    const auto cancelled = timing.schedule(13 - .004, true);
+    CHECK(cancelled && !timing.consume(cancelled, 13 - .003, false));
+    timing.beginGesture();
+    timing.open(13 + period, period);
+    const auto fresh = timing.schedule(13.0004, true);
+    CHECK(fresh && !timing.consume(cancelled, 13.0005));
+    CHECK(std::abs(timing.consume(fresh, 13.0006) - 13 - 1.5 * period) < 1e-9);
+}
+
+void checkSparseCommits()
+{
+    PanFrameTiming timing;
+    double lastWriteTarget = 0;
+    for (int i = 0; i < 12; ++i) {
+        const double start = 10 + 2 * i * period;
+        const auto turn = timing.open(start + period, period);
+        timing.endBatch(turn);
+        const double arrival = start + (i == 1 ? .0057 : .0054);
+        auto ticket = timing.schedule(arrival, true);
+        if (i) {
+            // After one actual miss, keep sparse writes on the callback
+            // even on the near side of the cutoff. The switch stays put.
+            CHECK(!ticket && timing.checkTime(arrival) > start + period);
+            timing.open(start + 2 * period, period);
+            ticket = timing.schedule(arrival, true);
+        }
+        CHECK(ticket);
+        const double now = i ? start + period + .0004 : arrival + .0002;
+        const double boundary = timing.consume(ticket, now);
+        CHECK(std::abs(boundary - start - 2.5 * period) < 1e-9);
+        if (i > 1)
+            CHECK(std::abs(timing.targetTime() - lastWriteTarget - 2 * period) < 1e-9);
+        lastWriteTarget = timing.targetTime();
+    }
+    // Earlier delivery has room for a regular write again.
+    const double start = 10 + 24 * period;
+    timing.endBatch(timing.open(start + period, period));
+    const auto ticket = timing.schedule(start + .004, true);
+    CHECK(ticket);
+    CHECK(std::abs(timing.consume(ticket, start + .0041) - start - 2.5 * period) < 1e-9);
+}
+
 void checkMomentum(bool startLate)
 {
     PanFrameTiming timing;
@@ -211,6 +384,9 @@ void trajectory(int stride, int perturb, double phase = .00055, bool usuallyAfte
 int main()
 {
     checkPerturbations();
+    checkDeadlineJitter();
+    checkRetryOwnership();
+    checkSparseCommits();
     checkMomentum(false);
     checkMomentum(true);
     checkRateChange();

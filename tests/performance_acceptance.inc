@@ -408,6 +408,23 @@ static void runGestureCase(const QString &backend, GestureCase mode)
             QTRY_VERIFY_WITH_TIMEOUT(!state().panClockRunning, 500);
             QVERIFY(!state().panFramePending);
             QCOMPARE(state().compositorGeometryUpdateCount, generation + 4);
+
+            // A momentum packet pushing against the same edge has no
+            // effect. It must not take ownership of the queued finger move.
+            const auto requests = state().panFrameRequests;
+            const QPointF outward(-50000, -50000);
+            QVERIFY(sendScrollSample(port, outward, Qt::ScrollBegin));
+            QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+            QVERIFY(sendBoundary(port, ScrollBoundary::MomentumBegin, outward));
+            QVERIFY(sendBoundary(port, ScrollBoundary::MomentumEnd));
+            QCOMPARE(state().panFrameRequests, requests + 1);
+            QTRY_VERIFY_WITH_TIMEOUT(!state().panFramePending, 500);
+            QCOMPARE(state().panMomentumPhase, 0);
+            QCOMPARE(state().compositorGeometryUpdateCount, generation + 5);
+            const auto back = origin - bounds().topLeft();
+            QVERIFY(sendScrollSample(port, back, Qt::ScrollBegin));
+            QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+            QTRY_COMPARE_WITH_TIMEOUT(bounds().topLeft(), origin, 500);
         }
         if (backend == "sdr") {
             QCOMPARE(state().presentedFrameCount, 0ULL);
@@ -459,6 +476,7 @@ static void runGestureCase(const QString &backend, GestureCase mode)
                      beforeStall.compositorGeometryUpdateCount + 1);
 
             // A zoom supersedes queued pan geometry, even if no tick has fired.
+            const auto lastPanWrite = state().panWrite;
             QVERIFY(sendScrollSample(port, tail, Qt::ScrollBegin));
             QVERIFY(state().panFramePending);
             view->zoomAbsolute(level * 1.125, Qv::CalculateViewportCenterPos);
@@ -468,6 +486,7 @@ static void runGestureCase(const QString &backend, GestureCase mode)
             QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
             QTRY_VERIFY_WITH_TIMEOUT(!state().panClockRunning, 500);
             QCOMPARE(bounds(), zoomed);
+            QCOMPARE(state().panWrite, lastPanWrite);
 
             // Hiding the window can suppress the very next display tick.
             QVERIFY(sendScrollSample(port, -tail, Qt::ScrollBegin));

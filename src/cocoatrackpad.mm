@@ -50,7 +50,7 @@ CocoaPanClock::CocoaPanClock(QWidget *window) : QObject(window)
     refreshCheck.setSingleShot(true);
     refreshCheck.setTimerType(Qt::PreciseTimer);
     connect(&refreshCheck, &QTimer::timeout, this, [this] {
-        if (!running() || pending.isEmpty())
+        if (!running() || !hasPending())
             return;
         auto *window = static_cast<QWidget *>(parent());
         auto *view = reinterpret_cast<NSView *>(window->winId());
@@ -65,7 +65,7 @@ CocoaPanClock::CocoaPanClock(QWidget *window) : QObject(window)
     connect(&watchdog, &QTimer::timeout, this, [this] {
         refreshCheck.stop();
         timing.reset();
-        if (pending.isEmpty())
+        if (!hasPending())
             link.paused = YES;
         else
             drain();
@@ -83,13 +83,22 @@ bool CocoaPanClock::running() const
     return link && !link.paused;
 }
 
+bool CocoaPanClock::hasPending()
+{
+    // Zoom, image changes and destruction can supersede a queued write.
+    pending.removeIf([this](const auto &pane) {
+        return !pane || pane->panClock != this || !pane->panFramePending;
+    });
+    return !pending.isEmpty();
+}
+
 void CocoaPanClock::wake()
 {
     if (!link)
         return;
     // Keep the link warm across MayBegin, finger lift and sparse momentum.
     // A second begin must never extend the deadline for an outstanding move.
-    if (pending.isEmpty()) {
+    if (!hasPending()) {
         timing.beginGesture();
         watchdog.start(panIdleMs);
     }
@@ -110,12 +119,15 @@ void CocoaPanClock::wake()
 
 void CocoaPanClock::request(NativeImagePresentation *pane)
 {
+    // Only a move that changed geometry can replace the pending sample.
+    // A lift or a delta clamped at the edge must not retime it.
+    pendingSample = eventSample;
     if (pending.isEmpty())
         watchdog.start(panStallMs);
     if (!pending.contains(pane))
         pending.append(pane);
     schedule();
-    const double check = timing.checkTime(inputTime);
+    const double check = timing.checkTime(pendingSample.arrival);
     if (check && !refreshCheck.isActive())
         refreshCheck.start(qMax(0, qCeil((check - CACurrentMediaTime()) * 1000)));
 }
@@ -124,7 +136,7 @@ void CocoaPanClock::tick()
 {
     const double target = link.targetTimestamp;
     const auto turn = timing.open(target, target - link.timestamp, CACurrentMediaTime());
-    if (!pending.isEmpty()) {
+    if (hasPending()) {
         // Both axes and comparison panes are already queued.
         schedule(true);
     } else if (turn) {
@@ -141,7 +153,7 @@ void CocoaPanClock::schedule(bool onTick)
 {
     if (!running())
         return;
-    const auto ticket = timing.schedule(inputTime, !pending.isEmpty());
+    const auto ticket = timing.schedule(pendingSample.arrival, !pending.isEmpty());
     if (!ticket)
         return;
     refreshCheck.stop();
@@ -151,7 +163,8 @@ void CocoaPanClock::schedule(bool onTick)
     auto submit = ^{
         if (!guard || !guard->running())
             return;
-        const double boundary = guard->timing.consume(ticket, CACurrentMediaTime());
+        const double boundary =
+                guard->timing.consume(ticket, CACurrentMediaTime(), guard->hasPending());
         if (boundary)
             guard->drain(boundary);
     };
@@ -165,15 +178,15 @@ void CocoaPanClock::drain(double switchTime)
 {
     if (pending.isEmpty())
         return;
-    lastArrival = inputTime;
-    lastMomentumPhase = momentumPhase;
+    lastArrival = pendingSample.arrival;
+    lastMomentumPhase = pendingSample.momentum;
     lastBatchEnded = timing.afterBatch();
     lastTarget = timing.targetTime();
     lastPeriod = timing.refreshPeriod();
     lastSwitch = switchTime;
     // A missing tick must not cut the handoff short, nor extend it by
     // another full idle interval after the stall timeout.
-    const int remaining = panIdleMs - qFloor((CACurrentMediaTime() - inputTime) * 1000);
+    const int remaining = panIdleMs - qFloor((CACurrentMediaTime() - lastArrival) * 1000);
     if (remaining > 0)
         watchdog.start(remaining);
     else
@@ -330,12 +343,8 @@ bool CocoaTrackpad::handle(NSEvent *event)
                 }
                 if (clock && begin && target->nativePresentation().canPacePan())
                     clock->wake();
-                // A zero-delta lift must not overwrite the last moving sample
-                // before its queued submission. Both panes share that sample.
-                if (clock && !delta.isNull()) {
-                    clock->inputTime = arrival;
-                    clock->momentumPhase = int(momentum);
-                }
+                if (clock)
+                    clock->eventSample = { arrival, int(momentum) };
                 target->trackpadPan(delta, shift, clock);
             }
         }

@@ -239,7 +239,9 @@ bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
     const auto mode = qgetenv("FOVELLE_TRACKPAD_PACING");
     const float hz = mode == "native60" ? 60 : view.window.screen.maximumFramesPerSecond;
     const bool busy = mode == "busy";
-    const bool handoff = ticks && qgetenv("FOVELLE_PAN_GESTURE") == "handoff";
+    const auto gesture = qgetenv("FOVELLE_PAN_GESTURE");
+    const bool handoff = ticks && gesture == "handoff";
+    const bool deadline = ticks && gesture == "deadline";
     const int phaseMs =
             ticks ? qBound(0, qEnvironmentVariableIntValue("FOVELLE_PAN_PHASE_MS"), 8) : 0;
     if (ticks)
@@ -264,12 +266,17 @@ bool PerformanceDisplayProbe::driveFrames(quintptr windowId, int count,
         // Move exactly the last finger sample and the first momentum sample
         // to the next run-loop turn. Keep the rest in the display callback.
         const bool atLift = index == count / 2 - 1 || index == count / 2;
-        if (!phaseMs || !link || (handoff && !atLift)) {
+        if ((!phaseMs && !deadline) || !link || (handoff && !atLift)) {
             deliver();
             return;
         }
         const QPointer<QEventLoop> active(&loop);
-        const double delay = link.timestamp + phaseMs / 1000. - CACurrentMediaTime();
+        // Straddle 5.56 ms on a 120 Hz screen, with both isolated and
+        // consecutive misses. Leave some slack for actual timer delivery.
+        double phase = phaseMs / 1000.;
+        if (deadline)
+            phase = (index % 7 == 1 || index % 7 == 2 || index % 7 == 5) ? .00584 : .0048;
+        const double delay = link.timestamp + phase - CACurrentMediaTime();
         NSTimer *timer = [NSTimer timerWithTimeInterval:qMax(0., delay)
                                                 repeats:NO
                                                   block:^(NSTimer *) {

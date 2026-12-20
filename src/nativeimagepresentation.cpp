@@ -318,11 +318,11 @@ void NativeImagePresentation::submitInteractionGeometry(CocoaPanClock *clock)
             clock->wake();
         if (clock->running()) {
             ++panFrameRequests;
-            if (!panFramePending || panClock != clock) {
-                panClock = clock;
-                panFramePending = true;
-                clock->request(this);
-            }
+            panClock = clock;
+            panFramePending = true;
+            // The window coalesces panes and tickets, but needs the latest
+            // effective input even when this pane already has a pending move.
+            clock->request(this);
             return;
         }
     }

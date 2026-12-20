@@ -7,19 +7,36 @@ import subprocess
 import tempfile
 
 
+def crossed_deadline(timeline):
+    # NSTimer can fire late. Check the actual arrivals against the window's
+    # refresh grid, including samples served on the following tick.
+    sides = []
+    for decision, write in zip(timeline["decisions"], timeline["writes"]):
+        target, period = write[:2]
+        if period <= 0:
+            return False
+        phase = (decision[0] - target) % period
+        sides.append(phase >= 2 * period / 3)
+    # Require at least one crossing in each direction.
+    return len(sides) == 216 and sum(a != b for a, b in zip(sides, sides[1:])) >= 2
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--stress", type=int, default=0,
                         help="minimum runs per backend for 60 Hz and independent timer")
-    parser.add_argument("--handoff-only", action="store_true",
-                        help="compare a cold start with two delayed samples at finger lift")
+    special = parser.add_mutually_exclusive_group()
+    special.add_argument("--handoff-only", action="store_true",
+                         help="compare a cold start with two delayed samples at finger lift")
+    special.add_argument("--deadline-only", action="store_true",
+                         help="alternate arrivals across the admission cutoff at 60 and 120 Hz")
     args = parser.parse_args()
     if args.rounds < 1 or args.stress < 0:
         parser.error("expected positive rounds and nonnegative stress")
-    if args.handoff_only and args.stress:
-        parser.error("--stress exercises other drivers and cannot be used with --handoff-only")
+    if (args.handoff_only or args.deadline_only) and args.stress:
+        parser.error("--stress requires the full matrix")
     binary = args.build / "tests" / "fovelle_tests"
     dest = Path(tempfile.mkdtemp(prefix="pan-screen-", dir=args.build))
     print(f"Logs in {dest}", flush=True)
@@ -31,6 +48,8 @@ def main():
     runs += [("native120", 0, gesture) for gesture in ("cold", "warm")]
     if args.handoff_only:
         runs = [("native120", 0, "cold"), ("native120", 1, "handoff")]
+    if args.deadline_only:
+        runs = [("native60", 0, "deadline"), ("native120", 0, "deadline")]
     runs *= args.rounds
     for mode in ("native60", "nativeTimer"):
         runs += [(mode, 0, "uniform")] * (args.stress - sum(m == mode for m, _, _ in runs))
@@ -46,9 +65,16 @@ def main():
         with path.open("w") as log:
             result = subprocess.run([binary, "testTrackpadPan"], env=env, stdout=log,
                                     stderr=subprocess.STDOUT, timeout=60)
+        lines = path.read_text().splitlines()
         rows = [json.loads(line.split(" TRACKPAD_PAN ", 1)[1])
-                for line in path.read_text().splitlines() if " TRACKPAD_PAN {" in line]
+                for line in lines if " TRACKPAD_PAN {" in line]
         valid = result.returncode == 0 and [row["hdr"] for row in rows] == [False, True]
+        if args.deadline_only:
+            traces = [json.loads(line.split(" PAN_TIMELINE ", 1)[1])
+                      for line in lines if " PAN_TIMELINE {" in line]
+            if len(traces) != 2 or not all(map(crossed_deadline, traces)):
+                print(name, "missing deadline crossings", flush=True)
+                valid = False
         for row in rows:
             motion = row["motion"]
             plan = row["plan"]

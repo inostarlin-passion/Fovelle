@@ -28,6 +28,7 @@ public:
 private:
     friend class NativeImagePresentation;
     friend class CocoaTrackpad;
+    bool hasPending();
     void tick();
     void schedule(bool onTick = false);
     void drain(double switchTime = 0);
@@ -36,8 +37,13 @@ private:
     QTimer refreshCheck;
     QList<QPointer<NativeImagePresentation>> pending;
     PanFrameTiming timing;
-    double inputTime = 0;
-    int momentumPhase = 0;
+    struct Sample
+    {
+        double arrival = 0;
+        int momentum = 0;
+    };
+    Sample eventSample;
+    Sample pendingSample;
     double lastArrival = 0;
     int lastMomentumPhase = 0;
     bool lastBatchEnded = false;
