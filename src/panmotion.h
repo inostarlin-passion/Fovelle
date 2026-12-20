@@ -2,6 +2,7 @@
 
 #include <QPointF>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -13,6 +14,19 @@ struct PanFrame
     double stamp = 0, firstStamp = 0;
     bool beginsMomentum = false, endsMomentum = false;
     QPointF fingerDelta = { };
+
+    static PanFrame direct(double refresh, double interval, double now)
+    {
+        // AppKit may still report the previous refresh just after a tick.
+        // Keep the same switch phase instead of cancelling the pending pose.
+        const double age = now - refresh;
+        if (!(refresh > 0 && interval > 0 && std::isfinite(interval) && age >= 0
+              && age < 1.25 * interval))
+            return { };
+        if (age >= interval)
+            refresh += interval;
+        return { refresh + 1.5 * interval, interval };
+    }
 };
 
 // Each image layer owns its history. The view and the model layer always
@@ -20,10 +34,13 @@ struct PanFrame
 class PanMotion
 {
 public:
+    // Translation alone cannot describe an unexpired pinch keyframe.
+    using Linear = std::array<double, 4>;
     struct Pose
     {
         double time;
         QPointF position;
+        Linear linear;
     };
 
     void reset()
@@ -33,9 +50,12 @@ public:
         restart({ });
     }
 
-    const std::vector<Pose> &update(double now, PanFrame frame, QPointF previous, QPointF next)
+    const std::vector<Pose> &update(double now, PanFrame frame, QPointF previous, QPointF next,
+                                    Linear previousLinear = { 1, 0, 0, 1 },
+                                    Linear nextLinear = { 1, 0, 0, 1 })
     {
-        if (poses.empty() || poses.back().position != previous || poses.front().time > now)
+        if (poses.empty() || poses.back().position != previous
+            || poses.back().linear != previousLinear || poses.front().time > now)
             reset();
 
         const auto delta = next - previous;
@@ -44,7 +64,7 @@ public:
         const double first = frame.boundary + span.offset * frame.period;
         if (end <= now) {
             poses.clear();
-            poses.push_back({ now, previous });
+            poses.push_back({ now, previous, previousLinear });
         } else {
             // A same-key replacement must reproduce the entire unexpired
             // prefix, including the value held BEFORE the first switch.
@@ -63,10 +83,11 @@ public:
         for (int i = 0; i + 1 < span.count; ++i) {
             const double t = double(i + 1) / span.count;
             const double fraction = span.count == 2 ? span.weight : span.ease ? t * (2 - t) : t;
-            poses.push_back({ first + i * frame.period, from + (next - from) * fraction });
+            poses.push_back(
+                    { first + i * frame.period, from + (next - from) * fraction, nextLinear });
         }
         // Assign the exact endpoint rather than accumulating rounded steps.
-        poses.push_back({ first + (span.count - 1) * frame.period, next });
+        poses.push_back({ first + (span.count - 1) * frame.period, next, nextLinear });
         last = frame;
         lastDelta = delta;
         return poses;

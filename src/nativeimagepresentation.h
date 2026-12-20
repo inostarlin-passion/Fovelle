@@ -42,6 +42,7 @@ private:
 
     QPointer<CocoaPanClock> panClock;
     bool panFramePending = false;
+    bool directGesture = false;
     QPointF pendingFingerDelta;
     quint64 panFrameRequests = 0;
     bool canPacePan() const;

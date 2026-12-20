@@ -344,6 +344,47 @@ void interrupted()
     const auto &contact = m.update(10 + 3.6 * T, { 10 + 5 * T, T }, stop, native);
     CHECK(contact.back().time == 10 + 5 * T && contact.back().position == native);
 }
+
+void directGestures(double period)
+{
+    PanMotion motion;
+    const auto first = PanFrame::direct(10, period, 10 + .2 * period);
+    CHECK(std::abs(first.boundary - (10 + 1.5 * period)) < 1e-9);
+    CHECK(PanFrame::direct(10, 0, 10).boundary == 0);
+    CHECK(PanFrame::direct(10, period, 10 - period).boundary == 0);
+    CHECK(PanFrame::direct(10, period, 10 + period * 2).boundary == 0);
+    CHECK(PanFrame::direct(10, period, NAN).boundary == 0);
+    CHECK(PanFrame::direct(10, period, 10 + period * 1.26).boundary == 0);
+    // A display callback can arrive before NSScreen publishes this refresh.
+    PanMotion sequence;
+    for (int i = 0; i < 192; ++i) {
+        const double current = 10 + i * period;
+        const double refresh = current - (i % 3 == 1 ? period : 0);
+        const double now = current + .09 * period;
+        const auto frame = PanFrame::direct(refresh, period, now);
+        CHECK(std::abs(frame.boundary - (current + 1.5 * period)) < 1e-9);
+        const auto &steps = sequence.update(now, frame, { double(i), 0 }, { double(i + 1), 0 });
+        CHECK(steps.size() == (i ? 3 : 2));
+        CHECK(steps.front().position.x() == (i ? i - 1 : 0));
+        CHECK(steps.back().position.x() == i + 1);
+        if (i)
+            CHECK(std::abs(steps[1].time - (current + .5 * period)) < 1e-9);
+    }
+    const PanMotion::Linear original{ 1, 0, 0, 1 }, scaled{ 2, 0, 0, 2 }, rotated{ 0, -3, 3, 0 };
+    const QPointF a(2, 3), b(-5, 10), c(-5, 11);
+    motion.update(10 + .2 * period, first, a, b, original, scaled);
+    const auto &replace = motion.update(10 + .4 * period, first, b, c, scaled, rotated);
+    CHECK(replace.size() == 2 && replace.front().linear == original
+          && replace.back().linear == rotated);
+    const auto second = PanFrame::direct(10 + period, period, 10 + period * 1.1);
+    const auto &poses = motion.update(10 + 1.1 * period, second, c, a, rotated, original);
+    CHECK(poses.size() == 3 && poses[0].linear == original && poses[0].position == a);
+    CHECK(poses[1].time == first.boundary && poses[1].linear == rotated && poses[1].position == c);
+    CHECK(poses[2].linear == original && poses[2].position == a);
+    CHECK(std::abs(poses[2].time - poses[1].time - period) < 1e-9);
+    const auto &fresh = motion.update(11, { 11 + period, period }, a, b, original, scaled);
+    CHECK(fresh.size() == 2 && fresh.front().linear == original && fresh.back().linear == scaled);
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -380,8 +421,10 @@ int main(int argc, char **argv)
     compare(132, { 2408, -756 }, 64, 1);
     compare(133, { -1831, 1203 }, 56, 1);
     compare(172, { -1698, 0 }, 58, 1);
-    for (double hz : { 60., 120., 240. })
+    for (double hz : { 60., 120., 240. }) {
         steady(1 / hz);
+        directGestures(1 / hz);
+    }
     sharedLift();
     recovery();
     interrupted();

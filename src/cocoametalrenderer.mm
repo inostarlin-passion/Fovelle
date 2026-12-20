@@ -1327,7 +1327,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         // D + 1.5T switch, that transform may still be two updates ahead.
         const auto old = layer.affineTransform;
         const auto &poses =
-                motion.update(now, pan, { old.tx, old.ty }, { transform.tx, transform.ty });
+                motion.update(now, pan, { old.tx, old.ty }, { transform.tx, transform.ty },
+                              { old.a, old.b, old.c, old.d },
+                              { transform.a, transform.b, transform.c, transform.d });
         CAKeyframeAnimation *hold = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
         hold.preferredFrameRateRange = CAFrameRateRangeMake(state.requestedFrameRateMinimum,
                                                             state.requestedFrameRateMaximum,
@@ -1340,9 +1342,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         auto *values = [NSMutableArray arrayWithCapacity:poses.size()];
         auto *times = [NSMutableArray arrayWithCapacity:poses.size() + 1];
         for (const auto &pose : poses) {
-            auto value = pose.time == now ? old : transform;
-            value.tx = pose.position.x();
-            value.ty = pose.position.y();
+            const auto &[a, b, c, d] = pose.linear;
+            const auto value =
+                    CGAffineTransformMake(a, b, c, d, pose.position.x(), pose.position.y());
             [values addObject:[NSValue valueWithCATransform3D:CATransform3DMakeAffineTransform(
                                                                       value)]];
             [times addObject:@((pose.time - now) / duration)];
@@ -3314,6 +3316,14 @@ bool QVCocoaFunctions::HDRRenderer::canPacePan() const
             && (impl->persistentSDRTileSurfaceReady
                 || (impl->persistentSurfaceReady && !impl->settledHDRSurfaceHandoff
                     && !impl->needsHDRBrightnessUpdate()));
+}
+
+PanFrame QVCocoaFunctions::HDRRenderer::directGestureFrame() const
+{
+    NSScreen *screen = impl->nativeView.window.screen;
+    const double period = screen.minimumRefreshInterval;
+    const double refresh = screen.lastDisplayUpdateTimestamp;
+    return PanFrame::direct(refresh, period, CACurrentMediaTime());
 }
 
 bool QVCocoaFunctions::HDRRenderer::setImage(const HDRImagePtr &image, bool retainPrevious)

@@ -26,8 +26,12 @@ constexpr int VectorTilePanOverscanPixels = 128;
 // viewport that ordinary successive drag frames do not fall back to the
 // low-resolution preview while an asynchronous tile is being rendered. This
 // stays bounded in device pixels and uses the same budget as idle panning.
-constexpr int VectorTileInteractionOverscanPixels = 256;
+constexpr int VectorTileInteractionOverscanPixels = 384;
 constexpr int VectorTilePrefetchMarginPixels = 96;
+// One rasterization covers at least two more small zoom steps (1.03² < 1.08).
+constexpr qreal VectorSmallZoomStep = 1.03;
+constexpr qreal VectorZoomHeadroom = 1.08;
+constexpr qreal VectorMaxReuseRatio = 1.125;
 // A vector tile must never be rendered below the density at which it is
 // displayed. Downsampling during a gesture throws away vector detail, and no
 // later filtering can reconstruct it when that tile is magnified again.
@@ -879,12 +883,19 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
     int tileIndex = matchingVectorTile(sourceRect, deviceScaleX, deviceScaleY);
     if (tileIndex >= 0 && vectorInteractionActive) {
         const VectorTile &tile = vectorTiles.at(tileIndex);
-        const qreal remainingMarginPixels =
-                qMin(qMin((sourceRect.left() - tile.sourceRect.left()) * deviceScaleX,
-                          (tile.sourceRect.right() - sourceRect.right()) * deviceScaleX),
-                     qMin((sourceRect.top() - tile.sourceRect.top()) * deviceScaleY,
-                          (tile.sourceRect.bottom() - sourceRect.bottom()) * deviceScaleY));
-        if (remainingMarginPixels <= VectorTilePrefetchMarginPixels) {
+        // At a page edge no more content can be prefetched. Counting
+        // that edge as a miss would rebuild a full tile on every sideways move.
+        const auto page = boundingRect();
+        const auto area = tile.sourceRect;
+        const auto nearEdge = [](qreal available, qreal missing, qreal density) {
+            return missing > 1e-9 && available * density <= VectorTilePrefetchMarginPixels;
+        };
+        if (nearEdge(sourceRect.left() - area.left(), area.left() - page.left(), deviceScaleX)
+            || nearEdge(area.right() - sourceRect.right(), page.right() - area.right(),
+                        deviceScaleX)
+            || nearEdge(sourceRect.top() - area.top(), area.top() - page.top(), deviceScaleY)
+            || nearEdge(area.bottom() - sourceRect.bottom(), page.bottom() - area.bottom(),
+                        deviceScaleY)) {
             // The in-flight tile will invalidate its coverage on arrival.
             // Avoid queueing another overscan rectangle for each pan step.
             if (activeAsyncRequest && activeAsyncRequest->generation == vectorSourceGeneration
@@ -904,22 +915,44 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
     if (tileIndex < 0) {
         tileIndex = bestReusableVectorTile(sourceRect, deviceScaleX, deviceScaleY);
         reusedVectorTile = tileIndex >= 0;
-        // During a small zoom-out the filtered tile already supplies every
-        // visible pixel at full density. Rebuild at the final sampling grid
-        // when input settles. Never defer missing coverage or magnification.
-        const auto canDefer = [&] {
-            if (!vectorInteractionActive || !reusedVectorTile || !useVectorPixelGrid)
-                return false;
-            const auto &tile = vectorTiles.at(tileIndex);
-            const auto ratioX = tile.outputImage.width() / tile.sourceRect.width() / deviceScaleX;
-            const auto ratioY = tile.outputImage.height() / tile.sourceRect.height() / deviceScaleY;
-            return tile.sourceRect.contains(sourceRect) && ratioX >= 1 && ratioY >= 1
-                    && ratioX <= 1.125 && ratioY <= 1.125;
+        // During a pinch a slightly denser tile can serve several adjacent
+        // scales. Always return to the exact sampling grid after the gesture.
+        const bool pinch = vectorInteractionActive && reusedVectorTile && useVectorPixelGrid;
+        const auto covers = [&](const QRectF &area, const QSize &pixels) {
+            const auto ratioX = pixels.width() / area.width() / deviceScaleX;
+            const auto ratioY = pixels.height() / area.height() / deviceScaleY;
+            return area.contains(sourceRect) && ratioX >= 1 && ratioY >= 1
+                    && ratioX <= VectorMaxReuseRatio && ratioY <= VectorMaxReuseRatio;
         };
-        if (canDefer()) {
+        if (pinch
+            && covers(vectorTiles.at(tileIndex).sourceRect,
+                      vectorTiles.at(tileIndex).outputImage.size())) {
+            deferredVectorRefinement = true;
+        } else if (pinch && activeAsyncRequest
+                   && activeAsyncRequest->generation == vectorSourceGeneration
+                   && activeAsyncRequest->targetColorSpace == displayColorSpace
+                   && covers(activeAsyncRequest->sourceRect, activeAsyncRequest->pixelSize)) {
+            pendingAsyncRequest.reset();
             deferredVectorRefinement = true;
         } else {
-            const auto request = tileRequest();
+            auto request = tileRequest();
+            const auto smallIncrease = [](qreal before, qreal after) {
+                return before < after && after <= before * VectorSmallZoomStep;
+            };
+            if (pinch && smallIncrease(vectorTiles.at(tileIndex).deviceScaleX, deviceScaleX)
+                && smallIncrease(vectorTiles.at(tileIndex).deviceScaleY, deviceScaleY)) {
+                // Leave room for continuing magnification without queuing a
+                // different, already obsolete rasterization on each input.
+                const auto size = request.pixelSize;
+                const QSize larger(qCeil(size.width() * VectorZoomHeadroom),
+                                   qCeil(size.height() * VectorZoomHeadroom));
+                if (boundedTileSize(larger) == larger && covers(request.sourceRect, larger)) {
+                    request.pixelSize = larger;
+                    request.deviceScaleX = larger.width() / request.sourceRect.width();
+                    request.deviceScaleY = larger.height() / request.sourceRect.height();
+                    deferredVectorRefinement = true;
+                }
+            }
             if (!retainedTileCoversRequest(request))
                 requestAsyncVectorTile(request);
         }

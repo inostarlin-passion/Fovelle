@@ -2964,6 +2964,12 @@ bool QVGraphicsView::handleNativeGestureEvent(QNativeGestureEvent *event)
 
 bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoint &position)
 {
+    // Only direct manipulation uses the screen phase. Wheel packets have
+    // their own clock and comparison panes must still move as one.
+    const bool direct = !comparison
+            && (event->gestureType() == Qt::ZoomNativeGesture
+                || event->gestureType() == Qt::PanNativeGesture);
+    QScopedValueRollback<bool> gesture(presentation->directGesture, direct);
     switch (event->gestureType()) {
     case Qt::BeginNativeGesture:
         zoomRemainder.reset();

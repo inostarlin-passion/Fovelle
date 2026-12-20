@@ -332,7 +332,7 @@ void NativeImagePresentation::submitInteractionGeometry(CocoaPanClock *clock, QP
             return;
         }
     }
-    updateHDRRenderer();
+    updateHDRRenderer(directGesture && canPacePan() ? renderer->directGestureFrame() : PanFrame{ });
 }
 
 void NativeImagePresentation::logHDRState(const char *phase) const

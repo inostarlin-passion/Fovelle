@@ -198,6 +198,7 @@ public:
 
     bool isAvailable() const;
     bool canPacePan() const;
+    PanFrame directGestureFrame() const;
     bool setImage(const HDRImagePtr &image, bool retainPrevious = true);
     bool setSequenceFrame(const HDRImagePtr &image);
     bool setSDRImage(const SDRImagePtr &image, bool retainPrevious = true);

@@ -178,6 +178,18 @@ static void checkInteractionFrames(MainWindow &window, QVGraphicsView &view, con
                         offsets.append(qRound64((t - inputs[16]) * 1e9));
                 return offsets;
             };
+            QList<double> repeated, idle, other;
+            for (const auto &sample : display->samples()) {
+                if (sample.status == PerformanceDisplayProbe::Status::Repeated)
+                    repeated.append(sample.time);
+                if (sample.status == PerformanceDisplayProbe::Status::Idle)
+                    idle.append(sample.time);
+                if (sample.status == PerformanceDisplayProbe::Status::Other)
+                    other.append(sample.time);
+            }
+            row.insert("repeated", relative(repeated));
+            row.insert("idle", relative(idle));
+            row.insert("other", relative(other));
             row.insert("hz", display->maximumFramesPerSecond());
             row.insert("duration_us", qRound64((inputs[176] - inputs[16]) * 1e6));
             row.insert("input_ns", relative(inputs));
@@ -1222,6 +1234,29 @@ void WindowBehaviorTests::testInteractionPerformance()
                 5000);
     }
     QVERIFY(window.windowHandle()->screen());
+    if (qEnvironmentVariableIsSet("FOVELLE_MEASURE_FRAMES")) {
+        const auto state = [&] {
+            return view->nativePresentation().nativeMetalRendererDiagnostics();
+        };
+        if (native) {
+            QTRY_VERIFY_WITH_TIMEOUT(state().persistentHDRSurfaceReady
+                                             || state().usesPersistentSDRTileSurface,
+                                     10000);
+        }
+        const auto size = details.loadedPixmapSize;
+        const auto pivot = view->viewport()->rect().center();
+        const qreal scale = std::max({ 1., (view->viewport()->width() + 400.) / size.width(),
+                                       (view->viewport()->height() + 220.) / size.height() });
+        view->zoomAbsolute(scale, Qv::CalculateViewportCenterPos);
+        for (auto *bar : { view->horizontalScrollBar(), view->verticalScrollBar() })
+            bar->setValue((bar->minimum() + bar->maximum()) / 2);
+        QTest::qWait(450);
+        const QString backend = details.isNativeHDRLoaded ? "hdr"
+                : details.isNativeSDRLoaded               ? "sdr"
+                : details.isVectorLoaded                  ? "vector"
+                                                          : "qt";
+        return checkInteractionFrames(window, *view, backend, pivot);
+    }
     const double reportedDisplayHz = native ? view->nativePresentation()
                                                       .nativeMetalRendererDiagnostics()
                                                       .displayMaximumFramesPerSecond

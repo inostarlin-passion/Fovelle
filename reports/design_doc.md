@@ -1,5 +1,51 @@
 # macOS 触控板平移的连续显示节奏
 
+## 2026-12-20 样本目录连续手势的长间隔
+
+### 范围与双向排查
+
+从 baf8354 出发，用 test 目录全部 16 个非隐藏样本和 06.DNG、13.JPG 双窗复现。目标为 120 Hz 下持续平移和捏合每个测量区间的画面长间隔均为零。保留原有曝光、采样、分辨率、输入频率、手势终点、滚动条和触控板惯性，不使用 Instruments。[验收定义](test_plan.md)及[结果](test_completion_report.md)另列。
+
+前向从 QNativeGestureEvent 到 processNativeGesture，再经 moveForPan 或 zoomAbsolute 到 submitInteractionGeometry。静态原生表面最终修改 CALayer 的仿射变换，Qt 矢量与普通绘制路径则重新绘制视口。反向按 ScreenCaptureKit 的 displayTime 回到输入、几何和提交。旧版双窗 DNG 平移的第 42 与 44 个周期之间相隔约 16.67 ms，输入最大间隔 8.37 ms，192 次几何提交均匹配。现有触控板滚动经 CocoaPanClock 在指定时间切换，直接手势没有这层保护。仅从这些数字无法断定缺口出在合成还是采集。
+
+### 设计与论证
+
+只给直接原生手势的稳定图层指定切换点，保持模型立即更新。用当前屏幕的最近刷新 L 和最短周期 T，按下述规则确定当前刷新 R，选择 R + 1.5T 切换。异常时间或无法可靠估计时维持直接呈现。没有新增显示时钟或等待队列。沿用现有离散动画，扩展其位置记录，连同平移一起保存每次的缩放、旋转与镜像矩阵。普通视口更新清空历史。比较同步、滚轮时钟、序列播放与亮度切换沿用原路径。
+
+若相邻输入所在刷新相隔 T，则计划切换也相隔 T。旧事务和替换事务在新切换前必须指向相同的完整变换。归纳地，删除过期前缀时留住当前值，同一切换点只保留最新终点，严格早于新点的未来值原样复制。这样即使提交跨过一次刷新，只要相应事务在应显示的刷新前到达，合成器选出的图像仍按序变化。仅复制位移会让捏合中尚未到点的画面提前使用下一次缩放，故需要记录完整矩阵。手势中断或过期后模型层始终是最新终点。短暂的呈现延后换取跨事务的时序一致性。变频、缺失输入、系统合成超期或采集缺样不能由此证明必然消失。
+
+依据 [Apple 的提交与呈现时限](https://developer.apple.com/documentation/xcode/understanding-hitches-in-your-app) 追到 [屏幕更新时间](https://developer.apple.com/documentation/appkit/nsscreen/lastdisplayupdatetimestamp) 和 [最短周期](https://developer.apple.com/documentation/appkit/nsscreen/minimumrefreshinterval)，再核对 [离散关键帧](https://developer.apple.com/documentation/quartzcore/caanimationcalculationmode/discrete) 和 [关键帧时间](https://developer.apple.com/documentation/quartzcore/cakeyframeanimation/keytimes)。最短周期仅用于局部估计。采样采用 [显示时间](https://developer.apple.com/documentation/screencapturekit/scstreamframeinfo/displaytime) 与 [完整帧状态](https://developer.apple.com/documentation/screencapturekit/scframestatus/complete)，不把未收到的样本算作变化。
+
+### 矢量瓦片的覆盖与采样
+
+基线 EPS 和 SVG 平移各 192 步，却触发 208 和 225 次绘制。沿完成回调反查到预取会触发整窗刷新，旧预取把页边也当作需要更多内容的一侧。已到页边的方向没有更多源像素，计算余量时可以略过；活动平移扩大边界至 384 个设备像素，在既有尺寸和留存限制内减少往返换片。连续放大时让工作线程在原覆盖范围预备稍高密度的瓦片。只有实际覆盖、密度足够且在原有 1.125 倍复用区间内才合并请求。缩放停止后恢复精确网格，保留透明背景与图像代次检查。
+
+横向往返最多移动 24 × 6 × 2 = 288 个设备像素。384 像素可覆盖这段距离并保留 96 像素预取余量。若受页面或瓦片上限裁剪，仍按实际覆盖检查。缩放两轴均为小幅放大（最多 3%）时，新栅格每轴预留 8%，两次 3% 放大后仍有余量，且小于可复用上限。额外像素仍受原有内存和尺寸约束。覆盖判定设可见源宽为 w，显示密度为 d，若瓦片包含可见区域且密度 d′ ≥ d，则该区域内有 w × d′ ≥ w × d 个源采样，纵轴同理。工作线程尚未交付期间继续沿用现有临时绘制，未承诺它已达到最终精度。
+
+### 诊断实验
+
+第一版原生时序修改后，双窗三轮仍有两处未收到画面样本。对照 [采集最小间隔](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/minimumframeinterval) 与 [队列深度](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/queuedepth)，取消显示采集的额外频率门槛，使延迟到达的相邻样本也有机会被记录。显示时间戳、像素范围和阈值不变。采集变化本身不能作为产品性能提升的证据，须有同采集配置对照。
+
+进一步区分采集端阻塞和应用画面停顿。试验给采集串行队列明确指定交互优先级，队列深度为 7，另以独立窗口采集交叉检查。两路均用原始显示时间和像素摘要，单独判定。
+
+连续启动各个测试进程时，桌面其他窗口的动画和采集启动也参与合成。另做隔离实验，在被测窗口后方显示静态背景，等采集启动后再发首个手势。保持视口尺寸、输入和取样窗口不变。
+
+隔离后双窗缺口大多集中于首个操作。分开考察手势类型和空闲后启动，先对调缩放与平移，再单独在开始前以空回调请求屏幕进入 120 Hz。不生成图像、不发送手势，不改运动段。
+
+### 刷新时间晚更新的修正
+
+将 L、T 和提交时刻先存入内存，结束后才写日志。在 16.psd 的 192 步平移里，L 有 51 次落后约一周期，紧接着常跨过两个周期赶上，输入仍连续。旧试验实现此时会撤销尚待呈现的关键帧。若 0 ≤ now − L < 1.25T，取 R = L + floor((now − L) / T) × T，以 R + 1.5T 切换。仅在刷新后四分之一周期内允许补偿一次，过久或无效时仍走安全回退。这个推断仅用于调度，绝不修改采集时间戳。
+
+设真实刷新为 D，回调在 D + ε 进入，0 ≤ ε < T/4。若 L = D 则 R = D，若 L = D − T 则 R 仍为 D。因此即使相邻回调交替读到旧值与新值，切换点仍准确相隔 T。任意更低的可变刷新率没有这个保证。诊断用静态背景、反序、预热及采集设置均不进入最终实现。
+
+还要区分首帧和回调本身的调度停顿。对连续回调和异步合成跨越多个事件循环的情形，在临时对照程序里试验手势期间的 NSActivityUserInteractive。依据本机 SDK 中滚动交互的说明及 [Apple 活动生命周期](https://developer.apple.com/documentation/foundation/processinfo/beginactivity%28options%3Areason%3A%29)，只在交互过程持有，停止后立即释放。只有实测支持才考虑纳入产品。
+
+### 最终选择
+
+在相同编译依赖下仅切换直接手势的呈现策略，交替运行全部文件。12 个原生样本的 24 段测试中，立即提交与定时切换分别记录 139 次和 1 次明确重复，两份 DNG 贡献了前一组的全部重复。保留定时切换以减少这类集中停顿。代价是增加短暂的显示延迟，120 Hz 下计划切换比刷新起点晚 12.5 ms，实际呈现还要等待合成。独立轮次仍有波动，详见[完成报告](test_completion_report.md)。
+
+仅对非比较视图的直接平移和捏合开启此策略。失去活动图层、切图、动图、比较模式、普通滚动和不在手势调用栈内的更新均不采用这条新路径。使用作用域回滚恢复标志，早返回与嵌套调用也不会把直接手势状态带到下一次事件。
+
 ## 2026-12-20 双窗口 HDR 缩放和平移
 
 ### 任务与根因

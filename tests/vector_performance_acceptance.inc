@@ -548,6 +548,11 @@ void ImageLoaderTests::testVectorZoomReuse()
         QTRY_COMPARE_WITH_TIMEOUT(item.vectorTileGenerationCount(), quint64(2), 5000);
         paint(2, 526);
         QCOMPARE(item.vectorRequestDepth(), 0);
+        // A 240-device-pixel sweep and return fit in the interaction tile.
+        paint(2, 640);
+        QCOMPARE(item.vectorRequestDepth(), 0);
+        paint(2, 520);
+        QCOMPARE(item.vectorRequestDepth(), 0);
         paint(1.98);
         QVERIFY(item.vectorRenderCount() > 0);
         QCOMPARE(item.vectorRequestDepth(), 0);
@@ -561,5 +566,25 @@ void ImageLoaderTests::testVectorZoomReuse()
         item.setVectorInteractionActive(true);
         paint(2.02);
         QCOMPARE(item.vectorRequestDepth(), 1);
+        paint(2.04);
+        QCOMPARE(item.vectorRequestDepth(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(item.vectorTileGenerationCount(), quint64(4), 5000);
+        paint(2.08);
+        QCOMPARE(item.vectorRequestDepth(), 0);
+        QVERIFY(item.lastVectorRasterSize().width() / item.lastVectorSourceRect().width() >= 2.08);
+        item.setVectorInteractionActive(false);
+        paint(2.08);
+        QTRY_COMPARE_WITH_TIMEOUT(item.vectorTileGenerationCount(), quint64(5), 5000);
+        paint(2.08);
+        const auto finalDensity =
+                item.lastVectorRasterSize().width() / item.lastVectorSourceRect().width();
+        QVERIFY(qAbs(finalDensity - 2.08) < 1e-8);
+
+        // The left page edge has no pixels outside it to prefetch.
+        paint(2, 0);
+        QTRY_COMPARE_WITH_TIMEOUT(item.vectorTileGenerationCount(), quint64(6), 5000);
+        item.setVectorInteractionActive(true);
+        paint(2, 3);
+        QCOMPARE(item.vectorRequestDepth(), 0);
     }
 }
