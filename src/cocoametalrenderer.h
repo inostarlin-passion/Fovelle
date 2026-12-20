@@ -23,6 +23,16 @@ using QvImage::HDRMetadata;
 using QvImage::SDRImage;
 using QvImage::SDRImagePtr;
 
+struct HDRTransitionSamples
+{
+    float firstHeadroom{ 1.0F };
+    float firstBlend{ 0.0F };
+    double elapsedMilliseconds{ 0.0 };
+    double maximumBrightnessStep{ 0.0 };
+    quint64 intermediateBrightness{ 0 };
+    quint64 intermediateBlend{ 0 };
+};
+
 struct HDRRendererDiagnostics
 {
     QString outputColorSpaceName;
@@ -98,13 +108,9 @@ struct HDRRendererDiagnostics
     float transitionProgress{ 0.0F };
     float presentedBrightnessProgress{ 0.0F };
     float presentedHeadroom{ 1.0F };
-    float firstPresentedHeadroom{ 1.0F };
     float presentedHDRBlend{ 0.0F };
-    float firstPresentedHDRBlend{ 0.0F };
-    double timeSinceFirstPresentationMilliseconds{ 0.0 };
-    double maximumPresentedBrightnessStep{ 0.0 };
-    quint64 presentedIntermediateBrightnessFrames{ 0 };
-    quint64 presentedIntermediateBlendFrames{ 0 };
+    HDRTransitionSamples presentedTransition;
+    HDRTransitionSamples untimedTransition;
     int requestedDrawableWidth{ 0 };
     int requestedDrawableHeight{ 0 };
     int actualTextureWidth{ 0 };

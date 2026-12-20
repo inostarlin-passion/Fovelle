@@ -132,6 +132,24 @@
 #include "trackpad_input.h"
 
 namespace {
+// Prefer confirmed presentation samples whenever the display supplies them.
+// A callback-only display can test the HDR sequence, but cannot establish FPS.
+QVCocoaFunctions::HDRTransitionSamples
+observedTransition(const QVCocoaFunctions::HDRRendererDiagnostics &state)
+{
+    return state.presentedFrameCount ? state.presentedTransition : state.untimedTransition;
+}
+
+bool drawableAdvanced(const QVCocoaFunctions::HDRRendererDiagnostics &before,
+                      const QVCocoaFunctions::HDRRendererDiagnostics &after)
+{
+    if (before.presentedFrameCount || after.presentedFrameCount)
+        return after.presentedFrameCount > before.presentedFrameCount;
+    return after.zeroPresentedTimeCount > before.zeroPresentedTimeCount
+            && after.submittedFrameCount > before.submittedFrameCount
+            && after.lastCallbackTimestamp > before.lastCallbackTimestamp;
+}
+
 QStringList *capturedNativeDialogMessages = nullptr;
 QtMessageHandler previousNativeDialogHandler = nullptr;
 
@@ -332,6 +350,18 @@ private slots:
         QVERIFY(timing.record(1.025, 1.03));
         QCOMPARE(timing.presentedFrameCount.load(), 2ULL);
         QCOMPARE(timing.lastPresentedIntervalMilliseconds.load(), 25.);
+
+        // A dropped drawable on a timed display must never satisfy the
+        // progress check or contribute to its measured transition.
+        QVCocoaFunctions::HDRRendererDiagnostics before;
+        before.presentedFrameCount = 1;
+        auto after = before;
+        ++after.submittedFrameCount;
+        ++after.zeroPresentedTimeCount;
+        after.lastCallbackTimestamp = 1.04;
+        after.untimedTransition.intermediateBrightness = 1;
+        QVERIFY(!drawableAdvanced(before, after));
+        QCOMPARE(observedTransition(after).intermediateBrightness, 0ULL);
     }
     void testSlowMetalPan();
     void testHDRPanCoalescesAndParks_data();
@@ -3414,9 +3444,9 @@ void HDRPolicyTests::testHDRBrightnessNativePresentation()
     QVERIFY(renderer.setImage(decoded.hdrImage));
     redraw();
     QTRY_VERIFY_WITH_TIMEOUT(state().firstFramePresented, 10000);
-    QCOMPARE(state().firstPresentedHeadroom, 1.0F);
+    QCOMPARE(observedTransition(state()).firstHeadroom, 1.0F);
     QVERIFY(!state().firstVisibleFrameUsesFinalHeadroom);
-    QTRY_VERIFY_WITH_TIMEOUT(state().presentedIntermediateBrightnessFrames > 0, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(observedTransition(state()).intermediateBrightness > 0, 3000);
     QTRY_COMPARE_WITH_TIMEOUT(state().presentedBrightnessProgress, 1.0F, 3000);
     QVERIFY(state().presentedHeadroom > 1.0F);
 
@@ -3427,17 +3457,17 @@ void HDRPolicyTests::testHDRBrightnessNativePresentation()
     QVERIFY(state().firstFramePresented);
     QCOMPARE(state().layerOpacity, 1.0F);
 
-    // Record actual intermediate frames even when a virtual display
+    // Record intermediate ramp samples even when a virtual display
     // delivers them all between two samples taken by the Qt test thread.
-    const auto initialRamp = state().presentedIntermediateBrightnessFrames;
+    const auto initialRamp = observedTransition(state()).intermediateBrightness;
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "1.1");
     redraw();
     QTRY_VERIFY_WITH_TIMEOUT(state().presentedHeadroom < 2.8F, 3000);
-    QVERIFY(state().presentedIntermediateBrightnessFrames > initialRamp);
+    QVERIFY(observedTransition(state()).intermediateBrightness > initialRamp);
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "2");
     redraw();
     QTRY_COMPARE_WITH_TIMEOUT(state().presentedHeadroom, 2.0F, 3000);
-    QCOMPARE(state().firstPresentedHeadroom, 1.0F);
+    QCOMPARE(observedTransition(state()).firstHeadroom, 1.0F);
 
     QVERIFY(renderer.setImage(raw.hdrImage));
     redraw();
@@ -3445,7 +3475,7 @@ void HDRPolicyTests::testHDRBrightnessNativePresentation()
     QVERIFY(renderer.setImage(decoded.hdrImage));
     redraw();
     QTRY_VERIFY_WITH_TIMEOUT(state().firstFramePresented, 10000);
-    QCOMPARE(state().firstPresentedHeadroom, 1.0F);
+    QCOMPARE(observedTransition(state()).firstHeadroom, 1.0F);
     QCOMPARE(state().contentHeadroom, decoded.hdrMetadata.contentHeadroom);
     QVERIFY(!state().holdingPreviousFrame);
     QVERIFY(!renderer.setImage({ }));
@@ -3457,6 +3487,10 @@ void HDRPolicyTests::testSlowMetalPan()
     ScopedHDRTestDisplay display(3.0F);
     ScopedEnvironmentValue forceMetal("FOVELLE_TEST_HDR_FORCE_METAL");
     ScopedEnvironmentValue slow("FOVELLE_TEST_SLOW_METAL_ENCODE");
+    // A CAMetalDisplayLink can stop vending drawables while the encoder holds
+    // one. Use the independent display clock to exercise backpressure.
+    ScopedEnvironmentValue interrupt("FOVELLE_TEST_INTERRUPT_HDR_DISPLAY_LINK");
+    qputenv("FOVELLE_TEST_INTERRUPT_HDR_DISPLAY_LINK", "1");
     qputenv("FOVELLE_TEST_HDR_FORCE_METAL", "1");
     const auto decoded = QVCocoaFunctions::readImageWithImageIO(
             QStringLiteral(FOVELLE_TEST_FIXTURE_DIR "/portable-hdr/gain-map.jpg"), 512);
@@ -3472,6 +3506,7 @@ void HDRPolicyTests::testSlowMetalPan()
     QTRY_COMPARE_WITH_TIMEOUT(renderer.diagnostics().presentedBrightnessProgress, 1.0F, 4000);
     QTRY_VERIFY(renderer.diagnostics().displayLinkPaused);
     const auto before = renderer.diagnostics();
+    QVERIFY(before.usesRecoveryDisplayLink);
     qputenv("FOVELLE_TEST_SLOW_METAL_ENCODE", "1");
     renderer.render(viewport.size(), image.translated(-1.5, 2.25), 1.0, true);
     // Only an asynchronous encoder lets the UI thread observe this interval.
@@ -3623,7 +3658,7 @@ void HDRPolicyTests::testHDRSettledSurfacePanAndRetarget()
     QTRY_VERIFY_WITH_TIMEOUT(state().persistentHDRSurfaceReady, 3000);
     QCOMPARE(state().geometryGeneration, before.geometryGeneration);
     QCOMPARE(state().submittedImageBounds, final.boundingRect());
-    QVERIFY(state().presentedFrameCount > panned.presentedFrameCount);
+    QVERIFY(drawableAdvanced(panned, state()));
 }
 
 void HDRPolicyTests::testHDRSettledSurfaceMatchesMetalPixels()
@@ -3659,7 +3694,7 @@ void HDRPolicyTests::testHDRSettledSurfaceMatchesMetalPixels()
     QVERIFY(renderer.setImage(decoded.hdrImage, false));
     renderer.render(viewport.size(), corners, 1.0);
     QTRY_VERIFY_WITH_TIMEOUT(renderer.diagnostics().firstFramePresented, 5000);
-    QCOMPARE(renderer.diagnostics().firstPresentedHDRBlend, 0.0F);
+    QCOMPARE(observedTransition(renderer.diagnostics()).firstBlend, 0.0F);
     QCOMPARE(renderer.diagnostics().presentedHDRBlend, 0.0F);
     QTest::qWait(80);
     QVERIFY(!renderer.diagnostics().persistentHDRSurfaceReady);
@@ -3779,12 +3814,12 @@ void HDRPolicyTests::testHDRBrightnessWaitsForStableHeadroom()
         redraw();
         QTest::qWait(32);
         QCOMPARE(renderer.diagnostics().presentedHeadroom, 1.0F);
-        QCOMPARE(renderer.diagnostics().presentedIntermediateBrightnessFrames, quint64(0));
+        QCOMPARE(observedTransition(renderer.diagnostics()).intermediateBrightness, quint64(0));
     }
     // The periodic monitor alone must wake a parked renderer.
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "2");
     QTRY_COMPARE_WITH_TIMEOUT(renderer.diagnostics().presentedHeadroom, 2.0F, 4000);
-    QCOMPARE(renderer.diagnostics().firstPresentedHeadroom, 1.0F);
+    QCOMPARE(observedTransition(renderer.diagnostics()).firstHeadroom, 1.0F);
 }
 
 void HDRPolicyTests::testHDRBrightnessFollowsRisingHeadroom_data()
@@ -3808,8 +3843,9 @@ void HDRPolicyTests::testHDRBrightnessFollowsRisingHeadroom()
     const QPolygonF corners{ QPointF(0, 0), QPointF(320, 0), QPointF(320, 160), QPointF(0, 160) };
     const auto state = [&] { return renderer.diagnostics(); };
 
-    // Start the sweep as soon as the first frame arrives. A sleeping QTRY
-    // poll here could let the initial 1.2 settle before the sweep starts.
+    // The display can raise its headroom once per refresh. Don't consume
+    // multiple steps for the same drawable when the virtual screen stalls.
+    double lastCallback = 0;
     QEventLoop playback;
     QTimer sweep;
     sweep.setTimerType(Qt::PreciseTimer);
@@ -3821,8 +3857,9 @@ void HDRPolicyTests::testHDRBrightnessFollowsRisingHeadroom()
     bool bounded = true;
     connect(&sweep, &QTimer::timeout, &playback, [&] {
         const auto frame = state();
-        if (!frame.firstFramePresented)
+        if (!frame.firstFramePresented || frame.lastCallbackTimestamp <= lastCallback)
             return;
+        lastCallback = frame.lastCallbackTimestamp;
         bounded &= frame.presentedHeadroom >= previous && frame.presentedHeadroom <= available;
         previous = frame.presentedHeadroom;
         if (tick == 20)
@@ -3841,15 +3878,16 @@ void HDRPolicyTests::testHDRBrightnessFollowsRisingHeadroom()
     renderer.render(viewport.size(), corners, 1.0);
     playback.exec();
     sweep.stop();
-    qInfo() << "HDR_RISING" << early << late << previous;
+    qInfo() << "HDR_RISING" << early << late << previous << state().presentedFrameCount
+            << state().zeroPresentedTimeCount << state().usesRecoveryDisplayLink;
     QCOMPARE(tick, 60);
-    QCOMPARE(state().firstPresentedHeadroom, 1.0F);
+    QCOMPARE(observedTransition(state()).firstHeadroom, 1.0F);
     QVERIFY(bounded);
     QVERIFY(early > 1.01F);
     QVERIFY(late > 2.2F);
     QTRY_COMPARE_WITH_TIMEOUT(state().presentedHeadroom, 3.0F, 3000);
     QTRY_VERIFY_WITH_TIMEOUT(state().displayLinkPaused, 3000);
-    QVERIFY(state().presentedIntermediateBrightnessFrames >= 5);
+    QVERIFY(observedTransition(state()).intermediateBrightness >= 5);
 }
 
 void HDRPolicyTests::testHDRBrightnessRepeatsAfterStall_data()
@@ -3893,15 +3931,15 @@ void HDRPolicyTests::testHDRBrightnessRepeatsAfterStall()
         sample.start();
         playback.exec();
         const auto final = renderer.diagnostics();
-        qInfo() << "HDR_REOPEN" << stall << final.firstPresentedHeadroom << final.presentedHeadroom
-                << final.presentedIntermediateBrightnessFrames
-                << final.maximumPresentedBrightnessStep;
+        const auto samples = observedTransition(final);
+        qInfo() << "HDR_REOPEN" << stall << samples.firstHeadroom << final.presentedHeadroom
+                << samples.intermediateBrightness << samples.maximumBrightnessStep;
         QVERIFY(!qEnvironmentVariableIsSet(stallRequest));
-        QCOMPARE(final.firstPresentedHeadroom, 1.0F);
+        QCOMPARE(samples.firstHeadroom, 1.0F);
         QCOMPARE(final.presentedHeadroom, endpoint);
         QCOMPARE(final.presentedBrightnessProgress, 1.0F);
-        QVERIFY(final.presentedIntermediateBrightnessFrames >= 5);
-        QVERIFY(final.maximumPresentedBrightnessStep < 0.16);
+        QVERIFY(samples.intermediateBrightness >= 5);
+        QVERIFY(samples.maximumBrightnessStep < 0.16);
     }
 }
 

@@ -439,17 +439,20 @@ static void runGestureCase(const QString &backend, GestureCase mode)
             const auto start = bounds();
             const auto writes = state().compositorGeometryUpdateCount;
             QVERIFY(sendBoundary(port, ScrollBoundary::MayBegin));
-            QTest::qWait(70);
+            TrackpadStart::dispatchFor(70);
             QVERIFY(state().panClockRunning);
             QCOMPARE(state().compositorGeometryUpdateCount, writes);
             QVERIFY(sendScrollSample(port, tail * 8, Qt::ScrollBegin));
             QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
-            QTest::qWait(75);
+            TrackpadStart::dispatchFor(75);
             QVERIFY(state().panClockRunning);
             QCOMPARE(bounds(), start.translated(tail * 8));
             QCOMPARE(state().compositorGeometryUpdateCount, writes + 1);
             QVERIFY(sendBoundary(port, ScrollBoundary::MomentumBegin, tail * 4));
-            QTest::qWait(65);
+            QCOMPARE(itemBounds(), start.translated(tail * 12));
+            QVERIFY(state().panFramePending);
+            TrackpadStart::dispatchFor(65);
+            QVERIFY(!state().panFramePending);
             QVERIFY(state().panClockRunning);
             QCOMPARE(bounds(), start.translated(tail * 12));
             QCOMPARE(state().compositorGeometryUpdateCount, writes + 2);
@@ -466,11 +469,11 @@ static void runGestureCase(const QString &backend, GestureCase mode)
             QVERIFY(sendScrollSample(port, -tail, Qt::ScrollBegin));
             QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
             QTest::qSleep(60);
-            QTest::qWait(15);
+            TrackpadStart::dispatchFor(15);
             QVERIFY(state().panClockRunning);
             QVERIFY(!state().panFramePending);
             QCOMPARE(bounds(), beforeStall.submittedImageBounds.translated(-tail));
-            QTest::qWait(45);
+            TrackpadStart::dispatchFor(45);
             QVERIFY(!state().panClockRunning);
             QCOMPARE(state().compositorGeometryUpdateCount,
                      beforeStall.compositorGeometryUpdateCount + 1);
@@ -559,6 +562,7 @@ static void runGestureCase(const QString &backend, GestureCase mode)
         const auto submissions =
                 after.compositorGeometryUpdateCount - before.compositorGeometryUpdateCount;
         const auto frames = after.presentedFrameCount - before.presentedFrameCount;
+        const auto untimed = after.zeroPresentedTimeCount - before.zeroPresentedTimeCount;
         const QJsonObject metrics{ { "backend", backend },
                                    { "operation", zoom ? "zoom" : "pan" },
                                    { "samples", samples.size() },
@@ -566,11 +570,12 @@ static void runGestureCase(const QString &backend, GestureCase mode)
                                    { "p95_us", vectorPercentile(samples, .95) },
                                    { "paints", counter.paints },
                                    { "geometry", qint64(submissions) },
+                                   { "untimed_callbacks", qint64(untimed) },
                                    { "frames", qint64(frames) } };
         qInfo().noquote() << "GESTURE_BURST"
                           << QJsonDocument(metrics).toJson(QJsonDocument::Compact);
         if (native)
-            QVERIFY(submissions || frames);
+            QVERIFY(submissions || drawableAdvanced(before, after));
         else
             QVERIFY(counter.paints > 0);
     }

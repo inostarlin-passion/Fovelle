@@ -636,7 +636,7 @@ void ImageCoreAndMovieTests::testHDRPersistentSurfaceMetadata()
         return view->nativePresentation().nativeMetalRendererDiagnostics();
     };
     QTRY_VERIFY_WITH_TIMEOUT(state().firstFramePresented, 10000);
-    QCOMPARE(state().firstPresentedHeadroom, 1.0F);
+    QCOMPARE(observedTransition(state()).firstHeadroom, 1.0F);
     QCOMPARE(state().firstPresentedImageBounds.isValid(), true);
     const float content = window.getCurrentFileDetails().hdrMetadata.contentHeadroom;
     QVERIFY(content > 1.0F && content < 15.0F);
@@ -652,7 +652,7 @@ void ImageCoreAndMovieTests::testHDRPersistentSurfaceMetadata()
     QCOMPARE(state().presentedHDRBlend, 0.0F);
     QCOMPARE(state().contentHeadroom, content);
     QCOMPARE(state().geometryGeneration, baseline.geometryGeneration);
-    QCOMPARE(state().firstPresentedHeadroom, baseline.firstPresentedHeadroom);
+    QCOMPARE(observedTransition(state()).firstHeadroom, observedTransition(baseline).firstHeadroom);
     QCOMPARE(state().layerOpacity, 1.0F);
     QVERIFY(view->colorInformation().nativeOutput);
     if (state().usesLayerContentsHeadroomTag)

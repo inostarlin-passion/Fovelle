@@ -12,15 +12,18 @@
 // Shared with the standalone qView reference. Begin does not necessarily
 // carry motion. Time the first *moving* event, including when it is Begin.
 namespace TrackpadStart {
+// Keep the native display link and deadline timers dispatching between inputs.
+inline void dispatchFor(int ms)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
 inline bool run(QGraphicsView &view, const QString &backend,
                 const std::function<bool()> &submitted = { })
 {
     using namespace TrackpadTrajectory;
-    const auto wait = [](int ms) {
-        QEventLoop loop;
-        QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
-        loop.exec();
-    };
     const bool capture = qEnvironmentVariableIsSet("FOVELLE_CAPTURE_START");
     std::unique_ptr<PerformanceDisplayProbe> probe;
     if (capture) {
@@ -28,7 +31,7 @@ inline bool run(QGraphicsView &view, const QString &backend,
             return false;
         probe = std::make_unique<PerformanceDisplayProbe>(
                 QRect(view.viewport()->mapToGlobal(QPoint()), view.viewport()->size()));
-        wait(600);
+        dispatchFor(600);
         if (!probe->available())
             return false;
     }
@@ -38,13 +41,13 @@ inline bool run(QGraphicsView &view, const QString &backend,
         for (bool half : { false, true }) {
             for (int direction : { 1, -1 }) {
                 if (capture)
-                    wait(600);
+                    dispatchFor(600);
                 const QPoint start = position(view);
                 if (!movingBegin) {
                     ok &= scroll(view, { }, { }, Qt::ScrollBegin);
                     ok &= position(view) == start;
                     if (capture)
-                        wait(25);
+                        dispatchFor(25);
                 }
                 QList<double> inputs;
                 int immediate = 0;
@@ -81,7 +84,7 @@ inline bool run(QGraphicsView &view, const QString &backend,
                                  { "first", first },      { "moved", immediate },
                                  { "geometry", geometry } };
                 if (capture) {
-                    wait(120);
+                    dispatchFor(120);
                     const auto relative = [&](const QList<double> &times) {
                         QJsonArray offsets;
                         for (double t : times)

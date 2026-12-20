@@ -234,6 +234,54 @@ struct HDRBrightnessRamp
     double elapsedMilliseconds{ 0.0 };
 };
 
+template <typename Value>
+void updateAtomicMaximum(std::atomic<Value> &destination,
+                         const typename std::atomic<Value>::value_type value)
+{
+    Value previous = destination.load();
+    while (value > previous && !destination.compare_exchange_weak(previous, value)) { }
+}
+
+// A virtual display can acknowledge every drawable without supplying a
+// presentation time. Keep those samples in their own clock domain.
+struct HDRTransitionHistory
+{
+    std::atomic<double> firstTime{ 0.0 };
+    std::atomic<float> firstHeadroom{ 1.0F };
+    std::atomic<float> firstBlend{ 0.0F };
+    std::atomic<float> previousBrightness{ 0.0F };
+    std::atomic<double> maximumBrightnessStep{ 0.0 };
+    std::atomic<quint64> intermediateBrightness{ 0 };
+    std::atomic<quint64> intermediateBlend{ 0 };
+
+    void record(double time, float headroom, float blend, float brightness)
+    {
+        double empty = 0;
+        const float previous = previousBrightness.exchange(brightness);
+        if (firstTime.compare_exchange_strong(empty, time)) {
+            firstHeadroom.store(headroom);
+            firstBlend.store(blend);
+        } else {
+            updateAtomicMaximum(maximumBrightnessStep, std::abs(brightness - previous));
+        }
+        if (brightness > 0.01F && brightness < 0.99F)
+            ++intermediateBrightness;
+        if (blend > 0.0F && blend < 1.0F)
+            ++intermediateBlend;
+    }
+
+    QVCocoaFunctions::HDRTransitionSamples samples(double lastTime) const
+    {
+        const double first = firstTime.load();
+        return { firstHeadroom.load(),
+                 firstBlend.load(),
+                 first > 0.0 ? (lastTime - first) * 1000.0 : 0.0,
+                 maximumBrightnessStep.load(),
+                 intermediateBrightness.load(),
+                 intermediateBlend.load() };
+    }
+};
+
 struct HDRFrameFlowState : PresentationTiming
 {
     std::atomic<int> framesInFlight{ 0 };
@@ -245,15 +293,10 @@ struct HDRFrameFlowState : PresentationTiming
     std::atomic<quint64> presentedRenderGeneration{ 0 };
     std::atomic<quint64> missedTargetDeadlineCount{ 0 };
     std::atomic<float> presentedBrightnessProgress{ 0.0F };
-    std::atomic<float> confirmedBrightness{ 0.0F };
     std::atomic<float> presentedHeadroom{ 1.0F };
-    std::atomic<double> firstPresentedTime{ 0.0 };
-    std::atomic<float> firstPresentedHeadroom{ 1.0F };
     std::atomic<float> presentedHDRBlend{ 0.0F };
-    std::atomic<float> firstPresentedHDRBlend{ 0.0F };
-    std::atomic<double> maximumPresentedBrightnessStep{ 0.0 };
-    std::atomic<quint64> presentedIntermediateBrightnessFrames{ 0 };
-    std::atomic<quint64> presentedIntermediateBlendFrames{ 0 };
+    HDRTransitionHistory presentedTransition;
+    HDRTransitionHistory untimedTransition;
     std::atomic<double> lastGPUExecutionMilliseconds{ 0.0 };
     std::atomic<double> lastRequestToPresentationMilliseconds{ 0.0 };
     std::atomic<double> maximumInteractiveRenderMilliseconds{ 0.0 };
@@ -262,13 +305,6 @@ struct HDRFrameFlowState : PresentationTiming
     std::atomic<quint64> sdrAuthoritativePresentedFrameCount{ 0 };
 };
 
-template <typename Value>
-void updateAtomicMaximum(std::atomic<Value> &destination,
-                         const typename std::atomic<Value>::value_type value)
-{
-    Value previous = destination.load();
-    while (value > previous && !destination.compare_exchange_weak(previous, value)) { }
-}
 // Background full-resolution renders resolve ownership through this gate.
 struct HDRPersistentSurfaceGate
 {
@@ -2114,20 +2150,13 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
         state.layerOpacity = currentPresentationOpacity();
         state.presentedHeadroom = frameFlow->presentedHeadroom.load();
-        state.firstPresentedHeadroom = frameFlow->firstPresentedHeadroom.load();
         state.presentedHDRBlend = frameFlow->presentedHDRBlend.load();
-        state.firstPresentedHDRBlend = frameFlow->firstPresentedHDRBlend.load();
-        state.presentedIntermediateBlendFrames = frameFlow->presentedIntermediateBlendFrames.load();
-        const double firstTime = frameFlow->firstPresentedTime.load();
-        state.timeSinceFirstPresentationMilliseconds =
-                firstTime > 0.0 ? (frameFlow->lastPresentedTime.load() - firstTime) * 1000.0 : 0.0;
+        state.presentedTransition =
+                frameFlow->presentedTransition.samples(frameFlow->lastPresentedTime.load());
+        state.untimedTransition = frameFlow->untimedTransition.samples(state.lastCallbackTimestamp);
         state.holdingPreviousFrame = holdingPreviousFrame;
         state.presentedBrightnessProgress =
                 frameFlow ? frameFlow->presentedBrightnessProgress.load() : 0.0F;
-        state.maximumPresentedBrightnessStep =
-                frameFlow ? frameFlow->maximumPresentedBrightnessStep.load() : 0.0;
-        state.presentedIntermediateBrightnessFrames =
-                frameFlow ? frameFlow->presentedIntermediateBrightnessFrames.load() : 0;
         state.presentationActiveRequested = image && presentationActive;
         state.nativeSurfacePrepared = persistentSurfaceReady || persistentSDRTileSurfaceReady
                 || presentationState->hdrPrepared;
@@ -2979,6 +3008,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             state.submittedImageBounds = corners.boundingRect();
             const auto submittedFlow = frameFlow;
 #ifdef FOVELLE_HDR_SURFACE_TESTING
+            const bool suppressDisplayTime =
+                    qEnvironmentVariableIsSet("FOVELLE_TEST_UNTIMED_DRAWABLES");
             constexpr size_t sampleStride = 256;
             constexpr size_t sampleCount = 5;
             id<MTLBuffer> pixelSamples =
@@ -3033,7 +3064,11 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 [drawable addPresentedHandler:^(id<MTLDrawable> presentedDrawable) {
                     if (!submittedFlow)
                         return;
-                    const double presentedTime = presentedDrawable.presentedTime;
+                    double presentedTime = presentedDrawable.presentedTime;
+#ifdef FOVELLE_HDR_SURFACE_TESTING
+                    if (suppressDisplayTime)
+                        presentedTime = 0;
+#endif
                     const double callbackTime = CACurrentMediaTime();
                     const quint64 presentedCount =
                             submittedFlow->record(presentedTime, callbackTime);
@@ -3056,28 +3091,21 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                             && presentationCallTimestamp->load() > targetTimestamp;
                     if (missedDeadline)
                         submittedFlow->missedTargetDeadlineCount.fetch_add(1);
-                    if (!presentedCount)
+                    if (!presentedCount) {
+                        submittedFlow->untimedTransition.record(callbackTime, submittedHeadroom,
+                                                                submittedHDRBlend,
+                                                                submittedBrightness);
                         return;
+                    }
+                    submittedFlow->presentedTransition.record(presentedTime, submittedHeadroom,
+                                                              submittedHDRBlend,
+                                                              submittedBrightness);
                     const double intervalMilliseconds =
                             submittedFlow->lastPresentedIntervalMilliseconds.load();
                     const double requestToPresentationMilliseconds =
                             std::max(0.0, (presentedTime - requestTimestamp) * 1000.0);
                     submittedFlow->lastRequestToPresentationMilliseconds.store(
                             requestToPresentationMilliseconds);
-                    if (presentedCount == 1) {
-                        submittedFlow->firstPresentedTime.store(presentedTime);
-                        submittedFlow->firstPresentedHeadroom.store(submittedHeadroom);
-                        submittedFlow->firstPresentedHDRBlend.store(submittedHDRBlend);
-                    }
-                    const float previousBrightness =
-                            submittedFlow->confirmedBrightness.exchange(submittedBrightness);
-                    if (presentedCount > 1)
-                        updateAtomicMaximum(submittedFlow->maximumPresentedBrightnessStep,
-                                            std::abs(submittedBrightness - previousBrightness));
-                    if (submittedBrightness > 0.01F && submittedBrightness < 0.99F)
-                        submittedFlow->presentedIntermediateBrightnessFrames.fetch_add(1);
-                    if (submittedHDRBlend > 0.0F && submittedHDRBlend < 1.0F)
-                        submittedFlow->presentedIntermediateBlendFrames.fetch_add(1);
                     if (usesAuthoritativeSDRFrame)
                         submittedFlow->sdrAuthoritativePresentedFrameCount.fetch_add(1);
 #ifdef FOVELLE_HDR_SURFACE_TESTING

@@ -26,10 +26,14 @@ class HDRNavigationContract(unittest.TestCase):
         # actual one in the drawable callback, separately from ramp timing.
         self.assertIn("updateMetalHeadroom(CACurrentMediaTime())", renderer)
         self.assertIn("presentedDrawable.presentedTime", renderer)
-        self.assertIn("submittedFlow->lastPresentedTime.exchange(presentedTime)", renderer)
+        timing = (ROOT / "presentationtiming.h").read_text()
+        self.assertIn("submittedFlow->record(presentedTime, callbackTime)", renderer)
+        self.assertIn("lastPresentedTime.exchange(reported)", timing)
+        self.assertIn("presentedTransition.record(presentedTime", renderer)
+        self.assertIn("untimedTransition.record(callbackTime", renderer)
         self.assertIn("frameFlow->presentedHeadroom.load()", renderer)
         self.assertIn("frameFlow->lastPresentedTime.load()", renderer)
-        self.assertIn("maximumPresentedBrightnessStep", renderer)
+        self.assertIn("maximumBrightnessStep", renderer)
 
 
 if __name__ == "__main__":

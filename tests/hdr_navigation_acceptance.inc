@@ -65,7 +65,7 @@ void WindowBehaviorTests::testHDRNavigationContinuity()
         QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().layerOpacity >= 0.999F, 1300);
         const auto shown = view->nativePresentation().nativeMetalRendererDiagnostics();
         if (hdr)
-            QCOMPARE(shown.firstPresentedHeadroom, 1.0F);
+            QCOMPARE(observedTransition(shown).firstHeadroom, 1.0F);
         QVERIFY(!shown.holdingPreviousFrame);
     }
     QCOMPARE(pending.size(), 5);
@@ -76,17 +76,23 @@ void WindowBehaviorTests::testHDRBrightnessOnDisplay_data()
 {
     QTest::addColumn<QString>("path");
     QTest::addColumn<bool>("sdrScreen");
-    QTest::newRow("portable-jpeg") << hdrNavigationFixture("gain-map.jpg") << false;
-    QTest::newRow("sdr-screen") << hdrNavigationFixture("gain-map.jpg") << true;
+    QTest::addColumn<bool>("untimed");
+    QTest::newRow("portable-jpeg") << hdrNavigationFixture("gain-map.jpg") << false << false;
+    QTest::newRow("untimed-drawables") << hdrNavigationFixture("gain-map.jpg") << false << true;
+    QTest::newRow("sdr-screen") << hdrNavigationFixture("gain-map.jpg") << true << false;
     const auto extra = qEnvironmentVariable("FOVELLE_HDR_BRIGHTNESS_FILES").split(u'\n', Qt::SkipEmptyParts);
     for (const auto &path : extra)
-        QTest::newRow(qPrintable(QFileInfo(path).fileName())) << path << false;
+        QTest::newRow(qPrintable(QFileInfo(path).fileName())) << path << false << false;
 }
 
 void WindowBehaviorTests::testHDRBrightnessOnDisplay()
 {
     QFETCH(QString, path);
     QFETCH(bool, sdrScreen);
+    QFETCH(bool, untimed);
+    ScopedEnvironmentValue suppressTime("FOVELLE_TEST_UNTIMED_DRAWABLES");
+    if (untimed)
+        qputenv("FOVELLE_TEST_UNTIMED_DRAWABLES", "1");
     QVERIFY2(QFileInfo(path).isFile(), qPrintable(path));
     ScopedHDRTestDisplay display;
     if (sdrScreen)
@@ -116,20 +122,30 @@ void WindowBehaviorTests::testHDRBrightnessOnDisplay()
     playback.exec();
     const auto final = state();
     QCOMPARE(final.presentedBrightnessProgress, 1.0F);
+    const auto samples = observedTransition(final);
     qInfo() << "HDR_BRIGHTNESS" << QFileInfo(path).fileName() << final.contentHeadroom
-            << final.presentedIntermediateBrightnessFrames << final.maximumPresentedBrightnessStep
-            << final.timeSinceFirstPresentationMilliseconds;
+            << "presented" << final.presentedFrameCount << "untimed" << final.zeroPresentedTimeCount
+            << samples.intermediateBrightness << samples.maximumBrightnessStep
+            << samples.elapsedMilliseconds;
     QVERIFY(!final.firstVisibleFrameUsesFinalHeadroom);
-    QCOMPARE(final.firstPresentedHeadroom, 1.0F);
+    QCOMPARE(samples.firstHeadroom, 1.0F);
     if (sdrScreen) {
         QCOMPARE(final.presentedHDRBlend, 0.0F);
-        QCOMPARE(final.presentedIntermediateBrightnessFrames, quint64(0));
+        QCOMPARE(samples.intermediateBrightness, quint64(0));
         QCOMPARE(final.presentedHeadroom, 1.0F);
         return;
     }
-    QVERIFY(final.presentedIntermediateBrightnessFrames >= 5);
-    QVERIFY(final.maximumPresentedBrightnessStep < 0.30);
-    QVERIFY(final.timeSinceFirstPresentationMilliseconds >= 300.0);
+    if (untimed) {
+        QVERIFY(final.zeroPresentedTimeCount >= 5);
+        QCOMPARE(final.presentedFrameCount, 0ULL);
+        QCOMPARE(final.presentedTransition.intermediateBrightness, 0ULL);
+        QCOMPARE(final.presentedTransition.elapsedMilliseconds, 0.0);
+        QCOMPARE(final.lastPresentedIntervalMilliseconds, 0.0);
+        QCOMPARE(final.lastRequestToPresentationMilliseconds, 0.0);
+    }
+    QVERIFY(samples.intermediateBrightness >= 5);
+    QVERIFY(samples.maximumBrightnessStep < 0.30);
+    QVERIFY(samples.elapsedMilliseconds >= 300.0);
     // The clock test bounds the ramp; virtual displays can delay individual frames.
     QVERIFY(final.presentedHeadroom > 1.001F);
     window.close();
@@ -169,8 +185,8 @@ void WindowBehaviorTests::testHDRWindowFocusDimsWholeImage()
     QTRY_VERIFY_WITH_TIMEOUT(state().presentationActiveRequested, 3000);
     QTRY_COMPARE_WITH_TIMEOUT(state().presentedHDRBlend, 1.0F, 6000);
     const auto focused = state();
-    QCOMPARE(focused.firstPresentedHDRBlend, 0.0F);
-    QCOMPARE(focused.firstPresentedHeadroom, 1.0F);
+    QCOMPARE(observedTransition(focused).firstBlend, 0.0F);
+    QCOMPARE(observedTransition(focused).firstHeadroom, 1.0F);
     QVERIFY(focused.presentedHeadroom > 1.0F);
 
     QWidget other;
@@ -183,7 +199,8 @@ void WindowBehaviorTests::testHDRWindowFocusDimsWholeImage()
     QTRY_COMPARE_WITH_TIMEOUT(state().presentedHDRBlend, 0.0F, 3000);
     const auto inactive = state();
     QCOMPARE(inactive.presentedHeadroom, 1.0F);
-    QVERIFY(inactive.presentedIntermediateBlendFrames > focused.presentedIntermediateBlendFrames);
+    QVERIFY(observedTransition(inactive).intermediateBlend
+            > observedTransition(focused).intermediateBlend);
     QCOMPARE(inactive.geometryGeneration, focused.geometryGeneration);
     QCOMPARE(inactive.layerOpacity, 1.0F);
     QVERIFY(view->colorInformation().nativeOutput);
@@ -193,7 +210,8 @@ void WindowBehaviorTests::testHDRWindowFocusDimsWholeImage()
     QVERIFY(QTest::qWaitForWindowActive(&window, 3000));
     QTRY_VERIFY_WITH_TIMEOUT(state().presentationActiveRequested, 1000);
     QTRY_COMPARE_WITH_TIMEOUT(state().presentedHDRBlend, 1.0F, 3000);
-    QVERIFY(state().presentedIntermediateBlendFrames > inactive.presentedIntermediateBlendFrames);
+    QVERIFY(observedTransition(state()).intermediateBlend
+            > observedTransition(inactive).intermediateBlend);
     QCOMPARE(state().geometryGeneration, focused.geometryGeneration);
     QCOMPARE(state().layerOpacity, 1.0F);
 }

@@ -1026,7 +1026,7 @@ void WindowBehaviorTests::testHdrHeifNativePlayback()
     disconnect(pauseOnSecondFrame);
     const auto renderState = [&] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
     QTRY_VERIFY(renderState().firstFramePresented && renderState().nativeSurfacePrepared);
-    QCOMPARE(renderState().firstPresentedHeadroom, 1.0F);
+    QCOMPARE(observedTransition(renderState()).firstHeadroom, 1.0F);
     QVERIFY(view->getCurrentFileDetails().isNativeHDRLoaded);
     QCOMPARE(view->getCurrentFileDetails().hdrMetadata.transferFunction, QString("PQ"));
     const auto before = renderState();
