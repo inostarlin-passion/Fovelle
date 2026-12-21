@@ -305,23 +305,101 @@ bool NativeImagePresentation::canPacePan() const
             && !view.getCurrentFileDetails().isMovieLoaded && renderer && renderer->canPacePan();
 }
 
+bool NativeImagePresentation::canPaceQtPan() const
+{
+    return !hdrRendererActive && !imageChangePending && view.getCurrentFileDetails().isPixmapLoaded
+            && view.loadedPixmapItem->isVisible();
+}
+
+void NativeImagePresentation::cancelQtPan(bool resetMotion)
+{
+    if (resetMotion)
+        qtPan.reset();
+    if (!qtPanActive)
+        return;
+    panFramePending = false;
+    qtPanOffset = { };
+    qtPanActive = false;
+    view.setViewportUpdateMode(view.loadedPixmapItem->isVectorInteractionActive()
+                                       ? QGraphicsView::FullViewportUpdate
+                                       : QGraphicsView::MinimalViewportUpdate);
+    // A tile or a movie frame may have changed during the last turn.
+    view.viewport()->update();
+}
+
+bool NativeImagePresentation::advanceQtPan(double target, bool newFrame)
+{
+    if (!qtPanActive)
+        return false;
+    auto offset = qtPan.offsetAt(target);
+    if (view.getCurrentFileDetails().isVectorLoaded && !offset.isNull()) {
+        // Keep an aligned vector tile on its device pixel grid. Filtering
+        // a whole viewport for a fractional intermediate pose can cost a
+        // refresh. Preserve subpixel tails and every exact endpoint.
+        const auto dpr = view.viewport()->devicePixelRatioF();
+        const auto pixels = offset * dpr;
+        if (std::max(std::abs(pixels.x()), std::abs(pixels.y())) >= 1)
+            offset = QPointF(std::round(pixels.x()), std::round(pixels.y())) / dpr;
+    }
+    if (!newFrame && offset.isNull()) {
+        // Empty turns are part of sparse momentum. Keep its history.
+        cancelQtPan(false);
+        return false;
+    }
+    qtPanOffset = offset;
+    view.viewport()->update();
+    return true;
+}
+
+void NativeImagePresentation::submitPanFrame(PanFrame frame, double now, double target)
+{
+    if (hdrRendererActive) {
+        updateHDRRenderer(frame);
+        return;
+    }
+    panFramePending = false;
+    if (!canPaceQtPan() || !frame.boundary || target <= now) {
+        cancelQtPan();
+        return;
+    }
+    // QWidget::update posts a paint on this turn. There is no Core
+    // Animation switch to wait for. Keep the scroll model at its endpoint.
+    frame.boundary = target;
+    const auto next = view.imageViewportRect().topLeft();
+    qtPan.update(now, frame, next - pendingQtDelta, next);
+    advanceQtPan(target + frame.period / 4, true);
+}
+
 void NativeImagePresentation::submitInteractionGeometry(CocoaPanClock *clock, QPointF move)
 {
     // Scrollbars and scaling share a zero timer. Consume it only after both
     // axes and the zoom anchor are final, in time for this run-loop commit.
-    if (!hdrFrameRequestTimer->isActive() || imageChangePending || !hdrActivationCompleted
-        || !hdrLayoutReady || !hdrRendererActive || !renderer)
-        return;
-    hdrFrameRequestTimer->stop();
-    if (clock && canPacePan()) {
+    const bool qt = clock && canPaceQtPan();
+    if (!qt) {
+        if (!hdrFrameRequestTimer->isActive() || imageChangePending || !hdrActivationCompleted
+            || !hdrLayoutReady || !hdrRendererActive || !renderer)
+            return;
+        hdrFrameRequestTimer->stop();
+    }
+    if (clock && (qt || canPacePan())) {
         if (!clock->running())
             clock->wake();
         if (clock->running()) {
             ++panFrameRequests;
             // A lift and the first inertial packet can share this write.
             // Keep the actual, clipped finger movement separately per pane.
-            if (!panFramePending || panClock != clock)
+            if (!panFramePending || panClock != clock) {
                 pendingFingerDelta = { };
+                pendingQtDelta = { };
+            }
+            if (qt) {
+                // A movie or a tile can invalidate the view between input
+                // and admission. Hold the last painted pose until the turn.
+                qtPanActive = true;
+                view.setViewportUpdateMode(QGraphicsView::NoViewportUpdate);
+                pendingQtDelta += move;
+                qtPanOffset -= move;
+            }
             if (!clock->eventSample.momentum)
                 pendingFingerDelta += move;
             panClock = clock;
@@ -332,6 +410,8 @@ void NativeImagePresentation::submitInteractionGeometry(CocoaPanClock *clock, QP
             return;
         }
     }
+    if (qt)
+        return;
     updateHDRRenderer(directGesture && canPacePan() ? renderer->directGestureFrame() : PanFrame{ });
 }
 
@@ -523,6 +603,7 @@ void NativeImagePresentation::updateQtProxyVisibility()
 void NativeImagePresentation::prepareImageChange()
 {
     resumeProxyAfterPinch();
+    cancelQtPan();
     panFramePending = false;
     panClock.clear();
     imageChangePending = true;

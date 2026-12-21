@@ -18,6 +18,7 @@ struct PanRecord
     QSize viewport;
     quint64 requests = 0, geometry = 0;
     int phase = 0, momentum = 0;
+    int movieFrame = -1;
     bool shift = false, afterBatch = false, pending = false, running = false;
     bool onTick = false, accepted = false;
 };

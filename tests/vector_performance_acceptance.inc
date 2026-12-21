@@ -374,6 +374,52 @@ void ImageLoaderTests::testEpsPanPartialTile()
                             Qv::VectorImageFormat::Pdf);
 }
 
+void ImageLoaderTests::testEpsPanTileReuse()
+{
+    QTemporaryDir directory;
+    const auto loaded = loadImage(createTransparentEPSVectorImage(directory, "tile-reuse"));
+    QVERIFY(loaded && loaded->vectorImage.format == Qv::VectorImageFormat::Pdf);
+    const auto paint = [](QVGraphicsImageItem &item, QPointF origin) {
+        QImage canvas(1600, 1040, QImage::Format_ARGB32_Premultiplied);
+        canvas.fill(Qt::magenta);
+        QPainter painter(&canvas);
+        painter.translate(-origin);
+        painter.scale(48, 48);
+        QStyleOptionGraphicsItem option;
+        option.exposedRect = painter.deviceTransform().inverted().mapRect(QRectF(canvas.rect()));
+        item.paint(&painter, &option);
+        painter.end();
+        return canvas;
+    };
+    // Cross both tile edges. Compare the old and new parts (including the
+    // joins) against a separately rendered full tile on two backgrounds.
+    const QPointF start(35 * 48, 120);
+    for (const qreal shift : { 180., 180.5 }) {
+        const auto end = start + QPointF(shift, 180);
+        QVGraphicsImageItem panned, fresh;
+        for (auto *item : { &panned, &fresh }) {
+            QVERIFY(item->setVectorImage(loaded->vectorImage));
+            item->setVectorBackgroundBrush(Qt::green);
+            paint(*item, item == &fresh ? end : start);
+            QTRY_COMPARE_WITH_TIMEOUT(item->vectorTileGenerationCount(), quint64(1), 5000);
+        }
+        panned.setVectorInteractionActive(true);
+        paint(panned, end);
+        QTRY_COMPARE_WITH_TIMEOUT(panned.vectorTileGenerationCount(), quint64(2), 5000);
+        QCOMPARE(panned.lastTileReusedPixels(), shift == 180.);
+        panned.setVectorInteractionActive(false);
+        for (auto color : { Qt::green, Qt::blue }) {
+            fresh.setVectorBackgroundBrush(color);
+            panned.setVectorBackgroundBrush(color);
+            const auto expected = paint(fresh, end);
+            QCOMPARE(expected.pixelColor(500, 500), QColor(Qt::white));
+            QCOMPARE(expected.pixelColor(10, 10), QColor(color));
+            QCOMPARE(paint(panned, end), expected);
+        }
+        QCOMPARE(panned.vectorGuiColorConversions(), quint64(0));
+    }
+}
+
 void ImageLoaderTests::testSvgPanPartialTile()
 {
     QTemporaryDir directory;

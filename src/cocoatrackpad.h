@@ -26,13 +26,16 @@ struct CocoaPanObserver
     virtual void input(QVGraphicsView *, NSEvent *, double arrival, bool shift,
                        const QRectF &bounds, quint64 requests) = 0;
     virtual void tick(QWidget *, double callback, double target, double period) = 0;
+    virtual void recovery(QWidget *, double now, double target, double period, double refresh,
+                          bool accepted) = 0;
     virtual void attempt(QWidget *, double arrival, double now, double target, double period,
                          bool onTick, bool accepted) = 0;
     virtual void write(QWidget *) = 0;
+    virtual void paint(QVGraphicsView *target, const QRectF &bounds) = 0;
 };
 #endif
 
-// A window's native image panes share a single display opportunity.
+// A window's image panes share a single display opportunity.
 class CocoaPanClock final : public QObject
 {
     Q_OBJECT
@@ -61,6 +64,7 @@ private:
     QTimer watchdog;
     QTimer refreshCheck;
     QList<QPointer<NativeImagePresentation>> pending;
+    QList<QPointer<NativeImagePresentation>> interpolating;
     PanFrameTiming timing;
     struct Sample
     {

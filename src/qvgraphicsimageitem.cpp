@@ -381,6 +381,7 @@ void QVGraphicsImageItem::paintRasterFallback(QPainter *painter) const
 void QVGraphicsImageItem::clearVectorTiles()
 {
     deferredVectorRefinement = false;
+    reusedPdfPixels = false;
     vectorTiles.clear();
     vectorTileUseSerial = 0;
 }
@@ -486,12 +487,70 @@ void QVGraphicsImageItem::requestAsyncVectorTile(const AsyncTileRequest &request
     startAsyncVectorTile(request);
 }
 
+QImage QVGraphicsImageItem::extendPdfTile(const AsyncTileRequest &request,
+                                          const VectorTile &previous, bool *onGuiThread)
+{
+    // The source PDF and display profile are immutable within one generation.
+    // Reuse only an integer translation of the same raster grid. Compare the
+    // actual raster densities, including any rounding at a page boundary.
+    const auto &pixels = previous.outputImage;
+    if (pixels.isNull() || previous.outputSpace != request.targetColorSpace)
+        return { };
+    const qreal sx = request.pixelSize.width() / request.sourceRect.width();
+    const qreal sy = request.pixelSize.height() / request.sourceRect.height();
+    const auto delta = previous.sourceRect.topLeft() - request.sourceRect.topLeft();
+    const QPointF shift(delta.x() * sx, delta.y() * sy);
+    if (qAbs(shift.x()) >= qMax(pixels.width(), request.pixelSize.width())
+        || qAbs(shift.y()) >= qMax(pixels.height(), request.pixelSize.height())
+        || !devicePixelAligned(shift.x()) || !devicePixelAligned(shift.y())
+        || !scaleEquivalent(previous.sourceRect.width() * sx, pixels.width())
+        || !scaleEquivalent(previous.sourceRect.height() * sy, pixels.height()))
+        return { };
+    const QRect target(QPoint(), request.pixelSize);
+    const auto overlap = target.intersected(pixels.rect().translated(shift.toPoint()));
+    if (overlap.width() < target.width() / 2 || overlap.height() < target.height() / 2
+        || overlap.isEmpty())
+        return { };
+
+    QImage image(request.pixelSize, QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull())
+        return { };
+    image.setColorSpace(request.targetColorSpace);
+    QPainter painter(&image);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.drawImage(shift.toPoint(), pixels);
+    const auto strips = QRegion(target).subtracted(overlap);
+    for (const QRect &strip : strips) {
+        // Include a pixel of context at each join, but copy each pixel once.
+        const auto padded = strip.adjusted(-1, -1, 1, 1).intersected(target);
+        const QRectF area(request.sourceRect.x() + padded.x() / sx,
+                          request.sourceRect.y() + padded.y() / sy, padded.width() / sx,
+                          padded.height() / sy);
+        const auto raster = request.pdfDocument->renderTile(request.vectorImage.logicalSize, area,
+                                                            padded.size(), nullptr);
+        const auto display = prepareVectorDisplay(raster, request.targetColorSpace, onGuiThread);
+        if (display.isNull())
+            return { };
+        painter.drawImage(strip.topLeft(), display, strip.translated(-padded.topLeft()));
+    }
+    painter.end();
+    return image;
+}
+
 void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
 {
+    // Capture the published alpha image and its reservation only for the
+    // running worker. Queued requests never pin a tile.
+    VectorTile previous;
+    if (vectorInteractionActive && request.pdfDocument && !request.grid && !vectorTiles.isEmpty()
+        && !vectorTiles.constLast().grid && !QvImage::underMemoryPressure()) {
+        previous = vectorTiles.constLast();
+        previous.compositedImage = { };
+    }
     activeAsyncRequest = request;
     asyncTileTicket = QvAsync::run(
             *this,
-            [request = std::move(request)]() mutable {
+            [request = std::move(request), previous = std::move(previous)]() mutable {
                 Q_ASSERT(QThread::currentThread() != QCoreApplication::instance()->thread());
                 AsyncTileResult result;
                 result.generation = request.generation;
@@ -511,7 +570,12 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
                             ? request.pdfDocument
                             : QVCocoaFunctions::createPDFVectorDocument(
                                       request.vectorImage.encodedData, &result.errorString);
-                    if (document) {
+                    if (request.pdfDocument && !previous.outputImage.isNull()) {
+                        result.tile.outputImage =
+                                extendPdfTile(request, previous, &result.preparedOnGuiThread);
+                        result.reusedPdfPixels = !result.tile.outputImage.isNull();
+                    }
+                    if (document && !result.reusedPdfPixels) {
                         result.tile.image = document->renderTile(
                                 request.vectorImage.logicalSize, request.sourceRect,
                                 request.pixelSize, &result.errorString);
@@ -594,7 +658,6 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
                     result.tile.outputImage =
                             prepareVectorDisplay(result.tile.image, request.targetColorSpace,
                                                  &result.preparedOnGuiThread);
-                    result.tile.outputSpace = request.targetColorSpace;
                     // The immutable vector document remains authoritative. Free
                     // the large high-depth temporary on this worker, rather than
                     // retaining/freeing it during a GUI cache eviction.
@@ -602,6 +665,9 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
                     if (result.tile.outputImage.isNull())
                         result.errorString =
                                 QStringLiteral("Vector display color conversion failed");
+                }
+                if (!result.tile.outputImage.isNull()) {
+                    result.tile.outputSpace = request.targetColorSpace;
                     result.tile.isOpaque = isOpaqueVectorTile(result.tile.outputImage);
                     if (result.tile.isOpaque)
                         result.tile.outputImage.reinterpretAsFormat(QImage::Format_RGB32);
@@ -644,6 +710,7 @@ void QVGraphicsImageItem::asyncVectorTileFinished(const AsyncTileResult &result)
         // after the gesture becomes idle.  Vector parsing/rasterization never
         // needs to fall back to the GUI thread.
         retainVectorTile(result.tile);
+        reusedPdfPixels = result.reusedPdfPixels;
         if (result.preparedOnGuiThread)
             ++guiColorConversions;
         else
@@ -832,20 +899,29 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
         return;
     }
     const auto tileRequest = [&]() {
-        const bool hasCurrentScaleTiles =
-                std::any_of(vectorTiles.cbegin(), vectorTiles.cend(), [&](const VectorTile &tile) {
+        const auto current = std::find_if(
+                vectorTiles.crbegin(), vectorTiles.crend(), [&](const VectorTile &tile) {
                     return scaleEquivalent(tile.deviceScaleX, deviceScaleX)
                             && scaleEquivalent(tile.deviceScaleY, deviceScaleY);
                 });
         // Larger margins pay off during a pan. A new zoom needs its first
         // exact tile promptly, so leave the extra prefetch for that scale.
-        const int overscanPixels = vectorInteractionActive && hasCurrentScaleTiles
-                ? VectorTileInteractionOverscanPixels
-                : VectorTilePanOverscanPixels;
+        const bool panning = vectorInteractionActive && current != vectorTiles.crend();
+        const int overscanPixels =
+                panning ? VectorTileInteractionOverscanPixels : VectorTilePanOverscanPixels;
         const qreal overscanX = overscanPixels / deviceScaleX;
         const qreal overscanY = overscanPixels / deviceScaleY;
+        // Bias the existing margin towards the newly exposed side. The
+        // clamp keeps the entire requested viewport inside the new tile.
+        QPointF lead;
+        if (panning && useVectorPixelGrid) {
+            const auto movement = sourceRect.center() - current->sourceRect.center();
+            lead = { std::clamp(movement.x(), -overscanX, overscanX),
+                     std::clamp(movement.y(), -overscanY, overscanY) };
+        }
         QRectF renderedSourceRect =
                 sourceRect.adjusted(-overscanX, -overscanY, overscanX, overscanY)
+                        .translated(lead)
                         .intersected(boundingRect());
         const auto atDeviceDensity = [&](const QRectF &rect) {
             return QSize(qCeil(rect.width() * deviceScaleX), qCeil(rect.height() * deviceScaleY));

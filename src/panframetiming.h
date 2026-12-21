@@ -5,7 +5,8 @@
 #include <cstdint>
 
 // Main-thread state shared by a window's input and display callbacks.
-// All times are in Core Animation media seconds.
+// All scheduling times are in Core Animation media seconds. Compare AppKit
+// event stamps only with one another.
 class PanFrameTiming
 {
 public:
@@ -27,6 +28,7 @@ public:
             queued = false;
         }
         lastTarget = lastInputTarget = retryTarget = queuedArrival = 0;
+        firstFingerStamp = 0;
     }
 
     Ticket open(double next, double interval, double callbackTime = 0)
@@ -42,6 +44,8 @@ public:
         // work for the next tick. Never bridge a skipped tick or rate change.
         const bool adjacent = std::abs(interval - period) <= interval / 32
                 && std::abs(next - target - interval) <= interval / 32;
+        if (!adjacent)
+            firstFingerStamp = 0;
         const bool pendingHere =
                 queuedArrival > 0 && queuedArrival >= target - period && queuedArrival < target;
         const bool lateStart = batchEnded || queuedArrival > batchEnd;
@@ -75,7 +79,7 @@ public:
         return generation;
     }
 
-    double consume(Ticket ticket, double now, bool pending = true)
+    double consume(Ticket ticket, double now, bool pending = true, double fingerStamp = 0)
     {
         if (!queued || ticket != generation)
             return 0;
@@ -104,7 +108,16 @@ public:
         const double reference = sameCadence ? lastInputTarget : lastTarget;
         const bool deferred = aligned ? lastSwitch > reference + lastPeriod
                                       : batchEnded || queuedArrival > batchEnd;
-        const bool carry = retry && (!aligned || sameCadence);
+        // On wake the first finger sample can arrive late in one turn
+        // and the second just inside the turn after the next. Both the
+        // source and dispatch intervals must indicate a single step.
+        const bool resumeEarly = aligned && deferred && !retry && !batchEnded && !recovered
+                && firstFingerStamp > 0
+                && std::abs(fingerStamp - firstFingerStamp - period) < period / 4
+                && std::abs(queuedArrival - lastArrival - period) < period / 2
+                && std::abs(target - lastTarget - 2 * period) < period / 32
+                && queuedArrival >= target - period && queuedArrival <= batchEnd;
+        const bool carry = (retry && (!aligned || sameCadence)) || resumeEarly;
         double boundary = target + (deferred && !carry ? 1.5 : .5) * period;
 
         // A faster display may need several of its shorter periods to clear
@@ -112,6 +125,7 @@ public:
         const double minimum = lastSwitch + period / 4;
         if (boundary < minimum)
             boundary += std::ceil((minimum - boundary) / period) * period;
+        firstFingerStamp = !lastTarget && !retry ? fingerStamp : 0;
         lastInputTarget = carry && boundary < target + period ? inputTarget : target;
         lastArrival = queuedArrival;
         queuedArrival = 0;
@@ -121,12 +135,15 @@ public:
         return boundary;
     }
 
-    // An occupied or expired turn also needs the next tick, even when
-    // the input itself was early enough. Check once if the link skips it.
+    // Once the normal callback batch has passed, an input in the next
+    // turn can check the screen immediately. A timer for T/3 can arrive
+    // after the admission deadline even when this packet was on time.
     double checkTime(double arrival) const
     {
         if (!period || queued || !std::isfinite(arrival))
             return 0;
+        if (arrival >= target + period / 8)
+            return target + period / 8;
         return !available || waitForTick(arrival) ? target + period / 3 : 0;
     }
 
@@ -134,13 +151,17 @@ public:
     {
         // Only accept the immediately following refresh, independently
         // confirmed by the window's screen. Never free-run on a timer.
+        // For a new packet following a successful write, the original
+        // callback is already missing. Try until the execution cutoff.
+        const bool nextPacket = lastTarget == target && queuedArrival >= target;
+        const double deadline = target + (nextPacket ? 7. / 8 : 2. / 3) * period;
         if (queued || !period || !std::isfinite(lastRefresh) || !std::isfinite(now)
             || lastRefresh > now || std::abs(lastRefresh - target) > period / 4 || now < target
-            || now >= target + 2 * period / 3)
+            || now >= deadline)
             return false;
         open(target + period, period);
         // There was no display-link batch to commit this turn's changes.
-        // Keep the normal admission cutoff, but flush an accepted early pose.
+        // Flush an accepted early pose.
         recovered = true;
         return true;
     }
@@ -185,6 +206,8 @@ private:
 
     bool waitForTick(double arrival) const
     {
+        if (recovered && sameDisplayCadence() && arrival >= target - period)
+            return arrival >= target - period / 8;
         // Normally reserve T/3 for queueing and committing. If waiting for
         // a tick would forfeit the slot, let the block try while it can.
         if (arrival >= target - period / 3)
@@ -207,6 +230,7 @@ private:
     double retryTarget = 0;
     double lastInputTarget = 0;
     double lastArrival = 0;
+    double firstFingerStamp = 0;
     double batchEnd = 0;
     double queuedArrival = 0;
     bool batchEnded = false;

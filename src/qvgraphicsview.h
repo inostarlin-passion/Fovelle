@@ -378,6 +378,7 @@ private:
     };
 
     friend class CocoaTrackpad;
+    bool movingForPan = false;
     void trackpadPan(QPointF delta, bool shift, CocoaPanClock *clock = nullptr);
     QPointF panOffset() const;
     void updatePanOffset();

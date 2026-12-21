@@ -62,13 +62,20 @@ bool PanRecording::save(const QDir &directory) const
         const double ms = (r.time - start) * 1000;
         QJsonObject j{ { "seq", ++seq }, { "kind", kind }, { "ca_s", r.time }, { "ms", ms } };
         auto &phase = r.momentum ? inertia : finger;
-        if (kind == "tick" || kind == "write" || kind == "attempt") {
+        if (kind == "tick" || kind == "write" || kind == "attempt" || kind == "recovery") {
             j["target_s"] = r.target;
             j["period_s"] = r.period;
         }
         if (kind == "tick")
             ++ticks;
-        else if (kind == "attempt") {
+        else if (kind == "recovery") {
+            j["display_s"] = r.stamp;
+            j["accepted"] = r.accepted;
+        } else if (kind == "paint") {
+            j["bounds"] =
+                    QJsonArray{ r.bounds.x(), r.bounds.y(), r.bounds.width(), r.bounds.height() };
+            j["movie_frame"] = r.movieFrame;
+        } else if (kind == "attempt") {
             j["pending_seq"] = inputIds.value(r.arrival);
             j["on_tick"] = r.onTick;
             j["accepted"] = r.accepted;

@@ -14,6 +14,10 @@
 #include <QSvgRenderer>
 #include <QPainter>
 
+namespace {
+constexpr int preloadQuietMs = 500;
+}
+
 QVImageCore::QVImageCore(QObject *parent)
     : QVImageCore(ImageCoreSettings::forInstalledDecoders(), parent)
 {
@@ -100,13 +104,17 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
                     return;
                 }
 
-                if (debouncePreloading)
-                    preloadDebounceTimer.start();
-                refreshDesiredImages(!debouncePreloading);
+                // On a cold open the Qt viewport is also decoding movie
+                // frames or rendering vector tiles. Leave the first second
+                // available for interaction before decoding neighbors.
+                const bool cold = !navigationDirection && !debouncePreloading
+                        && (currentFileDetails.isMovieLoaded || currentFileDetails.isVectorLoaded);
+                if (cold || debouncePreloading)
+                    preloadDebounceTimer.start(cold ? 1000 : preloadQuietMs);
+                refreshDesiredImages(!preloadDebounceTimer.isActive());
             });
 
     preloadDebounceTimer.setSingleShot(true);
-    preloadDebounceTimer.setInterval(500);
     connect(&preloadDebounceTimer, &QTimer::timeout, this, [this]() { refreshDesiredImages(); });
 
     connect(&fileEnumerator, &QVFileEnumerator::sortParametersChanged, this, [this]() {
@@ -354,6 +362,13 @@ void QVImageCore::shutdownAsyncWork()
     loadedMovie.stop();
     imageLoader.shutdownAsyncWork();
     pendingSourceLifetime.reset();
+}
+
+void QVImageCore::notePan()
+{
+    // Never evict a ready neighbor or interrupt an in-flight foreground load.
+    if (preloadDebounceTimer.isActive() && preloadDebounceTimer.remainingTime() < preloadQuietMs)
+        preloadDebounceTimer.start(preloadQuietMs);
 }
 
 void QVImageCore::commitComparisonImage(const ReadData &data)

@@ -230,6 +230,8 @@ private:
         meta["width"] = file.loadedPixmapSize.width();
         meta["height"] = file.loadedPixmapSize.height();
         meta["backend"] = file.isNativeHDRLoaded ? "HDR" : file.isNativeSDRLoaded ? "SDR" : "Qt";
+        meta["movie"] = file.isMovieLoaded;
+        meta["vector"] = file.isVectorLoaded;
         meta["initial_zoom"] = view->getZoomLevel();
         meta["backing_scale"] = window->devicePixelRatioF();
         const quintptr wid = window->windowHandle()->winId();
@@ -246,10 +248,7 @@ private:
         CocoaPanObserver::active = this;
         snapshot("ready");
         // The initial native layer may not have submitted a frame yet.
-        const auto items = view->scene()->items();
-        if (!items.isEmpty())
-            recording.records.back().bounds =
-                    view->viewportTransform().mapRect(items.first()->sceneBoundingRect());
+        recording.records.back().bounds = paintedBounds();
         if (file.isNativeHDRLoaded) {
             window->setWindowTitle(QStringLiteral("Fovelle · 正在准备 HDR · 按 M 标记卡顿"));
             waitForHDR(synthetic);
@@ -303,6 +302,9 @@ private:
         meta["loaded"] = ready;
         meta["duration_ms"] = (end - recording.start) * 1000;
         meta["viewport_paints"] = paints;
+        if (ready && view && meta["backend"] == "Qt")
+            meta["updates_restored"] =
+                    view->viewportUpdateMode() == QGraphicsView::MinimalViewportUpdate;
         if (probe) {
             recording.frames = probe->samples();
             probe.reset();
@@ -317,13 +319,22 @@ private:
         return recording.records.back();
     }
 
+    QRectF paintedBounds() const
+    {
+        const auto items = view->scene()->items();
+        return items.isEmpty()
+                ? QRectF()
+                : view->viewportTransform().mapRect(items.first()->sceneBoundingRect());
+    }
+
     void snapshot(const char *kind)
     {
         const auto state = view->nativePresentation().nativeMetalRendererDiagnostics();
         auto &row = append(kind, CACurrentMediaTime());
         row.zoom = view->getZoomLevel();
         row.viewport = view->viewport()->size();
-        row.bounds = state.submittedImageBounds;
+        row.bounds = recording.metadata["backend"] == "Qt" ? paintedBounds()
+                                                           : state.submittedImageBounds;
         row.requests = state.panFrameRequests;
         row.geometry = state.compositorGeometryUpdateCount;
         row.running = state.panClockRunning;
@@ -384,6 +395,18 @@ private:
         row.period = period;
     }
 
+    void recovery(QWidget *owner, double now, double target, double period, double refresh,
+                  bool accepted) override
+    {
+        if (window != owner)
+            return;
+        auto &row = append("recovery", now);
+        row.target = target;
+        row.period = period;
+        row.stamp = refresh;
+        row.accepted = accepted;
+    }
+
     void attempt(QWidget *owner, double arrival, double now, double target, double period,
                  bool onTick, bool accepted) override
     {
@@ -397,6 +420,15 @@ private:
         row.accepted = accepted;
     }
 
+    void paint(QVGraphicsView *target, const QRectF &bounds) override
+    {
+        if (view != target || recording.metadata["backend"] != "Qt")
+            return;
+        auto &row = append("paint", CACurrentMediaTime());
+        row.bounds = bounds;
+        row.movieFrame = view->getLoadedMovie().currentFrameNumber();
+    }
+
     void write(QWidget *owner) override
     {
         if (window != owner || !view)
@@ -408,8 +440,11 @@ private:
         row.afterBatch = state.panBatchEnded;
         row.target = state.panTarget;
         row.period = state.panPeriod;
-        row.boundary = state.panSwitch;
-        row.bounds = state.submittedImageBounds;
+        // For Qt this is the requested paint turn. Only "paint" records
+        // tell us which positions made it into a viewport paint event.
+        row.boundary = recording.metadata["backend"] == "Qt" ? state.panTarget : state.panSwitch;
+        row.bounds = recording.metadata["backend"] == "Qt" ? paintedBounds()
+                                                           : state.submittedImageBounds;
         row.zoom = view->getZoomLevel();
         row.requests = state.panFrameRequests;
         row.geometry = state.compositorGeometryUpdateCount;

@@ -10,9 +10,10 @@ from check_manual_pan import check_files
 
 
 FIXTURES = Path(__file__).resolve().parent / "data" / "pan"
-# Window changes, final image origin after clipping to the actual viewport.
+# First-to-last momentum write in turns, final origin after clipping.
 EXPECTED = {101: (144, [-2534, -3668]), 102: (143, [-3311, -1425]),
-            33: (96, [-2624, -1316]), 11: (51, [0, -1289]), 68: (62, [-3862, -2130])}
+            33: (96, [-2624, -1316]), 11: (51, [0, -1289]), 68: (62, [-3862, -2130]),
+            3: (72, [-949, -1158]), 85: (49, [-23, -1562])}
 
 
 # First-to-last effective momentum write (inclusive), final viewport origin.
@@ -105,10 +106,10 @@ def verify(folder, number, late, display=False, hdr=False):
     momentum = [w for w in writes if w["momentum"]]
     start = momentum[0]["switch_s"]
     assert round((momentum[-1]["switch_s"] - start) * 120) + 1 == expected
-    # The empty end packet in these two interrupted flicks follows
-    # the last move by one turn. Include the remaining fractional step.
-    if hdr and number in (169, 185):
-        expected += 1
+    # Check the whole scheduled tail as well. JPEG #3 ends with a
+    # four-position taper. The other interrupted flicks have one step left.
+    tail = {169: 1, 185: 1} if hdr else {3: 3, 85: 1}
+    expected += tail.get(number, 0)
     # A display sample is timestamped at the refresh following the
     # half-period animation switch. Evaluate it on that refresh grid.
     if display:
@@ -190,6 +191,7 @@ def main():
                     if not late:
                         early_control = initial
                     else:
+                        assert early_control is not None, "early control did not pass"
                         assert early_control == initial, "different early/late control images"
                 key = number, initial
                 if key in reference:

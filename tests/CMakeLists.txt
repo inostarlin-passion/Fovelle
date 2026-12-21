@@ -181,7 +181,7 @@ add_test(NAME FovellePanMotion COMMAND fovelle_pan_motion_tests
     "${CMAKE_CURRENT_SOURCE_DIR}/data/pan")
 
 add_test(NAME FovelleGestureBursts COMMAND fovelle_tests testGestureBursts
-    testInteractionFrames testDualHDRInteraction testTrackpadStart testTrackpadTrajectory testTrackpadEvidence testTrackpadPan testCompareTrackpadPan
+    testInteractionFrames testDualHDRInteraction testTrackpadStart testTrackpadTrajectory testTrackpadEvidence testTrackpadPan testQtPanLifecycle testCompareTrackpadPan
     testThumbnailTrackpad -v1)
 set_tests_properties(FovelleGestureBursts PROPERTIES RUN_SERIAL TRUE LABELS "viewport;performance"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
@@ -913,7 +913,7 @@ add_test(NAME FovelleVectorPerformanceStatic
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/vector_performance_static.py)
 add_test(NAME FovelleVectorPerformanceDynamic COMMAND fovelle_tests
     testVectorPaintTimingClockIsolation testVectorPresentationFrameBudget testVectorDisplayTargetSwitch testVectorRequestBurstAndDestruction
-    testEpsPanPixelGrid testEpsPanPartialTile testEpsPanPaintBudget
+    testEpsPanPixelGrid testEpsPanPartialTile testEpsPanPaintBudget testEpsPanTileReuse
     testSvgPanPixelGrid testSvgPanPartialTile testSvgPanOpaqueTile)
 set_tests_properties(FovelleVectorPerformanceDynamic PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=ImageLoaderTests"

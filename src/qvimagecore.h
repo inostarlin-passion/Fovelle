@@ -74,6 +74,7 @@ public:
     void closeImage(const bool stayInDir = false);
     void commitComparisonImage(const ReadData &data);
     void setComparisonPreloadsSuspended(bool suspended);
+    void notePan();
     GoToFileResult goToFile(const Qv::GoToFileMode mode, const int index = 0);
     bool canNavigateFiles() const;
     int navigationIndex() const;

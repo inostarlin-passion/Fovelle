@@ -737,6 +737,70 @@ void WindowBehaviorTests::testTrackpadStart()
     runGestureCase(backend, GestureCase::Start);
 }
 
+void WindowBehaviorTests::testQtPanLifecycle()
+{
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "loopfoldersenabled", false },
+              { "thumbnailhoverenabled", false } });
+    QTemporaryDir directory;
+    const auto svg = createSVGVectorImage(directory, "01-vector");
+    const auto neighbor = createTestImage(directory, "02-neighbor", Qt::green);
+    QVERIFY(!svg.isEmpty() && !neighbor.isEmpty());
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(800, 560);
+    QVERIFY(showActiveHDRTestViewport(window));
+    auto *view = window.findChild<QVGraphicsView *>();
+    QVERIFY(view);
+    auto *loader = view->findChild<QVImageLoader *>();
+    QVERIFY(loader);
+    QSignalSpy starts(loader, &QVImageLoader::loadStarted);
+    const auto state = [&] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
+    const auto preloaded = [&] { return starts.contains({ neighbor, 1 }); };
+    window.openFile(svg);
+    QTRY_VERIFY(view->getCurrentFileDetails().isVectorLoaded);
+    view->zoomAbsolute(48, Qv::CalculateViewportCenterPos);
+    view->centerImage();
+    auto *port = view->viewport();
+    const auto origin = [&] {
+        return view->viewportTransform()
+                .mapRect(view->scene()->items().first()->sceneBoundingRect())
+                .topLeft();
+    };
+    const auto initial = origin();
+    const QPointF step(1.25, -.5);
+    // Pan beyond the cold-open grace period. The model must respond to
+    // every input, including fractional changes, before any paint occurs.
+    for (int i = 0; i < 24; ++i) {
+        QVERIFY(sendScrollSample(port, step, i ? Qt::ScrollUpdate : Qt::ScrollBegin));
+        QCOMPARE(origin(), initial + (i + 1) * step);
+        QCOMPARE(view->viewportUpdateMode(), QGraphicsView::NoViewportUpdate);
+        QVERIFY(!preloaded());
+        QTest::qWait(50);
+    }
+    QVERIFY(sendScrollSample(port, step, Qt::ScrollUpdate));
+    QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+    QVERIFY(sendBoundary(port, ScrollBoundary::MomentumBegin, step * 4));
+    QCOMPARE(origin(), initial + 29 * step);
+    QVERIFY(state().panFramePending);
+    view->zoomAbsolute(50, Qv::CalculateViewportCenterPos);
+    QVERIFY(!state().panFramePending);
+    const auto zoomed = origin();
+    QVERIFY(sendBoundary(port, ScrollBoundary::MomentumEnd));
+    QTRY_VERIFY(!state().panClockRunning);
+    QTRY_COMPARE(view->viewportUpdateMode(), QGraphicsView::MinimalViewportUpdate);
+    QCOMPARE(origin(), zoomed);
+    QTRY_VERIFY(preloaded());
+    QVERIFY(sendScrollSample(port, -step, Qt::ScrollBegin));
+    QVERIFY(sendScrollSample(port, { }, Qt::ScrollEnd));
+    view->horizontalScrollBar()->setValue(view->horizontalScrollBar()->minimum());
+    QVERIFY(!state().panFramePending);
+    QTRY_VERIFY(!state().panClockRunning);
+    QTRY_COMPARE(view->viewportUpdateMode(), QGraphicsView::MinimalViewportUpdate);
+    QCOMPARE(view->horizontalScrollBar()->value(), view->horizontalScrollBar()->minimum());
+}
+
 void WindowBehaviorTests::testTrackpadTrajectory()
 {
     QFETCH(QString, backend);

@@ -470,10 +470,83 @@ void trajectory(int stride, int perturb, double phase = .00055, bool usuallyAfte
     if (perturb >= 0)
         CHECK(legacyErrors == 2);
 }
+// In DNG gestures 22 and 33, a late first contact was followed by a
+// single finger step delivered just after the next target. The intervening
+// display callback was empty. Use source time independently of delivery.
+void checkContact(double t)
+{
+    // A late callback in JPEG #85: the second input arrived at D + .278T,
+    // the timer at D + .851T. Check while the screen still confirms D.
+    PanFrameTiming wake;
+    wake.open(10, t);
+    const auto first = wake.schedule(10 - .91 * t, true);
+    CHECK(wake.consume(first, 10 - .83 * t, true, 1));
+    const double arrival = 10 + .278 * t;
+    CHECK(!wake.schedule(arrival, true));
+    CHECK(wake.checkTime(arrival) > 10 && wake.checkTime(arrival) <= arrival);
+    CHECK(!wake.recover(10 - t, arrival));
+    CHECK(wake.recover(10, arrival));
+    const auto second = wake.schedule(arrival, true);
+    CHECK(std::abs(wake.consume(second, arrival + .01 * t, true, 1 + t) - 10 - 1.5 * t) < 1e-9);
+    CHECK(!wake.open(10 + t, t));
+    CHECK(!wake.recover(10, 10 + .851 * t));
+
+    // A timer may fire after T/3 of queueing margin has gone. Eligibility
+    // does not waive the separate execution deadline or permit two writes.
+    for (bool late : { false, true }) {
+        auto delayed = wake;
+        const double d = 10 + t;
+        const double packet = d + .742 * t;
+        CHECK(!delayed.schedule(packet, true));
+        CHECK(!delayed.recover(d, d + .88 * t));
+        CHECK(delayed.recover(d, d + .753 * t));
+        const auto ticket = delayed.schedule(packet, true);
+        CHECK(ticket);
+        const double result = delayed.consume(ticket, d + (late ? .88 : .77) * t, true, 1 + 2 * t);
+        CHECK(late ? !result : std::abs(result - d - 1.5 * t) < 1e-9);
+        CHECK(!delayed.consume(ticket, d + .8 * t));
+    }
+
+    const auto run = [t](double lead, double source, double arrival, bool early,
+                         bool emptyTick = true, bool afterBatch = false) {
+        PanFrameTiming clock;
+        constexpr double target = 10;
+        clock.open(target, t);
+        const double start = target - lead * t;
+        const auto ticket = clock.schedule(start, true);
+        const double first = clock.consume(ticket, start + .13 * t, true, 42);
+        CHECK(std::abs(first - target - 1.5 * t) < 1e-9);
+        if (emptyTick) {
+            clock.endBatch(clock.open(target + t, t));
+            CHECK(!clock.schedule(start + arrival * t, true));
+        }
+        const auto next = clock.open(target + 2 * t, t);
+        if (afterBatch)
+            clock.endBatch(next);
+        const auto second = clock.schedule(start + arrival * t, true);
+        const double stamp = source ? 42 + source * t : 0;
+        const double at = clock.consume(second, start + (arrival + .04) * t, true, stamp);
+        CHECK(std::abs(at - first - (early ? 1 : 2) * t) < 1e-9);
+        CHECK(!clock.needsImmediateCommit());
+        clock.open(target + 3 * t, t);
+        const auto third = clock.schedule(target + 2.06 * t, true);
+        CHECK(std::abs(clock.consume(third, target + 2.1 * t, true, stamp + t) - at - t) < 1e-9);
+    };
+    run(.002993458 / period, .009135250 / period, .011914750 / period, true);
+    run(.002988874 / period, .009587333 / period, .011918458 / period, true);
+    run(.36, 0, 1.43, false); // Momentum or unavailable source stamp.
+    run(.36, 2, 1.43, false);
+    run(.36, 1, 1.55, false);
+    run(.36, 1, 1.43, false, false);
+    run(.36, 1, 1.43, false, true, true);
+    run(.36, std::numeric_limits<double>::quiet_NaN(), 1.43, false);
+}
 } // namespace
 
 int main()
 {
+    for (int hz : { 60, 120, 240 })
+        checkContact(1. / hz);
     checkPerturbations();
     checkDeadlineJitter();
     checkEarlyCommitBudget();

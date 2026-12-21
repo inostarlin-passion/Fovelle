@@ -50,6 +50,16 @@ public:
         restart({ });
     }
 
+    // Qt paints one pose at a time. Its scrollbars already include the
+    // endpoint, so only the unconsumed part belongs on the scene item.
+    QPointF offsetAt(double time) const
+    {
+        for (auto it = poses.rbegin(); it != poses.rend(); ++it)
+            if (it->time <= time)
+                return it->position - poses.back().position;
+        return { };
+    }
+
     const std::vector<Pose> &update(double now, PanFrame frame, QPointF previous, QPointF next,
                                     Linear previousLinear = { 1, 0, 0, 1 },
                                     Linear nextLinear = { 1, 0, 0, 1 })
@@ -118,8 +128,7 @@ private:
 
     void burst(double boundary)
     {
-        // A quarter second without another burst starts a gradual return
-        // to direct presentation. Never drop the remaining distance at once.
+        // Start recovering after a quarter second of steady motion.
         holdUntil = boundary + .25;
         blend = regularWeight;
     }
@@ -141,12 +150,14 @@ private:
                 // The finger already accounts for part of the first step.
                 return { 0, 2, false, 1. / 3 };
             }
-            // A longer source interval can fit into a single display turn.
-            // On an accelerating lift, split just the first inertial step
-            // and start recovering immediately unless a burst follows.
+            // A short final finger step can also precede a burst at a
+            // normal source interval. Split the first inertial step if
+            // even half of it would exceed that finger step.
             const double interval = (frame.stamp - last.firstStamp) / period;
-            if (frame.stamp == frame.firstStamp && last.firstStamp > 0 && interval > 1 + 1. / 16
-                && interval < 1.5 && extent(delta) > extent(lastDelta) && aligned(delta, lastDelta)
+            const bool accelerating = interval > 1 + 1. / 16 && extent(delta) > extent(lastDelta);
+            const bool surge = interval >= .75 && extent(delta) > 2 * extent(lastDelta);
+            if (frame.stamp == frame.firstStamp && last.firstStamp > 0 && interval < 1.5
+                && (accelerating || surge) && aligned(delta, lastDelta)
                 && QPointF::dotProduct(delta, lastDelta) > 0) {
                 blend = 1 - regularWeight;
                 return { 0, 2, false, regularWeight };
@@ -217,10 +228,19 @@ private:
             }
             return { 0, 2 };
         }
-        if (remaining == 0 && elapsed < 1.5) {
+        // During lift recovery a split packet can be followed by a normal
+        // step with a long source interval. Keep blending until the same
+        // 1.75-period cutoff used for a multi-turn packet below.
+        if (remaining == 0 && elapsed < (resampling ? 1.5 : 1.75)) {
             if (blend >= 1)
                 return { };
             const double weight = blend;
+            // A flick can still switch to two-turn packets well into
+            // deceleration. Keep the existing reserve while slowing down,
+            // without restarting interpolation on a steady stream.
+            if (resampling && blend == regularWeight && step < extent(lastDelta)
+                && step < extent(peak) / 2)
+                burst(frame.boundary);
             if (frame.boundary > holdUntil || blend < regularWeight)
                 blend = std::min(1., blend + recoveryStep);
             return { 0, 2, false, weight };

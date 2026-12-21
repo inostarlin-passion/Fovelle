@@ -60,6 +60,7 @@ public:
     QRectF lastVectorSourceRect() const { return lastVectorTileSourceRect; }
     quint64 vectorRenderCount() const { return completedVectorRenderCount; }
     quint64 vectorTileGenerationCount() const { return completedVectorTileGenerationCount; }
+    bool lastTileReusedPixels() const { return reusedPdfPixels; }
 
     void setDisplayColorSpace(const QColorSpace &space);
     quint64 vectorGuiColorConversions() const { return guiColorConversions; }
@@ -126,6 +127,7 @@ private:
         QString errorString;
         quint64 generation{ 0 };
         bool preparedOnGuiThread{ false };
+        bool reusedPdfPixels{ false };
     };
 
     void bindDisplayWidget(QWidget *widget);
@@ -138,6 +140,8 @@ private:
     void retainVectorTile(VectorTile tile) const;
     void requestAsyncVectorTile(const AsyncTileRequest &request);
     void startAsyncVectorTile(AsyncTileRequest request);
+    static QImage extendPdfTile(const AsyncTileRequest &request, const VectorTile &previous,
+                                bool *onGuiThread);
     void asyncVectorTileFinished(const AsyncTileResult &result);
     static bool sameAsyncRequest(const AsyncTileRequest &lhs, const AsyncTileRequest &rhs);
     static QSize boundedTileSize(const QSizeF &requestedSize);
@@ -174,6 +178,7 @@ private:
     mutable QRectF lastVectorTileSourceRect;
     mutable quint64 completedVectorRenderCount{ 0 };
     quint64 completedVectorTileGenerationCount{ 0 };
+    bool reusedPdfPixels{ false };
 };
 
 #endif // QVGRAPHICSIMAGEITEM_H

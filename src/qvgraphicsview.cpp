@@ -7,6 +7,9 @@
 #include "qvinfodialog.h"
 #include "qvmovie.h"
 #include "qvcocoafunctions.h"
+#ifdef FOVELLE_PAN_TESTING
+#  include "cocoatrackpad.h"
+#endif
 #include <QWheelEvent>
 #include <QGraphicsScene>
 #include <QSettings>
@@ -301,6 +304,8 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
 
 void QVGraphicsView::scrollContentsBy(const int dx, const int dy)
 {
+    if (!movingForPan && presentation)
+        presentation->cancelQtPan();
     // QGraphicsView implements MinimalViewportUpdate by scrolling the
     // platform backing store and repainting only the newly exposed stripe.
     // That reuse is unsafe for an asynchronously refined transparent vector
@@ -314,6 +319,7 @@ void QVGraphicsView::scrollContentsBy(const int dx, const int dy)
 
 void QVGraphicsView::resizeEvent(QResizeEvent *event)
 {
+    presentation->cancelQtPan();
     zoomRemainder.reset();
     presentation->resumeProxyAfterPinch();
     const auto footprint =
@@ -432,7 +438,21 @@ void QVGraphicsView::paintEvent(QPaintEvent *event)
     // doesn't detect when the DPI is changed on the current monitor, for example.
     handleDpiAdjustmentChange();
 
+    // Keep scene queries, comparison anchors and input at the logical
+    // endpoint. Only the paint sees the pending part of the displacement.
+    const auto offset = presentation->qtPanOffset;
+    const auto origin = loadedPixmapItem->pos();
+    if (!offset.isNull()) {
+        const auto inverse = transform().inverted();
+        loadedPixmapItem->setPos(origin + (inverse.map(offset) - inverse.map(QPointF())));
+    }
+#ifdef FOVELLE_PAN_TESTING
+    if (auto *probe = CocoaPanObserver::active)
+        probe->paint(this, imageViewportRect());
+#endif
     QGraphicsView::paintEvent(event);
+    if (!offset.isNull())
+        loadedPixmapItem->setPos(origin);
     if (tracePan() && !presentation->hdrActivationCompleted)
         qInfo() << qSetRealNumberPrecision(16) << "FOVELLE_QT_PAINT" << this << imageViewportRect();
     const double paintMilliseconds =
@@ -555,7 +575,8 @@ void QVGraphicsView::setVectorInteractionPresentation(const bool active)
         // optimization. It is scoped to the vector interaction burst; the
         // idle path below restores MinimalViewportUpdate for bounded tile
         // refinement and ordinary static painting.
-        if (viewportUpdateMode() != QGraphicsView::FullViewportUpdate) {
+        if (!presentation->qtPanActive
+            && viewportUpdateMode() != QGraphicsView::FullViewportUpdate) {
             setViewportUpdateMode(QGraphicsView::FullViewportUpdate);
             if (qEnvironmentVariableIsSet("FOVELLE_VECTOR_PRESENTATION_LOG"))
                 qInfo().noquote() << "FOVELLE_VECTOR_PRESENTATION active=true update_mode=full";
@@ -568,7 +589,8 @@ void QVGraphicsView::setVectorInteractionPresentation(const bool active)
     }
 
     loadedPixmapItem->setVectorInteractionActive(false);
-    setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
+    if (!presentation->qtPanActive)
+        setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
     // The worker will invalidate the replacement tile when its pixels are ready.
     if (qEnvironmentVariableIsSet("FOVELLE_VECTOR_PRESENTATION_LOG"))
         qInfo().noquote() << "FOVELLE_VECTOR_PRESENTATION active=false update_mode=minimal";
@@ -1758,7 +1780,8 @@ void QVGraphicsView::updatePanOffset()
                                      offset.x() * inverse.m12() + offset.y() * inverse.m22()));
     if (!presentation->hdrActivationCompleted) {
         setVectorInteractionPresentation(true);
-        viewport()->update();
+        if (!presentation->qtPanActive)
+            viewport()->update();
     } else {
         presentation->hdrScrollInteractionClock.restart();
         presentation->requestHDRRendererUpdate();
@@ -1776,10 +1799,15 @@ void QVGraphicsView::panFromInput(QPointF delta, CocoaPanClock *clock)
 QPointF QVGraphicsView::moveForPan(QPointF delta, CocoaPanClock *clock)
 {
     zoomRemainder.reset();
+    if (!clock)
+        presentation->cancelQtPan();
+    QScopedValueRollback<bool> guard(movingForPan, true);
     const QPointF used = scrollHelper->move(delta);
     // A fractional-only move has no scrollbar signal, but updatePanOffset
     // also arms the shared geometry request. Schedule once after both axes.
-    if (!used.isNull() && presentation->hdrActivationCompleted)
+    if (!used.isNull() && clock)
+        imageCore.notePan();
+    if (!used.isNull() && (clock || presentation->hdrActivationCompleted))
         presentation->submitInteractionGeometry(clock, { -used.x() * getRtlFlip(), -used.y() });
     if (tracePan())
         qInfo() << qSetRealNumberPrecision(16) << "FOVELLE_PAN" << this << "input=" << delta
@@ -2119,6 +2147,7 @@ void QVGraphicsView::zoomRelative(const qreal relativeLevel, const std::optional
 void QVGraphicsView::zoomAbsolute(const qreal absoluteLevel, const std::optional<QPoint> &targetPos,
                                   const bool isApplyingCalculation)
 {
+    presentation->cancelQtPan();
     const qreal requestedLevel = boundedViewZoom(absoluteLevel);
     const bool keepsCalculatedZoomMode = isApplyingCalculation && calculatedZoomMode.has_value()
             && Qv::calculatedZoomModeIsSticky(calculatedZoomMode.value());
@@ -2842,6 +2871,7 @@ void QVGraphicsView::setTransformScale(const qreal value)
 
 void QVGraphicsView::setTransformWithNormalization(const QTransform &matrix)
 {
+    presentation->cancelQtPan();
     setTransform(normalizeTransformOrigin(matrix, imageSceneRect().size()));
     if (!panOffset().isNull())
         updatePanOffset();

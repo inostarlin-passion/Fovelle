@@ -220,6 +220,7 @@ private slots:
     void testEpsPanPixelGrid_data();
     void testEpsPanPixelGrid();
     void testEpsPanPartialTile();
+    void testEpsPanTileReuse();
     void testEpsPanPaintBudget();
     void testSvgPanPixelGrid_data();
     void testSvgPanPixelGrid();
@@ -622,6 +623,7 @@ private slots:
     void testCompareAnimatedCandidate();
     void testCompareAnimatedReference();
     void testTrackpadEvidence();
+    void testQtPanLifecycle();
     void testTrackpadPan_data();
     void testTrackpadPan();
     void testCompareTrackpadPan();

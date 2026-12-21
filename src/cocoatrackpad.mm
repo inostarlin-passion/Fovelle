@@ -84,6 +84,9 @@ void CocoaPanClock::park()
 {
     watchdog.stop();
     link.paused = YES;
+    for (const auto &pane : std::exchange(interpolating, { }))
+        if (pane && pane->panClock == this)
+            pane->cancelQtPan();
     emit parked();
 }
 
@@ -159,7 +162,16 @@ bool CocoaPanClock::recoverRefresh()
     auto *window = static_cast<QWidget *>(parent());
     auto *view = reinterpret_cast<NSView *>(window->winId());
     const double last = view.window.screen.lastDisplayUpdateTimestamp;
-    return timing.recover(last, CACurrentMediaTime());
+    const double now = CACurrentMediaTime();
+#ifdef FOVELLE_PAN_TESTING
+    const auto target = timing.targetTime();
+#endif
+    const bool recovered = timing.recover(last, now);
+#ifdef FOVELLE_PAN_TESTING
+    if (auto *probe = CocoaPanObserver::active)
+        probe->recovery(window, now, target, timing.refreshPeriod(), last, recovered);
+#endif
+    return recovered;
 }
 
 void CocoaPanClock::tick()
@@ -172,6 +184,13 @@ void CocoaPanClock::tick()
     if (auto *probe = CocoaPanObserver::active)
         probe->tick(static_cast<QWidget *>(parent()), now, target, period);
 #endif
+    // Unlike a CALayer, the Qt backing store needs a paint request on
+    // turns without new input. Never replay a pose over a pending move.
+    if (turn)
+        interpolating.removeIf([this, target, period](const auto &pane) {
+            return !pane || pane->panClock != this
+                    || (!pane->panFramePending && !pane->advanceQtPan(target + period / 4));
+        });
     if (hasPending()) {
         // Both axes and comparison panes are already queued.
         schedule(true);
@@ -200,7 +219,9 @@ void CocoaPanClock::schedule(bool onTick)
         if (!guard || !guard->running())
             return;
         const double now = CACurrentMediaTime();
-        const double boundary = guard->timing.consume(ticket, now, guard->hasPending());
+        const auto &sample = guard->pendingSample;
+        const double boundary = guard->timing.consume(ticket, now, guard->hasPending(),
+                                                      sample.momentum ? 0 : sample.firstStamp);
 #ifdef FOVELLE_PAN_TESTING
         if (auto *probe = CocoaPanObserver::active)
             probe->attempt(static_cast<QWidget *>(guard->parent()), guard->pendingSample.arrival,
@@ -241,10 +262,13 @@ void CocoaPanClock::drain(double switchTime)
     [CATransaction setDisableActions:YES];
     for (const auto &pane : panes) {
         if (pane && pane->panClock == this && pane->panFramePending) {
-            pane->updateHDRRenderer({ switchTime, lastPeriod, pendingSample.stamp,
-                                      pendingSample.firstStamp, pendingSample.beginsMomentum,
-                                      pendingSample.endsMomentum, pane->pendingFingerDelta });
-            updated = true;
+            pane->submitPanFrame({ switchTime, lastPeriod, pendingSample.stamp,
+                                   pendingSample.firstStamp, pendingSample.beginsMomentum,
+                                   pendingSample.endsMomentum, pane->pendingFingerDelta },
+                                 CACurrentMediaTime(), lastTarget);
+            if (pane->qtPanActive && !interpolating.contains(pane))
+                interpolating.append(pane);
+            updated |= pane->hdrActivationCompleted;
         }
     }
     [CATransaction commit];
@@ -386,12 +410,14 @@ bool CocoaTrackpad::handle(NSEvent *event)
                 auto *window = target->window();
                 if (clock && clock->parent() != window)
                     clock.clear();
-                if (!clock && target->nativePresentation().canPacePan()) {
+                const auto &presentation = target->nativePresentation();
+                const bool paced = presentation.canPacePan() || presentation.canPaceQtPan();
+                if (!clock && paced) {
                     clock = window->findChild<CocoaPanClock *>(Qt::FindDirectChildrenOnly);
                     if (!clock)
                         clock = new CocoaPanClock(window);
                 }
-                if (clock && begin && target->nativePresentation().canPacePan())
+                if (clock && begin && paced)
                     clock->wake();
                 if (clock) {
                     const double stamp = inertia ? event.timestamp : 0;

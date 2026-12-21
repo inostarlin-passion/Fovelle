@@ -1,5 +1,45 @@
 # 触控板平移测试方案
 
+## 2026-12-21 任意格式、各平移阶段
+
+任务是定位 macOS 触控板平移偶发停顿，修复能稳定复现的缺口，验证跟手性、惯性连续性、终点和中断行为。把格式按实际呈现路径分组，起手、持续接触、松手、惯性、减速收尾、下一操作打断均纳入。全程禁用 Instruments。旧版取 `427057d`，相同输入分别喂给两版。以输入序号正向追踪到计划位置，再从采样时刻反查每次写入、调度和事件。每层独立验收。
+
+| 层次 | 判据 |
+| --- | --- |
+| 确定性调度 | 在 60、120、240 Hz 模拟起手跨档、回调丢失、补偿超时、变频、重试、批次交接。只处理经确认的相邻刷新。一个机会最多写一次，错过截止时间不得回填。真实稀疏输入保留原间隔。 |
+| 位移与交接 | 验证 7 段 JPEG、17 段 DNG 固定轨迹的早晚切换及不同提交顺序。对两份完整记录，逐次采用当时裁剪后的位移和实际切换时间，在有效惯性首末写入间以 120 Hz 采样。检查重复点、终点、方向、反转和中断，不把尾段加时当作零代价。 |
+| 因果对照 | JPEG 第 3、85 段分别运行三轮，屏幕和独立窗口分开采集。旧版固定重复位置必须复现，新版相同位置每轮均须变化。两版比较区间相同。另核对新版收尾之后的精确终点。 |
+| 完整回放 | 逐包核对时间戳、阶段、裁剪后坐标和写入引用。每个期望机会写入一次，余量为正，早晚档正确。按预定的刷新网格包含收尾，逐格只允许一条 changed 样本。相同起始画面的有序像素摘要须一致。第 33 段 JPEG 和第 114 段 DNG 同时跑早晚两档。 |
+| 跨格式 | 16 份外部样图，各用 48 次持续双轴移动衔接第 85 段。105 个事件中有 103 个非零输入，按预定合并得到 102 次写入和 105 个显示位置。校验全部逻辑坐标、终点 (−23, −835)、时钟停止。Qt 另查实际绘制位置、无反向、前 55 次精确跟手、视口更新恢复和 GIF 换帧。 |
+| 兼容性 | EPS 整像素双轴平移复用与全新绘制逐像素相等，非对齐时回退。换背景后透明区域仍一致。覆盖重入、缩放、滚动条、比较模式、预加载恢复、动图播放和 HDR 交互。 |
+
+每个缺样、多样本、重复、空闲或无可比的早档对照都使相应严格用例失败。无样本无法确定该时刻屏幕的内容。屏幕采样固定取原生切换后半周期，独立窗口按切换对齐。跨格式 Qt 屏幕采样用本机实测的目标后两周期。禁止逐段寻找最佳相位、拼接多轮或丢弃失败结果。当前设备和采样路径不能覆盖所有解码器、真实手指运动和物理扫描。
+
+### 复现
+
+使用已有 Release 配置，开启 BUILD_TESTS。显示测试需要内建 120 Hz 屏、屏幕采集权限和无遮挡的前台窗口。串行运行，期间不要编译。固定轨迹无需原始录制目录，去掉两个 `--session` 即可。原始完整轨迹和外部样图留在本机。下列命令的路径可按实际数据位置替换。
+
+```bash
+cmake --build build --target Fovelle FovellePanTest fovelle_tests fovelle_pan_motion_tests fovelle_pan_timing_tests --parallel 8
+ctest --test-dir build -R 'Fovelle(PanMotion|PanTiming|GestureBursts|NativeZoom|ViewportInteraction|ScrollHelper|HDRInteraction|HDRNavigation|ComparisonStability|Performance|SvgCss|DefaultFitScrollBars|ScrollBarSeparation|Preload|HdrHeifPlayback)' --output-on-failure
+s="$HOME/Downloads/Fovelle-Pan-Tests"
+j="$s/pan-20261220-152718-727-62227"
+h="$s/pan-20261220-171730-465-89275"
+d='/Volumes/CRYSTAL/仓库/Fovelle App'
+build/tests/fovelle_pan_motion_tests tests/data/pan "$j/timeline.jsonl"
+build/tests/fovelle_pan_motion_tests tests/data/pan "$h/timeline.jsonl"
+python3 tests/check_pan_replay.py --session "$j" --display-sample --rounds 3
+python3 tests/check_pan_replay.py --session "$h" --dng "$d/hdr_test/2.DNG" --display-sample
+python3 tests/check_pan_replay.py --session "$j"
+python3 tests/check_pan_replay.py --session "$h" --dng "$d/hdr_test/2.DNG"
+python3 tests/check_trackpad_formats.py --images "$d/test"
+python3 tests/check_pan_pacing.py --handoff-only
+python3 tests/check_pan_pacing.py --deadline-only
+QT_QPA_PLATFORM=cocoa FOVELLE_TEST_SUITE=ImageLoaderTests build/tests/fovelle_tests testVectorPaintTimingClockIsolation testVectorPresentationFrameBudget testVectorDisplayTargetSwitch testVectorRequestBurstAndDestruction testEpsPanPixelGrid testEpsPanPartialTile testEpsPanPaintBudget testEpsPanTileReuse testSvgPanPixelGrid testSvgPanPartialTile testSvgPanOpaqueTile
+```
+
+可用 `--verify-only` 和脚本输出的目录复核回放或跨格式结果。隔离第 3、85 段时，分别在两个构建目录用 `build/tests/FovellePanTest.app/Contents/MacOS/FovellePanTest --output <新目录> --replay tests/data/pan/3.txt --seconds 7` 运行，替换编号并在屏幕采样轮次加 `--display-sample`。外部序列在播放时替换原生图层的情形还需要单独的平移用例。
+
 ## 2026-12-20 画面长间隔归零
 
 以 baf8354 为对照。使用内置 120 Hz 屏、Release 版、串行运行，禁用自动更新。全程不用 Instruments。

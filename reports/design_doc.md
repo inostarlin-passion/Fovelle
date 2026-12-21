@@ -1,5 +1,39 @@
 # macOS 触控板平移的连续显示节奏
 
+## 2026-12-21 各格式触控板平移的间歇停顿
+
+以 `427057d` 为对照。覆盖起手、持续接触、松手交接、惯性减速、停手和被新操作打断。以真实窗口收到的精确 `scrollWheel` 为入口。单独测试直接手势、普通滚轮、捏合和比较模式的兼容性。[验收条件](test_plan.md)和[实测记录](test_completion_report.md)分别列出。
+
+### 从输入和画面两端定位
+
+从输入往前跟踪 `CocoaTrackpad::handle → trackpadPan → moveForPan → ScrollHelper::move`。滚动条与小数余量在输入栈中完成裁剪和更新。窗口的 `CocoaPanClock` 取得显示机会，`PanFrameTiming` 安排切换，`PanMotion` 计算相邻位置。稳定的原生图层通过 `holdPanTransform` 提交关键帧。Qt 视口在 `paintEvent` 绘制当前应显示的位置。AppKit 的来源时间只在事件之间作差，显示时钟单独计算到达和提交间隔。[AppKit 滚动位移](https://developer.apple.com/documentation/appkit/nsevent/scrollingdeltax)和[惯性阶段](https://developer.apple.com/documentation/appkit/nsevent/momentumphase)给出这两个输入属性的语义。
+
+从画面反查时按 `displayTime → 切换或绘制位置 → write.input_seq → input` 对齐，再核对同一时段的 tick、attempt 和补偿检查。把无样本、采到相同画面、计划位置重复、输入本身稀疏分别计数。播放中的 GIF 即使没有平移也会换像素，因此同时观察绘制位置和影片帧号。[ScreenCaptureKit 的 displayTime](https://developer.apple.com/documentation/screencapturekit/scstreamframeinfo/displaytime)记录窗口服务器的显示时刻，无法证明面板的物理扫描。
+
+### 可复现的缺口和修正
+
+| 阶段 | 证据 | 处理 |
+| --- | --- | --- |
+| 起手 | DNG 第 22、33 段前两笔来源间隔 9.135、9.587 ms，到达间隔 11.915、11.918 ms。首笔走晚档，第二笔刚越过中间目标，有超过 7 ms 提交余量，但计划间隔为 16.67 ms。 | 仅在首次成功的手指写入之后，下一笔仍为手指、来源间隔距 T 小于 T/4、到达间隔距 T 小于 T/2、连续回调跨两个目标且第二笔仍在早批次时，恢复早档。跳过回调、重试、变频、真实双周期和惯性均不走这个分支。 |
+| 跟手 | 实机复跑 JPEG 第 85 段时，第二笔到达于 D + 0.278T。刷新检查到 D + 0.851T 才运行，已能确认 D，但旧入口在 D + 2T/3 关闭。下一笔覆盖了尚未写入的第二笔。 | 超过早批次的 T/8 后可立即核对屏幕。上一次写入成功且收到下一周期的包时，可以尝试到 D + 7T/8，执行时仍须通过截止检查。只有屏幕独立确认刚更新过 D 才补一个相邻机会。 |
+| 交接 | JPEG 第 3 段，手指最后一步 (2, −1)，首笔惯性 (19, −9)，来源间隔 0.91T。旧判据只认间隔变长。下一次移动后到达出现 16.52 ms 空档，惯性位置序号 2 重复。 | 对同向、间隔在 [0.75T, 1.5T) 且幅度超过上步两倍的首次惯性，拆分已收到的位移。恢复期可承接 1.75T 以内的单包。 |
+| 减速 | JPEG 第 85 段，末笔手指和首次惯性合并。旧算法在约四分之一秒后开始耗尽保留位移，减速尚未结束，序号 41、47 再遇双周期间隔。 | 只在已有混合频率的轨迹中，步长继续减小且低于峰值一半时续用原有的 0.55 权重。匀速流仍逐步恢复直接呈现。 |
+| Qt 视口 | 基线的 EPS、SVG 和播放中的 GIF 没有进入窗口平移时钟。额外的影片或图块刷新能覆盖移动计划。在中间实验版本中观察到 GIF 先露出终点再后退 0.5～1 点。 | 在活动期使用同一个显示时钟和位移历史，临时接管视口更新，空拍也能画出剩余位移。绘制之外保留逻辑终点。停止、换图、缩放、尺寸或外部滚动改变时释放更新权。 |
+| 绘制负载 | EPS 缺少覆盖时需要缩放位图预览。15.gif 的平移与相邻 RAW 解码重叠，关闭预加载的对照实验显著减轻停顿。 | 保持矢量图块的密度及尺寸上限，将原有预取余量偏向新露出侧。初次打开矢量或动图时，邻图预加载先等约 1 s，若此时开始平移，推迟到至少约 500 ms 无有效移动。浏览方向明确的前后翻图保留原策略。 |
+
+### 正确性和边界
+
+1. 记显示目标为 D，周期 T 取自显示链接，冷启动仅用屏幕最短周期估算。第一次切换是 D + 1.5T，若第二笔的目标已经是 D + 2T，原计划为 D + 3.5T，改用早档后为 D + 2.5T，间隔从 2T 回到 T。每次成功消费使当前机会失效，补偿或真实回调先到的一方推进目标，重复目标不开新票。已有的变频单调下界仍生效。[CADisplayLink](https://developer.apple.com/documentation/quartzcore/cadisplaylink)、[目标时刻](https://developer.apple.com/documentation/quartzcore/cadisplaylink/targettimestamp)、[最近刷新](https://developer.apple.com/documentation/appkit/nsscreen/lastdisplayupdatetimestamp)、[最短周期](https://developer.apple.com/documentation/appkit/nsscreen/minimumrefreshinterval)给出测量依据。各容差是本项目的调度选择。
+2. 设本次裁剪后的逻辑终点为 P，保留的前缀末点加同批手指位移为 F。每个新增惯性点都是 F + w(P − F)，同一段内 w 单调增加且不超过 1，末点直接赋 P。新接触、反转、失效时钟或变换会截断旧轨迹。没有未收到的位移，也不把插值写回滚动条。相同键替换动画时，保留下一切换前仍有效的完整姿态，避免下一次提交提前改变上一位置。[Apple 的动画键](https://developer.apple.com/documentation/quartzcore/calayer/add%28_%3Aforkey%3A%29)及[离散关键帧时刻](https://developer.apple.com/documentation/quartzcore/cakeyframeanimation/keytimes)。
+3. Qt 的逻辑模型在 P。目标姿态为 X 时，绘制期间给场景项加线性变换逆映射下的 X − P，屏幕坐标即为 X，画完恢复原位置。新输入先把待画偏移减去本次实际位移，可抵消入队期间提前暴露的新终点。矢量图较大的中间偏移取整到设备像素，每轴误差至多半个设备像素，亚像素尾段与终点不累积取整误差。预取矩形每轴的平移绝对值不超过原外扩长度，因此仍包含请求区域。Qt 会合并更新，实际进入绘制的次数需单独核对。[Qt 视口更新模式](https://doc.qt.io/qt-6/qgraphicsview.html#ViewportUpdateMode-enum)、[QWidget 的延迟更新](https://doc.qt.io/qt-6/qwidget.html#update)和[Qt 滚动实现](https://code.qt.io/cgit/qt/qtbase.git/tree/src/widgets/graphicsview/qgraphicsview.cpp)。
+4. EPS 转换得到的 PDF 在后台做增量渲染。设新矩形为 R，旧图块按两者源原点之差换算到新像素坐标后与 R 的交集为 I。同一文档和显示配置下，两个实际采样密度一致且偏移对齐整数像素时，I 可直接复制带透明度的显示像素。对 R 减 I 的每个矩形，按新图块的同一映射多渲染 1 像素上下文，只写回原矩形。两部分不重叠且覆盖 R，透明像素也覆盖目标。复用不依赖主题背景。任一维重叠少于约一半、网格不对齐、内存紧张、颜色空间不同、渲染或转换失败时，回退到完整图块。只有当前工作线程持有旧图块，排队的请求不保留它。参考 [Qt 区域相减](https://doc.qt.io/qt-6/qregion.html#subtracted)和[源像素复制](https://doc.qt.io/qt-6/qpainter.html#CompositionMode-enum)。像素一致性在透明 EPS 样例上逐像素验证，不能泛化为所有 PDF 特效的证明。
+5. 上述论证限定在已收到位移且按时到达的提交。真实手指长时间没有位移、撞到边界、解码或整窗绘制超时、已开始的邻图解码和采集缺样都无法由调度器消除。换帧时更新原生表面的序列、HDR 亮度交接等缺少稳定图层的时段仍沿用直接呈现。原生序列播放回归与 GIF 平移测量分开报告。
+
+### 残余问题的处理边界
+
+- 第 11 段窗口回放出现过启动时目标已过期、显示周期变化和首批合并。若有零位移的 MayBegin，现有时钟会提前唤醒。缺少预告且连续目标过期时，继续立即更新裁剪后的模型，下一有效机会提交最新位置。不能在过期的两个刷新时刻重新显示不同位置。进一步优化应先分别量出从空闲屏幕到稳定频率的实际间隔和首笔等待时间，以首笔延迟、合并次数及终点同时判分。
+- 看到同一位置画了两次时，先查模型是否重复，再查看对应图层或 Qt 绘制。若提交完整而采集流缺记录，需有独立显示证据才能判定实际掉帧。交接专项中 HDR 的像素差异在手指起手时就出现，不能由随后才注入的交接延迟单独解释。应保留相同几何、关闭运动的 HDR 对照，逐点核查颜色和几何变化，不能为通过测试放宽摘要比对。
+
 ## 2026-12-20 样本目录连续手势的长间隔
 
 ### 范围与双向排查

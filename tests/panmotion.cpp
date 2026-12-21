@@ -100,14 +100,21 @@ std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF 
             continue;
         const double now = std::max(target - T + .0007, arrival) + .0001;
         CHECK(ticket && now < target);
-        const double boundary = timing.consume(ticket, now);
+        const double boundary =
+                timing.consume(ticket, now, true, frame.stamp ? 0 : frame.firstStamp);
         CHECK(std::abs(boundary - target - (late ? 1.5 : .5) * T) < 1e-8);
         frame.boundary = boundary;
         const auto &poses = motion.update(now, frame, old, position);
         CHECK(poses.back().position == position);
         CHECK(poses.size() >= 2 && poses.size() <= 12);
-        for (size_t j = 1; j < poses.size(); ++j)
+        for (size_t j = 1; j < poses.size(); ++j) {
             CHECK(poses[j].time > poses[j - 1].time);
+            // The Qt scene is positioned relative to the logical endpoint.
+            // Compare with independent absolute sampling of the CA timeline.
+            const auto time = (poses[j].time + poses[j - 1].time) / 2;
+            CHECK(position + motion.offsetAt(time) == sample(poses, time));
+        }
+        CHECK(motion.offsetAt(poses.back().time).isNull());
         if (!frame.stamp) {
             finger = position;
             CHECK(poses.back().time == boundary);
@@ -327,6 +334,7 @@ void interrupted()
         CHECK(next.back().position == target && next.back().time == replacement.boundary);
         CHECK(sample(next, 10 + T / 2) == native / 2);
         m.reset();
+        CHECK(m.offsetAt(10).isNull());
         CHECK(m.update(10, { 10 + T, T }, { }, native).size() == 2);
     };
     interrupt({ 10 + T, T }, native * 2);
@@ -401,6 +409,10 @@ int main(int argc, char **argv)
     compare(33, { -2311, 0 }, 96);
     compare(11, { 308, -354 }, 51);
     compare(68, { -1290, 457 }, 62);
+    // JPEG #3 misses a turn just after lift. #85 has two later gaps
+    // while still decelerating. Include the last scheduled positions.
+    compare(3, { 827, -393 }, 72, 1, 3);
+    compare(85, { 1603, -496 }, 49, 2, 1);
     path += "/hdr";
     // Nine marker-adjacent gestures, then the preceding flicks and controls.
     compare(7, { 1220, -827 }, 137, 17);

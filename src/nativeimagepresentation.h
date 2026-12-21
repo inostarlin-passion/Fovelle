@@ -46,6 +46,13 @@ private:
     QPointF pendingFingerDelta;
     quint64 panFrameRequests = 0;
     bool canPacePan() const;
+    bool canPaceQtPan() const;
+    PanMotion qtPan;
+    bool qtPanActive = false;
+    QPointF qtPanOffset, pendingQtDelta;
+    void cancelQtPan(bool resetMotion = true);
+    bool advanceQtPan(double target, bool newFrame = false);
+    void submitPanFrame(PanFrame frame, double now, double target);
 
     QTimer *pinchRepaintTimer{ nullptr };
     QTimer *hdrPresentationTimer;
