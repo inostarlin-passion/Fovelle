@@ -1836,3 +1836,119 @@ void WindowBehaviorTests::testInteractionCadence()
                              mode == "lift" ? ScrollBoundary::MomentumEnd : ScrollBoundary::None);
     }
 }
+
+void WindowBehaviorTests::testHeldFrameKey()
+{
+    const auto path = qEnvironmentVariable("FOVELLE_HOLD_IMAGE");
+    if (path.isEmpty())
+        QSKIP("Opt-in key repeat test with a long animation");
+    const int direction = qEnvironmentVariableIntValue("FOVELLE_HOLD_DIRECTION");
+    QVERIFY(direction == 1 || direction == -1);
+    const int period = qEnvironmentVariableIntValue("FOVELLE_HOLD_MS");
+    QVERIFY(period > 0);
+    const int start = qEnvironmentVariableIntValue("FOVELLE_HOLD_FROM");
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1000, 720);
+    QVERIFY(showActiveHDRTestViewport(window));
+    auto *view = window.findChild<QVGraphicsView *>();
+    QVERIFY(view);
+    window.openFile(path);
+    const auto &movie = view->getLoadedMovie();
+    QTRY_VERIFY_WITH_TIMEOUT(window.getIsMovieLoaded() && movie.currentFrameNumber() >= 0, 10000);
+    const int count = movie.frameCount();
+    QVERIFY(count > 1 && start >= 0 && start < count);
+    const int requested = qEnvironmentVariableIntValue("FOVELLE_HOLD_COUNT");
+    const int steps = requested > 0 ? requested : count + 60;
+    view->seekFrame(start);
+    QTRY_COMPARE(movie.currentFrameNumber(), start);
+    QTest::qWait(1100);
+    QCOMPARE(movie.state(), QVMovie::Paused);
+    const int key = direction < 0 ? Qt::Key_Comma : Qt::Key_Period;
+    const QString text = direction < 0 ? "," : ".";
+    auto *action = windowMenuAction(window, direction < 0 ? "previousframe" : "nextframe");
+    QVERIFY(action && action->isEnabled() && action->autoRepeat());
+    QSignalSpy triggers(action, &QAction::triggered);
+    struct PaintProbe final : QObject
+    {
+        std::function<void()> observe;
+        bool eventFilter(QObject *, QEvent *event) override
+        {
+            if (event->type() == QEvent::Paint)
+                observe();
+            return false;
+        }
+    } probe;
+    QElapsedTimer clock;
+    clock.start();
+    QJsonArray inputs, published, paints;
+    quint64 peak = 0;
+    int lastPainted = start;
+    const auto fingerprint = [](const QImage &image) {
+        return qHashBits(image.constBits(), image.sizeInBytes());
+    };
+    QList<QPair<int, size_t>> pixels;
+    QEventLoop loop;
+    connect(&movie, &QVMovie::frameChanged, &loop, [&](int frame) {
+        published.append(QJsonArray{ int(inputs.size()), frame, clock.nsecsElapsed() / 1000 });
+        peak = qMax(peak, movie.cachedBytes());
+        pixels.append({ frame, fingerprint(movie.currentImage()) });
+    });
+    probe.observe = [&] {
+        const int frame = movie.currentFrameNumber();
+        if (frame != lastPainted) {
+            paints.append(QJsonArray{ int(inputs.size()), frame, clock.nsecsElapsed() / 1000 });
+            lastPainted = frame;
+        }
+    };
+    view->viewport()->installEventFilter(&probe);
+    QTimer repeat;
+    repeat.setTimerType(Qt::PreciseTimer);
+    connect(&repeat, &QTimer::timeout, &loop, [&] {
+        const bool held = !inputs.isEmpty();
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier, text, held);
+        inputs.append(clock.nsecsElapsed() / 1000);
+        QApplication::sendEvent(view, &event);
+        if (inputs.size() == steps) {
+            repeat.stop();
+            QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, text);
+            QApplication::sendEvent(view, &release);
+            QTimer::singleShot(1800, &loop, &QEventLoop::quit);
+        } else if (inputs.size() == 1) {
+            repeat.start(417);
+        } else if (inputs.size() == 2) {
+            repeat.start(period);
+        }
+    });
+    repeat.start(0);
+    loop.exec();
+    view->viewport()->removeEventFilter(&probe);
+    const QJsonObject row{
+        { "direction", direction }, { "start", start },       { "count", count },
+        { "period", period },       { "inputs", inputs },     { "published", published },
+        { "paints", paints },       { "peak", qint64(peak) }, { "triggers", int(triggers.size()) }
+    };
+    qInfo().noquote() << "HELD" << QJsonDocument(row).toJson(QJsonDocument::Compact);
+    QCOMPARE(inputs.size(), steps);
+    QCOMPARE(triggers.size(), steps);
+    QCOMPARE(movie.state(), QVMovie::Paused);
+    QVERIFY(peak <= 64ULL * 1024 * 1024);
+    QCOMPARE(movie.currentFrameNumber(), (start + direction * steps % count + count) % count);
+    QImageReader reference(path);
+    const auto native = QVMovie::probePlayback(path, reference).native;
+    QList<size_t> hashes;
+    for (int i = 0; i < count; ++i) {
+        const auto image = native ? native->frame(i) : reference.read();
+        QVERIFY(!image.isNull());
+        hashes.append(fingerprint(QPixmap::fromImage(image).toImage()));
+    }
+    for (auto [frame, hash] : pixels)
+        QCOMPARE(hash, hashes.at(frame));
+    QCOMPARE(published.size(), steps);
+    QCOMPARE(paints.size(), steps);
+    for (int i = 0; i < steps; ++i) {
+        const int expected = (start + direction * (i + 1) % count + count) % count;
+        QCOMPARE(published.at(i).toArray().at(1).toInt(), expected);
+        QCOMPARE(paints.at(i).toArray().at(1).toInt(), expected);
+    }
+}

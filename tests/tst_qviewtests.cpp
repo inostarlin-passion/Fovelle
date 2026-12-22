@@ -624,6 +624,7 @@ private slots:
     void testCompareAnimatedReference();
     void testTrackpadEvidence();
     void testInteractionCadence();
+    void testHeldFrameKey();
     void testQtPanLifecycle();
     void testTrackpadPan_data();
     void testTrackpadPan();

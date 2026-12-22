@@ -577,48 +577,61 @@ void QVMoviePrivate::publishFrame(const QFrameInfo &info)
     }
 }
 
-// Sequential GIF frames can depend on the entire preceding canvas. Decode
+// Animation frames can depend on the entire preceding canvas. Decode
 // a bounded window in forward order with a separate reader, leaving the
 // playback reader and its in-flight lookahead untouched.
 void QVMoviePrivate::preparePreviousFrames(int before)
 {
     if (!asyncPlayback || cacheMode != QVMovie::CacheAll || reverseTicket || preparedCount < 2
-        || sourceVersion.isEmpty() || !absoluteFilePath.endsWith(".gif", Qt::CaseInsensitive))
+        || sourceVersion.isEmpty() || before < 0 || before >= preparedCount)
+        return;
+    // Keep native HDR surfaces and untimed image collections on their
+    // original path. ImageIO also benefits from ascending WebP/APNG reads.
+    const bool useNative = bool(nativeAnimation);
+    if (useNative && (nativeAnimation->hasNativeFrames() || !nativeAnimation->isTimed()))
+        return;
+    if (!useNative && !absoluteFilePath.endsWith(".gif", Qt::CaseInsensitive)
+        && !absoluteFilePath.endsWith(".webp", Qt::CaseInsensitive))
         return;
     const auto bytes = ImageDecoding::decodedBytes(canvas, 4);
     if (!bytes || *bytes > cacheByteLimit / 4)
         return;
     const int window = int(qMin<quint64>(64, cacheByteLimit / 2 / *bytes));
-    const int start = before ? before : preparedCount;
-    int end = start;
-    while (end > 0 && frameMap.count(end - 1)) {
-        --end;
-        if (start - end >= window / 2)
+    // Count ready frames across zero. Start the next read while a full
+    // window remains: at high repeat rates half a window is too late.
+    int end = before ? before : preparedCount;
+    int ready = 0;
+    while (frameMap.count(end - 1)) {
+        if (++ready > window || ready == preparedCount)
             return;
+        if (--end == 0)
+            end = preparedCount;
     }
     // Bound speculative replay even for a small compressed file with a very
     // long timeline. On pressure or oversized inputs keep normal seeking.
-    if (!end || quint64(end) > (1024ULL * 1024 * 1024) / *bytes)
+    if (quint64(end) > (1024ULL * 1024 * 1024) / *bytes)
         return;
-    const int first = qMax(1, end - window);
-    if (first >= end)
-        return;
+    const int first = qMax(0, end - window);
     auto budget = QvImage::reserveResources(2 * *bytes, false);
     if (!budget)
         return;
     reverseTicket = QvAsync::run(
             *q_ptr,
             [path = absoluteFilePath, version = sourceVersion, lifetime = sourceLifetime, budget,
-             first, end, size = canvas] {
+             first, end, size = canvas, useNative] {
                 QList<QFrameInfo> frames;
                 if (QvFile::version(path) != version)
                     return frames;
-                QImageReader replay(path, "gif");
+                const auto native =
+                        useNative ? QVCocoaFunctions::createAnimatedImage(path) : nullptr;
+                if (useNative && (!native || native->frameCount() < end))
+                    return frames;
+                QImageReader replay(path);
                 replay.setAutoTransform(true);
-                for (int i = 0; i < end; ++i) {
+                for (int i = useNative ? first : 0; i < end; ++i) {
                     if (QvAsync::isCanceled() || !QvImage::speculativeHeadroom())
                         return QList<QFrameInfo>();
-                    auto image = replay.read();
+                    auto image = native ? native->frame(i) : replay.read();
                     if (image.isNull() || image.size() != size)
                         return QList<QFrameInfo>();
                     if (i < first)
@@ -626,7 +639,8 @@ void QVMoviePrivate::preparePreviousFrames(int before)
                     auto lease = QvImage::reserveResources(image.sizeInBytes(), false);
                     if (!lease)
                         return QList<QFrameInfo>();
-                    QFrameInfo info(std::move(image), replay.nextImageDelay());
+                    const int delay = native ? native->frameDelay(i) : replay.nextImageDelay();
+                    QFrameInfo info(std::move(image), delay);
                     info.reservation = std::move(lease);
                     frames.append(std::move(info));
                 }
@@ -634,11 +648,29 @@ void QVMoviePrivate::preparePreviousFrames(int before)
                     frames.clear();
                 return frames;
             },
-            [this, first](const QList<QFrameInfo> &frames) {
+            [this, first, before, ready](const QList<QFrameInfo> &frames) {
                 reverseTicket.reset();
+                if (frames.isEmpty())
+                    return;
+                // Visited frames are newer in the LRU than the unvisited
+                // ones. Move the upcoming range to the back so that
+                // previously visited frames are evicted first.
+                std::list<int> upcoming;
+                for (auto it = cacheOrder.begin(); it != cacheOrder.end();) {
+                    const int distance = *it < before ? before - *it : preparedCount - *it + before;
+                    auto entry = it++;
+                    if (distance <= ready)
+                        upcoming.splice(upcoming.end(), cacheOrder, entry);
+                }
+                cacheOrder.splice(cacheOrder.end(), upcoming);
                 for (int i = 0; i < frames.size(); ++i)
                     if (!frameMap.count(first + i))
                         cacheFrame(first + i, frames.at(i));
+#ifdef FOVELLE_MOVIE_TEST_METRICS
+                q_ptr->setProperty("reverseFills", q_ptr->property("reverseFills").toInt() + 1);
+#endif
+                if (seekTarget && frameMap.count(*seekTarget))
+                    loadAsyncFrame(true);
             },
             -1);
     if (reverseTicket->canceled.load())
@@ -1194,6 +1226,14 @@ bool QVMovie::jumpToFrame(int frameNumber, bool pausePlayback)
             d->enterState(Paused);
         else
             setPaused(true);
+        // A direct timeline seek can land far from the initial tail.
+        // Prepare its predecessors while paused, before the first key.
+        if (frameNumber > 0 && !d->frameMap.count(frameNumber - 1)) {
+            QvAsync::cancel(d->reverseTicket);
+            d->reverseTicket.reset();
+            d->preparePreviousFrames(frameNumber);
+        } else if (frameNumber == 0 && !d->frameMap.count(count - 1))
+            d->preparePreviousFrames(0);
     }
     return d->jumpToFrame(frameNumber);
 }

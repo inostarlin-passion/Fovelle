@@ -160,6 +160,50 @@ void WindowBehaviorTests::testAnimationMenuStepping()
     QTRY_COMPARE(movie.currentFrameNumber(), 0);
     previous->trigger();
     QTRY_COMPARE(movie.currentFrameNumber(), 5);
+
+    // Only four of the six frames fit. Complete each two-frame refill
+    // before the next command to exercise eviction and wrap deterministically.
+    QVMovie::PlaybackSource source;
+    QVMovie bounded;
+    QvAsync::run(
+            bounded,
+            [path] {
+                QImageReader reader(path);
+                auto result = QVMovie::probePlayback(path, reader);
+                const auto image = reader.read();
+                QVMovie::preparePlayback(result, path, image, { }, reader.nextImageDelay(), false);
+                return result;
+            },
+            [&](QVMovie::PlaybackSource ready) { source = std::move(ready); });
+    QTRY_COMPARE(source.preparedFrames.size(), 1);
+    const quint64 limit = 4 * source.preparedFrames.first().image.sizeInBytes();
+    bounded.setAsyncPlayback(true);
+    bounded.setCacheMode(QVMovie::CacheAll);
+    bounded.setCacheByteLimit(limit);
+    bounded.setPreparedFileName(path, source, { });
+    QVERIFY(bounded.jumpToFrame(0, true));
+    QTRY_COMPARE(bounded.property("reverseFills").toInt(), 1);
+    QImageReader reference(path);
+    QList<QImage> expected;
+    for (int i = 0; i < 6; ++i) {
+        const auto image = reference.read();
+        QVERIFY(!image.isNull());
+        expected.append(QPixmap::fromImage(image).toImage());
+    }
+    for (int i = 0; i < 12; ++i) {
+        const auto target = 5 - i % 6;
+        QVERIFY(bounded.jumpToPreviousFrame());
+        QCOMPARE(bounded.currentFrameNumber(), target);
+        QCOMPARE(bounded.currentImage(), expected.at(target));
+        if (i % 2 == 0)
+            QTRY_COMPARE(bounded.property("reverseFills").toInt(), 2 + i / 2);
+        QVERIFY(bounded.cachedBytes() <= limit);
+    }
+    QVERIFY(bounded.jumpToNextFrame());
+    QCOMPARE(bounded.currentFrameNumber(), 1);
+    QVERIFY(bounded.jumpToPreviousFrame());
+    QCOMPARE(bounded.currentFrameNumber(), 0);
+    QCOMPARE(bounded.property("readCompletions").toInt(), 0);
 }
 
 void WindowBehaviorTests::testAnimationThumbnailSeekResumeKeepsZoom_data()
