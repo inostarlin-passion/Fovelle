@@ -802,7 +802,17 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
             &QVThumbnailStrip::finishTransition);
 
     if (frameStrip) {
+        // Debounce scrubbing and key repeat. While paused, only scale
+        // already resident neighbors, never open a speculative reader.
+        pausedPreviewTimer.setSingleShot(true);
+        pausedPreviewTimer.setInterval(180);
+        connect(&pausedPreviewTimer, &QTimer::timeout, this, [this] {
+            if (isHidden() && imageCore.getLoadedMovie().state() == QVMovie::Paused
+                && !framePreviewTicket && available() && QvImage::speculativeHeadroom())
+                requestFramePreviews(true);
+        });
         connect(&imageCore, &QVImageCore::fileChanging, this, [this] {
+            pausedPreviewTimer.stop();
             QvAsync::cancel(framePreviewTicket);
             framePreviewTicket.reset();
             framePreviews.clear();
@@ -811,6 +821,8 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
         });
         const auto &movie = imageCore.getLoadedMovie();
         connect(&movie, &QVMovie::frameChanged, this, [this](int index) {
+            if (isHidden() && imageCore.getLoadedMovie().state() == QVMovie::Paused)
+                pausedPreviewTimer.start();
             if (isHidden() || index == currentIndex)
                 return;
             resumePlayback = false;
@@ -820,6 +832,8 @@ QVThumbnailStrip::QVThumbnailStrip(QWidget &owner, QAbstractScrollArea &scrollAr
             }
         });
         connect(&movie, &QVMovie::stateChanged, this, [this](QVMovie::MovieState state) {
+            if (isHidden() && state == QVMovie::Paused)
+                pausedPreviewTimer.start();
             if (!isHidden() && state == QVMovie::Running) {
                 resumePlayback = false;
                 suppressHoverUntilExit = true;
@@ -865,6 +879,24 @@ void QVThumbnailStrip::imageCommitted()
     currentSourceChanged = false;
     cancelActivation();
     refreshVisible(true);
+    // The first font lookup can outlast the entire preview batch. Prepare
+    // the eleven caption glyphs once, without touching widgets on a worker.
+    if (frameStrip && ordinalGlyphs.front().image.isNull() && available()) {
+        const auto scale = view->viewport()->devicePixelRatioF();
+        const auto base = font();
+        const bool dark = QVCocoaFunctions::resolvedTheme(theme) == Qv::Theme::Dark;
+        const auto color = dark ? QColor(250, 250, 250) : QColor(24, 24, 28);
+        QvAsync::run(
+                *this, [base, scale, color] { return makeOrdinalGlyphs(base, scale, color); },
+                [this, base, color](OrdinalGlyphs glyphs) {
+                    if (!ordinalGlyphs.front().image.isNull())
+                        return;
+                    ordinalGlyphs = std::move(glyphs);
+                    ordinalFont = base;
+                    panelForeground = color;
+                },
+                -1);
+    }
 }
 
 void QVThumbnailStrip::setTheme(Qv::Theme value)
@@ -1632,16 +1664,26 @@ bool QVThumbnailStrip::useCurrentFramePreview(Cell &cell, const QSize &size)
     return true;
 }
 
-void QVThumbnailStrip::requestFramePreviews()
+void QVThumbnailStrip::requestFramePreviews(bool warm)
 {
-    if (visibleCells.isEmpty())
+    QList<Cell> nearby;
+    if (warm)
+        nearby = layout(usableViewport(), entryCount(), entryIndex(), false, true);
+    auto &cells = warm ? nearby : visibleCells;
+    if (cells.isEmpty())
         return;
 
     const qreal scale = view->viewport()->devicePixelRatioF();
-    const auto logicalSize = visibleCells.first().rect.size();
+    const auto logicalSize = cells.first().rect.size();
     const QSize size(qCeil(logicalSize.width() * scale), qCeil(logicalSize.height() * scale));
     QList<int> indices;
-    for (auto &cell : visibleCells) {
+    for (auto &cell : cells) {
+        if (warm) {
+            if (cell.index >= 0 && cell.index != entryIndex()
+                && !framePreviews.contains({ cell.index, size }))
+                indices.append(cell.index);
+            continue;
+        }
         if (cell.index < 0 || !cellClip().intersects(cell.rect))
             continue;
         cell.requestedPreviewSize = size;
@@ -1661,7 +1703,7 @@ void QVThumbnailStrip::requestFramePreviews()
 
     // GIF and native timed tracks advance a sequential decoder. Keep its
     // position between visible batches so forward browsing doesn't start over.
-    if (!framePreviewReader) {
+    if (!warm && !framePreviewReader) {
         framePreviewReader = imageCore.getLoadedMovie().framePreviewReader();
 #ifdef FOVELLE_HDR_SURFACE_TESTING
         setProperty("framePreviewReaderCreations",
@@ -1669,16 +1711,20 @@ void QVThumbnailStrip::requestFramePreviews()
 #endif
     }
     std::sort(indices.begin(), indices.end());
+    auto read = imageCore.getLoadedMovie().framePreviewBatch(indices,
+                                                             warm ? nullptr : framePreviewReader);
+    if (!read)
+        return;
     framePreviewTicket = QvAsync::run(
             *this,
-            [indices, size, read = framePreviewReader] {
+            [indices, size, warm, read = std::move(read)] {
                 QList<Preview> previews;
                 for (int index : indices) {
                     if (QvAsync::isCanceled())
                         break;
                     Preview preview;
                     const auto bytes = ImageDecoding::estimate(size, 8, 4).bytes;
-                    preview.resources = QvImage::reserveResources(bytes, true);
+                    preview.resources = QvImage::reserveResources(bytes, !warm);
                     preview.status = PreviewStatus::Limited;
                     if (preview.resources) {
                         preview.image = preparePreviewImage(read(index, size), size);
@@ -1694,7 +1740,7 @@ void QVThumbnailStrip::requestFramePreviews()
                 }
                 return previews;
             },
-            [this, indices, size](QList<Preview> previews) {
+            [this, indices, size, warm](QList<Preview> previews) {
                 framePreviewTicket.reset();
                 for (qsizetype i = 0; i < previews.size(); ++i) {
                     const auto &preview = previews.at(i);
@@ -1703,12 +1749,16 @@ void QVThumbnailStrip::requestFramePreviews()
                 }
                 if (targetOpacity <= 0)
                     return;
+                // On a speculative miss leave the cell eligible for a
+                // visible read if the strip opened during this batch.
                 for (auto &cell : visibleCells) {
                     const int index = indices.indexOf(cell.index);
                     if (index < 0 || index >= previews.size() || cell.requestedPreviewSize != size
                         || cell.completedPreviewSize == size)
                         continue;
                     const auto &preview = previews.at(index);
+                    if (warm && preview.image.isNull())
+                        continue;
                     if (!preview.image.isNull() || cell.preview.isNull()) {
                         cell.preview = preview.image;
                         cell.previewResources = preview.resources;
@@ -1717,7 +1767,7 @@ void QVThumbnailStrip::requestFramePreviews()
                     cell.completedPreviewSize = size;
                 }
                 requestFramePreviews();
-                queuePreviewRendering(cellClip().toAlignedRect());
+                queuePreviewRendering(cellClip().toAlignedRect(), true);
             },
             0, QvAsync::Lane::ThumbnailDecode);
     if (framePreviewTicket->canceled.load())
@@ -2097,16 +2147,16 @@ QImage QVThumbnailStrip::placeholderLabel(const Cell &cell, qreal scale, const Q
 
 // SVG font fallback can hold Qt's font database lock on a decoder thread.
 // Cache the entire ordinal alphabet so even unseen indices need no font lookup.
-void QVThumbnailStrip::prepareOrdinalGlyphs(qreal scale, const QColor &foreground)
+QVThumbnailStrip::OrdinalGlyphs QVThumbnailStrip::makeOrdinalGlyphs(QFont captionFont, qreal scale,
+                                                                    const QColor &foreground)
 {
-    ordinalFont = font();
-    QFont captionFont = ordinalFont;
+    OrdinalGlyphs glyphs;
     captionFont.setPixelSize(11);
     const QFontMetricsF metrics(captionFont);
     // '/' immediately precedes '0' through '9' in Unicode.
-    for (size_t i = 0; i < ordinalGlyphs.size(); ++i) {
+    for (size_t i = 0; i < glyphs.size(); ++i) {
         const QChar character(char16_t(u'/' + i));
-        auto &glyph = ordinalGlyphs[i];
+        auto &glyph = glyphs[i];
         glyph.advance = metrics.horizontalAdvance(character);
         const QSize pixels(qCeil((glyph.advance + 4) * scale), qCeil(CaptionHeight * scale));
         glyph.image = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
@@ -2118,6 +2168,7 @@ void QVThumbnailStrip::prepareOrdinalGlyphs(qreal scale, const QColor &foregroun
         painter.drawText(QRectF(2, 0, glyph.advance + 2, CaptionHeight),
                          Qt::AlignLeft | Qt::AlignVCenter, QString(character));
     }
+    return glyphs;
 }
 
 void QVThumbnailStrip::drawOrdinal(QPainter &painter, const QRectF &caption,
@@ -2182,11 +2233,14 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
         const auto focus = palette().color(QPalette::Highlight);
         QColor tint = dark ? QColor(22, 22, 24) : QColor(248, 248, 250);
         tint.setAlpha(QVCocoaFunctions::reduceThumbnailTransparency() ? 255 : 226);
-        const bool textChanged = panelForeground != foreground || panelFocus != focus
-                || ordinalFont != font()
-                || ordinalGlyphs.front().image.devicePixelRatioF() != scale;
-        if (textChanged || ordinalGlyphs.front().image.isNull())
-            prepareOrdinalGlyphs(scale, foreground);
+        const bool glyphsChanged = panelForeground != foreground || ordinalFont != font()
+                || ordinalGlyphs.front().image.devicePixelRatioF() != scale
+                || ordinalGlyphs.front().image.isNull();
+        const bool textChanged = glyphsChanged || panelFocus != focus;
+        if (glyphsChanged) {
+            ordinalFont = font();
+            ordinalGlyphs = makeOrdinalGlyphs(ordinalFont, scale, foreground);
+        }
         if (background.isNull() || background.size() != pixels
             || background.devicePixelRatioF() != scale || panelTint != tint) {
             background = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
@@ -2313,7 +2367,7 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
         // Qt painting applies opacity to each draw. Flatten the overlapping
         // pieces only while a group opacity is needed and patch dirty pixels
         // when a tile changes during that animation.
-        if (opacityValue >= 1) {
+        if (opacityValue <= 0 || opacityValue >= 1) {
             animatedContent = { };
         } else {
             const bool allocate = animatedContent.size() != background.size()

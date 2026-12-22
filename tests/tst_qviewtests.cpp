@@ -625,6 +625,7 @@ private slots:
     void testTrackpadEvidence();
     void testInteractionCadence();
     void testHeldFrameKey();
+    void testFramePreviewLatency();
     void testQtPanLifecycle();
     void testTrackpadPan_data();
     void testTrackpadPan();

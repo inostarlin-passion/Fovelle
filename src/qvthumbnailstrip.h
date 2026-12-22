@@ -161,7 +161,7 @@ private:
     bool loopEntries() const;
     bool sameEntry(const Cell &a, const Cell &b) const;
     void holdCursor(bool hold);
-    void requestFramePreviews();
+    void requestFramePreviews(bool warm = false);
     bool useCurrentFramePreview(Cell &cell, const QSize &size);
     void cacheFramePreview(int index, const QSize &size, const QImage &image,
                            const QvImage::ResourceReservation &resources);
@@ -186,7 +186,8 @@ private:
     void drawContent(QPainter &painter) const;
     QString previewStatusText(PreviewStatus status) const;
     QImage placeholderLabel(const Cell &cell, qreal scale, const QColor &foreground);
-    void prepareOrdinalGlyphs(qreal scale, const QColor &foreground);
+    using OrdinalGlyphs = std::array<OrdinalGlyph, 11>;
+    static OrdinalGlyphs makeOrdinalGlyphs(QFont font, qreal scale, const QColor &foreground);
     void drawOrdinal(QPainter &painter, const QRectF &caption, const QString &ordinal) const;
     void syncWatch();
     void filesChanged(bool rescan, const QSet<QString> &paths, bool all = false);
@@ -203,6 +204,7 @@ private:
     std::function<int()> obscuredHeight;
     const bool frameStrip;
     QPointer<QVThumbnailStrip> peer;
+    QTimer pausedPreviewTimer;
     QvAsync::Ticket framePreviewTicket;
     std::function<QImage(int, const QSize &)> framePreviewReader;
     QCache<QPair<int, QSize>, CachedFramePreview> framePreviews{ 64 * 1024 * 1024 };
@@ -215,7 +217,7 @@ private:
     QCache<PlaceholderLabel, QImage> placeholderLabels{ 4 * 1024 * 1024 };
     QSet<PlaceholderLabel> pendingPlaceholderLabels;
     QFont ordinalFont;
-    std::array<OrdinalGlyph, 11> ordinalGlyphs;
+    OrdinalGlyphs ordinalGlyphs;
     QColor panelForeground;
     QColor panelTint;
     QColor panelFocus;

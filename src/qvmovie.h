@@ -97,7 +97,9 @@ public:
     QString lastErrorString() const;
 
     bool jumpToFrame(int frameNumber, bool pausePlayback = false);
-    std::function<QImage(int, const QSize &)> framePreviewReader() const;
+    using PreviewReader = std::function<QImage(int, const QSize &)>;
+    PreviewReader framePreviewReader() const;
+    PreviewReader framePreviewBatch(const QList<int> &indices, PreviewReader fallback) const;
     int loopCount() const;
     int frameCount() const;
     int nextFrameDelay() const;

@@ -18,20 +18,29 @@ def analyze(log):
     result = dict(inputs=len(inputs), triggers=row["triggers"], peak_bytes=row["peak"])
     ok = ("0 failed, 0 skipped" in log and row["triggers"] == len(inputs)
           and row["peak"] <= 64 * 1024 * 1024)
-    result["input_gaps"] = sum(b - a > limit for a, b in zip(inputs[1:], inputs[2:]))
+    turn = row.get("turn", 0)
+    # Each key has its own intentional initial repeat delay. Include the
+    # interval across the direction change and the full wait after each delay.
+    first_repeats = (2, turn + 2) if turn else (2,)
+    result["input_gaps"] = sum(b - a > limit for i, (a, b) in
+                               enumerate(zip(inputs, inputs[1:]), 2) if i not in first_repeats)
+
+    def target(index):
+        delta = 2 * turn - index if turn and index > turn else index
+        return (row["start"] + delta * row["direction"]) % row["count"]
+
     for name in ("published", "paints"):
         samples = row[name]
-        # The initial hold delay is intentional. Keep the first repeat and
-        # every subsequent repeat, including both sides of the loop boundary.
-        repeats = [s for s in samples if s[0] >= 2]
-        gaps = [(a[0], b[0], (b[2] - a[2]) / 1000) for a, b in zip(repeats, repeats[1:])]
-        # A blocked decoder can miss the entire beginning of the repeat
-        # sequence. Exclude only the intentional wait, not that silence.
-        if repeats:
-            gaps.insert(0, (2, repeats[0][0], (repeats[0][2] - inputs[1]) / 1000))
+        gaps = []
+        for a, b in zip(samples, samples[1:]):
+            start, when = a[0], a[2]
+            for repeat in first_repeats:
+                if start < repeat <= b[0]:
+                    start, when = repeat, inputs[repeat - 1]
+            gaps.append((start, b[0], (b[2] - when) / 1000))
         stalls = [g for g in gaps if g[2] > limit / 1000]
         delays = sorted((time - inputs[index - 1]) / 1000 for index, frame, time in samples
-                        if frame == (row["start"] + index * row["direction"]) % row["count"])
+                        if frame == target(index))
         result[name] = dict(frames=len(samples), stalls=len(stalls),
                             max_gap_ms=max((g[2] for g in gaps), default=None),
                             p95_ms=delays[math.ceil(.95 * len(delays)) - 1] if delays else None,
@@ -50,15 +59,22 @@ def main():
     parser.add_argument("--period", type=int, nargs="+", default=[33, 17])
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--count", type=int, default=900)
+    parser.add_argument("--turn", type=int, default=0,
+                        help="Release Previous after this many presses and hold Next")
     args = parser.parse_args()
+    if args.turn and not 2 <= args.turn <= args.count - 2:
+        parser.error("Leave at least two presses on both sides of the turn.")
     if min(args.period) <= 0 or args.start < 0 or args.count < 3:
         parser.error("Use positive periods, a non-negative start and at least three presses.")
     args.output.mkdir(parents=True, exist_ok=True)
     results = {}
     for period in args.period:
-        for direction in (-1, 1):
+        for direction in ((-1,) if args.turn else (-1, 1)):
             case = f"{period}-{'previous' if direction < 0 else 'next'}"
+            if args.turn:
+                case += f"-{args.turn}-next"
             env = dict(os.environ, QT_QPA_PLATFORM="cocoa", FOVELLE_DISABLE_AUTO_UPDATE_CHECK="1",
+                       FOVELLE_HOLD_TURN=str(args.turn),
                        FOVELLE_TEST_SUITE="WindowBehaviorTests", FOVELLE_HOLD_MS=str(period),
                        FOVELLE_HOLD_DIRECTION=str(direction), FOVELLE_HOLD_FROM=str(args.start),
                        FOVELLE_HOLD_COUNT=str(args.count), FOVELLE_HOLD_IMAGE=str(args.image.resolve()))
