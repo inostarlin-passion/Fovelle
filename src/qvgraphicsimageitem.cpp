@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <dispatch/dispatch.h>
 
 namespace {
 constexpr quint64 MaxVectorTilePixels = 64ULL * 1024ULL * 1024ULL;
@@ -38,6 +39,52 @@ constexpr qreal VectorMaxReuseRatio = 1.125;
 constexpr qsizetype MaxMultipleVectorTileBytes = 96LL * 1024LL * 1024LL;
 constexpr int MaxRetainedVectorTiles = 2;
 constexpr qreal DevicePixelAlignmentTolerance = 1e-4;
+
+// Each painter owns disjoint output rows. Keep the original sampling
+// transform (including subpixel translation) across stripe boundaries.
+bool drawFilteredTile(QPainter &painter, const QRectF &dest, const QImage &image,
+                      const QRectF &source, QImage &output, QvImage::ResourceReservation &resources)
+{
+    const QRect bounds = dest.toRect();
+    const qint64 pixels = qint64(bounds.width()) * bounds.height();
+    constexpr int stripes = 16;
+    if (pixels < 1024 * 1024 || pixels > 12 * 1024 * 1024 || bounds.height() < stripes
+        || QvImage::underMemoryPressure())
+        return false;
+    if (output.width() < bounds.width() || output.height() < bounds.height()) {
+        auto lease = QvImage::reserveResources(4 * pixels, false);
+        if (!lease)
+            return false;
+        output = QImage(bounds.size(), QImage::Format_ARGB32_Premultiplied);
+        resources = std::move(lease);
+        if (output.isNull())
+            return false;
+    }
+    struct Job
+    {
+        uchar *data;
+        qsizetype stride;
+        QRect bounds;
+        QRectF dest;
+        const QImage &image;
+        QRectF source;
+    } job{ output.bits(), output.bytesPerLine(), bounds, dest, image, source };
+    dispatch_apply_f(stripes, DISPATCH_APPLY_AUTO, &job, [](void *context, size_t i) {
+        const auto &job = *static_cast<const Job *>(context);
+        const int top = job.bounds.height() * int(i) / stripes;
+        const int end = job.bounds.height() * int(i + 1) / stripes;
+        QImage rows(job.data + top * job.stride, job.bounds.width(), end - top, job.stride,
+                    QImage::Format_ARGB32_Premultiplied);
+        rows.fill(Qt::transparent);
+        QPainter p(&rows);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawImage(job.dest.translated(-job.bounds.x(), -job.bounds.y() - top), job.image,
+                    job.source);
+    });
+    painter.drawImage(bounds.topLeft(), output, QRect(QPoint(), bounds.size()));
+    return true;
+}
 
 bool scaleEquivalent(const qreal lhs, const qreal rhs)
 {
@@ -228,6 +275,8 @@ void QVGraphicsImageItem::refreshDisplayColorSpace()
                 [](const VectorTile &a, const VectorTile &b) { return a.lastUse < b.lastUse; });
         if (!recent->grid) {
             auto visibleTile = *recent;
+            filteredTile = { };
+            filterResources.reset();
             vectorTiles.clear();
             vectorTiles.append(std::move(visibleTile));
         }
@@ -253,6 +302,12 @@ void QVGraphicsImageItem::refreshDisplayColorSpace()
 
 void QVGraphicsImageItem::setPixmap(const QPixmap &pixmap)
 {
+    if (!vectorImage.isValid() && !pixmap.isNull() && pixmap.size() == rasterPixmap.size()
+        && pixmap.devicePixelRatio() == rasterPixmap.devicePixelRatio()) {
+        rasterPixmap = pixmap;
+        update();
+        return;
+    }
     prepareGeometryChange();
     vectorImage = { };
     profileRefreshTimer.stop();
@@ -338,6 +393,10 @@ bool QVGraphicsImageItem::setVectorImage(const Qv::VectorImageData &image)
 void QVGraphicsImageItem::setVectorInteractionActive(const bool active)
 {
     vectorInteractionActive = active;
+    if (!active) {
+        filteredTile = { };
+        filterResources.reset();
+    }
     if (!active && deferredVectorRefinement) {
         deferredVectorRefinement = false;
         update();
@@ -382,6 +441,8 @@ void QVGraphicsImageItem::clearVectorTiles()
 {
     deferredVectorRefinement = false;
     reusedPdfPixels = false;
+    filteredTile = { };
+    filterResources.reset();
     vectorTiles.clear();
     vectorTileUseSerial = 0;
 }
@@ -716,7 +777,11 @@ void QVGraphicsImageItem::asyncVectorTileFinished(const AsyncTileResult &result)
         else
             ++workerColorConversions;
         ++completedVectorTileGenerationCount;
-        update(result.tile.sourceRect);
+        // During pinch reuse the next zoom paint consumes this tile.
+        // A separate full-viewport paint between inputs can block the next
+        // display callback. The idle transition already invalidates the item.
+        if (!vectorInteractionActive || !deferredVectorRefinement || !pdfDocument)
+            update(result.tile.sourceRect);
     } else if (!result.errorString.isEmpty()
                && qEnvironmentVariableIsSet("FOVELLE_VECTOR_RENDER_LOG")) {
         qWarning().noquote() << "FOVELLE_VECTOR_RENDER async_error=" << result.errorString;
@@ -1121,7 +1186,11 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
             if (copyDevicePixels) {
                 painter->drawImage(deviceRect, pixels, alignedTilePixels.toRect());
             } else {
-                painter->drawImage(deviceTransform.mapRect(drawnSourceRect), pixels, tilePixelRect);
+                const auto dest = deviceTransform.mapRect(drawnSourceRect);
+                if (!vectorInteractionActive || !isPdf || nearestSampling
+                    || !drawFilteredTile(*painter, dest, pixels, tilePixelRect, filteredTile,
+                                         filterResources))
+                    painter->drawImage(dest, pixels, tilePixelRect);
             }
         } else {
             painter->drawImage(drawnSourceRect, tile.outputImage, tilePixelRect);

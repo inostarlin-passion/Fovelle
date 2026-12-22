@@ -104,11 +104,16 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
                     return;
                 }
 
-                // On a cold open the Qt viewport is also decoding movie
-                // frames or rendering vector tiles. Leave the first second
-                // available for interaction before decoding neighbors.
+                // Protect the first pan across a large native image from
+                // competing neighbor decodes, just as for movie and vector
+                // work. Explicit navigation still takes priority.
+                const auto size = currentFileDetails.baseImageSize;
+                const bool oversizedNative = (currentFileDetails.isNativeSDRLoaded
+                                               || currentFileDetails.isNativeHDRLoaded)
+                        && qMax(size.width(), size.height()) > largestDimension;
                 const bool cold = !navigationDirection && !debouncePreloading
-                        && (currentFileDetails.isMovieLoaded || currentFileDetails.isVectorLoaded);
+                        && (oversizedNative || currentFileDetails.isMovieLoaded
+                            || currentFileDetails.isVectorLoaded);
                 if (cold || debouncePreloading)
                     preloadDebounceTimer.start(cold ? 1000 : preloadQuietMs);
                 refreshDesiredImages(!preloadDebounceTimer.isActive());

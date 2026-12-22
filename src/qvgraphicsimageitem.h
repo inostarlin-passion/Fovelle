@@ -154,6 +154,8 @@ private:
     QByteArray displayProfileBytes;
     bool displayProfileKnown{ false };
     QPixmap rasterPixmap;
+    QImage filteredTile;
+    QvImage::ResourceReservation filterResources;
     Qt::TransformationMode rasterTransformationMode{ Qt::FastTransformation };
     QBrush vectorBackgroundBrush{ Qt::black };
     Qv::VectorImageData vectorImage;

@@ -7,9 +7,7 @@
 #include "qvinfodialog.h"
 #include "qvmovie.h"
 #include "qvcocoafunctions.h"
-#ifdef FOVELLE_PAN_TESTING
-#  include "cocoatrackpad.h"
-#endif
+#include "cocoatrackpad.h"
 #include <QWheelEvent>
 #include <QGraphicsScene>
 #include <QSettings>
@@ -552,8 +550,11 @@ void QVGraphicsView::updateViewportOpacityContract()
     // which is the stable presentation path used by qView. Vector documents
     // retain an opaque background for idle/minimal paints; the interaction
     // presentation helper temporarily disables scroll reuse during gestures.
+    // For movies drawBackground owns the complete background, including
+    // transparent frame pixels. Avoid repainting the window underneath it
+    // on every animation or translucent thumbnail update.
     const bool paintsOpaqueViewportBackground = details.isPixmapLoaded && !details.isNativeHDRLoaded
-            && !details.isNativeSDRLoaded && details.isVectorLoaded;
+            && !details.isNativeSDRLoaded && (details.isVectorLoaded || details.isMovieLoaded);
 #else
     const bool paintsOpaqueViewportBackground =
             details.isPixmapLoaded && !details.isNativeHDRLoaded && !details.isNativeSDRLoaded;
@@ -3000,6 +3001,10 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
             && (event->gestureType() == Qt::ZoomNativeGesture
                 || event->gestureType() == Qt::PanNativeGesture);
     QScopedValueRollback<bool> gesture(presentation->directGesture, direct);
+    if (getCurrentFileDetails().isVectorLoaded && isVisible() && qApp->platformName() == "cocoa"
+        && (event->gestureType() == Qt::BeginNativeGesture
+            || event->gestureType() == Qt::ZoomNativeGesture))
+        CocoaPanClock::forWindow(window())->sustain();
     switch (event->gestureType()) {
     case Qt::BeginNativeGesture:
         zoomRemainder.reset();

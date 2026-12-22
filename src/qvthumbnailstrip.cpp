@@ -1344,8 +1344,6 @@ void QVThumbnailStrip::hideImmediately(bool releaseContent)
     selectionFade.stop();
     previewRenderTimer.stop();
     pendingPreviewDamage = { };
-    lastScrollFrame.invalidate();
-    scrollFramePending = false;
     scrollPreviewsPending = false;
     selectionProgress = 1;
     browsePosition = -1;
@@ -2153,14 +2151,10 @@ void QVThumbnailStrip::queuePreviewRendering(const QRect &changedCell, const boo
 {
     pendingPreviewDamage |= changedCell;
     if (scrolling) {
-        scrollFramePending = true;
-        // Pace continuous scrolling from the last render. An idle strip can
-        // submit on the next event-loop turn, even with a preview batch pending.
-        const auto elapsed =
-                lastScrollFrame.isValid() ? lastScrollFrame.elapsed() : PreviewRenderIntervalMs;
-        const int delay = int(qMax<qint64>(0, PreviewRenderIntervalMs - elapsed));
-        if (!previewRenderTimer.isActive() || previewRenderTimer.remainingTime() > delay)
-            previewRenderTimer.start(delay);
+        // Input already carries the display cadence. A second 8 ms gate
+        // slips a refresh whenever the previous paint ran slightly late.
+        if (!previewRenderTimer.isActive() || previewRenderTimer.interval() != 0)
+            previewRenderTimer.start(0);
     } else if (!previewRenderTimer.isActive()) {
         previewRenderTimer.start(PreviewRenderIntervalMs);
     }
@@ -2175,8 +2169,6 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
             changedCell |= pendingPreviewDamage;
         previewRenderTimer.stop();
         pendingPreviewDamage = { };
-        if (std::exchange(scrollFramePending, false))
-            lastScrollFrame.start();
     }
     if (panel.isEmpty() || (isHidden() && targetOpacity <= 0))
         return;

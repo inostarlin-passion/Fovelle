@@ -44,6 +44,8 @@ public:
     ~CocoaPanClock() override;
     bool running() const;
     int watchdogInterval() const { return watchdog.isActive() ? watchdog.interval() : 0; }
+    static CocoaPanClock *forWindow(QWidget *window);
+    void sustain();
     void wake();
     void request(NativeImagePresentation *pane);
 

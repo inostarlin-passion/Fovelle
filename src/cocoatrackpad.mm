@@ -99,6 +99,22 @@ bool CocoaPanClock::hasPending()
     return !pending.isEmpty();
 }
 
+CocoaPanClock *CocoaPanClock::forWindow(QWidget *window)
+{
+    auto *clock = window->findChild<CocoaPanClock *>(Qt::FindDirectChildrenOnly);
+    return clock ? clock : new CocoaPanClock(window);
+}
+
+// A pinch or strip scroll also needs the high refresh rate until the last
+// backing-store update is visible. Never change an outstanding pan deadline.
+void CocoaPanClock::sustain()
+{
+    if (!running())
+        wake();
+    else if (!hasPending())
+        watchdog.start(panIdleMs);
+}
+
 void CocoaPanClock::wake()
 {
     if (!link)
@@ -120,7 +136,7 @@ void CocoaPanClock::wake()
     // A moving Began can arrive inside this refresh's input callback. Waiting
     // for the first link tick would merge it with the next refresh's delta.
     const double period = screen.minimumRefreshInterval;
-    timing.open(screen.lastDisplayUpdateTimestamp + period, period);
+    timing.wake(screen.lastDisplayUpdateTimestamp, period, CACurrentMediaTime());
     link.paused = NO;
 }
 
@@ -179,19 +195,27 @@ void CocoaPanClock::tick()
     const double target = link.targetTimestamp;
     const double period = target - link.timestamp;
     const double now = CACurrentMediaTime();
-    const auto turn = timing.open(target, period, now);
+    // If the screen confirms the last target, advance by a full period
+    // instead of shortening an established cadence by half a frame.
+    const bool restored = timing.shortTurn(target, period) && hasPending() && recoverRefresh();
+    const auto turn = restored ? 0 : timing.open(target, period, now);
 #ifdef FOVELLE_PAN_TESTING
     if (auto *probe = CocoaPanObserver::active)
         probe->tick(static_cast<QWidget *>(parent()), now, target, period);
 #endif
     // Unlike a CALayer, the Qt backing store needs a paint request on
     // turns without new input. Never replay a pose over a pending move.
-    if (turn)
-        interpolating.removeIf([this, target, period](const auto &pane) {
+    if (turn || restored)
+        interpolating.removeIf([this, target = timing.targetTime(), period](const auto &pane) {
             return !pane || pane->panClock != this
                     || (!pane->panFramePending && !pane->advanceQtPan(target + period / 4));
         });
     if (hasPending()) {
+        // A delayed startup callback can describe the turn we have
+        // already recovered. Check the screen now: a queued timer can
+        // run too late to publish this pose before the next input.
+        if (!turn && target <= now)
+            recoverRefresh();
         // Both axes and comparison panes are already queued.
         schedule(true);
     } else if (turn) {
@@ -209,8 +233,19 @@ void CocoaPanClock::schedule(bool onTick)
     if (!running())
         return;
     const auto ticket = timing.schedule(pendingSample.arrival, !pending.isEmpty());
-    if (!ticket)
+    if (!ticket) {
+        if (const auto expired = timing.expiredStart(pendingSample.arrival)) {
+            const QPointer<CocoaPanClock> guard(this);
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+                if (guard && guard->running() && guard->hasPending()
+                    && guard->timing.takeExpiredStart(expired, guard->pendingSample.arrival)) {
+                    guard->refreshCheck.stop();
+                    guard->drain();
+                }
+            });
+        }
         return;
+    }
     refreshCheck.stop();
     // A later tick can overtake this block. Only the owner of the current
     // opportunity may consume it, and only while there is still commit time.
@@ -401,6 +436,8 @@ bool CocoaTrackpad::handle(NSEvent *event)
         if (strip) {
             if (!start)
                 position = host->mapFrom(receiver->window(), windowPoint(event));
+            if (!end)
+                CocoaPanClock::forWindow(host->window())->sustain();
             strip->trackpadScroll(position, cancel ? QPointF() : delta,
                                   start && !end ? Qt::ScrollBegin : stage);
         } else {
@@ -412,11 +449,8 @@ bool CocoaTrackpad::handle(NSEvent *event)
                     clock.clear();
                 const auto &presentation = target->nativePresentation();
                 const bool paced = presentation.canPacePan() || presentation.canPaceQtPan();
-                if (!clock && paced) {
-                    clock = window->findChild<CocoaPanClock *>(Qt::FindDirectChildrenOnly);
-                    if (!clock)
-                        clock = new CocoaPanClock(window);
-                }
+                if (!clock && paced)
+                    clock = CocoaPanClock::forWindow(window);
                 if (clock && begin && paced)
                     clock->wake();
                 if (clock) {

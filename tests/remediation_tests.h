@@ -827,6 +827,40 @@ private slots:
         QVERIFY(gif.cachedBytes() <= 1024);
         QVERIFY(gif.jumpToFrame(0));
         QCOMPARE(gif.currentImage(), initial);
+
+        // A prepared GIF must service a wrap and the next reverse step
+        // synchronously, even with no event-loop turn between the commands.
+        const QString file = gif.fileName();
+        QVMovie::PlaybackSource prepared;
+        QVMovie reverse;
+        QvAsync::run(
+                reverse,
+                [file] {
+                    QImageReader reader(file);
+                    auto source = QVMovie::probePlayback(file, reader);
+                    const auto image = reader.read();
+                    QVMovie::preparePlayback(source, file, image, { }, reader.nextImageDelay(),
+                                             false);
+                    return source;
+                },
+                [&](QVMovie::PlaybackSource source) { prepared = std::move(source); });
+        QTRY_COMPARE(prepared.preparedFrames.size(), 1);
+        reverse.setAsyncPlayback(true);
+        reverse.setCacheMode(QVMovie::CacheAll);
+        reverse.setCacheByteLimit(8192);
+        reverse.setPreparedFileName(file, prepared, { });
+        QVERIFY(reverse.jumpToFrame(0));
+        QTRY_VERIFY(reverse.cachedBytes() > quint64(initial.sizeInBytes()));
+        QCOMPARE(reverse.currentFrameNumber(), 0);
+        for (int target : { 3, 2 }) {
+            QVERIFY(reverse.jumpToPreviousFrame());
+            QCOMPARE(reverse.currentFrameNumber(), target);
+            QVERIFY(gif.jumpToFrame(target));
+            QCOMPARE(reverse.currentImage(), gif.currentImage());
+            QVERIFY(reverse.cachedBytes() <= 8192);
+        }
+        reverse.setCacheByteLimit(1);
+        QCOMPARE(reverse.cachedBytes(), quint64(0));
     }
     void testMoviePauseResume_data()
     {

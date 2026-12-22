@@ -570,6 +570,40 @@ void ImageLoaderTests::testSvgPanOpaqueTile()
 void ImageLoaderTests::testVectorZoomReuse()
 {
     QTemporaryDir directory;
+    // Compare a large, fractionally scaled PDF tile with the serial painter
+    // before allowing the event loop to publish a different worker tile.
+    {
+        QVGraphicsImageItem item;
+        QVERIFY(item.setVectorImage(performanceVectorFixture(directory, true)));
+        const auto paint = [&](double scale) {
+            QImage canvas(1600, 981, QImage::Format_ARGB32_Premultiplied);
+            canvas.fill(Qt::black);
+            QPainter painter(&canvas);
+            painter.translate(-143.25, -89.5);
+            painter.scale(scale, scale);
+            QStyleOptionGraphicsItem option;
+            option.exposedRect = painter.transform().inverted().mapRect(QRectF(canvas.rect()));
+            item.paint(&painter, &option);
+            painter.end();
+            return canvas;
+        };
+        paint(1.);
+        QTRY_VERIFY_WITH_TIMEOUT(item.vectorTileGenerationCount() > 0, 5000);
+        for (double scale : { 1.019, .987 }) {
+            item.setVectorInteractionActive(false);
+            const auto reference = paint(scale);
+            item.setVectorInteractionActive(true);
+            const auto filtered = paint(scale);
+            QVERIFY(sampledChannelDifference(filtered, reference) < 1.);
+            for (int i = 1; i < 16; ++i) {
+                const int edge = i * filtered.height() / 16;
+                for (int y : { edge - 1, edge }) {
+                    const QRect row(0, y, filtered.width(), 1);
+                    QVERIFY(sampledChannelDifference(filtered.copy(row), reference.copy(row)) < 2.);
+                }
+            }
+        }
+    }
     for (bool eps : { false, true }) {
         QVGraphicsImageItem item;
         QVERIFY(item.setVectorImage(performanceVectorFixture(directory, eps)));

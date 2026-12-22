@@ -266,8 +266,6 @@ private:
     ScrollOwner wheelOwner = ScrollOwner::None;
     ScrollOwner nativeGestureOwner = ScrollOwner::None;
     bool nativeSurface = false;
-    QElapsedTimer lastScrollFrame;
-    bool scrollFramePending = false;
     bool scrollPreviewsPending = false;
     bool accessibilityActive = false;
     bool currentSourceChanged = false;

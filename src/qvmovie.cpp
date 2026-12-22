@@ -172,6 +172,7 @@ public:
     void cancelNextLoad();
     void configureNativeAnimation();
     void cacheFrame(int number, const QFrameInfo &info);
+    void preparePreviousFrames(int before);
     void loadAsyncFrame(bool seek = false);
     void acceptAsyncFrame(QFrameInfo info, int target, bool seek);
     void publishFrame(const QFrameInfo &info);
@@ -220,6 +221,7 @@ public:
     bool asyncPlayback = false;
     quint64 playbackGeneration = 0;
     QvAsync::Ticket frameTicket;
+    QvAsync::Ticket reverseTicket;
     std::shared_ptr<AsyncMovieDecoder> asyncDecoder;
     std::optional<QFrameInfo> pendingFrame;
     QString absoluteFilePath;
@@ -280,6 +282,8 @@ void QVMoviePrivate::configureNativeAnimation()
 void QVMoviePrivate::cancelNextLoad()
 {
     ++playbackGeneration;
+    QvAsync::cancel(reverseTicket);
+    reverseTicket.reset();
     QvAsync::cancel(frameTicket);
     frameTicket.reset();
     asyncDecoder.reset();
@@ -573,11 +577,82 @@ void QVMoviePrivate::publishFrame(const QFrameInfo &info)
     }
 }
 
+// Sequential GIF frames can depend on the entire preceding canvas. Decode
+// a bounded window in forward order with a separate reader, leaving the
+// playback reader and its in-flight lookahead untouched.
+void QVMoviePrivate::preparePreviousFrames(int before)
+{
+    if (!asyncPlayback || cacheMode != QVMovie::CacheAll || reverseTicket || preparedCount < 2
+        || sourceVersion.isEmpty() || !absoluteFilePath.endsWith(".gif", Qt::CaseInsensitive))
+        return;
+    const auto bytes = ImageDecoding::decodedBytes(canvas, 4);
+    if (!bytes || *bytes > cacheByteLimit / 4)
+        return;
+    const int window = int(qMin<quint64>(64, cacheByteLimit / 2 / *bytes));
+    const int start = before ? before : preparedCount;
+    int end = start;
+    while (end > 0 && frameMap.count(end - 1)) {
+        --end;
+        if (start - end >= window / 2)
+            return;
+    }
+    // Bound speculative replay even for a small compressed file with a very
+    // long timeline. On pressure or oversized inputs keep normal seeking.
+    if (!end || quint64(end) > (1024ULL * 1024 * 1024) / *bytes)
+        return;
+    const int first = qMax(1, end - window);
+    if (first >= end)
+        return;
+    auto budget = QvImage::reserveResources(2 * *bytes, false);
+    if (!budget)
+        return;
+    reverseTicket = QvAsync::run(
+            *q_ptr,
+            [path = absoluteFilePath, version = sourceVersion, lifetime = sourceLifetime, budget,
+             first, end, size = canvas] {
+                QList<QFrameInfo> frames;
+                if (QvFile::version(path) != version)
+                    return frames;
+                QImageReader replay(path, "gif");
+                replay.setAutoTransform(true);
+                for (int i = 0; i < end; ++i) {
+                    if (QvAsync::isCanceled() || !QvImage::speculativeHeadroom())
+                        return QList<QFrameInfo>();
+                    auto image = replay.read();
+                    if (image.isNull() || image.size() != size)
+                        return QList<QFrameInfo>();
+                    if (i < first)
+                        continue;
+                    auto lease = QvImage::reserveResources(image.sizeInBytes(), false);
+                    if (!lease)
+                        return QList<QFrameInfo>();
+                    QFrameInfo info(std::move(image), replay.nextImageDelay());
+                    info.reservation = std::move(lease);
+                    frames.append(std::move(info));
+                }
+                if (QvFile::version(path) != version)
+                    frames.clear();
+                return frames;
+            },
+            [this, first](const QList<QFrameInfo> &frames) {
+                reverseTicket.reset();
+                for (int i = 0; i < frames.size(); ++i)
+                    if (!frameMap.count(first + i))
+                        cacheFrame(first + i, frames.at(i));
+            },
+            -1);
+    if (reverseTicket->canceled.load())
+        reverseTicket.reset();
+}
+
 void QVMoviePrivate::loadAsyncFrame(bool seek)
 {
     Q_Q(QVMovie);
-    if (frameTicket)
-        return;
+    // A manual cache hit need not wait for an unrelated forward read.
+    if (frameTicket) {
+        if (!seek || !frameMap.count(nextFrameNumber))
+            return;
+    }
     if (!nextLoadTime)
         nextLoadTime = std::chrono::steady_clock::now();
     const int target = nextFrameNumber;
@@ -636,7 +711,8 @@ void QVMoviePrivate::loadAsyncFrame(bool seek)
                 frameTicket.reset();
                 if (target != nextFrameNumber) {
                     cacheFrame(target, info);
-                    loadAsyncFrame(seekTarget.has_value());
+                    if (seekTarget || movieState == QVMovie::Running)
+                        loadAsyncFrame(seekTarget.has_value());
                     return;
                 }
                 const bool seeking = seekTarget == target;
@@ -806,7 +882,10 @@ int QVMoviePrivate::frameCount() const
 
 bool QVMoviePrivate::stepFrame(int direction)
 {
-    const int target = seekTarget.value_or(currentFrameNumber) + direction;
+    const int from = seekTarget.value_or(currentFrameNumber);
+    if (direction < 0 && from >= 0)
+        preparePreviousFrames(from);
+    const int target = from + direction;
     const int count = q_ptr->frameCount();
     if (target < 0)
         return jumpToFrame(count - 1);
@@ -966,6 +1045,7 @@ void QVMovie::setPreparedFileName(const QString &fileName, const PlaybackSource 
     }
     if (!source.preparedFrames.isEmpty()) {
         d->pendingFrame = QFrameInfo(source.preparedFrames.first());
+        d->preparePreviousFrames(0);
         for (int index = 1; index < source.preparedFrames.size(); ++index)
             d->cacheFrame(index, QFrameInfo(source.preparedFrames.at(index)));
     }
@@ -1288,6 +1368,8 @@ void QVMovie::setCacheMode(CacheMode cacheMode)
     Q_D(QVMovie);
     d->cacheMode = cacheMode;
     if (cacheMode == CacheNone) {
+        QvAsync::cancel(d->reverseTicket);
+        d->reverseTicket.reset();
         d->frameMap.clear();
         d->cacheOrder.clear();
         d->cachedBytes = 0;
@@ -1297,6 +1379,10 @@ void QVMovie::setCacheMode(CacheMode cacheMode)
 void QVMovie::setCacheByteLimit(quint64 bytes)
 {
     Q_D(QVMovie);
+    if (bytes < d->cacheByteLimit) {
+        QvAsync::cancel(d->reverseTicket);
+        d->reverseTicket.reset();
+    }
     d->cacheByteLimit = bytes;
     while (d->cachedBytes > bytes && !d->cacheOrder.empty()) {
         const int victim = d->cacheOrder.front();

@@ -1635,3 +1635,204 @@ void WindowBehaviorTests::testThumbnailPreloadWindow()
     QCOMPARE(starts.size(), 1);
     QVERIFY(starts.contains({ paths.at(1), 0 }));
 }
+
+void WindowBehaviorTests::testInteractionCadence()
+{
+    const auto root = qEnvironmentVariable("FOVELLE_CADENCE_IMAGES");
+    if (root.isEmpty())
+        QSKIP("Opt-in foreground measurement on a 120 Hz display");
+    const auto mode = qgetenv("FOVELLE_CADENCE_CASE");
+    const bool strip = mode == "strip", step = mode == "step", pinch = mode == "eps";
+    QVERIFY(step || strip || pinch || mode == "pan" || mode == "lift");
+    ScopedOptionValues options(
+            { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "loopfoldersenabled", true },
+              { "navresetszoom", true },
+              { "onetoonepixelsizing", false } });
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1280, 840);
+    QVERIFY(showActiveHDRTestViewport(window));
+    auto *view = window.findChild<QVGraphicsView *>();
+    QVERIFY(view);
+    window.openFile(QDir(root).filePath(strip || step ? "07.gif" : pinch ? "04.eps" : "08.png"));
+    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 15000);
+    auto *viewport = view->viewport();
+    const auto &movie = view->getLoadedMovie();
+    auto *bar = window.findChild<QVThumbnailStrip *>();
+    if (step) {
+        QTRY_COMPARE(movie.frameCount(), 840);
+        view->seekFrame(0);
+        QTRY_COMPARE(movie.currentFrameNumber(), 0);
+        QTest::qWait(1000);
+        QMap<int, QImage> seen;
+        auto jump = [&](int target, int dir) {
+            QElapsedTimer t;
+            t.start();
+            if (dir == 0)
+                view->seekFrame(target);
+            else if (dir > 0)
+                view->jumpToNextFrame();
+            else
+                view->jumpToPreviousFrame();
+            if (movie.currentFrameNumber() != target) {
+                QEventLoop loop;
+                connect(&movie, &QVMovie::frameChanged, &loop, &QEventLoop::quit);
+                QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+                loop.exec();
+            }
+            qInfo() << "STEP" << dir << target << t.nsecsElapsed() / 1.e6;
+            QCOMPARE(movie.currentFrameNumber(), target);
+            seen.insert(target, movie.currentImage());
+            QTest::qWait(12);
+        };
+        for (int i = 1; i <= 16; ++i)
+            jump(i, 1);
+        jump(0, 0);
+        for (int i = 839; i >= 824; --i)
+            jump(i, -1);
+        QImageReader sequential(QDir(root).filePath("07.gif"));
+        for (int i = 0; i < 840; ++i) {
+            const auto reference = sequential.read();
+            QVERIFY(!reference.isNull());
+            if (seen.contains(i))
+                QCOMPARE(seen.value(i), QPixmap::fromImage(reference).toImage());
+        }
+        QVERIFY(movie.cachedBytes() <= 64ULL * 1024 * 1024);
+        return;
+    }
+    QRect area = viewport->rect();
+    if (strip) {
+        QVERIFY(bar);
+        QTRY_VERIFY(bar->available());
+        bar->focusStrip();
+        QTRY_COMPARE(bar->opacity(), 1.);
+        area = bar->panelRect();
+        QVERIFY(area.center().y() > viewport->height() / 2);
+        QCOMPARE(movie.state(), QVMovie::Running);
+    } else {
+        QCOMPARE(view->getCurrentFileDetails().isVectorLoaded, pinch);
+        view->zoomAbsolute(pinch ? view->getZoomLevel() * 1.35 : 2.,
+                           Qv::CalculateViewportCenterPos);
+        for (auto *axis : { view->horizontalScrollBar(), view->verticalScrollBar() })
+            axis->setValue((axis->minimum() + axis->maximum()) / 2);
+    }
+    PerformanceDisplayProbe probe(QRect(viewport->mapToGlobal(area.topLeft()), area.size()));
+    std::unique_ptr<Probe> windowProbe;
+    if (!strip && qEnvironmentVariableIsSet("FOVELLE_CADENCE_WINDOW"))
+        windowProbe = std::make_unique<Probe>(window.windowHandle()->winId());
+    TrackpadStart::dispatchFor(1400);
+    if (windowProbe)
+        QVERIFY(windowProbe->available());
+    QVERIFY(probe.available());
+    QCOMPARE(probe.maximumFramesPerSecond(), 120.);
+    struct MotionPaint : QObject
+    {
+        std::function<qreal()> position;
+        int paints = 0;
+        int changes = 0;
+        qreal last = 0;
+        bool eventFilter(QObject *, QEvent *e) override
+        {
+            if (e->type() == QEvent::Paint) {
+                ++paints;
+                const auto current = position();
+                changes += current != last;
+                last = current;
+            }
+            return false;
+        }
+    } counter;
+    counter.position = [&] { return strip ? bar->browseIndex() : view->getZoomLevel(); };
+    (strip ? static_cast<QWidget *>(bar) : viewport)->installEventFilter(&counter);
+    for (int pass = 0; pass < 3; ++pass) {
+        TrackpadStart::dispatchFor(450);
+        const auto pivot = area.center();
+        const int frame = movie.currentFrameNumber();
+        const auto writes = [&] {
+            return view->nativePresentation()
+                    .nativeMetalRendererDiagnostics()
+                    .compositorGeometryUpdateCount;
+        };
+        const auto initialWrites = writes();
+        counter.paints = counter.changes = 0;
+        counter.last = counter.position();
+        const bool contact = !strip && !pinch && qEnvironmentVariableIsSet("FOVELLE_CADENCE_TOUCH");
+        if (contact) {
+            QVERIFY(sendBoundary(viewport, ScrollBoundary::MayBegin));
+            TrackpadStart::dispatchFor(65);
+        }
+        QList<Probe::Tick> ticks;
+        int moved = 0;
+        constexpr int count = 120;
+        const auto input = [&](int i, double) {
+            if (i >= count)
+                return;
+            if (pinch) {
+                if (!i)
+                    sendNativeGesture(view, Qt::BeginNativeGesture, pivot);
+                const auto zoom = view->getZoomLevel();
+                sendNativeGesture(view, Qt::ZoomNativeGesture, pivot,
+                                  i < count / 2 ? .009 : 1. / 1.009 - 1.);
+                moved += view->getZoomLevel() != zoom;
+            } else {
+                const auto before =
+                        strip ? bar->browseIndex() : view->horizontalScrollBar()->value();
+                const bool lift = i == 10 && mode == "lift";
+                if (lift)
+                    sendScrollSample(viewport, { }, Qt::ScrollEnd, false, false, true, pivot);
+                sendScrollSample(viewport, QPointF(pass == 1 ? 6 : -6, 0),
+                                 !i ? Qt::ScrollBegin
+                                         : mode == "lift" && i >= 10 ? Qt::ScrollMomentum
+                                                                     : Qt::ScrollUpdate,
+                                 false, false, true, pivot,
+                                 lift ? ScrollBoundary::MomentumBegin : ScrollBoundary::None);
+                moved += before
+                        != (strip ? bar->browseIndex() : view->horizontalScrollBar()->value());
+            }
+        };
+        QVERIFY(Probe::driveFrames(window.windowHandle()->winId(), count + 6, input, &ticks));
+        // Let the final paint reach the screen on the same run loop.
+        ticks.resize(count);
+        TrackpadStart::dispatchFor(65);
+        QJsonArray changes, targets;
+        const auto start = ticks.first().input;
+        for (auto t : probe.changedFrameTimes())
+            if (t > start && t < ticks.last().input + .055)
+                changes.append(qRound((t - start) * 1e6));
+        for (auto t : ticks)
+            targets.append(qRound((t.target - start) * 1e6));
+        QJsonArray samples;
+        for (auto sample : probe.samples())
+            if (sample.time > start && sample.time < ticks.last().input + .055)
+                samples.append(
+                        QJsonArray{ qRound((sample.time - start) * 1e6), int(sample.status) });
+        QJsonObject row{ { "mode", QString::fromLatin1(mode) },
+                         { "changes", changes },
+                         { "targets", targets },
+                         { "moves", moved },
+                         { "paints", counter.paints },
+                         { "paintMoves", counter.changes },
+                         { "writes", qint64(writes() - initialWrites) },
+                         { "samples", samples },
+                         { "contact", contact } };
+        if (windowProbe) {
+            QJsonArray windowChanges;
+            for (auto t : windowProbe->changedFrameTimes())
+                if (t > start && t < ticks.last().input + .055)
+                    windowChanges.append(qRound((t - start) * 1e6));
+            row.insert("window", windowChanges);
+        }
+        qInfo().noquote() << "CADENCE" << QJsonDocument(row).toJson(QJsonDocument::Compact);
+        QCOMPARE(moved, count);
+        if (strip) {
+            QVERIFY(movie.currentFrameNumber() != frame);
+            QCOMPARE(movie.state(), QVMovie::Running);
+        }
+        if (pinch)
+            sendNativeGesture(view, Qt::EndNativeGesture, pivot);
+        else
+            sendScrollSample(viewport, { }, Qt::ScrollEnd, false, false, true, pivot,
+                             mode == "lift" ? ScrollBoundary::MomentumEnd : ScrollBoundary::None);
+    }
+}

@@ -31,6 +31,35 @@ public:
         firstFingerStamp = 0;
     }
 
+    void wake(double refresh, double interval, double now)
+    {
+        // As for direct gestures, NSScreen can still report the preceding
+        // refresh just after a boundary. Do not block the first moving
+        // event behind an already expired ticket. A real tick for this
+        // target is deduplicated by open().
+        const double age = now - refresh;
+        if (refresh > 0 && age >= interval && age < 1.25 * interval)
+            refresh += interval;
+        open(refresh + interval, interval);
+    }
+
+    // A cold link may have only an expired screen timestamp. Allow one
+    // direct model update instead of coalescing the first two moving packets.
+    // A newly opened turn, an occupied slot or a queued write wins the race.
+    Ticket expiredStart(double arrival) const
+    {
+        return available && !queued && !lastTarget && arrival >= target + period / 4 ? generation
+                                                                                     : 0;
+    }
+
+    bool takeExpiredStart(Ticket ticket, double arrival)
+    {
+        if (!ticket || expiredStart(arrival) != ticket)
+            return false;
+        reset();
+        return true;
+    }
+
     Ticket open(double next, double interval, double callbackTime = 0)
     {
         if (!std::isfinite(next) || !std::isfinite(interval) || next <= 0 || interval <= 0) {
@@ -142,7 +171,10 @@ public:
     {
         if (!period || queued || !std::isfinite(arrival))
             return 0;
-        if (arrival >= target + period / 8)
+        // During link startup a sample can beat the callback by a few
+        // microseconds. Check at the same phase as a slightly later packet
+        // instead of adding a third of a turn of timer latency.
+        if (arrival >= target || (lastTarget == target && arrival >= target - period / 8))
             return target + period / 8;
         return !available || waitForTick(arrival) ? target + period / 3 : 0;
     }
@@ -169,6 +201,14 @@ public:
     double targetTime() const { return target; }
     double refreshPeriod() const { return period; }
     bool afterBatch() const { return batchEnded; }
+
+    // On wake, some links report a target halfway between two physical
+    // refreshes for a few callbacks. Never override a change of display rate.
+    bool shortTurn(double next, double interval) const
+    {
+        return lastTarget && lastTarget == target && std::abs(interval - period) <= period / 32
+                && next > target + period / 4 && next < target + 3 * period / 4;
+    }
 
     // The callback's normal commit has passed, but the gesture still uses
     // the earlier slot. Waiting for the next callback can lose this pose.

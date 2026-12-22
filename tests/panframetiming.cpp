@@ -475,6 +475,72 @@ void trajectory(int stride, int perturb, double phase = .00055, bool usuallyAfte
 // display callback was empty. Use source time independently of delivery.
 void checkContact(double t)
 {
+    for (double phase : { .01, .12, .24 }) {
+        PanFrameTiming cold;
+        const double first = 10 + phase * t;
+        cold.wake(10 - t, t, first);
+        const auto ticket = cold.schedule(first, true);
+        const auto boundary = cold.consume(ticket, first + .04 * t, true, 1);
+        CHECK(boundary > first);
+        CHECK(!cold.open(10 + t, t));
+        CHECK(!cold.schedule(10 + .99 * t, true));
+        CHECK(cold.checkTime(10 + .99 * t) <= 10 + 1.13 * t);
+        CHECK(!cold.recover(10, 10 + 1.14 * t));
+        CHECK(cold.recover(10 + t, 10 + 1.14 * t));
+        const auto next = cold.schedule(10 + .99 * t, true);
+        CHECK(std::abs(cold.consume(next, 10 + 1.15 * t, true, 1 + t) - boundary - t) < 1e-9);
+    }
+    PanFrameTiming stale;
+    stale.wake(10 - 3 * t, t, 10);
+    CHECK(!stale.schedule(10, true));
+    const auto fallback = stale.expiredStart(10);
+    CHECK(fallback);
+    auto resumed = stale;
+    CHECK(resumed.open(10 + t, t));
+    CHECK(!resumed.takeExpiredStart(fallback, 10));
+    CHECK(resumed.schedule(10, true));
+    CHECK(stale.takeExpiredStart(fallback, 10));
+    CHECK(!stale.takeExpiredStart(fallback, 10));
+    CHECK(stale.open(10 + t, t));
+    CHECK(stale.schedule(10 + .1 * t, true));
+
+    // A late link callback repeats a recovered target. Only an actual
+    // screen refresh permits the third finger pose to take the next turn.
+    PanFrameTiming duplicate;
+    duplicate.open(10, t);
+    const auto move = duplicate.schedule(10 - .92 * t, true);
+    const auto firstSwitch = duplicate.consume(move, 10 - .85 * t);
+    CHECK(!duplicate.schedule(10 + .42 * t, true));
+    CHECK(duplicate.recover(10, 10 + .43 * t));
+    const auto recoveredMove = duplicate.schedule(10 + .42 * t, true);
+    CHECK(std::abs(duplicate.consume(recoveredMove, 10 + .45 * t) - firstSwitch - t) < 1e-9);
+    CHECK(!duplicate.schedule(10 + 1.08 * t, true));
+    CHECK(!duplicate.open(10 + t, t, 10 + 1.09 * t));
+    CHECK(!duplicate.recover(10, 10 + 1.09 * t));
+    CHECK(duplicate.recover(10 + t, 10 + 1.09 * t));
+    const auto third = duplicate.schedule(10 + 1.08 * t, true);
+    CHECK(std::abs(duplicate.consume(third, 10 + 1.1 * t) - firstSwitch - 2 * t) < 1e-9);
+
+    // JPEG cold start: the screen keeps refreshing at D, D+T, D+2T,
+    // while the link reports D+.5T for three turns before resyncing.
+    for (int i = 2; i <= 5; ++i) {
+        const double d = 10 + i * t;
+        const double input = d + .07 * t;
+        CHECK(!duplicate.schedule(input, true));
+        CHECK(!duplicate.shortTurn(d + .5 * t, .5 * t));
+        CHECK(!duplicate.shortTurn(d + t, t));
+        if (i < 5) {
+            CHECK(duplicate.shortTurn(d + .5 * t, t));
+            CHECK(!duplicate.recover(d - .5 * t, input));
+            CHECK(duplicate.recover(d, input));
+        } else {
+            CHECK(duplicate.open(d + t, t, input));
+        }
+        const auto ticket = duplicate.schedule(input, true);
+        CHECK(std::abs(duplicate.consume(ticket, input + .01 * t) - firstSwitch - (i + 1) * t)
+              < 1e-9);
+    }
+
     // A late callback in JPEG #85: the second input arrived at D + .278T,
     // the timer at D + .851T. Check while the screen still confirms D.
     PanFrameTiming wake;
