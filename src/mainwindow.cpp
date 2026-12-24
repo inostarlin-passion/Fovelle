@@ -690,6 +690,10 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     if (watched == info && event->type() == QEvent::Hide)
         QTimer::singleShot(0, this, &MainWindow::restoreImageFocusAfterInfo);
 
+    if ((event->type() == QEvent::Resize || event->type() == QEvent::Move)
+        && watched == graphicsView->viewport())
+        scheduleNavigationBoundaryHintGeometryUpdate();
+
     const bool isNavigationWidget = watched == graphicsView || watched == graphicsView->viewport()
             || watched == previousImageButton || watched == nextImageButton;
     if (!isNavigationWidget)
@@ -833,10 +837,8 @@ void MainWindow::ensureThumbnailStrip()
     frameThumbnailStrip->setPeer(thumbnailStrip);
     connect(thumbnailStrip, &QVThumbnailStrip::messageRequested, this,
             &MainWindow::showThumbnailMessage);
-    connect(thumbnailStrip, &QVThumbnailStrip::overlayGeometryChanged, this, [this] {
-        if (navigationBoundaryHint)
-            updateNavigationBoundaryHintGeometry();
-    });
+    connect(thumbnailStrip, &QVThumbnailStrip::overlayGeometryChanged, this,
+            &MainWindow::scheduleNavigationBoundaryHintGeometryUpdate);
 }
 
 void MainWindow::ensureImageNavigation()
@@ -845,7 +847,8 @@ void MainWindow::ensureImageNavigation()
         return;
     initializeNavigationButtons();
 
-    navigationBoundaryHint = new NavigationBoundaryHint(graphicsView->viewport());
+    // Like the navigation buttons, stay outside the children moved by viewport()->scroll().
+    navigationBoundaryHint = new NavigationBoundaryHint(graphicsView);
     navigationBoundaryHint->setProperty("transitionDurationMs",
                                         NavigationBoundaryHintAnimationDuration);
     navigationBoundaryHint->setProperty("displayDurationMs", NavigationBoundaryHintDisplayDuration);
@@ -935,7 +938,9 @@ void MainWindow::setBoundaryHintOpacity(const qreal opacity)
     currentBoundaryHintOpacity = qBound(0.0, opacity, 1.0);
     if (auto *hint = static_cast<NavigationBoundaryHint *>(navigationBoundaryHint))
         hint->setPaintOpacity(currentBoundaryHintOpacity);
-    syncNavigationBoundaryHintOverlay();
+    // The queued layout will submit the latest opacity with the new viewport coordinates.
+    if (!boundaryHintGeometryPending)
+        syncNavigationBoundaryHintOverlay();
 }
 
 void MainWindow::showNavigationBoundaryHint(const Qv::GoToFileMode mode)
@@ -993,6 +998,28 @@ void MainWindow::hideNavigationBoundaryHint()
     navigationBoundaryHintAnimation->start();
 }
 
+void MainWindow::scheduleNavigationBoundaryHintGeometryUpdate()
+{
+    // The native overlay hides its QWidget even while the hint is on screen.
+    const auto active = [this] {
+        return !isClosing && navigationBoundaryHint && navigationBoundaryHintAnimation
+                && navigationBoundaryHintTimer
+                && (navigationBoundaryHintAnimation->state() == QAbstractAnimation::Running
+                    || navigationBoundaryHintTimer->isActive()
+                    || currentBoundaryHintOpacity > 0.001);
+    };
+    if (boundaryHintGeometryPending || !active())
+        return;
+
+    // A single zoom can toggle both scroll bars several times before layout settles.
+    boundaryHintGeometryPending = true;
+    QTimer::singleShot(0, this, [this, active] {
+        boundaryHintGeometryPending = false;
+        if (active())
+            updateNavigationBoundaryHintGeometry();
+    });
+}
+
 void MainWindow::updateNavigationBoundaryHintGeometry()
 {
     if (!navigationBoundaryHint || !graphicsView)
@@ -1004,7 +1031,8 @@ void MainWindow::updateNavigationBoundaryHintGeometry()
     const int y = qMax(0,
                        stripRect.isEmpty() ? viewport->height() - hintSize.height() - 24
                                            : stripRect.top() - hintSize.height() - 8);
-    navigationBoundaryHint->setGeometry(QRect(QPoint(x, y), hintSize));
+    navigationBoundaryHint->setGeometry(
+            QRect(viewport->mapTo(graphicsView, QPoint(x, y)), hintSize));
     navigationBoundaryHint->raise();
     syncNavigationBoundaryHintOverlay();
 }
@@ -1014,22 +1042,14 @@ void MainWindow::syncNavigationBoundaryHintOverlay()
     if (!navigationBoundaryHint || !graphicsView)
         return;
     auto *hint = static_cast<NavigationBoundaryHint *>(navigationBoundaryHint);
-    if (currentBoundaryHintOpacity <= 0.001) {
-        if (graphicsView->nativePresentation().usesNativeHDRNavigationOverlay()) {
-            graphicsView->nativePresentation().setHDRBoundaryHintOverlay(hint->geometry(),
-                                                                         hint->nativeImage());
-            graphicsView->nativePresentation().setHDRBoundaryHintOpacity(0.0);
-            hint->hide();
-        }
-        return;
-    }
-
     if (graphicsView->nativePresentation().usesNativeHDRNavigationOverlay()) {
-        graphicsView->nativePresentation().setHDRBoundaryHintOverlay(hint->geometry(),
+        const QPoint origin = graphicsView->viewport()->mapFrom(graphicsView, hint->pos());
+        graphicsView->nativePresentation().setHDRBoundaryHintOverlay(QRect(origin, hint->size()),
                                                                      hint->nativeImage());
-        graphicsView->nativePresentation().setHDRBoundaryHintOpacity(currentBoundaryHintOpacity);
+        graphicsView->nativePresentation().setHDRBoundaryHintOpacity(
+                currentBoundaryHintOpacity > 0.001 ? currentBoundaryHintOpacity : 0.0);
         hint->hide();
-    } else {
+    } else if (currentBoundaryHintOpacity > 0.001) {
         graphicsView->nativePresentation().clearHDRBoundaryHintOverlay();
         hint->show();
         hint->raise();

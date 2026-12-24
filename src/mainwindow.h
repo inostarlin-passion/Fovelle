@@ -272,6 +272,7 @@ private:
     void showNavigationBoundaryHint(Qv::GoToFileMode mode);
     void showNavigationHint(const QString &message, const QString &id);
     void hideNavigationBoundaryHint();
+    void scheduleNavigationBoundaryHintGeometryUpdate();
     void updateNavigationBoundaryHintGeometry();
     void syncNavigationBoundaryHintOverlay();
 
@@ -340,6 +341,7 @@ private:
     QPropertyAnimation *navigationBoundaryHintAnimation{ nullptr };
     QTimer *navigationBoundaryHintTimer{ nullptr };
     qreal currentBoundaryHintOpacity{ 0.0 };
+    bool boundaryHintGeometryPending{ false };
     bool previousImageButtonRequestedVisible{ false };
     bool nextImageButtonRequestedVisible{ false };
     bool previousImageButtonHovered{ false };

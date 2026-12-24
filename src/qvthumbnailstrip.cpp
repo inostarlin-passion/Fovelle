@@ -1493,7 +1493,8 @@ bool QVThumbnailStrip::rebuild()
     const auto oldClip = cellClip();
     if (panel != nextPanel) {
         panel = nextPanel;
-        emit overlayGeometryChanged();
+        if (!isHidden())
+            emit overlayGeometryChanged();
     }
 
     for (auto &cell : visibleCells) {
@@ -2335,6 +2336,8 @@ void QVThumbnailStrip::updateRendering(const bool contentChanged, QRect changedC
     if ((opacityValue > 0 || targetOpacity > 0) && isHidden()) {
         show();
         raise();
+        // panelRect() becomes non-empty only after show(), including on re-open.
+        emit overlayGeometryChanged();
     }
     if (native) {
         if (contentChanged || !nativeSurface) {

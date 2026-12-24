@@ -1136,6 +1136,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         boundaryHintLayer.hidden = NO;
         [CATransaction commit];
         CGImageRelease(cgImage);
+        state.nativeBoundaryHintFrame = QRectF::fromCGRect(boundaryHintLayer.frame);
         state.nativeBoundaryHintVisible = boundaryHintLayer.opacity > 0.001F;
         ++state.boundaryHintUpdateCount;
     }
@@ -1165,6 +1166,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         boundaryHintLayer.contents = nil;
         [CATransaction commit];
         state.nativeBoundaryHintVisible = false;
+        state.nativeBoundaryHintFrame = { };
         ++state.boundaryHintUpdateCount;
     }
 

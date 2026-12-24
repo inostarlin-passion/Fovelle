@@ -77,6 +77,7 @@ struct HDRRendererDiagnostics
     bool metalEncoding{ false };
     bool usesNativeNavigationOverlay{ false };
     bool nativeBoundaryHintVisible{ false };
+    QRectF nativeBoundaryHintFrame;
     bool nativeThumbnailVisible{ false };
     quint64 thumbnailUploadCount{ 0 };
     bool firstVisibleFrameUsesFinalHeadroom{ false };

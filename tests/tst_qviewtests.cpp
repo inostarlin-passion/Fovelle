@@ -2,6 +2,7 @@
 #include "qvcocoafunctions.h"
 #include "testimage.h"
 #include "nativeimagepresentation.h"
+#include "qvthumbnailstrip.h"
 #include <QtTest>
 #include "conversiondialog.h"
 #include "imageconversion.h"
@@ -901,6 +902,8 @@ private slots:
     void testPreviousNavigationButtonHiddenWithoutPreviousFile();
     void testNextNavigationButtonHiddenWithoutNextFile();
     void testNavigationBoundaryHintFeedbackAndAppearance();
+    void testNavigationBoundaryHintTracksViewport_data();
+    void testNavigationBoundaryHintTracksViewport();
     void testViewportImageRemainsSharpAfterFocusLoss();
 };
 
@@ -17576,6 +17579,153 @@ void WindowBehaviorTests::testNavigationBoundaryHintFeedbackAndAppearance()
 
     window.close();
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
+}
+
+// Exercise the real AsNeeded zoom path and isolate each axis during the dwell.
+void WindowBehaviorTests::testNavigationBoundaryHintTracksViewport_data()
+{
+    QTest::addColumn<bool>("native");
+    QTest::newRow("QWidget") << false;
+    QTest::newRow("CALayer") << true;
+}
+
+void WindowBehaviorTests::testNavigationBoundaryHintTracksViewport()
+{
+    QFETCH(bool, native);
+    ScopedOptionValues options({ { "loopfoldersenabled", false },
+                                 { "sortmode", int(Qv::SortMode::Name) },
+                                 { "sortdescending", false },
+                                 { "thumbnailhoverenabled", false },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    const bool quit = qvApp->quitOnLastWindowClosed();
+    qvApp->setQuitOnLastWindowClosed(false);
+    const auto restore = qScopeGuard([quit] { qvApp->setQuitOnLastWindowClosed(quit); });
+    QTemporaryDir dir;
+    const auto path = native ? createTestImage(dir, "01", Qt::red, QSize(640, 480))
+                             : createSVGVectorImage(dir, "03");
+    const qreal zoomed = native ? 4.0 : 40.0;
+    QVERIFY(!path.isEmpty());
+    QVERIFY(!createTestImage(dir, "02", Qt::blue).isEmpty());
+
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    const auto closeWindow = qScopeGuard([&] { window.close(); });
+    window.resize(800, 600);
+    window.show();
+    nativeActivateTestWindow(window.windowHandle());
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    window.openFile(path);
+    QTRY_VERIFY(window.getIsPixmapLoaded());
+    QTRY_COMPARE(window.getCurrentFileDetails().loadedIndexInFolder, native ? 0 : 1);
+    auto *view = window.findChild<QVGraphicsView *>("graphicsView");
+    auto *hint = window.findChild<QWidget *>("navigationBoundaryHint");
+    auto *fade = window.findChild<QPropertyAnimation *>("navigationBoundaryHintOpacityAnimation");
+    auto *timer = window.findChild<QTimer *>("navigationBoundaryHintDisplayTimer");
+    auto *strip = window.findChild<QVThumbnailStrip *>("thumbnailStrip");
+    QVERIFY(view && hint && fade && timer && strip);
+    auto &presentation = view->nativePresentation();
+    QCOMPARE(presentation.usesNativeHDRNavigationOverlay(), native);
+    auto *viewport = view->viewport();
+    view->zoomAbsolute(0.5);
+    QTRY_VERIFY(!view->horizontalScrollBar()->isVisible()
+                && !view->verticalScrollBar()->isVisible());
+    const QSize full = viewport->size();
+    const QSize outer = window.size();
+    const auto checkHint = [&](bool horizontal, bool vertical) {
+        // Drain queued layout work without advancing the animation clock.
+        QCoreApplication::sendPostedEvents(&window, QEvent::MetaCall);
+        QCOMPARE(window.size(), outer);
+        QCOMPARE(view->horizontalScrollBar()->isVisible(), horizontal);
+        QCOMPARE(view->verticalScrollBar()->isVisible(), vertical);
+        QCOMPARE(viewport->width() < full.width(), vertical);
+        QCOMPARE(viewport->height() < full.height(), horizontal);
+        const auto panel = strip->panelRect();
+        const int bottom = panel.isEmpty() ? viewport->height() - 24 : panel.top() - 8;
+        const int spare = viewport->width() - hint->width();
+        const QPoint origin = viewport->mapFromGlobal(hint->mapToGlobal(QPoint()));
+        QCOMPARE(origin.y() + hint->height(), bottom);
+        QCOMPARE(origin.x(), spare / 2);
+        QCOMPARE(hint->isVisible(), !native);
+        if (native) {
+            const auto state = presentation.nativeMetalRendererDiagnostics();
+            QVERIFY(state.nativeBoundaryHintVisible);
+            QCOMPARE(state.nativeViewportFrame.size(), QSizeF(viewport->size()));
+            QCOMPARE(state.nativeBoundaryHintFrame,
+                     QRectF(spare / 2, viewport->height() - bottom, hint->width(), hint->height()));
+        }
+    };
+
+    QSignalSpy transitions(fade, &QPropertyAnimation::stateChanged);
+    QSignalSpy finished(fade, &QPropertyAnimation::finished);
+    QSignalSpy expired(timer, &QTimer::timeout);
+    if (native)
+        window.previousFile();
+    else
+        window.nextFile();
+    QCOMPARE(hint->property("hintMessageId").toString(),
+             native ? QStringLiteral("previous") : QStringLiteral("next"));
+    QCOMPARE(fade->duration(), 180);
+    QCOMPARE(timer->interval(), 4000);
+    view->zoomAbsolute(zoomed);
+    const auto pending = presentation.nativeMetalRendererDiagnostics().boundaryHintUpdateCount;
+    fade->setCurrentTime(90);
+    QCOMPARE(presentation.nativeMetalRendererDiagnostics().boundaryHintUpdateCount, pending);
+    checkHint(true, true);
+    QCOMPARE(fade->currentTime(), 90);
+    QCOMPARE(window.property("boundaryHintOpacity").toReal(), 0.5);
+
+    QTRY_VERIFY(timer->isActive());
+    const auto dwell = timer->timerId();
+    view->horizontalScrollBar()->setValue(view->horizontalScrollBar()->maximum());
+    view->verticalScrollBar()->setValue(view->verticalScrollBar()->maximum());
+    checkHint(true, true);
+    view->zoomAbsolute(0.5);
+    checkHint(false, false);
+    // Repeated synchronous layouts should submit just one native image/opacity pair.
+    const auto before = presentation.nativeMetalRendererDiagnostics().boundaryHintUpdateCount;
+    for (int i = 0; i < 15; ++i)
+        view->setHorizontalScrollBarPolicy(i % 2 ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOn);
+    checkHint(true, false);
+    if (native)
+        QCOMPARE(presentation.nativeMetalRendererDiagnostics().boundaryHintUpdateCount, before + 2);
+    view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    checkHint(true, true);
+    view->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    checkHint(false, true);
+    view->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    checkHint(false, false);
+
+    strip->focusStrip();
+    QTRY_VERIFY(!strip->panelRect().isEmpty());
+    checkHint(false, false);
+    const int oldTop = strip->panelRect().top();
+    view->zoomAbsolute(zoomed);
+    QTRY_VERIFY(!strip->panelRect().isEmpty() && strip->panelRect().top() < oldTop);
+    checkHint(true, true);
+    strip->suppress(true);
+    QTRY_VERIFY(strip->panelRect().isEmpty());
+    checkHint(true, true);
+    QCOMPARE(timer->timerId(), dwell);
+    QCOMPARE(finished.count(), 1);
+    QVERIFY(expired.wait(5500));
+    QCOMPARE(fade->endValue().toReal(), 0.0);
+    fade->setCurrentTime(90);
+    view->zoomAbsolute(0.5);
+    checkHint(false, false);
+    QCOMPARE(window.property("boundaryHintOpacity").toReal(), 0.5);
+
+    // A pending resize must not re-submit a cleared layer or show a hidden hint.
+    view->zoomAbsolute(zoomed);
+    fade->setCurrentTime(fade->duration());
+    const auto cleared = presentation.nativeMetalRendererDiagnostics().boundaryHintUpdateCount;
+    QCoreApplication::sendPostedEvents(&window, QEvent::MetaCall);
+    QCOMPARE(presentation.nativeMetalRendererDiagnostics().boundaryHintUpdateCount, cleared);
+    QVERIFY(!presentation.nativeMetalRendererDiagnostics().nativeBoundaryHintVisible);
+    QVERIFY(!hint->isVisible());
+    QCOMPARE(transitions.count(), 4); // One start and stop for each fade.
+    QCOMPARE(finished.count(), 2);
+    QCOMPARE(expired.count(), 1);
+    QVERIFY(!timer->isActive());
 }
 
 // AC-VIEWPORT-FOCUS-SHARP / AC-TRANSPARENT-RASTER-BACKGROUND
