@@ -369,8 +369,9 @@ void QVImageCore::shutdownAsyncWork()
     pendingSourceLifetime.reset();
 }
 
-void QVImageCore::notePan()
+void QVImageCore::noteViewportMotion()
 {
+    emit viewportMoving();
     // Never evict a ready neighbor or interrupt an in-flight foreground load.
     if (preloadDebounceTimer.isActive() && preloadDebounceTimer.remainingTime() < preloadQuietMs)
         preloadDebounceTimer.start(preloadQuietMs);

@@ -1642,7 +1642,8 @@ void WindowBehaviorTests::testInteractionCadence()
     if (root.isEmpty())
         QSKIP("Opt-in foreground measurement on a 120 Hz display");
     const auto mode = qgetenv("FOVELLE_CADENCE_CASE");
-    const bool strip = mode == "strip", step = mode == "step", pinch = mode == "eps";
+    const bool strip = mode == "strip", step = mode == "step", eps = mode == "eps";
+    const bool pinch = eps || mode == "zoom";
     QVERIFY(step || strip || pinch || mode == "pan" || mode == "lift");
     ScopedOptionValues options(
             { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
@@ -1655,7 +1656,7 @@ void WindowBehaviorTests::testInteractionCadence()
     QVERIFY(showActiveHDRTestViewport(window));
     auto *view = window.findChild<QVGraphicsView *>();
     QVERIFY(view);
-    window.openFile(QDir(root).filePath(strip || step ? "07.gif" : pinch ? "04.eps" : "08.png"));
+    window.openFile(QDir(root).filePath(strip || step ? "07.gif" : eps ? "04.eps" : "08.png"));
     QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 15000);
     auto *viewport = view->viewport();
     const auto &movie = view->getLoadedMovie();
@@ -1711,9 +1712,8 @@ void WindowBehaviorTests::testInteractionCadence()
         QVERIFY(area.center().y() > viewport->height() / 2);
         QCOMPARE(movie.state(), QVMovie::Running);
     } else {
-        QCOMPARE(view->getCurrentFileDetails().isVectorLoaded, pinch);
-        view->zoomAbsolute(pinch ? view->getZoomLevel() * 1.35 : 2.,
-                           Qv::CalculateViewportCenterPos);
+        QCOMPARE(view->getCurrentFileDetails().isVectorLoaded, eps);
+        view->zoomAbsolute(eps ? view->getZoomLevel() * 1.35 : 2., Qv::CalculateViewportCenterPos);
         for (auto *axis : { view->horizontalScrollBar(), view->verticalScrollBar() })
             axis->setValue((axis->minimum() + axis->maximum()) / 2);
     }

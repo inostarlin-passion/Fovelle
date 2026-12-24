@@ -174,9 +174,19 @@ public:
         // During link startup a sample can beat the callback by a few
         // microseconds. Check at the same phase as a slightly later packet
         // instead of adding a third of a turn of timer latency.
-        if (arrival >= target || (lastTarget == target && arrival >= target - period / 8))
+        if (arrival >= target || (lastTarget == target && arrival >= target - period / 8)
+            || waitingForFirstMove())
             return target + period / 8;
         return !available || waitForTick(arrival) ? target + period / 3 : 0;
+    }
+
+    // NSScreen can still be one tick behind at the early check. Retry
+    // once, while there is still room for both the timer and submission.
+    double recheckTime(double now) const
+    {
+        return waitingForFirstMove() && !queued && now >= target && now < target + period / 2
+                ? target + period / 2
+                : 0;
     }
 
     bool recover(double lastRefresh, double now)
@@ -186,7 +196,8 @@ public:
         // For a new packet following a successful write, the original
         // callback is already missing. Try until the execution cutoff.
         const bool nextPacket = lastTarget == target && queuedArrival >= target;
-        const double deadline = target + (nextPacket ? 7. / 8 : 2. / 3) * period;
+        const double deadline =
+                target + (nextPacket || waitingForFirstMove() ? 7. / 8 : 2. / 3) * period;
         if (queued || !period || !std::isfinite(lastRefresh) || !std::isfinite(now)
             || lastRefresh > now || std::abs(lastRefresh - target) > period / 4 || now < target
             || now >= deadline)
@@ -218,6 +229,12 @@ public:
     }
 
 private:
+    bool waitingForFirstMove() const
+    {
+        return !lastTarget && queuedArrival > 0 && queuedArrival >= target - period
+                && queuedArrival < target;
+    }
+
     bool sameDisplayCadence() const
     {
         return lastTarget && std::abs(period - lastPeriod) <= period / 32

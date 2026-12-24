@@ -412,7 +412,9 @@ void NativeImagePresentation::submitInteractionGeometry(CocoaPanClock *clock, QP
     }
     if (qt)
         return;
-    updateHDRRenderer(directGesture && canPacePan() ? renderer->directGestureFrame() : PanFrame{ });
+    updateHDRRenderer(directGesture && canPacePan()
+                              ? CocoaPanClock::forWindow(view.window())->directGestureFrame()
+                              : PanFrame{ });
 }
 
 void NativeImagePresentation::logHDRState(const char *phase) const

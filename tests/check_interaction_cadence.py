@@ -63,7 +63,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     results = {}
-    for case in ("eps", "strip", "pan", "lift", "step", "touch-pan", "touch-lift"):
+    for case in ("eps", "strip", "pan", "zoom", "lift", "step", "touch-pan", "touch-lift"):
         env = dict(os.environ, QT_QPA_PLATFORM="cocoa", FOVELLE_TEST_SUITE="WindowBehaviorTests",
                    FOVELLE_DISABLE_AUTO_UPDATE_CHECK="1", FOVELLE_CADENCE_IMAGES=str(args.images),
                    FOVELLE_CADENCE_CASE=case.split("-")[-1])

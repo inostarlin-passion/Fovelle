@@ -1993,10 +1993,26 @@ QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdg
         const CFStringRef type = CGImageSourceGetType(source);
         if (type && CFEqual(type, CFSTR("public.svg-image")))
             return { }; // Use the SVG renderer shared with the main view.
-        const auto embeddedFallback = [&] {
+        const auto embeddedPreview = [&] {
             if (QvAsync::isCanceled())
                 return QImage();
-            const auto embedded = readEmbeddedRawStripThumbnail(source, longestEdge);
+            // Some Nikon previews have transposed axes relative to the sensor.
+            // Match the correction in the main RAW view even when a low
+            // working budget selects the embedded image instead of CIRAWFilter.
+            const QSize expected = suffix == "nef"
+                    ? orientedPixelSize(sourcePixelSize(source), sourceOrientation(source))
+                    : QSize();
+            auto preview = readEmbeddedRawStripThumbnail(source, longestEdge);
+            if (!preview.isNull() && !expected.isEmpty() && expected.width() != expected.height()
+                && preview.width() != preview.height()
+                && (expected.width() > expected.height()) != (preview.width() > preview.height()))
+                preview = preview.transformed(QTransform().rotate(90));
+            return preview;
+        };
+        const auto embeddedFallback = [&] {
+            const auto embedded = embeddedPreview();
+            if (QvAsync::isCanceled())
+                return QImage();
             return embedded.isNull() && suffix == "dcr"
                     ? developKodakRaw((CFURLRef)url, longestEdge)
                     : embedded;
@@ -2010,7 +2026,7 @@ QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdg
             const auto rawCost = ImageDecoding::estimate(pixels, 16, 64);
             if (largeFile || rawCost.bytes > workingBudget
                 || qint64(pixels.width()) * pixels.height() > MaxRawThumbnailPixels) {
-                const auto embedded = readEmbeddedRawStripThumbnail(source, longestEdge);
+                const auto embedded = embeddedPreview();
                 limited = embedded.isNull();
                 return embedded;
             }
@@ -2596,7 +2612,9 @@ CGImageSourceRef openImageSource(const QString &path, CFURLRef url, int requeste
     return source;
 }
 
-QVCocoaFunctions::ImageProbe imageIOProbe(CGImageSourceRef source, int requestedIndex)
+enum class ProbePurpose { Full, Proxy };
+QVCocoaFunctions::ImageProbe imageIOProbe(CGImageSourceRef source, int requestedIndex,
+                                          ProbePurpose purpose = ProbePurpose::Full)
 {
     QVCocoaFunctions::ImageProbe plan;
     const auto type = source ? CGImageSourceGetType(source) : nullptr;
@@ -2632,6 +2650,14 @@ QVCocoaFunctions::ImageProbe imageIOProbe(CGImageSourceRef source, int requested
     plan.dimensions.source = sourcePixelSize(source, index);
     plan.dimensions.oriented =
             orientedPixelSize(plan.dimensions.source, sourceOrientation(source, index));
+    plan.canDownsample =
+            CFEqual(type, CFSTR("public.jpeg")) || CFEqual(type, CFSTR("public.mpo-image"));
+    // The SDR proxy uses only index, oriented size, SVG and subsampling.
+    // Preserve the RAW exclusion even on this short path.
+    if (raw)
+        plan.dimensions = { };
+    if (purpose == ProbePurpose::Proxy)
+        return plan;
     if (auto properties = CGImageSourceCopyPropertiesAtIndex(source, index, nullptr)) {
         double depth = 0;
         if (numberFromDictionary(properties, kCGImagePropertyDepth, depth) && depth > 0
@@ -2639,15 +2665,9 @@ QVCocoaFunctions::ImageProbe imageIOProbe(CGImageSourceRef source, int requested
             plan.decoderBits = int(depth);
         CFRelease(properties);
     }
-    plan.canDownsample =
-            CFEqual(type, CFSTR("public.jpeg")) || CFEqual(type, CFSTR("public.mpo-image"));
     plan.mayUseHDR = raw || heif || plan.decoderBits > 8
             || hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeHDRGainMap)
             || hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeISOGainMap);
-    // RAW properties can describe a sensor or an embedded rendition rather
-    // than the developed image. Reserve conservatively until development.
-    if (raw)
-        plan.dimensions = { };
     return plan;
 }
 } // namespace
@@ -2808,7 +2828,7 @@ QImage QVCocoaFunctions::readImageProxy(const QString &path, int largestDimensio
         if (!source)
             return { };
         const auto release = qScopeGuard([source] { CFRelease(source); });
-        const auto plan = imageIOProbe(source, imageIndex);
+        const auto plan = imageIOProbe(source, imageIndex, ProbePurpose::Proxy);
         if (plan.isSvg || plan.dimensions.oriented.isEmpty() || QvAsync::isCanceled())
             return { };
         const auto size = plan.dimensions.oriented;

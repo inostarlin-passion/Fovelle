@@ -46,6 +46,7 @@ signals:
 
 Executor &defaultExecutor();
 std::shared_ptr<CompletionRelay> relayFor(QObject &receiver);
+int thumbnailDecodeWorkers();
 void cancel(const Ticket &ticket);
 Ticket setCurrentTicket(Ticket ticket);
 bool schedule(std::function<void()> work, int priority = 0, Lane lane = Lane::Shared);

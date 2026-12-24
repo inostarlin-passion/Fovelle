@@ -475,6 +475,33 @@ void trajectory(int stride, int perturb, double phase = .00055, bool usuallyAfte
 // display callback was empty. Use source time independently of delivery.
 void checkContact(double t)
 {
+    // A moving Began missed normal admission. The timer first sees the
+    // previous screen stamp, then arrives late but before packet two.
+    for (int fraction = 68; fraction <= 86; ++fraction) {
+        for (int phase = fraction + 1; phase <= 98; ++phase) {
+            PanFrameTiming start;
+            const double d = 10;
+            const double arrival = d - t + phase * t / 100;
+            const double now = d + fraction * t / 100;
+            start.open(d, t);
+            CHECK(!start.schedule(arrival, true));
+            const auto early = start.checkTime(arrival);
+            CHECK(early > d && early < d + .2 * t);
+            CHECK(!start.recover(d - t, early));
+            CHECK(start.recheckTime(early) == d + t / 2);
+            CHECK(!start.recheckTime(now));
+            CHECK(!start.recover(d, d + .875 * t));
+            CHECK(start.recover(d, now));
+            const auto ticket = start.schedule(arrival, true);
+            CHECK(ticket && !start.open(d + t, t));
+            const auto first = start.consume(ticket, now);
+            CHECK(first > now && !start.consume(ticket, now));
+            CHECK(!start.schedule(arrival + t, true));
+            start.open(d + 2 * t, t);
+            const auto second = start.consume(start.schedule(arrival + t, true), d + 1.1 * t);
+            CHECK(std::abs(second - first - t) < 1e-9);
+        }
+    }
     for (double phase : { .01, .12, .24 }) {
         PanFrameTiming cold;
         const double first = 10 + phase * t;

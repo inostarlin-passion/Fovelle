@@ -15,8 +15,15 @@ struct PanFrame
     bool beginsMomentum = false, endsMomentum = false;
     QPointF fingerDelta = { };
 
-    static PanFrame direct(double refresh, double interval, double now)
+    static PanFrame direct(double refresh, double interval, double now, double linkStart = 0,
+                           double linkTarget = 0)
     {
+        // Only use an observed turn containing this input. Do not extrapolate
+        // a paused link, or let a stale NSScreen timestamp erase a pending pinch.
+        const double period = linkTarget - linkStart;
+        if (linkStart > 0 && linkStart <= now && now < linkTarget && std::isfinite(period))
+            return { linkTarget + .5 * period, period };
+
         // AppKit may still report the previous refresh just after a tick.
         // Keep the same switch phase instead of cancelling the pending pose.
         const double age = now - refresh;

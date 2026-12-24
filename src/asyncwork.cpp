@@ -3,6 +3,7 @@
 #include <QMutexLocker>
 #include <QSet>
 #include <QSettings>
+#include <QThread>
 #include <QThreadPool>
 #include <QElapsedTimer>
 #include <cstdlib>
@@ -58,7 +59,7 @@ QThreadPool &thumbnailPool(QvAsync::Lane lane)
     {
         explicit Pool(int concurrency) { setMaxThreadCount(concurrency); }
     };
-    static Pool decode(3);
+    static Pool decode(QvAsync::thumbnailDecodeWorkers());
     static Pool metadata(2);
     return lane == QvAsync::Lane::ThumbnailDecode ? decode : metadata;
 }
@@ -150,6 +151,14 @@ thread_local QvAsync::Ticket currentTicket;
 QMutex childrenMutex;
 QSet<qint64> children;
 } // namespace
+
+int QvAsync::thumbnailDecodeWorkers()
+{
+    // At most one full row. Leave two cores for interaction and foreground work.
+    static const int workers = qBound(3, QThread::idealThreadCount() - 2, 9);
+    return workers;
+}
+
 void QvAsync::cancel(const Ticket &ticket)
 {
     if (ticket)

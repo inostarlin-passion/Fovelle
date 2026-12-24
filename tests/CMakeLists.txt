@@ -392,7 +392,8 @@ set_tests_properties(FovelleFillWindowScrollBars PROPERTIES
     RUN_SERIAL TRUE TIMEOUT 0)
 
 add_test(NAME FovellePreviewRegressions COMMAND fovelle_tests
-    testPhotoshopResourceProxy testThumbnailPreloadWindow testConversionSizeMeasurementFeedback)
+    testPhotoshopResourceProxy testThumbnailProxyFallback testThumbnailPreloadWindow
+    testConversionSizeMeasurementFeedback)
 set_tests_properties(FovellePreviewRegressions PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovelleScrollBarSeparation COMMAND fovelle_tests

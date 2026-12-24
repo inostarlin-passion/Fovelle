@@ -761,6 +761,8 @@ private slots:
     void testThumbnailLiveListing();
     void testThumbnailLiveReplacement_data();
     void testThumbnailLiveReplacement();
+    void testThumbnailProxyFallback();
+    void testFolderStripLatency();
     void testThumbnailOffscreenDecode();
     void testThumbnailClickWithBusySharedPool();
     void testThumbnailValidationRetry();

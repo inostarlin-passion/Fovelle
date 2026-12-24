@@ -1807,7 +1807,7 @@ QPointF QVGraphicsView::moveForPan(QPointF delta, CocoaPanClock *clock)
     // A fractional-only move has no scrollbar signal, but updatePanOffset
     // also arms the shared geometry request. Schedule once after both axes.
     if (!used.isNull() && clock)
-        imageCore.notePan();
+        imageCore.noteViewportMotion();
     if (!used.isNull() && (clock || presentation->hdrActivationCompleted))
         presentation->submitInteractionGeometry(clock, { -used.x() * getRtlFlip(), -used.y() });
     if (tracePan())
@@ -3001,7 +3001,7 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
             && (event->gestureType() == Qt::ZoomNativeGesture
                 || event->gestureType() == Qt::PanNativeGesture);
     QScopedValueRollback<bool> gesture(presentation->directGesture, direct);
-    if (getCurrentFileDetails().isVectorLoaded && isVisible() && qApp->platformName() == "cocoa"
+    if (isVisible() && qApp->platformName() == "cocoa"
         && (event->gestureType() == Qt::BeginNativeGesture
             || event->gestureType() == Qt::ZoomNativeGesture))
         CocoaPanClock::forWindow(window())->sustain();
@@ -3022,6 +3022,7 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
         if (getCurrentFileDetails().isPixmapLoaded) {
             const qreal relativeFactor = ViewportInput::nativeGestureZoomFactor(event->value());
             if (!qFuzzyCompare(relativeFactor, 1.0)) {
+                imageCore.noteViewportMotion();
                 if (comparison) {
                     comparison->relativeZoom(this, relativeFactor, position);
                 } else {

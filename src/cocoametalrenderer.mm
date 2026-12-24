@@ -1029,11 +1029,16 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         syncViewportLayerGeometry();
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        thumbnailLayer.frame = thumbnailFrame(rect, CGRectGetHeight(navigationOverlayLayer.bounds));
-        thumbnailContentLayer.frame = thumbnailLayer.bounds;
-        thumbnailBackgroundLayer.frame = thumbnailContentLayer.bounds;
+        const auto frame = thumbnailFrame(rect, CGRectGetHeight(navigationOverlayLayer.bounds));
+        if (!CGRectEqualToRect(thumbnailLayer.frame, frame)) {
+            thumbnailLayer.frame = frame;
+            thumbnailContentLayer.frame = thumbnailLayer.bounds;
+            thumbnailBackgroundLayer.frame = thumbnailContentLayer.bounds;
+        }
         const auto localClip = clip.translated(-rect.topLeft());
-        thumbnailCellsLayer.frame = thumbnailFrame(localClip, rect.height());
+        const auto cellsFrame = thumbnailFrame(localClip, rect.height());
+        if (!CGRectEqualToRect(thumbnailCellsLayer.frame, cellsFrame))
+            thumbnailCellsLayer.frame = cellsFrame;
         if (thumbnailBackgroundKey != background.cacheKey()
             && uploadThumbnailImage(thumbnailBackgroundLayer, background))
             thumbnailBackgroundKey = background.cacheKey();
@@ -1051,7 +1056,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 thumbnailCellLayers.insert(key, layer);
             }
             // Both visual elements use the flipped cells layer's local coordinates.
-            layer.frame = tile.rect.translated(-clip.topLeft()).toCGRect();
+            const auto tileFrame = tile.rect.translated(-clip.topLeft()).toCGRect();
+            if (!CGRectEqualToRect(layer.frame, tileFrame))
+                layer.frame = tileFrame;
         }
         for (auto it = thumbnailCellLayers.begin(); it != thumbnailCellLayers.end();) {
             if (visible.contains(it.key())) {
@@ -3318,14 +3325,6 @@ bool QVCocoaFunctions::HDRRenderer::canPacePan() const
             && (impl->persistentSDRTileSurfaceReady
                 || (impl->persistentSurfaceReady && !impl->settledHDRSurfaceHandoff
                     && !impl->needsHDRBrightnessUpdate()));
-}
-
-PanFrame QVCocoaFunctions::HDRRenderer::directGestureFrame() const
-{
-    NSScreen *screen = impl->nativeView.window.screen;
-    const double period = screen.minimumRefreshInterval;
-    const double refresh = screen.lastDisplayUpdateTimestamp;
-    return PanFrame::direct(refresh, period, CACurrentMediaTime());
 }
 
 bool QVCocoaFunctions::HDRRenderer::setImage(const HDRImagePtr &image, bool retainPrevious)

@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QTimer>
 
+struct PanFrame;
 class QWidget;
 class NativeImagePresentation;
 #ifdef __OBJC__
@@ -46,6 +47,7 @@ public:
     int watchdogInterval() const { return watchdog.isActive() ? watchdog.interval() : 0; }
     static CocoaPanClock *forWindow(QWidget *window);
     void sustain();
+    PanFrame directGestureFrame() const;
     void wake();
     void request(NativeImagePresentation *pane);
 
@@ -58,11 +60,13 @@ private:
     bool hasPending();
     void park();
     void tick();
-    void schedule(bool onTick = false);
+    enum class Dispatch { Input, DisplayLink, Recovery };
+    void schedule(Dispatch source = Dispatch::Input);
     bool recoverRefresh();
     void armRefreshCheck();
     void drain(double switchTime = 0);
     CADisplayLink *link = nullptr;
+    quint32 tickDisplay = 0;
     QTimer watchdog;
     QTimer refreshCheck;
     QList<QPointer<NativeImagePresentation>> pending;

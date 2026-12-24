@@ -2,6 +2,9 @@
 #include "performance_display_probe.h"
 
 #include <QSaveFile>
+#include <QCryptographicHash>
+#include <QColorSpace>
+#include <QtMath>
 #include <QtEndian>
 #include <cerrno>
 #include <csignal>
@@ -1223,6 +1226,14 @@ void WindowBehaviorTests::testThumbnailReportedSample()
         QCOMPARE(QVImageLoader::fileVersion(original), version);
     } else {
         verifyRawThumbnailOrientation(fixture, path, preview);
+        if (variable.endsWith("_NEF")) {
+            // The slow lane may have only its visible allowance left.
+            bool allowQt = true, limited = false;
+            const auto embedded = QVCocoaFunctions::readThumbnail(
+                    path, 288, QFileInfo(path).size(), allowQt, limited, 128 * 1024 * 1024);
+            QVERIFY(!limited && !allowQt);
+            verifyRawThumbnailOrientation(fixture, path, embedded);
+        }
     }
 }
 
@@ -2059,8 +2070,8 @@ void WindowBehaviorTests::testThumbnailPreviewStates()
     QTRY_VERIFY(fixture.strip->available());
     QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 1000));
     {
-        ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, 3);
-        QTRY_COMPARE(busy.entered->available(), 3);
+        ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, QvAsync::thumbnailDecodeWorkers());
+        QTRY_COMPARE(busy.entered->available(), QvAsync::thumbnailDecodeWorkers());
         fixture.strip->focusStrip();
         QCOMPARE(thumbnailCell(fixture, broken).status, Status::Queued);
     }
@@ -2082,11 +2093,21 @@ void WindowBehaviorTests::testThumbnailUnderSpeculativeBudgetExhaustion()
     ThumbnailWindow fixture(1);
     const auto path = createTestImage(fixture.dir, "02-retry", Qt::blue);
     QVERIFY(!path.isEmpty());
+    QFile svg(fixture.dir.filePath("03-vector.svg"));
+    QVERIFY(svg.open(QIODevice::WriteOnly));
+    QVERIFY(svg.write("<svg xmlns='http://www.w3.org/2000/svg' width='120' height='40'>"
+                      "<rect width='120' height='40' fill='red'/></svg>")
+            > 0);
+    svg.close();
     // A lease reserves accounting space without allocating image pixels.
     auto occupied = QvImage::reserveResources(2048 * MiB, true);
     QVERIFY(occupied);
     revealNewThumbnail(fixture);
     QTRY_COMPARE(thumbnailCell(fixture, path).status, Status::Ready);
+    QTRY_COMPARE(thumbnailCell(fixture, svg.fileName()).status, Status::Ready);
+    const auto vector = thumbnailCell(fixture, svg.fileName()).preview;
+    QVERIFY(!vector.isNull());
+    QCOMPARE(vector.pixelColor(vector.rect().center()), QColor(Qt::red));
     QCOMPARE(QvImage::speculativeHeadroom(), quint64(0));
     const auto cell = thumbnailCell(fixture, path);
     QVERIFY(!cell.preview.isNull());
@@ -2242,8 +2263,9 @@ void WindowBehaviorTests::testThumbnailIncrementalDrawing()
     QFETCH(bool, native);
     QFETCH(bool, scroll);
     // Hover can request previews as soon as the fixture window opens.
-    auto busy = std::make_unique<ThumbnailWorkerGate>(QvAsync::Lane::ThumbnailDecode, 3);
-    QTRY_COMPARE(busy->entered->available(), 3);
+    auto busy = std::make_unique<ThumbnailWorkerGate>(QvAsync::Lane::ThumbnailDecode,
+                                                      QvAsync::thumbnailDecodeWorkers());
+    QTRY_COMPARE(busy->entered->available(), QvAsync::thumbnailDecodeWorkers());
     ThumbnailWindow fixture(5);
     QTRY_VERIFY(fixture.strip->available());
     const auto svg = fixture.dir.filePath("00.svg");
@@ -3303,8 +3325,8 @@ void WindowBehaviorTests::testFrameThumbnailLoading()
     };
 
     {
-        ThumbnailWorkerGate gate(QvAsync::Lane::ThumbnailDecode, 3);
-        QTRY_COMPARE(gate.entered->available(), 3);
+        ThumbnailWorkerGate gate(QvAsync::Lane::ThumbnailDecode, QvAsync::thumbnailDecodeWorkers());
+        QTRY_COMPARE(gate.entered->available(), QvAsync::thumbnailDecodeWorkers());
         strip->focusStrip();
         QTRY_COMPARE(strip->opacity(), 1.0);
         const auto current = preview(0);
@@ -3423,4 +3445,188 @@ void WindowBehaviorTests::testPhotoshopResourceProxy()
     psd.write(QByteArray(640 * 480 * 3, char(0)));
     psd.close();
     QCOMPARE(proxy(psd.fileName()).size(), QSize(160, 120));
+}
+
+void WindowBehaviorTests::testThumbnailProxyFallback()
+{
+    ScopedOptionValues options({ { "loopfoldersenabled", false },
+                                 { "thumbnailhoverenabled", true },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    ThumbnailWindow fixture(1);
+    fixture.window.resize(1500, 720);
+    QImage pixels(720, 480, QImage::Format_RGB32);
+    pixels.fill(Qt::red);
+    QStringList paths;
+    for (int i = 2; i <= 10; ++i) {
+        const auto path = fixture.dir.filePath(QStringLiteral("%1.jpg").arg(i, 2, 10, QChar('0')));
+        paths.append(path);
+        // JPEG extension, PNG content. A failed proxy must still reach
+        // the regular decoder, including the two lowest-priority jobs.
+        QVERIFY(pixels.save(path, i == 2 || i == 10 ? "PNG" : "JPEG"));
+    }
+    qvApp->invalidateFolderListings();
+    fixture.window.openFile(paths.at(4));
+    QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), paths.at(4));
+    QTRY_VERIFY(fixture.strip->available());
+    sendMouseMove(fixture.view->viewport(), fixture.view->viewport()->rect().center());
+    QTest::qWait(650);
+    QVERIFY(fixture.strip->isHidden());
+    const auto changed = paths.at(5);
+    const auto old = QVImageLoader::fileVersion(changed);
+    pixels.fill(Qt::blue);
+    QSaveFile replacement(changed);
+    QVERIFY(replacement.open(QIODevice::WriteOnly));
+    QVERIFY(pixels.save(&replacement, "JPEG"));
+    QVERIFY(replacement.commit());
+    const auto version = QVImageLoader::fileVersion(changed);
+    QVERIFY(!version.isEmpty() && version != old);
+    fixture.strip->focusStrip();
+    QTRY_COMPARE(fixture.strip->previewCount(), 9);
+    for (const auto &path : std::as_const(paths)) {
+        const auto cell = thumbnailCell(fixture, path);
+        QCOMPARE(cell.status, QVThumbnailStrip::PreviewStatus::Ready);
+        QCOMPARE(cell.version, QVImageLoader::fileVersion(path));
+        const auto color = cell.preview.pixelColor(cell.preview.rect().center());
+        QVERIFY(path == changed ? color.blue() > 245 && color.red() < 10
+                                : color.red() > 245 && color.blue() < 10);
+    }
+}
+
+void WindowBehaviorTests::testFolderStripLatency()
+{
+    const auto path = qEnvironmentVariable("FOVELLE_STRIP_SAMPLE");
+    if (path.isEmpty())
+        QSKIP("Select a middle image with FOVELLE_STRIP_SAMPLE.");
+    ScopedOptionValues options({ { "loopfoldersenabled", false },
+                                 { "thumbnailhoverenabled", true },
+                                 { "framethumbnailhoverenabled", false },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    ThumbnailWindow fixture(1);
+    fixture.window.resize(1500, 780);
+    auto *strip = fixture.window.findChild<QVThumbnailStrip *>("thumbnailStrip");
+    QVERIFY(strip);
+    auto *vp = fixture.view->viewport();
+    QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 3000));
+    sendMouseMove(vp, vp->rect().center());
+    fixture.window.openFile(path);
+    QTRY_COMPARE_WITH_TIMEOUT(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(),
+                              path, 120000);
+    QTRY_VERIFY_WITH_TIMEOUT(strip->available(), 60000);
+    const int initial = fixture.window.getCurrentFileDetails().loadedIndexInFolder;
+    const int count = fixture.window.getCurrentFileDetails().folderFileInfoList.size();
+    QVERIFY2(initial >= 4 && initial + 5 < count, "Select an image with 4 before and 5 after.");
+    QTest::qWait(qEnvironmentVariableIsSet("FOVELLE_STRIP_COLD") ? 0 : 850);
+    QVERIFY(strip->isHidden());
+    int center = initial;
+    const qreal dpr = vp->devicePixelRatioF();
+    const auto complete = [&]() {
+        if (strip->isHidden() || strip->cells().size() != 9)
+            return false;
+        for (int i = 0; i < 9; ++i) {
+            const auto &c = strip->cells().at(i);
+            const QSize target(qCeil(c.rect.width() * dpr), qCeil(c.rect.height() * dpr));
+            if (c.index != center - 4 + i || c.path.isEmpty() || c.version.isEmpty()
+                || c.status != QVThumbnailStrip::PreviewStatus::Ready || c.preview.isNull()
+                || c.requestedPreviewSize != target || c.completedPreviewSize != target
+                || c.tile.isNull() || c.tileSource != c.preview.cacheKey())
+                return false;
+        }
+        return true;
+    };
+    QJsonArray results;
+    const QString first = qEnvironmentVariableIsSet("FOVELLE_STRIP_HOVER") ? "hover" : "focus";
+    for (const auto &mode : { first, QString("reopen"), QString("scroll") }) {
+        if (mode == "reopen") {
+            QTRY_COMPARE(strip->opacity(), 1.);
+            strip->focusStrip();
+            QVERIFY(strip->dismissFocus());
+            QVERIFY(strip->isHidden());
+        } else if (mode == "scroll") {
+            QTRY_COMPARE(strip->opacity(), 1.);
+            ++center;
+        }
+        QEventLoop loop;
+        QElapsedTimer clock;
+        qint64 requestNs = -1, submitNs = -1, activeNs = -1;
+        strip->onStripRequest = [&] {
+            if (requestNs < 0)
+                requestNs = clock.nsecsElapsed();
+        };
+        bool native = false;
+        QList<QVThumbnailStrip::Cell> snapshot;
+        strip->onStripSubmit = [&](bool nativeBackend) {
+            const auto ns = clock.nsecsElapsed();
+            if (requestNs < 0 || activeNs >= 0 || !complete())
+                return;
+            if (submitNs < 0) {
+                submitNs = ns;
+                native = nativeBackend;
+                snapshot = strip->cells();
+            }
+            if (strip->opacity() > 0.001) {
+                activeNs = ns;
+                loop.quit();
+            }
+        };
+        const auto reset = qScopeGuard([&] {
+            strip->onStripRequest = { };
+            strip->onStripSubmit = { };
+        });
+        clock.start();
+        if (mode == "hover") {
+            sendMouseMove(vp, QPoint(vp->width() / 2, vp->height() - 3));
+        } else if (mode == "scroll") {
+            const int pitch = qRound(strip->cells().first().rect.width()) + 8;
+            QVERIFY(sendThumbnailWheel(fixture, strip->panelRect().center(), QPoint(-pitch, 0),
+                                       { }));
+        } else {
+            strip->focusStrip();
+        }
+        // This loop only waits. The timestamps are taken inside the submission callback.
+        if (activeNs < 0) {
+            QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+            loop.exec();
+        }
+        if (activeNs < 0) {
+            for (const auto &c : strip->cells())
+                qWarning() << "Incomplete row" << c.index << QFileInfo(c.path).fileName()
+                           << int(c.status) << c.preview.size() << c.completedPreviewSize
+                           << c.requestedPreviewSize << (c.tileSource == c.preview.cacheKey());
+        }
+        QVERIFY2(activeNs >= 0, qPrintable(mode));
+        QCOMPARE(snapshot.size(), 9);
+        QJsonArray cells;
+        for (const auto &c : std::as_const(snapshot)) {
+            QCOMPARE(QVImageLoader::fileVersion(c.path), c.version);
+            const auto &im = c.preview;
+            QVERIFY(im.colorSpace() == QColorSpace(QColorSpace::SRgb));
+            QCOMPARE(im.format(), QImage::Format_ARGB32_Premultiplied);
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            for (int y = 0; y < im.height(); ++y)
+                hash.addData(QByteArray::fromRawData(
+                        reinterpret_cast<const char *>(im.constScanLine(y)), im.width() * 4));
+            cells.append(QJsonObject{ { "path", c.path },
+                                      { "version", QString::fromLatin1(c.version) },
+                                      { "index", c.index },
+                                      { "width", im.width() },
+                                      { "height", im.height() },
+                                      { "targetW", c.requestedPreviewSize.width() },
+                                      { "targetH", c.requestedPreviewSize.height() },
+                                      { "pixels", QString::fromLatin1(hash.result().toHex()) } });
+        }
+        QJsonObject report{ { "mode", mode },
+                            { "dpr", dpr },
+                            { "native", native },
+                            { "cells", cells },
+                            { "request_ms", requestNs / 1e6 },
+                            { "load_ms", (submitNs - requestNs) / 1e6 },
+                            { "submit_ms", submitNs / 1e6 },
+                            { "active_ms", activeNs / 1e6 } };
+        results.append(report);
+    }
+    QFile output(qEnvironmentVariable("FOVELLE_STRIP_RESULT"));
+    QVERIFY(output.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+    const auto bytes = QJsonDocument(results).toJson(QJsonDocument::Compact);
+    QCOMPARE(output.write(bytes), qint64(bytes.size()));
+    QVERIFY(output.flush());
 }

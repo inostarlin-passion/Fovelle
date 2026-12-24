@@ -92,6 +92,8 @@ public:
     void setTheme(Qv::Theme theme);
 
 #ifdef FOVELLE_HDR_SURFACE_TESTING
+    std::function<void()> onStripRequest;
+    std::function<void(bool)> onStripSubmit;
     quint64 backgroundRasterCount() const { return backgroundRasters; }
     quint64 tileRasterCount() const { return tileRasters; }
     void setValidationReader(std::function<QByteArray(const QString &)> reader)
@@ -180,8 +182,10 @@ private:
     bool handleNativeBrowse(QNativeGestureEvent *event);
     void scrollBy(qreal slotDelta);
     bool shiftVisibleCells(qreal previous, qreal next);
+    void warmNeighbors();
+    void stopWarming();
     void requestPreviews();
-    void queuePreviewRendering(const QRect &changedCell, bool scrolling = false);
+    void queuePreviewRendering(const QRect &changedCell, bool immediate = false);
     void updateRendering(bool contentChanged, QRect changedCell = { });
     void drawContent(QPainter &painter) const;
     QString previewStatusText(PreviewStatus status) const;
@@ -228,6 +232,7 @@ private:
     QString toolTipText;
     QPointer<QWidget> toolTipWindow;
     QPoint pressedPosition;
+    QTimer warmTimer;
     QTimer enterTimer;
     QTimer leaveTimer;
     QTimer gestureTimer;

@@ -361,6 +361,16 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath, i
     auto resources = speculative && admission.peakBytes > headroom / 2
             ? QvImage::ResourceReservation()
             : QvImage::reserveResources(admission.peakBytes, !speculative);
+    // SVG skips the strip's bounded raster decoder. A large resident RAW can
+    // exhaust the speculative pool indefinitely, even for one visible icon.
+    // Use the visible allowance only for small, content-verified SVG previews.
+    if (!resources && thumbnailOnly && admission.fileSize > 0 && admission.fileSize <= MiB
+        && admission.peakBytes <= 64 * MiB && largestDimension <= VectorPreviewLargestDimension
+        && fileInfo.suffix().compare("svg", Qt::CaseInsensitive) == 0) {
+        QFile source(absoluteFilePath);
+        if (source.open(QIODevice::ReadOnly) && QImageReader::imageFormat(&source) == "svg")
+            resources = QvImage::reserveResources(64 * MiB, true);
+    }
     if (!resources && priority.load() == 0)
         resources = QvImage::reserveResources(admission.peakBytes, true);
     if (!resources) {

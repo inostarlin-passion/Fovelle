@@ -52,8 +52,14 @@ CocoaPanClock::CocoaPanClock(QWidget *window) : QObject(window)
     connect(&refreshCheck, &QTimer::timeout, this, [this] {
         if (!running() || !hasPending())
             return;
-        if (recoverRefresh())
-            schedule();
+        if (recoverRefresh()) {
+            // Input dispatch has already finished for all panes.
+            schedule(Dispatch::Recovery);
+        } else {
+            const double now = CACurrentMediaTime();
+            if (const double check = timing.recheckTime(now))
+                refreshCheck.start(qCeil((check - now) * 1000));
+        }
     });
 
     // A hidden window may stop receiving ticks before the last delta drains.
@@ -84,6 +90,7 @@ void CocoaPanClock::park()
 {
     watchdog.stop();
     link.paused = YES;
+    tickDisplay = 0;
     for (const auto &pane : std::exchange(interpolating, { }))
         if (pane && pane->panClock == this)
             pane->cancelQtPan();
@@ -113,6 +120,20 @@ void CocoaPanClock::sustain()
         wake();
     else if (!hasPending())
         watchdog.start(panIdleMs);
+}
+
+PanFrame CocoaPanClock::directGestureFrame() const
+{
+    auto *window = static_cast<QWidget *>(parent());
+    auto *view = reinterpret_cast<NSView *>(window->winId());
+    NSScreen *screen = view.window.screen;
+    const bool current = running() && tickDisplay
+            && tickDisplay == [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    const double start = current ? link.timestamp : 0;
+    const double target = current ? link.targetTimestamp : 0;
+    const double refresh = screen.lastDisplayUpdateTimestamp;
+    return PanFrame::direct(refresh, screen.minimumRefreshInterval, CACurrentMediaTime(), start,
+                            target);
 }
 
 void CocoaPanClock::wake()
@@ -192,6 +213,8 @@ bool CocoaPanClock::recoverRefresh()
 
 void CocoaPanClock::tick()
 {
+    auto *view = reinterpret_cast<NSView *>(static_cast<QWidget *>(parent())->winId());
+    tickDisplay = [view.window.screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
     const double target = link.targetTimestamp;
     const double period = target - link.timestamp;
     const double now = CACurrentMediaTime();
@@ -217,7 +240,7 @@ void CocoaPanClock::tick()
         if (!turn && target <= now)
             recoverRefresh();
         // Both axes and comparison panes are already queued.
-        schedule(true);
+        schedule(Dispatch::DisplayLink);
     } else if (turn) {
         // Mark the end of this callback batch without reserving a frame.
         const QPointer<CocoaPanClock> guard(this);
@@ -228,7 +251,7 @@ void CocoaPanClock::tick()
     }
 }
 
-void CocoaPanClock::schedule(bool onTick)
+void CocoaPanClock::schedule(Dispatch source)
 {
     if (!running())
         return;
@@ -260,15 +283,15 @@ void CocoaPanClock::schedule(bool onTick)
 #ifdef FOVELLE_PAN_TESTING
         if (auto *probe = CocoaPanObserver::active)
             probe->attempt(static_cast<QWidget *>(guard->parent()), guard->pendingSample.arrival,
-                           now, guard->timing.targetTime(), guard->timing.refreshPeriod(), onTick,
-                           boundary != 0);
+                           now, guard->timing.targetTime(), guard->timing.refreshPeriod(),
+                           source == Dispatch::DisplayLink, boundary != 0);
 #endif
         if (boundary)
             guard->drain(boundary);
         else if (!guard->pending.isEmpty())
             guard->armRefreshCheck();
     };
-    if (onTick)
+    if (source != Dispatch::Input)
         submit();
     else
         CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, submit);

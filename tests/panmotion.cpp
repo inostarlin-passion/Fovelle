@@ -363,6 +363,23 @@ void directGestures(double period)
     CHECK(PanFrame::direct(10, period, 10 + period * 2).boundary == 0);
     CHECK(PanFrame::direct(10, period, NAN).boundary == 0);
     CHECK(PanFrame::direct(10, period, 10 + period * 1.26).boundary == 0);
+    for (int phase = 26; phase <= 49; ++phase) {
+        const double start = 10 + period;
+        const double target = 10 + 2 * period;
+        const double now = start + phase * period / 100;
+        const auto frame = PanFrame::direct(10, period, now, start, target);
+        CHECK(std::abs(frame.boundary - first.boundary - period) < 1e-9);
+        CHECK(!PanFrame::direct(10, period, now, 10, start).boundary);
+        CHECK(!PanFrame::direct(10, period, now, target, target + period).boundary);
+        CHECK(!PanFrame::direct(10, period, now, start, INFINITY).boundary);
+        PanMotion pinch;
+        const PanMotion::Linear a{ 1, 0, 0, 1 }, b{ 2, 0, 0, 2 };
+        pinch.update(10 + .26 * period, first, { }, { 1, 1 }, a, b);
+        const auto &poses = pinch.update(now, frame, { 1, 1 }, { }, b, a);
+        CHECK(poses.size() == 3 && poses[1].linear == b && poses.back().linear == a);
+        const auto slower = PanFrame::direct(start, period, now, start, start + 2 * period);
+        CHECK(std::abs(slower.period - 2 * period) < 1e-9);
+    }
     // A display callback can arrive before NSScreen publishes this refresh.
     PanMotion sequence;
     for (int i = 0; i < 192; ++i) {
