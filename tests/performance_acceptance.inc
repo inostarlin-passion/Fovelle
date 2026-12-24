@@ -1933,8 +1933,24 @@ void WindowBehaviorTests::testHeldFrameKey()
             repeat.start(period);
         }
     });
-    repeat.start(0);
-    loop.exec();
+    if (qEnvironmentVariableIsSet("FOVELLE_HOLD_SERIAL")) {
+        // Separate the time to publication from OS key repeat and window painting.
+        QSignalSpy ready(&movie, &QVMovie::frameChanged);
+        const int key = direction < 0 ? Qt::Key_Comma : Qt::Key_Period;
+        for (int i = 0; i < steps; ++i) {
+            inputs.append(clock.nsecsElapsed() / 1000);
+            QTest::keyClick(view, Qt::Key(key), Qt::NoModifier, 0);
+            if (ready.isEmpty())
+                QVERIFY(ready.wait(30000));
+            QCOMPARE(ready.size(), 1);
+            QCOMPARE(ready.takeFirst().at(0).toInt(), target(i + 1));
+            view->viewport()->repaint();
+            QCoreApplication::processEvents();
+        }
+    } else {
+        repeat.start(0);
+        loop.exec();
+    }
     view->viewport()->removeEventFilter(&probe);
     const int triggers = backward.size() + forward.size();
     const QJsonObject row{ { "direction", direction }, { "start", start },

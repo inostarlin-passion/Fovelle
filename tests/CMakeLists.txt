@@ -159,6 +159,9 @@ add_test(NAME FovellePerformanceFrameStatistics
 add_test(NAME FovellePerformanceVectorReuse COMMAND fovelle_tests testVectorZoomReuse)
 set_tests_properties(FovellePerformanceVectorReuse PROPERTIES RUN_SERIAL TRUE LABELS "vector;performance"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=ImageLoaderTests")
+add_test(NAME FovelleMovieSeek COMMAND fovelle_tests testMovieBoundedCache)
+set_tests_properties(FovelleMovieSeek PROPERTIES RUN_SERIAL TRUE LABELS "animation"
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=RemediationTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovellePerformanceContracts
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/performance_contract.py)
 add_test(NAME FovellePreloadScenarios COMMAND fovelle_imageloader_lifecycle_tests

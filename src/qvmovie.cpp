@@ -24,6 +24,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <utility>
 
 #define QMOVIE_INVALID_DELAY -1
 
@@ -82,6 +83,22 @@ static std::unique_ptr<QVCocoaFunctions::AnimatedImage> nativeAnimationFor(const
     return QVCocoaFunctions::createAnimatedImage(path);
 }
 
+struct SeekResult
+{
+    QFrameInfo requested;
+    QList<std::pair<int, QFrameInfo>> predecessors;
+
+    void remember(int index, QFrameInfo frame, const QSize &canvas, quint64 maxBytes)
+    {
+        if (frame.image.isNull() || frame.surface || frame.image.size() != canvas
+            || frame.sizeInBytes() > maxBytes)
+            return;
+        frame.reservation = QvImage::reserveResources(frame.sizeInBytes(), false);
+        if (frame.reservation)
+            predecessors.append(std::make_pair(index, std::move(frame)));
+    }
+};
+
 // This decoder is only touched by one read job at a time. It owns no GUI
 // object and never borrows the synchronous reader used by manual frame jumps.
 struct AsyncMovieDecoder
@@ -97,7 +114,7 @@ struct AsyncMovieDecoder
     bool claimed = false;
     int lastFrame = -1;
     bool nativeFrames = false;
-    QFrameInfo read(int target)
+    QFrameInfo read(int target, SeekResult *seek = nullptr, quint64 historyBudget = 0)
     {
         Q_ASSERT(QThread::currentThread() != QCoreApplication::instance()->thread());
         if (!version.isEmpty() && QvFile::version(path) != version)
@@ -111,6 +128,8 @@ struct AsyncMovieDecoder
             if (nativeFrames && !native)
                 return { };
         }
+        const auto bytes = historyBudget ? ImageDecoding::decodedBytes(canvas, 4) : std::nullopt;
+        const int keep = bytes && *bytes ? int(qMin<quint64>(64, historyBudget / *bytes)) : 0;
         if (native) {
             if (native->frameCount() > 0 && target >= native->frameCount())
                 return QFrameInfo::endMarker();
@@ -138,6 +157,8 @@ struct AsyncMovieDecoder
             reader->setAutoTransform(true);
             lastFrame = -1;
         }
+        // Long animations can exceed the speculative replay limit. Keep the
+        // tail of a required sequential read without scheduling another pass.
         while (lastFrame < target) {
             if (QvAsync::isCanceled())
                 return { };
@@ -149,6 +170,9 @@ struct AsyncMovieDecoder
             ++lastFrame;
             if (lastFrame == target)
                 return QFrameInfo(std::move(image), reader->nextImageDelay());
+            if (seek && target - lastFrame <= keep)
+                seek->remember(lastFrame, QFrameInfo(std::move(image), reader->nextImageDelay()),
+                               canvas, *bytes);
         }
         return { };
     }
@@ -227,6 +251,8 @@ public:
     quint64 playbackGeneration = 0;
     QvAsync::Ticket frameTicket;
     QvAsync::Ticket reverseTicket;
+    int reverseFirst = 0, reverseEnd = 0;
+    bool waitingForReverse = false;
     std::shared_ptr<AsyncMovieDecoder> reverseCursor;
     bool steppingBack = false;
     std::shared_ptr<AsyncMovieDecoder> asyncDecoder;
@@ -289,6 +315,14 @@ void QVMoviePrivate::configureNativeAnimation()
 
 void QVMoviePrivate::cancelReverse()
 {
+    // A cache or pressure change can cancel the very block a step is
+    // waiting on. Retry only after the caller has finished its transition.
+    if (std::exchange(waitingForReverse, false)) {
+        QTimer::singleShot(0, q_ptr, [this, generation = playbackGeneration] {
+            if (generation == playbackGeneration && seekTarget && !frameTicket)
+                loadAsyncFrame(true);
+        });
+    }
     QvAsync::cancel(reverseTicket);
     reverseTicket.reset();
     reverseCursor.reset();
@@ -611,7 +645,7 @@ void QVMoviePrivate::preparePreviousFrames(int before)
         && !absoluteFilePath.endsWith(".webp", Qt::CaseInsensitive))
         return;
     const auto bytes = ImageDecoding::decodedBytes(canvas, 4);
-    if (!bytes || *bytes > cacheByteLimit / 4)
+    if (!bytes || !*bytes || *bytes > cacheByteLimit / 4)
         return;
     const int window = int(qMin<quint64>(64, cacheByteLimit / 2 / *bytes));
     // Count ready frames across zero. Start the next read while a full
@@ -626,8 +660,25 @@ void QVMoviePrivate::preparePreviousFrames(int before)
     }
     // Bound speculative replay even for a small compressed file with a very
     // long timeline. On pressure or oversized inputs keep normal seeking.
-    if (quint64(end) > (1024ULL * 1024 * 1024) / *bytes)
-        return;
+    constexpr quint64 replayLimit = 1024ULL * 1024 * 1024;
+    // Opening or scrubbing must not trigger a large scan. Only extend the
+    // lead during a reverse run, when the next step is already cached and
+    // the remaining half-window can hide the bounded refill.
+    const bool large = quint64(end) > replayLimit / *bytes;
+    if (large) {
+        if (!steppingBack || frameTicket || ready > window / 2
+            || quint64(end) > 2 * replayLimit / *bytes)
+            return;
+        if (!ready) {
+            // Qt can retain the suffix of its mandatory replay. Image I/O
+            // exposes only the requested canvas. Let it present the first
+            // frame immediately while a separate reader fills its neighbors.
+            if (!useNative || !absoluteFilePath.endsWith(".webp", Qt::CaseInsensitive))
+                return;
+            --end;
+            ++ready;
+        }
+    }
     const int first = qMax(0, end - window);
     auto budget = QvImage::reserveResources(2 * *bytes, false);
     if (!budget)
@@ -638,10 +689,12 @@ void QVMoviePrivate::preparePreviousFrames(int before)
     cursor->sourceLifetime = sourceLifetime;
     cursor->canvas = canvas;
     cursor->decoderResources = budget;
+    reverseFirst = first;
+    reverseEnd = end;
     reverseTicket = QvAsync::run(
             *q_ptr,
             [path = absoluteFilePath, version = sourceVersion, cursor, first, end, size = canvas,
-             useNative] {
+             useNative, maxBytes = *bytes] {
                 QList<QFrameInfo> frames;
                 if (QvFile::version(path) != version)
                     return frames;
@@ -657,7 +710,8 @@ void QVMoviePrivate::preparePreviousFrames(int before)
                     if (QvAsync::isCanceled() || !QvImage::speculativeHeadroom())
                         return QList<QFrameInfo>();
                     auto image = native ? native->frame(i) : replay.read();
-                    if (image.isNull() || image.size() != size)
+                    if (image.isNull() || image.size() != size
+                        || quint64(image.sizeInBytes()) > maxBytes)
                         return QList<QFrameInfo>();
                     if (i < first)
                         continue;
@@ -676,8 +730,12 @@ void QVMoviePrivate::preparePreviousFrames(int before)
             },
             [this, first, before, ready, cursor](const QList<QFrameInfo> &frames) {
                 reverseTicket.reset();
-                if (frames.isEmpty())
+                const bool waiting = std::exchange(waitingForReverse, false);
+                if (frames.isEmpty()) {
+                    if (waiting && seekTarget)
+                        loadAsyncFrame(true);
                     return;
+                }
                 // Retain the composited canvas at the end of this block. A
                 // direction change can continue here without replaying the file.
                 reverseCursor = cursor;
@@ -698,7 +756,7 @@ void QVMoviePrivate::preparePreviousFrames(int before)
 #ifdef FOVELLE_MOVIE_TEST_METRICS
                 q_ptr->setProperty("reverseFills", q_ptr->property("reverseFills").toInt() + 1);
 #endif
-                if (seekTarget && frameMap.count(*seekTarget))
+                if (seekTarget && (waiting || frameMap.count(*seekTarget)))
                     loadAsyncFrame(true);
             },
             -1);
@@ -806,6 +864,7 @@ void QVMoviePrivate::loadAsyncFrame(bool seek)
     if (!nextLoadTime)
         nextLoadTime = std::chrono::steady_clock::now();
     const int target = nextFrameNumber;
+    waitingForReverse = false;
     if (pendingFrame) {
         if (!seek && nextImageTimer->isActive())
             return;
@@ -822,6 +881,12 @@ void QVMoviePrivate::loadAsyncFrame(bool seek)
         acceptAsyncFrame(std::move(info), target, seek);
         return;
     }
+    // Do not restart the same prefix when rapid requests catch up with
+    // the refill. Its completion rechecks the latest target, even on failure.
+    if (seek && reverseTicket && target >= reverseFirst && target < reverseEnd) {
+        waitingForReverse = true;
+        return;
+    }
     if (!asyncDecoder) {
 #ifdef FOVELLE_MOVIE_TEST_METRICS
         q->setProperty("decoderCreations", q->property("decoderCreations").toInt() + 1);
@@ -836,29 +901,44 @@ void QVMoviePrivate::loadAsyncFrame(bool seek)
     }
     const quint64 generation = playbackGeneration;
     const auto decoder = asyncDecoder;
+    const bool collect = seek && !reverseTicket && !nativeAnimation
+            && cacheMode == QVMovie::CacheAll && !sourceVersion.isEmpty();
+    const quint64 historyBudget = collect ? cacheByteLimit / 2 : 0;
     frameTicket = QvAsync::run(
             *q,
-            [decoder, target] {
+            [decoder, target, historyBudget] {
                 const auto forecast = ImageDecoding::estimate(decoder->canvas,
                                                               decoder->nativeFrames ? 32 : 16, 64);
                 auto reservation = QvImage::reserveResources(
                         forecast.state == ImageDecoding::SizeState::Known ? forecast.bytes
                                                                           : 32ULL * 1024 * 1024,
                         true);
-                auto info = decoder->read(target);
+                SeekResult result;
+                result.requested = decoder->read(target, &result, historyBudget);
+                auto &info = result.requested;
+                if (historyBudget && QvFile::version(decoder->path) != decoder->version)
+                    return SeekResult{ };
                 if (reservation && info.isValid() && !info.endMark) {
                     reservation->resize(info.sizeInBytes() + quint64(info.image.sizeInBytes()));
                     info.reservation = std::move(reservation);
                 }
-                return info;
+                return result;
             },
-            [this, generation, target, q](QFrameInfo info) {
+            [this, generation, target, q](SeekResult result) {
                 if (generation != playbackGeneration)
                     return;
 #ifdef FOVELLE_MOVIE_TEST_METRICS
                 q->setProperty("readCompletions", q->property("readCompletions").toInt() + 1);
 #endif
                 frameTicket.reset();
+                auto &info = result.requested;
+                // A newer reverse request may itself be in this batch. Merge
+                // before retrying it, but publish only the current target.
+                if (seekTarget && info.isValid() && !info.endMark) {
+                    for (const auto &[index, prior] : std::as_const(result.predecessors))
+                        if (!frameMap.count(index))
+                            cacheFrame(index, prior);
+                }
                 if (target != nextFrameNumber) {
                     cacheFrame(target, info);
                     if (seekTarget || movieState == QVMovie::Running)

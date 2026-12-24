@@ -800,6 +800,87 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(core.getCurrentFileDetails().fileInfo.fileName(),
                                   QString("2.png"), 4000);
     }
+    void testReverseSeekCost()
+    {
+        const auto path = qEnvironmentVariable("FOVELLE_REPLAY_SAMPLE");
+        if (path.isEmpty())
+            QSKIP("Opt-in reverse seek measurement");
+        constexpr int steps = 128;
+        QVMovie movie;
+        QVMovie::PlaybackSource prepared;
+        QvAsync::run(
+                movie,
+                [path] {
+                    QImageReader reader(path);
+                    auto source = QVMovie::probePlayback(path, reader);
+                    const auto image = source.native ? source.native->frame(0) : reader.read();
+                    QVMovie::preparePlayback(source, path, image, { }, reader.nextImageDelay(),
+                                             false);
+                    return source;
+                },
+                [&](QVMovie::PlaybackSource result) { prepared = std::move(result); });
+        QTRY_VERIFY_WITH_TIMEOUT(!prepared.preparedFrames.isEmpty(), 30000);
+        QVERIFY(prepared.count > steps);
+        QImageReader reference(path);
+        reference.setAutoTransform(true);
+        const auto native = QVMovie::probePlayback(path, reference).native;
+        QCOMPARE(bool(native), bool(prepared.native));
+        QVERIFY(!native || !native->hasNativeFrames());
+        QList<QByteArray> hashes;
+        QList<int> delays;
+        const auto hash = [](const QImage &img) {
+            return QCryptographicHash::hash(
+                    QByteArray::fromRawData(reinterpret_cast<const char *>(img.constBits()),
+                                            int(img.sizeInBytes())),
+                    QCryptographicHash::Sha256);
+        };
+        for (int i = 0; i < prepared.count; ++i) {
+            const auto frame = native ? native->frame(i) : reference.read();
+            QVERIFY(!frame.isNull());
+            if (i >= prepared.count - steps) {
+                hashes.append(hash(QPixmap::fromImage(frame).toImage()));
+                delays.append(qMax(1, native ? native->frameDelay(i) : reference.nextImageDelay()));
+            }
+        }
+        movie.setCacheMode(QVMovie::CacheAll);
+        movie.setAsyncPlayback(true);
+        movie.setPreparedFileName(path, prepared, { });
+        QVERIFY(movie.jumpToFrame(0));
+        QTRY_COMPARE(movie.currentFrameNumber(), 0);
+        QVERIFY(movie.jumpToFrame(0, true));
+        QCOMPARE(movie.state(), QVMovie::Paused);
+        QTest::qWait(500);
+        QSignalSpy published(&movie, &QVMovie::frameChanged);
+        QSignalSpy errors(&movie, &QVMovie::error);
+        const int before = movie.property("readCompletions").toInt();
+        quint64 peak = movie.cachedBytes();
+        QByteArray times;
+        for (int step = 1; step <= steps; ++step) {
+            QElapsedTimer elapsed;
+            elapsed.start();
+            const bool requested = movie.jumpToPreviousFrame();
+            if (published.isEmpty())
+                QVERIFY(published.wait(30000));
+            const qint64 ns = elapsed.nsecsElapsed();
+            QVERIFY(requested);
+            QVERIFY(errors.isEmpty());
+            QCOMPARE(published.size(), 1);
+            QCOMPARE(published.takeFirst().at(0).toInt(), prepared.count - step);
+            QCOMPARE(movie.currentFrameNumber(), prepared.count - step);
+            QCOMPARE(movie.state(), QVMovie::Paused);
+            QCOMPARE(hash(movie.currentImage()), hashes.at(steps - step));
+            QCOMPARE(movie.nextFrameDelay(), delays.at(steps - step));
+            peak = qMax(peak, movie.cachedBytes());
+            QVERIFY(peak <= 64ULL * 1024 * 1024);
+            if (!times.isEmpty())
+                times.append(',');
+            times.append(QByteArray::number(ns));
+        }
+        qInfo().noquote() << "REPLAY_NS" << times << "PEAK" << peak << "READS"
+                          << movie.property("readCompletions").toInt() - before << "COUNT"
+                          << prepared.count << "SIZE" << movie.currentImage().size() << "NATIVE"
+                          << bool(native);
+    }
     void testMovieBoundedCache()
     {
         QTemporaryDir dir;
@@ -861,6 +942,68 @@ private slots:
         }
         reverse.setCacheByteLimit(1);
         QCOMPARE(reverse.cachedBytes(), quint64(0));
+
+        // Two frames disable both speculative workers. Only the required
+        // foreground pass to frame 3 can have supplied frame 2.
+        QVMovie narrow;
+        narrow.setAsyncPlayback(true);
+        narrow.setCacheMode(QVMovie::CacheAll);
+        const quint64 limit = 2 * quint64(prepared.preparedFrames.first().image.sizeInBytes());
+        narrow.setCacheByteLimit(limit);
+        narrow.setPreparedFileName(file, prepared, { });
+        QVERIFY(narrow.jumpToFrame(0));
+        QVERIFY(narrow.jumpToPreviousFrame());
+        QTRY_COMPARE(narrow.currentFrameNumber(), 3);
+        QVERIFY(narrow.jumpToPreviousFrame());
+        QCOMPARE(narrow.currentFrameNumber(), 2); // no event-loop turn
+        QCOMPARE(narrow.currentImage(), gif.currentImage());
+        QCOMPARE(narrow.nextFrameDelay(), gif.nextFrameDelay());
+        QVERIFY(narrow.cachedBytes() <= limit);
+        QVERIFY(narrow.jumpToNextFrame());
+        QCOMPARE(narrow.currentFrameNumber(), 3);
+        narrow.setCacheByteLimit(1);
+        QCOMPARE(narrow.cachedBytes(), quint64(0));
+
+        // Both requests precede the worker's queued completion.
+        narrow.setCacheByteLimit(limit);
+        QSignalSpy published(&narrow, &QVMovie::frameChanged);
+        QVERIFY(narrow.jumpToPreviousFrame());
+        QVERIFY(narrow.jumpToPreviousFrame());
+        QTRY_COMPARE(narrow.currentFrameNumber(), 1);
+        QCOMPARE(published.size(), 1);
+        QVERIFY(gif.jumpToFrame(1));
+        QCOMPARE(narrow.currentImage(), gif.currentImage());
+        QVERIFY(narrow.cachedBytes() <= limit);
+
+        // The wrap is inside the speculative block. Shrinking the cache
+        // before its queued completion must wake the waiting request.
+        QVMovie canceled;
+        canceled.setAsyncPlayback(true);
+        canceled.setCacheMode(QVMovie::CacheAll);
+        canceled.setCacheByteLimit(8192);
+        canceled.setPreparedFileName(file, prepared, { });
+        QVERIFY(canceled.jumpToFrame(0));
+        QSignalSpy delivered(&canceled, &QVMovie::frameChanged);
+        QVERIFY(canceled.jumpToPreviousFrame());
+        canceled.setCacheByteLimit(1);
+        QTRY_COMPARE(canceled.currentFrameNumber(), 3);
+        QCOMPARE(delivered.size(), 1);
+        QVERIFY(gif.jumpToFrame(3));
+        QCOMPARE(canceled.currentImage(), gif.currentImage());
+        QCOMPARE(canceled.cachedBytes(), quint64(0));
+
+        // Stopping invalidates both the old block and the queued retry.
+        canceled.setCacheByteLimit(8192);
+        canceled.setPreparedFileName(file, prepared, { });
+        QVERIFY(canceled.jumpToFrame(0));
+        delivered.clear();
+        QVERIFY(canceled.jumpToPreviousFrame());
+        canceled.setCacheMode(QVMovie::CacheNone);
+        canceled.stop();
+        QTest::qWait(50);
+        QCOMPARE(delivered.size(), 0);
+        QCOMPARE(canceled.currentFrameNumber(), 0);
+        QCOMPARE(canceled.cachedBytes(), quint64(0));
     }
     void testMoviePauseResume_data()
     {
