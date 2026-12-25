@@ -850,9 +850,8 @@ void ActionManager::initializeActionLibrary()
             new QAction(qvApp->iconFromFont(Qv::MaterialIcon::DisabledByDefault), tr("Close All"));
     actionLibrary.insert("closeallwindows", closeAllWindowsAction);
 
-    auto *openContainingFolderAction = new QAction(
-            qvApp->iconFromFont(Qv::MaterialIcon::FolderOpen), tr("Open Containing &Folder"));
-    openContainingFolderAction->setText(tr("Show in &Finder"));
+    auto *openContainingFolderAction =
+            new QAction(qvApp->iconFromFont(Qv::MaterialIcon::FolderOpen), tr("Show in &Finder"));
     openContainingFolderAction->setData({ "disable" });
     actionLibrary.insert("opencontainingfolder", openContainingFolderAction);
 
@@ -1052,19 +1051,12 @@ void ActionManager::initializeActionLibrary()
     actionLibrary.insert("slideshow", slideshowAction);
 
     auto *optionsAction =
-            new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Settings), tr("&Settings"));
-    if (QOperatingSystemVersion::current()
-        < QOperatingSystemVersion(QOperatingSystemVersion::MacOS, 13)) {
-        //: This is for the options dialog on older mac versions
-        optionsAction->setText(tr("Preference&s..."));
-    } else {
-        optionsAction->setText(tr("Setting&s..."));
-    }
+            new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Settings), tr("Setting&s..."));
     optionsAction->setMenuRole(QAction::PreferencesRole);
     actionLibrary.insert("options", optionsAction);
 
-    auto *aboutAction = new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Info), tr("&About"));
-    aboutAction->setText(tr("&About Fovelle"));
+    auto *aboutAction =
+            new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Info), tr("&About Fovelle"));
     aboutAction->setMenuRole(QAction::AboutRole);
     actionLibrary.insert("about", aboutAction);
 
@@ -1086,8 +1078,7 @@ void ActionManager::initializeActionLibrary()
     actionLibrary.insert("clearrecents", clearRecentsAction);
 
     auto *openWithOtherAction =
-            new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Launch), tr("Other Application..."));
-    openWithOtherAction->setText(tr("Other..."));
+            new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Launch), tr("Other..."));
     actionLibrary.insert("openwithother", openWithOtherAction);
 
     // Qt's QCocoaMenu doesn't support disabling submenus (probably a bug) so we'll just use

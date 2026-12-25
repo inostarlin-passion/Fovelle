@@ -55,7 +55,7 @@ def main() -> int:
         "src/mainwindow.h",
         "tests/tst_qviewtests.cpp",
         "CMakeLists.txt",
-        "qView.pro",
+        "cmake/Components.cmake",
         "tests/CMakeLists.txt",
         "build.sh",
         ".clang-tidy",
@@ -119,7 +119,7 @@ def main() -> int:
         "src",
         "tests",
         "CMakeLists.txt",
-        "qView.pro",
+        "cmake",
         "build.sh",
         ".clang-tidy",
         ".github",
@@ -290,7 +290,7 @@ def main() -> int:
     )
 
     frameworks = contains_all(
-        source["CMakeLists.txt"] + source["qView.pro"] + source["tests/CMakeLists.txt"],
+        source["CMakeLists.txt"] + source["cmake/Components.cmake"] + source["tests/CMakeLists.txt"],
         ("CoreGraphics", "ImageIO", "CoreImage", "Metal", "ColorSync", "CoreServices"),
     )
     add_check(
@@ -298,7 +298,7 @@ def main() -> int:
         "ST-08",
         frameworks,
         {"frameworks_declared": frameworks},
-        "application, qmake, and test targets link the native frameworks",
+        "application components and test targets link the native frameworks",
     )
 
     test_source = source["tests/tst_qviewtests.cpp"]
@@ -493,7 +493,7 @@ def main() -> int:
     compatibility_workflow = source[".github/workflows/release-compatibility.yml"]
     runner_sdk_contract = (
         all(
-            "runs-on: macos-15" in workflow
+            "runs-on: macos-26" in workflow
             and "runs-on: macos-14" not in workflow
             and "xcodebuild -version" in workflow
             and "xcrun --sdk macosx --show-sdk-version" in workflow
@@ -524,14 +524,14 @@ def main() -> int:
         "ST-27-CI-APPLE-SDK",
         runner_sdk_contract,
         {
-            "build_uses_arm_sdk26_and_format_uses_linux": "runs-on: macos-15" in build_workflow and "runs-on: ubuntu-24.04-arm" in checks_workflow,
+            "build_uses_arm_sdk26_and_format_uses_linux": "runs-on: macos-26" in build_workflow and "runs-on: ubuntu-24.04-arm" in checks_workflow,
             "release_uses_macos_15": "runs-on: macos-15" in release_workflow,
             "release_compatibility_uses_macos_15": "runs-on: macos-15" in compatibility_workflow,
             "legacy_macos_14_runner_absent": all("runs-on: macos-14" not in workflow for workflow in (build_workflow, release_workflow, compatibility_workflow)),
             "xcode_version_is_verified": all("xcodebuild -version" in workflow for workflow in (build_workflow, release_workflow, compatibility_workflow)),
             "sdk_version_is_verified": all("xcrun --sdk macosx --show-sdk-version" in workflow for workflow in (build_workflow, release_workflow, compatibility_workflow)),
-            "build_and_checks_xcode_26_minimum": all('test "${XCODE_VERSION%%.*}" -ge 26' in workflow for workflow in (build_workflow, checks_workflow)),
-            "build_and_checks_sdk_26_minimum": all('test "${SDK_VERSION%%.*}" -ge 26' in workflow for workflow in (build_workflow, checks_workflow)),
+            "build_xcode_26_minimum": 'test "${XCODE_VERSION%%.*}" -ge 26' in build_workflow,
+            "build_sdk_26_minimum": 'test "${SDK_VERSION%%.*}" -ge 26' in build_workflow,
             "release_xcode_16_minimum": 'test "${XCODE_VERSION%%.*}" -ge 16' in release_workflow,
             "release_sdk_15_exact": 'test "${SDK_VERSION%%.*}" -eq 15' in release_workflow,
             "release_compatibility_sdk_15_exact": 'test "${SDK_VERSION%%.*}" -eq 15' in compatibility_workflow,
@@ -585,7 +585,7 @@ def main() -> int:
         and 'set(FOVELLE_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")'
         in source["CMakeLists.txt"]
         and "project(Fovelle VERSION ${FOVELLE_VERSION}" in source["CMakeLists.txt"]
-        and "VERSION = $$cat($$VERSION_FILE, lines)" in source["qView.pro"]
+        and "VERSION_STRING=\\\"${PROJECT_VERSION}\\\"" in source["cmake/Components.cmake"]
         and "QStringLiteral(VERSION_STRING)" in test_source
     )
     apng_fixture_contract = contains_all(
@@ -599,7 +599,7 @@ def main() -> int:
         {
             "version_contract": version_contract,
             "apng_fixture_contract": apng_fixture_contract,
-            "old_version_absent": "0.1.0" not in source["CMakeLists.txt"] + source["qView.pro"] + test_source,
+            "old_version_absent": "0.1.0" not in source["CMakeLists.txt"] + source["cmake/Components.cmake"] + test_source,
         },
         f"the released version is read from VERSION ({project_version}) and APNG tests have a hermetic fallback instead of requiring a developer-machine path",
     )
@@ -882,8 +882,8 @@ def main() -> int:
     release_contract = contains_all(
         release_workflow + release_script,
         (
-            'CMAKE_OSX_ARCHITECTURES="x86_64;arm64"',
-            "macOS-universal.zip",
+            'CMAKE_OSX_ARCHITECTURES=arm64',
+            "macOS-arm64.dmg",
             "macdeployqt",
             "security import",
             "-A",
@@ -900,7 +900,7 @@ def main() -> int:
             "xcrun notarytool submit",
             'python3 "$RELEASE_ROOT/dist/scripts/stapler-with-retry.py" staple',
             "spctl --assess --type execute",
-            "lipo -archs",
+            "--thin-arm64",
         ),
     )
     add_check(
@@ -910,7 +910,7 @@ def main() -> int:
         and release_syntax.returncode == 0
         and "codesign --sign -" not in release_script,
         {
-            "universal_architecture": 'CMAKE_OSX_ARCHITECTURES="x86_64;arm64"' in release_workflow and "lipo -archs" in release_script,
+            "arm64_architecture": 'CMAKE_OSX_ARCHITECTURES=arm64' in release_workflow and "--thin-arm64" in release_script,
             "dependency_deployment": "macdeployqt" in release_script,
             "developer_id_signing": "Developer ID Application:" in release_script and "codesign --sign -" not in release_script,
             "ephemeral_keychain_access": "-A" in release_script and '--keychain "$KEYCHAIN_PATH"' in release_script,
@@ -922,7 +922,7 @@ def main() -> int:
             "notarization_and_gatekeeper": all(marker in release_script for marker in ("xcrun notarytool submit", 'python3 "$RELEASE_ROOT/dist/scripts/stapler-with-retry.py" staple', "spctl --assess --type execute")),
             "shell_syntax_return_code": release_syntax.returncode,
         },
-        "the Release workflow has a syntactically valid Universal build and signed/notarized artifact verification path",
+        "the Release workflow has a syntactically valid arm64 build and signed/notarized artifact verification path",
     )
 
     timeout_contract = contains_all(
@@ -930,10 +930,10 @@ def main() -> int:
         (
             'NOTARIZATION_TIMEOUT="${NOTARIZATION_TIMEOUT:-30m}"',
             "validate_notarization_timeout",
-            'if ! xcrun notarytool submit',
+            'xcrun notarytool submit "$1"',
             '--timeout "$NOTARIZATION_TIMEOUT"',
             "--verbose",
-            "no release artifact was created",
+            "--verbose || fail \"Apple notarization failed",
             "timeout-minutes: 90",
             'NOTARIZATION_TIMEOUT: "30m"',
         ),
@@ -946,7 +946,7 @@ def main() -> int:
             "finite_notarization_timeout": 'NOTARIZATION_TIMEOUT="${NOTARIZATION_TIMEOUT:-30m}"' in release_script and '--timeout "$NOTARIZATION_TIMEOUT"' in release_script,
             "duration_validation": "validate_notarization_timeout" in release_script,
             "observable_notary_output": "--verbose" in release_script,
-            "fail_closed_timeout": "no release artifact was created" in release_script,
+            "fail_closed_timeout": "--verbose || fail \"Apple notarization failed" in release_script,
             "workflow_step_timeout": "timeout-minutes: 90" in release_workflow,
             "workflow_notarization_timeout": 'NOTARIZATION_TIMEOUT: "30m"' in release_workflow,
             "shell_syntax_return_code": release_syntax.returncode,

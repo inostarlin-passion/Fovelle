@@ -14,10 +14,6 @@ function(fovelle_add_libpng)
     set(PNG_FRAMEWORK OFF)
     set(PNG_STATIC ON)
     set(PNG_TESTS OFF)
-    # Upstream chooses SIMD sources using a single target architecture.
-    if(CMAKE_OSX_ARCHITECTURES MATCHES ";")
-        set(PNG_HARDWARE_OPTIMIZATIONS OFF)
-    endif()
     set(PNG_TOOLS OFF)
     set(SKIP_INSTALL_ALL ON)
     # Inherited from the app directory; only Fovelle's Qt sources need them.
@@ -40,11 +36,7 @@ FetchContent_Declare(fovelle_libwebp
     ${fovelle_webp_exclusion}
     URL https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz
     URL_HASH SHA256=e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564
-    TLS_VERIFY ON
-    # Backport the per-architecture SIMD probes so Universal builds keep SSE2 on x86_64.
-    PATCH_COMMAND ${CMAKE_COMMAND}
-        "-DWEBP_PATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/patches/libwebp-1.6.0-macos-universal.patch"
-        -P "${CMAKE_CURRENT_LIST_DIR}/PatchLibwebp.cmake")
+    TLS_VERIFY ON)
 
 function(fovelle_add_libwebp)
     set(BUILD_SHARED_LIBS OFF)

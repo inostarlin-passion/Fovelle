@@ -23,10 +23,8 @@ class DockContract(unittest.TestCase):
         cmake = (ROOT / "CMakeLists.txt").read_text()
         self.assertIn("Qt${QT_VERSION_MAJOR}::QOffscreenIntegrationPlugin", cmake)
         self.assertIn('$<TARGET_BUNDLE_DIR:${PROJECT_NAME}>/Contents/PlugIns/platforms', cmake)
-        qmake = (ROOT / "qView.pro").read_text()
-        self.assertIn("QT_INSTALL_PLUGINS", qmake)
-        self.assertIn("offscreen_platform.path = Contents/PlugIns/platforms", qmake)
-        self.assertIn("QMAKE_BUNDLE_DATA += offscreen_platform", qmake)
+        self.assertIn('ditto --arch arm64 "$<TARGET_FILE:${offscreen_platform}>" "${platform_plugins}/libqoffscreen.dylib"', cmake)
+        self.assertIn("Fovelle.app/Contents/PlugIns/platforms/libqoffscreen.dylib", cmake)
         verifier = (ROOT / "dist/scripts/verify-macos-bundle.py").read_text()
         for plugin in ("libqcocoa.dylib", "libqoffscreen.dylib"):
             self.assertIn(plugin, verifier)

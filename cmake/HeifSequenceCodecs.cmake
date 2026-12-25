@@ -35,11 +35,6 @@ function(fovelle_build_heif_sequence_codecs)
     set(ENABLE_TESTS OFF CACHE BOOL "" FORCE)
     set(ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(CONFIG_AV1_ENCODER 0 CACHE STRING "" FORCE)
-    if(CMAKE_OSX_ARCHITECTURES MATCHES ";")
-        # A single AOM configure cannot emit different assembly for two slices.
-        set(AOM_TARGET_CPU generic CACHE STRING "" FORCE)
-        set(ENABLE_SIMD OFF)
-    endif()
     FetchContent_MakeAvailable(fovelle_aom)
 
     set(ENABLE_DECODER OFF) # libde265's command-line executable

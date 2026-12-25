@@ -59,20 +59,82 @@ class ReleaseTests(unittest.TestCase):
     def test_only_previous_install_uses_the_upgrade_baseline(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            candidate = root / 'Fovelle-v1.5.3-macOS-universal.dmg'
+            candidate = root / 'Fovelle-v1.7.0-macOS-arm64.dmg'
             candidate.write_bytes(b'candidate')
             output = root / 'evidence'
             with mock.patch.object(installation, 'prior_asset',
-                                   return_value=('v1.5.2', 'Fovelle-v1.5.2-macOS-universal.dmg')), \
+                                   return_value=('v1.6.0', 'Fovelle-v1.6.0-macOS-universal.dmg')), \
                     mock.patch.object(installation, 'urlopen', return_value=io.BytesIO(b'previous')), \
                     mock.patch.object(installation, 'install', side_effect=lambda image, app, **kw: app.mkdir()), \
-                    mock.patch.object(installation, 'run'), \
+                    mock.patch.object(installation, 'run') as run, \
                     mock.patch.object(installation, 'app_info', return_value='io.example.Fovelle'), \
                     mock.patch.object(installation, 'smoke') as smoke:
-                installation.accept(candidate, 'v1.5.3', root / 'appcast.xml', output, 'org/repo')
+                installation.accept(candidate, 'v1.7.0', root / 'appcast.xml', output, 'org/repo')
+            reports = [call.args[-1].name for call in run.call_args_list
+                       if call.args[0] == sys.executable and call.args[1].name == 'verify-release-artifact.py']
+            self.assertEqual(reports, ['architecture.json', 'replacement-architecture.json'])
             self.assertEqual([(call.args[1].name, call.kwargs) for call in smoke.call_args_list],
                              [('fresh-install', {}), ('previous-release', {'upgrade_baseline': True}),
                               ('replaced-install', {})])
+
+    def test_previous_assets_follow_the_migration(self):
+        releases = []
+        for tag, suffix, candidate in [('v1.5.2', 'universal.zip', 'v1.6.0'),
+                                       ('v1.6.0', 'universal.dmg', 'v1.7.0'),
+                                       ('v1.7.0', 'arm64.dmg', 'v1.8.0')]:
+            name = f'Fovelle-{tag}-macOS-{suffix}'
+            releases.append(dict(tag_name=tag, draft=False, prerelease=False, assets=[dict(name=name)]))
+            with mock.patch.object(installation.subprocess, 'check_output', return_value=json.dumps([releases])):
+                self.assertEqual(installation.prior_asset('org/repo', candidate), (tag, name))
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS CMake configuration required')
+    def test_configuration_rejects_unsupported_targets(self):
+        arch_error = 'Fovelle requires CMAKE_OSX_ARCHITECTURES=arm64'
+        cases = [(['-DCMAKE_OSX_ARCHITECTURES=' + value], {}, arch_error)
+                 for value in ('x86_64', 'x86_64;arm64', 'arm64;x86_64', 'arm64e', 'arm64;arm64', '')]
+        cases.append(([], {'CMAKE_OSX_ARCHITECTURES': 'x86_64'}, arch_error))
+        cases.extend((['-DCMAKE_SYSTEM_NAME=' + name], {}, 'Fovelle supports macOS only')
+                     for name in ('Linux', 'Windows', 'iOS'))
+        cases.extend((['-DCMAKE_OSX_DEPLOYMENT_TARGET=' + version], {},
+                      'Fovelle requires CMAKE_OSX_DEPLOYMENT_TARGET=15.0') for version in ('14.0', '26.0'))
+        for flags, environment, reason in cases:
+            with self.subTest(flags=flags, environment=environment), tempfile.TemporaryDirectory() as build:
+                result = subprocess.run(['cmake', '-S', str(ROOT), '-B', build, *flags],
+                                        env={**os.environ, **environment}, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+
+    def test_reject_intel_and_universal_ghostscript_requests(self):
+        for value in ['x86_64', 'x86_64;arm64', 'arm64;x86_64', '']:
+            with tempfile.TemporaryDirectory() as output:
+                result = subprocess.run(['bash', str(ROOT / 'dist/scripts/prepare-ghostscript.sh'),
+                                         '--output', output], text=True, capture_output=True,
+                                        env=dict(os.environ, FOVELLE_GHOSTSCRIPT_ARCHITECTURES=value,
+                                                 FOVELLE_GHOSTSCRIPT='/missing'))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('must be arm64', result.stderr)
+
+    def test_only_dependencies_can_be_thinned(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / 'Qt framework'
+            target.write_bytes(b'fat')
+            target.chmod(0o755)
+            for archs in ['x86_64', 'arm64 x86_64', 'arm64e', '']:
+                with mock.patch.object(subprocess, 'check_output', return_value=archs):
+                    with self.assertRaisesRegex(ValueError, 'Expected only arm64'):
+                        contract.bundle.require_arm64(target)
+            with mock.patch.object(subprocess, 'check_output', return_value='x86_64'):
+                with self.assertRaisesRegex(ValueError, 'Expected only arm64'):
+                    contract.bundle.require_arm64(target, thin=True)
+
+            def fake_lipo(args, check):
+                self.assertEqual(args[:-1], ['lipo', str(target), '-thin', 'arm64', '-output'])
+                Path(args[-1]).write_bytes(b'arm64')
+            with mock.patch.object(subprocess, 'check_output', side_effect=['x86_64 arm64', 'arm64']), \
+                    mock.patch.object(subprocess, 'run', side_effect=fake_lipo):
+                contract.bundle.require_arm64(target, thin=True)
+            self.assertEqual(target.read_bytes(), b'arm64')
+            self.assertTrue(os.access(target, os.X_OK))
 
     def test_unstable_and_mismatched_tags_are_rejected(self):
         for tag in ('v1.3.5', 'v1.3.4-rc.1', 'version', 'v.1.3.4', '1.3.4'):
@@ -90,31 +152,39 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'CFBundleVersion'):
                 identity.validate('v1.3.4', '1.3.4', app=app)
             info.write_bytes(plistlib.dumps({'CFBundleVersion': '1.3.4', 'CFBundleShortVersionString': '1.3.4'}))
-            archive = root / 'Fovelle.dmg'
+            archive = root / 'Fovelle-v1.3.4-macOS-arm64.dmg'
             archive.write_bytes(b'archive fixture')
             feed = root / 'appcast.xml'
-            text = '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><sparkle:version>1.3.4</sparkle:version><enclosure url="https://github.com/inostarlin-passion/Fovelle/releases/download/v1.3.4/Fovelle.dmg" length="15" sparkle:edSignature="fixture"/></item></channel></rss>'
+            text = '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><sparkle:version>1.3.4</sparkle:version><sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion><sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements><enclosure url="https://github.com/inostarlin-passion/Fovelle/releases/download/v1.3.4/Fovelle-v1.3.4-macOS-arm64.dmg" length="15" sparkle:edSignature="fixture"/></item></channel></rss>'
             feed.write_text(text)
             with mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'inostarlin-passion/Fovelle'}):
                 identity.validate('v1.3.4', '1.3.4', app, feed, archive)
-                for bad in (text.replace('>1.3.4<', '>1.3.3<'), text.replace('length="15"', 'length="1"'),
+                hardware = '<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>'
+                minimum = '<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>'
+                for bad in (text.replace('>arm64<', '>x86_64<'),
+                            text.replace(hardware, hardware * 2),
+                            text.replace(minimum, ''), text.replace('>15.0<', '>14.0<'),
+                            text.replace(minimum, minimum * 2),
+                            text.replace(hardware, ''),
+                            text.replace('>1.3.4<', '>1.3.3<'), text.replace('length="15"', 'length="1"'),
                             text.replace('/v1.3.4/', '/v1.3.3/'), text.replace('sparkle:edSignature="fixture"', '')):
                     feed.write_text(bad)
                     with self.assertRaises(ValueError):
                         identity.validate('v1.3.4', '1.3.4', app, feed, archive)
 
     def test_per_slice_versions_and_sdk_are_fail_closed(self):
-        good = 'cmd LC_BUILD_VERSION\n minos 15.0\n sdk 15.5\n'
+        good = 'cmd LC_BUILD_VERSION\n platform 1\n minos 15.0\n sdk 15.5\n'
         contract.validate_slice(good, main=True, minimum='15.0', sdk_major='15')
         contract.validate_slice('cmd LC_VERSION_MIN_MACOSX\n version 10.13\n sdk 14.0',
                                 main=False, minimum='15.0', sdk_major='15')
-        for bad in (good.replace('15.0', '15.0.1'), good.replace('15.0', '26.0'),
+        for bad in (good.replace('platform 1', 'platform 2'), good.replace('platform 1', ''),
+                    good.replace('15.0', '15.0.1'), good.replace('15.0', '26.0'),
                     good.replace('15.5', '26.2'), 'cmd LC_BUILD_VERSION'):
             with self.assertRaises(ValueError):
                 contract.validate_slice(bad, main=True, minimum='15.0', sdk_major='15')
 
     @unittest.skipUnless(shutil.which('xcrun') and shutil.which('lipo'), 'Apple toolchain required')
-    def test_real_universal_file_cannot_hide_an_incompatible_second_slice(self):
+    def test_only_thin_arm64_with_compatible_minos_passes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / 'sample.c'
@@ -142,18 +212,23 @@ class ReleaseTests(unittest.TestCase):
             shutil.copy2(fat, app / 'Contents/MacOS/Fovelle')
             sdk_major = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-version'], text=True).split('.')[0]
             with mock.patch.object(contract.bundle, 'verify'):
+                with self.assertRaisesRegex(ValueError, 'Expected only arm64'):
+                    contract.verify(app, sdk_major=sdk_major)
+                shutil.copy2(root / 'arm64.o', app / 'Contents/MacOS/Fovelle')
                 with self.assertRaisesRegex(ValueError, r'\[arm64\]'):
                     contract.verify(app, sdk_major=sdk_major)
                 subprocess.run(['xcrun', 'clang', '-arch', 'arm64', '-mmacosx-version-min=15.0',
-                                '-c', str(source), '-o', str(root / 'arm64.o')], check=True, capture_output=True)
-                subprocess.run(['lipo', '-create', *objects, '-output', str(app / 'Contents/MacOS/Fovelle')], check=True)
+                                '-dynamiclib', str(source), '-o', str(root / 'arm64.dylib')], check=True, capture_output=True)
+                shutil.copy2(root / 'arm64.dylib', app / 'Contents/MacOS/Fovelle')
                 records = contract.verify(app, sdk_major=sdk_major)
-                self.assertEqual({r['architecture'] for r in records}, {'x86_64', 'arm64'})
-                shutil.copy2(root / 'x86_64.o', app / 'Contents/MacOS/Fovelle')
-                with self.assertRaisesRegex(ValueError, 'non-Universal'):
+                self.assertEqual([r['architecture'] for r in records], ['arm64'])
+                nested = app / 'Contents/helper'
+                shutil.copy2(fat, nested)
+                with self.assertRaisesRegex(ValueError, 'Expected only arm64'):
                     contract.verify(app, sdk_major=sdk_major)
-                records = contract.verify(app, sdk_major=sdk_major, architecture='x86_64')
-                self.assertEqual({r['architecture'] for r in records}, {'x86_64'})
+                shutil.copy2(root / 'x86_64.o', app / 'Contents/MacOS/Fovelle')
+                with self.assertRaisesRegex(ValueError, 'Expected only arm64'):
+                    contract.verify(app, sdk_major=sdk_major)
 
     @unittest.skipUnless(shutil.which('xcrun') and shutil.which('lipo'), 'Apple toolchain required')
     def test_ghostscript_stager_ignores_slice_headers_and_keeps_dylibs(self):
@@ -175,18 +250,24 @@ class ReleaseTests(unittest.TestCase):
             app = root / 'Fovelle.app'
             staged = app / 'Contents/Resources/ghostscript'
             env = dict(os.environ, FOVELLE_GHOSTSCRIPT=str(worker), FOVELLE_GHOSTSCRIPT_FORCE_SOURCE='false',
-                       FOVELLE_GHOSTSCRIPT_DEPLOYMENT_TARGET='15.0', FOVELLE_GHOSTSCRIPT_ARCHITECTURES='x86_64;arm64',
+                       FOVELLE_GHOSTSCRIPT_DEPLOYMENT_TARGET='15.0', FOVELLE_GHOSTSCRIPT_ARCHITECTURES='arm64',
                        TMPDIR=directory)
             subprocess.run(['bash', str(ROOT / 'dist/scripts/prepare-ghostscript.sh'), '--output', str(staged)],
                            env=env, check=True, capture_output=True)
             self.assertEqual({p.name for p in (staged / 'lib').iterdir()}, {library.name})
-            self.assertEqual(set(subprocess.check_output(['lipo', '-archs', str(staged / 'bin/gs')],
-                                                         text=True).split()), {'arm64', 'x86_64'})
-            for arch in ('arm64', 'x86_64'):
-                deps = subprocess.check_output(['otool', '-arch', arch, '-L', str(staged / 'bin/gs')], text=True)
-                self.assertIn('@loader_path/../lib/libfixture.dylib', deps)
-                self.assertNotIn(str(library), deps)
-
+            for binary in [staged / 'bin/gs', staged / 'lib' / library.name]:
+                contract.bundle.require_arm64(binary)
+            deps = subprocess.check_output(['otool', '-L', str(staged / 'bin/gs')], text=True)
+            self.assertIn('@loader_path/../lib/libfixture.dylib', deps)
+            self.assertNotIn(str(library), deps)
+            # The input remains untouched. Staging may thin it, validation must reject it.
+            with self.assertRaisesRegex(ValueError, 'Expected only arm64'):
+                contract.bundle.require_arm64(worker)
+            copy = root / 'deployed'
+            shutil.copy2(worker, copy)
+            contract.bundle.require_arm64(copy, thin=True)
+            contract.bundle.require_arm64(copy)
+            self.assertTrue(os.access(staged / 'bin/gs', os.X_OK))
             shutil.copy2(staged / 'bin/gs', staged / 'lib/gs')
             with self.assertRaisesRegex(ValueError, 'Duplicate Ghostscript'):
                 contract.verify(app)
@@ -234,7 +315,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(publish_job['needs'], 'verify-install')
         self.assertEqual(release['jobs']['verify-install']['needs'], 'release')
         publish = next(s for s in publish_job['steps'] if s.get('uses', '').startswith('softprops/'))
-        self.assertIn('-macOS-universal.dmg', publish['with']['files'])
+        self.assertIn('-macOS-arm64.dmg', publish['with']['files'])
         self.assertEqual(publish['with']['prerelease'], 'false')
         self.assertTrue(any('validate-release.py' in s.get('run', '') for s in steps))
         config = next(s for s in steps if s.get('name') == 'Configure')['run']

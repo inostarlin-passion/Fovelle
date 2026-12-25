@@ -1586,9 +1586,6 @@ void MainWindow::settingsUpdated()
     // checkerboardbackground
     checkerboardBackground = settingsManager.getBoolean("checkerboardbackground");
 
-    // menubarenabled
-    menuBarEnabled = settingsManager.getBoolean("menubarenabled");
-
     // The application theme is installed by QVApplication before this
     // window exists. Avoid promoting the hidden window to a native Cocoa peer
     // during construction; showEvent applies the titlebar state once the peer

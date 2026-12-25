@@ -1,10 +1,8 @@
 #include "imagedecoding.h"
 #include <limits>
 #include <mutex>
-#ifdef Q_OS_MACOS
-#  include <dispatch/dispatch.h>
-#  include <sys/sysctl.h>
-#endif
+#include <dispatch/dispatch.h>
+#include <sys/sysctl.h>
 
 namespace ImageDecoding {
 Reader::Reader(const QString &path, Orientation orientation) : reader(path)
@@ -74,7 +72,6 @@ struct ImageBudget
 
     ImageBudget()
     {
-#ifdef Q_OS_MACOS
         quint64 physical = 0;
         size_t length = sizeof(physical);
         if (sysctlbyname("hw.memsize", &physical, &length, nullptr, 0) == 0)
@@ -95,13 +92,10 @@ struct ImageBudget
             pressureSource = source;
             dispatch_resume(source);
         }
-#endif
     }
 
     quint64 headroom() const { return pressured || used >= limit ? 0 : limit - used; }
-#ifdef Q_OS_MACOS
     dispatch_source_t pressureSource = nullptr;
-#endif
 };
 
 ImageBudget &imageBudget()

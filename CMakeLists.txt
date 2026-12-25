@@ -1,12 +1,23 @@
 cmake_minimum_required(VERSION 3.16)
 
-# Keep the minimum runnable system explicit and deterministic. Release jobs
-# pass the same value explicitly, while local builds and older build trees get
-# a safe default without preventing an intentional caller override.
-if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING
-        "Minimum macOS version supported by Fovelle" FORCE)
-endif()
+# Configure the compiler and every target for our single supported macOS ABI.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum macOS version")
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Fovelle target architecture")
+
+function(fovelle_check_target)
+    if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" OR
+       (DEFINED CMAKE_SYSTEM_NAME AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
+        message(FATAL_ERROR "Fovelle supports macOS only.")
+    endif()
+    if(NOT "${CMAKE_OSX_ARCHITECTURES}" STREQUAL "arm64" OR
+       (DEFINED ENV{CMAKE_OSX_ARCHITECTURES} AND NOT "$ENV{CMAKE_OSX_ARCHITECTURES}" STREQUAL "arm64"))
+        message(FATAL_ERROR "Fovelle requires CMAKE_OSX_ARCHITECTURES=arm64. Use a fresh build directory.")
+    endif()
+    if(NOT "${CMAKE_OSX_DEPLOYMENT_TARGET}" STREQUAL "15.0")
+        message(FATAL_ERROR "Fovelle requires CMAKE_OSX_DEPLOYMENT_TARGET=15.0.")
+    endif()
+endfunction()
+fovelle_check_target()
 
 set(FOVELLE_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 if(NOT EXISTS "${FOVELLE_VERSION_FILE}")
@@ -22,10 +33,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${FOVELLE_VERSION_FILE}")
 
 project(Fovelle VERSION ${FOVELLE_VERSION} LANGUAGES CXX OBJCXX)
-
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    message(FATAL_ERROR "Fovelle supports macOS only.")
-endif()
+# A toolchain file may change the target during language initialization.
+fovelle_check_target()
 
 # Ninja and Makefiles are single-configuration generators. A build without an
 # explicit configuration must still produce a shippable, optimized app; an
@@ -89,7 +98,7 @@ set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     BYPRODUCTS "${bundle_output}/Fovelle.app/Contents/PlugIns/platforms/libqoffscreen.dylib"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${platform_plugins}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${offscreen_platform}>" "${platform_plugins}"
+    COMMAND /usr/bin/ditto --arch arm64 "$<TARGET_FILE:${offscreen_platform}>" "${platform_plugins}/libqoffscreen.dylib"
     VERBATIM)
 
 set(MACOSX_BUNDLE_ICON_FILE "qView.icns")
@@ -149,6 +158,51 @@ if(FOVELLE_BUILD_TRANSLATIONS)
     # English-only bundle, while the settings dialog enumerates only embedded
     # .qm resources. Treat catalogs as a required release input instead.
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS LinguistTools)
+    # Keep the extraction template out of the shipped languages. Work on a copy
+    # so a review can preserve the additional keys checked by ui_catalog_audit.py.
+    # Explicit paths include Objective-C++ messages missed by directory scans.
+    file(GLOB translation_inputs CONFIGURE_DEPENDS
+        "${PROJECT_SOURCE_DIR}/src/*.cpp" "${PROJECT_SOURCE_DIR}/src/*.h"
+        "${PROJECT_SOURCE_DIR}/src/*.mm" "${PROJECT_SOURCE_DIR}/src/*.ui")
+    add_custom_target(fovelle_translation_template
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/i18n/template.ts"
+            "${CMAKE_CURRENT_BINARY_DIR}/template.ts"
+        COMMAND Qt${QT_VERSION_MAJOR}::lupdate ${translation_inputs}
+            -locations none -ts "${CMAKE_CURRENT_BINARY_DIR}/template.ts"
+        VERBATIM)
+
+    # SettingsManager loads Qt's own translations separately from the app.
+    # Query only the selected Qt installation. Some distributions omit catalogs.
+    set(FOVELLE_QT_TRANSLATIONS_DIR "" CACHE PATH "Override Qt's translation directory")
+    set(qt_catalog_dir "${FOVELLE_QT_TRANSLATIONS_DIR}")
+    if(NOT qt_catalog_dir AND TARGET Qt${QT_VERSION_MAJOR}::qmake)
+        get_target_property(qt_query_tool Qt${QT_VERSION_MAJOR}::qmake LOCATION)
+        execute_process(COMMAND "${qt_query_tool}" -query QT_INSTALL_TRANSLATIONS
+            OUTPUT_VARIABLE qt_catalog_dir OUTPUT_STRIP_TRAILING_WHITESPACE
+            RESULT_VARIABLE query_result)
+        if(NOT query_result STREQUAL "0")
+            set(qt_catalog_dir "")
+        endif()
+    endif()
+    set(qtbase_entries "")
+    foreach(locale IN ITEMS de es fr ja ko ru zh_CN)
+        set(name "qtbase_${locale}.qm")
+        if(qt_catalog_dir AND EXISTS "${qt_catalog_dir}/${name}")
+            string(REPLACE "&" "&amp;" path "${qt_catalog_dir}/${name}")
+            string(REPLACE "<" "&lt;" path "${path}")
+            string(REPLACE ">" "&gt;" path "${path}")
+            string(APPEND qtbase_entries "    <file alias=\"${name}\">${path}</file>\n")
+        endif()
+    endforeach()
+    if(qtbase_entries)
+        set(qtbase_qrc "${CMAKE_CURRENT_BINARY_DIR}/Fovelle_qtbase.qrc")
+        file(WRITE "${qtbase_qrc}"
+            "<RCC>\n  <qresource prefix=\"/qt-translations\">\n${qtbase_entries}  </qresource>\n</RCC>\n")
+        target_sources(${PROJECT_NAME} PRIVATE "${qtbase_qrc}")
+    else()
+        message(WARNING "No Qt base catalogs found. Set FOVELLE_QT_TRANSLATIONS_DIR to provide them.")
+    endif()
+
     set(FOVELLE_TRANSLATIONS
         "${CMAKE_CURRENT_SOURCE_DIR}/i18n/qview_es.ts"
         "${CMAKE_CURRENT_SOURCE_DIR}/i18n/qview_ja.ts"

@@ -27,6 +27,10 @@ def validate(tag, version, app=None, appcast=None, archive=None):
         if len(items) != 1:
             raise ValueError('Release appcast must contain exactly one update')
         item = items[0]
+        for field, expected in [('hardwareRequirements', 'arm64'), ('minimumSystemVersion', '15.0')]:
+            elements = item.findall(SPARKLE + field)
+            if len(elements) != 1 or elements[0].text != expected or len(elements[0]):
+                raise ValueError(f'Appcast must specify exactly one {field} of {expected}')
         enclosure = item.find('enclosure')
         if item.findtext(SPARKLE + 'version') != version:
             raise ValueError('Appcast version does not match VERSION')
@@ -34,6 +38,8 @@ def validate(tag, version, app=None, appcast=None, archive=None):
             raise ValueError('Appcast must contain a signed enclosure')
         if not archive:
             raise ValueError('Archive is required to validate the appcast')
+        if Path(archive).name != f'Fovelle-{tag}-macOS-arm64.dmg':
+            raise ValueError('Appcast must point to the arm64 DMG for this tag')
         repository = os.environ.get('GITHUB_REPOSITORY', 'inostarlin-passion/Fovelle')
         expected = f'https://github.com/{repository}/releases/download/{tag}/{Path(archive).name}'
         if enclosure.get('url') != expected or enclosure.get('length') != str(Path(archive).stat().st_size):

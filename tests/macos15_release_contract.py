@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -44,12 +45,14 @@ def macho_records(app: Path) -> list[dict]:
         file_result = run("file", "-b", str(candidate))
         if "Mach-O" not in file_result.stdout:
             continue
-        load_commands = run("otool", "-l", str(candidate))
+        archs = run("lipo", "-archs", str(candidate))
+        load_commands = run("otool", "-arch", "arm64", "-l", str(candidate))
         minos_match = re.search(r"^\s*minos\s+(\S+)", load_commands.stdout, re.MULTILINE)
         sdk_match = re.search(r"^\s*sdk\s+(\S+)", load_commands.stdout, re.MULTILINE)
         records.append(
             {
                 "path": str(candidate),
+                "architectures": archs.stdout.split() if archs.returncode == 0 else [],
                 "min_os": minos_match.group(1) if minos_match else None,
                 "sdk": sdk_match.group(1) if sdk_match else None,
                 "otool_return_code": load_commands.returncode,
@@ -81,7 +84,9 @@ def validate_app(
             {
                 "path": record["path"],
                 "min_os": record["min_os"],
-                "compatible_with_target": version >= (0, 0) and version <= expected_version,
+                "architectures": record["architectures"],
+                "compatible_with_target": record["architectures"] == ["arm64"]
+                and (0, 0) <= version <= expected_version,
             }
         )
     main_sdk = (main or {}).get("sdk")
@@ -123,7 +128,11 @@ def install_extract_and_launch(app: Path, output_directory: Path) -> dict:
         macdeployqt = shutil.which("macdeployqt")
         deploy_result = None
         if macdeployqt and copy_result.returncode == 0:
-            deploy_result = run(macdeployqt, str(installed_app), "-always-overwrite", timeout=180)
+            deploy_result = run(macdeployqt, str(installed_app), "-always-overwrite", "-no-codesign", timeout=180)
+            if deploy_result.returncode == 0:
+                verifier = Path(__file__).resolve().parents[1] / "dist/scripts/verify-macos-bundle.py"
+                subprocess.run([sys.executable, verifier, installed_app, "--thin-arm64", "--sanitize",
+                                "--sign-adhoc"], check=True)
         zip_path = root / "Fovelle-macOS15-smoke.zip"
         zip_result = run(
             "ditto", "-c", "-k", "--sequesterRsrc", "--keepParent",

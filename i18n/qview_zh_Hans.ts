@@ -104,11 +104,6 @@
         <translation>退出</translation>
     </message>
     <message>
-        <source>Exit</source>
-        <extracomment>The quit action is called &quot;Exit&quot; on windows</extracomment>
-        <translation>退出</translation>
-    </message>
-    <message>
         <source>New Window</source>
         <translation>新窗口</translation>
     </message>
@@ -132,15 +127,6 @@
         <source>Close All</source>
         <extracomment>Close all windows, that is</extracomment>
         <translation>关闭所有窗口</translation>
-    </message>
-    <message>
-        <source>Open Containing &amp;Folder</source>
-        <translation>打开所在文件夹</translation>
-    </message>
-    <message>
-        <source>Show in E&amp;xplorer</source>
-        <extracomment>Open containing folder on windows</extracomment>
-        <translation>在资源管理器中显示</translation>
     </message>
     <message>
         <source>Show in &amp;Finder</source>
@@ -304,22 +290,8 @@
         <translation>开始放映幻灯片</translation>
     </message>
     <message>
-        <source>&amp;Settings</source>
-        <extracomment>This is for the options dialog on windows</extracomment>
-        <translation>设置</translation>
-    </message>
-    <message>
-        <source>Preference&amp;s...</source>
-        <extracomment>This is for the options dialog on older mac versions</extracomment>
-        <translation>偏好设置...</translation>
-    </message>
-    <message>
         <source>Setting&amp;s...</source>
         <translation>设置...</translation>
-    </message>
-    <message>
-        <source>&amp;About</source>
-        <translation>关于</translation>
     </message>
     <message>
         <source>&amp;About Fovelle</source>
@@ -334,16 +306,6 @@
         <source>Clear &amp;Menu</source>
         <extracomment>This is for clearing the recents menu</extracomment>
         <translation>清除菜单</translation>
-    </message>
-    <message>
-        <source>Other Application...</source>
-        <extracomment>Open with other program for unix non-mac</extracomment>
-        <translation>其他应用...</translation>
-    </message>
-    <message>
-        <source>Choose another app</source>
-        <extracomment>Open with other program for windows</extracomment>
-        <translation>选择其他应用</translation>
     </message>
     <message>
         <source>Other...</source>
@@ -471,10 +433,6 @@ No write permission or file is read-only.</source>
         <translation>您确定要永久删除 %1 吗？此操作无法撤销。</translation>
     </message>
     <message>
-        <source>Are you sure you want to move %1 to the Recycle Bin?</source>
-        <translation>确定将 %1 移至回收站？</translation>
-    </message>
-    <message>
         <source>Are you sure you want to move %1 to the Trash?</source>
         <translation>确定将 %1 移至废纸篓？</translation>
     </message>
@@ -588,14 +546,6 @@ No write permission or file is read-only.</source>
     <message>
         <source>Open With...</source>
         <translation>打开方式...</translation>
-    </message>
-    <message>
-        <source>Programs (*.exe *.pif *.com *.bat *.cmd)</source>
-        <translation>程序(*.exe *.pif *.com *.bat *.cmd)</translation>
-    </message>
-    <message>
-        <source>All Files (*)</source>
-        <translation>所有文件(*)</translation>
     </message>
 </context>
 <context>
@@ -1205,10 +1155,6 @@ No write permission or file is read-only.</source>
         <translation>最大尺寸:</translation>
     </message>
     <message>
-        <source>Show menubar</source>
-        <translation>显示菜单栏</translation>
-    </message>
-    <message>
         <source>Choose whether or not to display the titlebar text while in fullscreen</source>
         <translation>选择是否在全屏显示时展示标题栏</translation>
     </message>
@@ -1448,10 +1394,6 @@ No write permission or file is read-only.</source>
     <message>
         <source>Enabled</source>
         <translation>已启用</translation>
-    </message>
-    <message>
-        <source>Preferences</source>
-        <translation>偏好设置</translation>
     </message>
     <message>
         <source>%1 + Double Click:</source>
@@ -1980,14 +1922,6 @@ Check the file name for invalid characters.</source>
         <translation>重新加载文件</translation>
     </message>
     <message>
-        <source>Open Containing Folder</source>
-        <translation>打开所在文件夹</translation>
-    </message>
-    <message>
-        <source>Show in Explorer</source>
-        <translation>在资源管理器中显示</translation>
-    </message>
-    <message>
         <source>Show in Finder</source>
         <translation>在 Finder 中显示</translation>
     </message>
@@ -2152,10 +2086,6 @@ Check the file name for invalid characters.</source>
         <translation>设置</translation>
     </message>
     <message>
-        <source>Preferences</source>
-        <translation>偏好设置</translation>
-    </message>
-    <message>
         <source>New Window</source>
         <translation>新窗口</translation>
     </message>
@@ -2169,10 +2099,6 @@ Check the file name for invalid characters.</source>
     </message>
     <message>
         <source>Quit</source>
-        <translation>退出</translation>
-    </message>
-    <message>
-        <source>Exit</source>
         <translation>退出</translation>
     </message>
     <message>

@@ -360,7 +360,6 @@ private:
 
     QColor customBackgroundColor;
     bool checkerboardBackground{ false };
-    bool menuBarEnabled{ false };
 
     QJsonObject sessionStateToLoad;
     bool justLaunchedWithImage{ false };

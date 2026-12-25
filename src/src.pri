@@ -32,7 +32,7 @@ SOURCES += \
     $$PWD/updatechecker.cpp \
     $$PWD/nativedialogs.cpp
 
-macx:SOURCES += \
+SOURCES += \
     $$PWD/axrpreview.mm \
     $$PWD/cocoahdr.mm \
     $$PWD/cocoaimagedecoder.mm \
@@ -43,11 +43,9 @@ macx:SOURCES += \
     $$PWD/heifsequence.mm \
     $$PWD/rawpreview.mm
 
-macx {
-    FOVELLE_HEIF_CODEC_PRI = $$(FOVELLE_HEIF_CODEC_PRI)
-    isEmpty(FOVELLE_HEIF_CODEC_PRI): FOVELLE_HEIF_CODEC_PRI = $$clean_path($$PWD/../build/FovelleHeifCodecs-Release.pri)
-    !include($$FOVELLE_HEIF_CODEC_PRI): error("Build the CMake heif target first and set FOVELLE_HEIF_CODEC_PRI to the generated codec include file.")
-}
+FOVELLE_HEIF_CODEC_PRI = $$(FOVELLE_HEIF_CODEC_PRI)
+isEmpty(FOVELLE_HEIF_CODEC_PRI): FOVELLE_HEIF_CODEC_PRI = $$clean_path($$PWD/../build/FovelleHeifCodecs-Release.pri)
+!include($$FOVELLE_HEIF_CODEC_PRI): error("Build the CMake heif target first and set FOVELLE_HEIF_CODEC_PRI to the generated codec include file.")
 
 HEADERS += \
     $$PWD/mainwindow.h \
@@ -84,7 +82,7 @@ HEADERS += \
     $$PWD/updatechecker.h \
     $$PWD/nativedialogs.h
 
-macx:HEADERS += $$PWD/qvcocoafunctions.h
+HEADERS += $$PWD/qvcocoafunctions.h
 
 FORMS += \
     $$PWD/mainwindow.ui \
@@ -93,7 +91,7 @@ FORMS += \
     $$PWD/qvinfodialog.ui \
     $$PWD/qvshortcutdialog.ui
 
-macx:include($$PWD/../dist/mac/sparkle.pri)
+include($$PWD/../dist/mac/sparkle.pri)
 
 CONFIG += link_pkgconfig
 PKGCONFIG += libpng libwebp libwebpdemux libwebpmux libraw_r

@@ -12,12 +12,6 @@ require_env() {
     [[ -n "${!name:-}" ]] || fail "required environment variable is missing: $name"
 }
 
-has_architecture() {
-    local architectures="$1"
-    local expected="$2"
-    [[ " $architectures " == *" $expected "* ]]
-}
-
 is_macho() {
     file -b "$1" | grep -q "Mach-O"
 }
@@ -45,7 +39,7 @@ version_is_at_most() {
 }
 
 APP_PATH="${RELEASE_APP_PATH:-build/Fovelle.app}"
-RELEASE_DMG_PATH="${RELEASE_DMG_PATH:-Fovelle-${GITHUB_REF_NAME:-local}-macOS-universal.dmg}"
+RELEASE_DMG_PATH="${RELEASE_DMG_PATH:-Fovelle-${GITHUB_REF_NAME:-local}-macOS-arm64.dmg}"
 RELEASE_DRY_RUN="${RELEASE_DRY_RUN:-false}"
 NOTARIZATION_TIMEOUT="${NOTARIZATION_TIMEOUT:-30m}"
 EXPECTED_MACOS_DEPLOYMENT_TARGET="${FOVELLE_EXPECTED_MACOS_DEPLOYMENT_TARGET:-15.0}"
@@ -72,7 +66,7 @@ if [[ "${RELEASE_VALIDATE_VERSION_ONLY:-false}" == "true" ]]; then
 fi
 
 if [[ "$RELEASE_DRY_RUN" == "true" ]]; then
-    echo "DRY_RUN: macdeployqt -> Developer ID Application signing -> notarization -> stapling -> app ticket -> UDZO DMG -> Developer ID signing -> notarization -> DMG ticket -> Gatekeeper verification"
+    echo "DRY_RUN: macdeployqt -> arm64 dependency thinning and verification -> Developer ID Application signing -> notarization -> stapling -> app ticket -> UDZO DMG -> Developer ID signing -> notarization -> DMG ticket -> Gatekeeper verification"
     echo "DRY_RUN_APP_PATH: $APP_PATH"
     echo "DRY_RUN_RELEASE_DMG_PATH: $RELEASE_DMG_PATH"
     echo "DRY_RUN_NOTARIZATION_TIMEOUT: $NOTARIZATION_TIMEOUT"
@@ -119,17 +113,17 @@ done
 echo "Deploying Qt and plugin dependencies with $MACDEPLOYQT"
 "$MACDEPLOYQT" "$APP_PATH" -always-overwrite -no-codesign
 
-echo "Staging a macOS ${EXPECTED_MACOS_DEPLOYMENT_TARGET}-compatible universal Ghostscript runtime from source"
+echo "Staging a macOS ${EXPECTED_MACOS_DEPLOYMENT_TARGET}-compatible arm64 Ghostscript runtime from source"
 FOVELLE_GHOSTSCRIPT_FORCE_SOURCE=true \
 FOVELLE_GHOSTSCRIPT_DEPLOYMENT_TARGET="$EXPECTED_MACOS_DEPLOYMENT_TARGET" \
-FOVELLE_GHOSTSCRIPT_ARCHITECTURES="x86_64;arm64" \
+FOVELLE_GHOSTSCRIPT_ARCHITECTURES="arm64" \
     bash "$RELEASE_ROOT/dist/scripts/prepare-ghostscript.sh" \
     --output "$APP_PATH/Contents/Resources/ghostscript"
 xattr -cr "$APP_PATH"
 
 assert_macos_deployment_target() {
     # Includes LSMinimumSystemVersion, every otool -l architecture slice,
-    # Universal dependencies, bundle versions and deployed dependency resolution.
+    # arm64-only dependencies, bundle versions and deployed dependency resolution.
     python3 "$RELEASE_ROOT/dist/scripts/verify-release-artifact.py" "$1" \
         --minimum "$EXPECTED_MACOS_DEPLOYMENT_TARGET" \
         --sdk-major "${EXPECTED_MACOS_DEPLOYMENT_TARGET%%.*}" \
@@ -138,31 +132,8 @@ assert_macos_deployment_target() {
 }
 
 # Normalize install IDs/rpaths before any signatures are produced.
-python3 "$RELEASE_ROOT/dist/scripts/verify-macos-bundle.py" "$APP_PATH" --sanitize
+python3 "$RELEASE_ROOT/dist/scripts/verify-macos-bundle.py" "$APP_PATH" --thin-arm64 --sanitize
 assert_macos_deployment_target "$APP_PATH"
-
-assert_universal_app() {
-    local app_path="$1"
-    local candidate
-    local architectures
-    local macho_count=0
-
-    while IFS= read -r -d '' candidate; do
-        if ! is_macho "$candidate"; then
-            continue
-        fi
-        architectures="$(lipo -archs "$candidate")"
-        if ! has_architecture "$architectures" "arm64" || ! has_architecture "$architectures" "x86_64"; then
-            fail "non-Universal Mach-O in app: $candidate ($architectures)"
-        fi
-        macho_count=$((macho_count + 1))
-    done < <(find "$app_path/Contents" -type f -print0)
-
-    ((macho_count > 0)) || fail "no Mach-O files were found in app: $app_path"
-    echo "Universal architecture verified for $macho_count Mach-O files"
-}
-
-assert_universal_app "$APP_PATH"
 
 # PRs exercise the same deployment, DMG, copied-app and smoke path without secrets.
 if [[ "$RELEASE_UNSIGNED" == "true" ]]; then
@@ -302,7 +273,6 @@ python3 "$RELEASE_ROOT/dist/scripts/stapler-with-retry.py" staple "$CANDIDATE"
 mkdir -p "$VERIFY_ROOT"
 VERIFIED_APP="$VERIFY_ROOT/$(basename "$APP_PATH")"
 python3 "$RELEASE_ROOT/dist/scripts/release_dmg.py" install "$CANDIDATE" "$VERIFIED_APP" --signed
-assert_universal_app "$VERIFIED_APP"
 assert_macos_deployment_target "$VERIFIED_APP"
 codesign --verify --deep --strict --verbose=2 "$VERIFIED_APP"
 python3 "$RELEASE_ROOT/dist/scripts/stapler-with-retry.py" validate "$VERIFIED_APP"

@@ -18,7 +18,7 @@ from urllib.request import urlopen
 from release_dmg import install, run, validate_ticket
 
 SCRIPTS = Path(__file__).resolve().parent
-ASSET = re.compile(r'Fovelle-(v[0-9]+\.[0-9]+\.[0-9]+)-macOS-universal\.(zip|dmg)')
+ASSET = re.compile(r'Fovelle-(v[0-9]+\.[0-9]+\.[0-9]+)-macOS-(?:universal|arm64)\.(zip|dmg)')
 TAG = re.compile(r'v([0-9]+)\.([0-9]+)\.([0-9]+)')
 
 
@@ -66,6 +66,8 @@ def smoke(app, output, *, upgrade_baseline=False):
 
 
 def accept(candidate, tag, feed, output, repository):
+    if candidate.name != f'Fovelle-{tag}-macOS-arm64.dmg':
+        raise ValueError('Expected the arm64 release DMG for this tag')
     previous_tag, name = prior_asset(repository, tag)
     output.mkdir(parents=True, exist_ok=True)
     quarantine = '0083;' + format(int(time.time()), 'x') + ';Fovelle Release Acceptance;'
@@ -87,6 +89,8 @@ def accept(candidate, tag, feed, output, repository):
         app = applications / 'Fovelle.app'
         install(downloaded, app, signed=True)
         identifier = app_info(app, tag)
+        run(sys.executable, SCRIPTS / 'verify-release-artifact.py', app, '--version', tag[1:],
+            '--output', output / 'architecture.json')
         run(sys.executable, SCRIPTS / 'validate-release.py', '--tag', tag,
             '--app', app, '--appcast', feed, '--archive', downloaded)
         smoke(app, output / 'fresh-install')
@@ -105,6 +109,8 @@ def accept(candidate, tag, feed, output, repository):
         install(downloaded, app, signed=True)
         if app_info(app, tag) != identifier:
             raise ValueError('Upgrade changed the bundle identifier')
+        run(sys.executable, SCRIPTS / 'verify-release-artifact.py', app, '--version', tag[1:],
+            '--output', output / 'replacement-architecture.json')
         smoke(app, output / 'replaced-install')
 
         with downloaded.open('rb') as stream:

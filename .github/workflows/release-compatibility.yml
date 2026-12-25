@@ -70,7 +70,14 @@ jobs:
       - name: Verify pinned environment
         run: python .github/scripts/verify_environment.py --lane compatibility --output build/ci-environment.json
 
-      - name: Configure Release-compatible universal build
+      - name: Verify arm64 release policy with Apple tools
+        run: >-
+          python tests/release_pipeline_tests.py
+          ReleaseTests.test_configuration_rejects_unsupported_targets
+          ReleaseTests.test_only_thin_arm64_with_compatible_minos_passes
+          ReleaseTests.test_ghostscript_stager_ignores_slice_headers_and_keeps_dylibs
+
+      - name: Configure Release-compatible arm64 build
         run: >-
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
@@ -81,7 +88,7 @@ jobs:
           -DFOVELLE_BUILD_TRANSLATIONS=ON
           -DQV_DISABLE_ONLINE_VERSION_CHECK=ON
           -DPython3_EXECUTABLE="$(command -v python)"
-          -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+          -DCMAKE_OSX_ARCHITECTURES=arm64
           -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
           -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"
 

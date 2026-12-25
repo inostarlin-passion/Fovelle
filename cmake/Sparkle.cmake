@@ -39,7 +39,7 @@ endfunction()
 function(fovelle_embed_sparkle target)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:${target}>/Contents/Frameworks"
-        COMMAND /usr/bin/ditto "${FOVELLE_SPARKLE_FRAMEWORK}" "$<TARGET_BUNDLE_DIR:${target}>/Contents/Frameworks/Sparkle.framework"
+        COMMAND /usr/bin/ditto --arch arm64 "${FOVELLE_SPARKLE_FRAMEWORK}" "$<TARGET_BUNDLE_DIR:${target}>/Contents/Frameworks/Sparkle.framework"
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:${target}>/Contents/Resources/licenses/Sparkle"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/third_party/sparkle/LICENSE"
             "$<TARGET_BUNDLE_DIR:${target}>/Contents/Resources/licenses/Sparkle/LICENSE"

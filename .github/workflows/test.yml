@@ -37,6 +37,11 @@ jobs:
           python tests/release_pipeline_tests.py
           ReleaseTests.test_previous_release_smoke_checks_startup_and_decode
           ReleaseTests.test_only_previous_install_uses_the_upgrade_baseline
+          ReleaseTests.test_previous_assets_follow_the_migration
+          ReleaseTests.test_reject_intel_and_universal_ghostscript_requests
+          ReleaseTests.test_only_dependencies_can_be_thinned
+          ReleaseTests.test_app_and_feed_must_match_the_release
+          ReleaseTests.test_release_workflow_closes_all_gates
 
       - name: Run clang-format
         run: python .github/scripts/check_format.py

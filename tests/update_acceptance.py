@@ -208,11 +208,11 @@ class DynamicTests(unittest.TestCase):
                 app = parent/'UpdateFixture.app'
                 (app/'Contents/MacOS').mkdir(parents=True)
                 shutil.copy2(BUILD/'tests/fovelle_sparkle_probe', app/'Contents/MacOS/UpdateFixture')
-                subprocess.run(['ditto', str(SPARKLE/'Sparkle.framework'), str(app/'Contents/Frameworks/Sparkle.framework')], check=True)
+                subprocess.run(['ditto', '--arch', 'arm64', str(SPARKLE/'Sparkle.framework'), str(app/'Contents/Frameworks/Sparkle.framework')], check=True)
                 # Probe is Cocoa-only; it uses the same official controller entry point.
                 plist = dict(CFBundleExecutable='UpdateFixture', CFBundleName='UpdateFixture',
                     CFBundleIdentifier=bundle_identifier, CFBundlePackageType='APPL',
-                    CFBundleVersion=app_version, CFBundleShortVersionString=app_version,
+                    CFBundleVersion=app_version, CFBundleShortVersionString=app_version, LSMinimumSystemVersion='15.0',
                     SUFeedURL=url+'/appcast.xml', SUPublicEDKey=public,
                     SUEnableAutomaticChecks=False, SUAutomaticallyUpdate=False,
                     SUVerifyUpdateBeforeExtraction=True,
@@ -247,6 +247,10 @@ class DynamicTests(unittest.TestCase):
                 subprocess.run([str(SPARKLE/'bin/sign_update'), '--ed-key-file', str(key_file),
                     '--verify', str(archive), generated_signature], check=True, capture_output=True)
                 self.assertEqual(ET.parse(work/'published/appcast.xml').find('.//{http://www.andymatuschak.org/xml-namespaces/sparkle}version').text, '2.0.0')
+                self.assertEqual(ET.parse(work/'published/appcast.xml').findtext(
+                    './channel/item/{http://www.andymatuschak.org/xml-namespaces/sparkle}hardwareRequirements'), 'arm64')
+                self.assertEqual(ET.parse(work/'published/appcast.xml').findtext(
+                    './channel/item/{http://www.andymatuschak.org/xml-namespaces/sparkle}minimumSystemVersion'), '15.0')
                 mismatch_env = dict(release_env, SPARKLE_PRIVATE_ED_KEY=base64.b64encode(os.urandom(32)).decode())
                 mismatch = subprocess.run(['bash', str(ROOT/'dist/scripts/generate-update-appcast.sh')], env=mismatch_env, capture_output=True)
                 self.assertNotEqual(mismatch.returncode, 0)
@@ -259,7 +263,7 @@ class DynamicTests(unittest.TestCase):
                 offset = entry.header_offset+30+filename_length+extra_length+100
                 data[offset] ^= 0xff
                 archive.write_bytes(data)
-            feed = (f'''<?xml version="1.0"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Fixture</title><item><title>Version {version}</title><sparkle:version>{version}</sparkle:version><enclosure url="{url}/{archive.name}" length="{archive.stat().st_size}" type="application/octet-stream" sparkle:edSignature="{signature}"/></item></channel></rss>''').encode()
+            feed = (f'''<?xml version="1.0"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Fixture</title><item><title>Version {version}</title><sparkle:version>{version}</sparkle:version><sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion><sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements><enclosure url="{url}/{archive.name}" length="{archive.stat().st_size}" type="application/octet-stream" sparkle:edSignature="{signature}"/></item></channel></rss>''').encode()
             if malformed: feed = b'<invalid'
             older = make_app(work/'old', '1.0.0')
             original = hashlib.sha256((older/'Contents/Info.plist').read_bytes()).hexdigest()

@@ -15,8 +15,8 @@ def run(app):
     with tempfile.TemporaryDirectory(prefix='fovelle-deployment-') as temporary:
         root=Path(temporary);deployed=root/'stage/Fovelle.app';deployed.parent.mkdir()
         subprocess.run(['ditto',str(app),str(deployed)],check=True)
-        subprocess.run(['macdeployqt',str(deployed),'-always-overwrite'],check=True,timeout=120)
-        verifier.verify(deployed,sanitize=True)
+        subprocess.run(['macdeployqt',str(deployed),'-always-overwrite','-no-codesign'],check=True,timeout=120)
+        verifier.verify(deployed,sanitize=True,thin_arm64=True)
         verifier.sign_adhoc(deployed)
         archive=root/'artifact.zip'
         subprocess.run(['ditto','-c','-k','--sequesterRsrc','--keepParent',str(deployed),str(archive)],check=True,timeout=120)

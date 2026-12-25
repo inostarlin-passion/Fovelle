@@ -25,15 +25,10 @@ inline Stamp stamp(const QString &path, LinkMode links = LinkMode::Follow)
     QByteArray version = QByteArray::number(qulonglong(info.st_dev)) + ':'
             + QByteArray::number(qulonglong(info.st_ino)) + ':'
             + QByteArray::number(qlonglong(info.st_size)) + ':'
-#ifdef Q_OS_MACOS
             + QByteArray::number(qlonglong(info.st_mtimespec.tv_sec)) + ':'
             + QByteArray::number(qlonglong(info.st_mtimespec.tv_nsec)) + ':'
             + QByteArray::number(qlonglong(info.st_ctimespec.tv_sec)) + ':'
             + QByteArray::number(qlonglong(info.st_ctimespec.tv_nsec));
-#else
-            + QByteArray::number(qlonglong(info.st_mtime)) + ':'
-            + QByteArray::number(qlonglong(info.st_ctime));
-#endif
     return { std::move(version), info.st_size };
 }
 

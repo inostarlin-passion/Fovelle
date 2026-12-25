@@ -1,5 +1,4 @@
 .DS_Store
-.directory
 # Generated reports and test evidence
 reports/
 
@@ -12,7 +11,6 @@ reports/
 *.la
 *.lai
 *.so
-*.dll
 *.dylib
 
 # Qt-es
@@ -45,7 +43,6 @@ Makefile*
 CMakeLists.txt.user*
 
 # Custom
-*.exe
 .vscode
 
 bin/*

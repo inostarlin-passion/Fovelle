@@ -1,9 +1,10 @@
-#!/usr/bin/bash
-
+#!/bin/bash
+set -e
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd bin
 
 echo "Running macdeployqt"
-macdeployqt Fovelle.app
+macdeployqt Fovelle.app -no-codesign
 
 IMF_DIR=Fovelle.app/Contents/PlugIns/imageformats
 if [[ (-f "$IMF_DIR/kimg_heif.dylib" || -f "$IMF_DIR/kimg_heif.so") && -f "$IMF_DIR/libqmacheif.dylib" ]]; then
@@ -25,6 +26,8 @@ fi
 # OpenSSL isn't needed since we use platform-native TLS
 rm -f Fovelle.app/Contents/PlugIns/tls/libqopensslbackend.dylib
 
+python3 "$scripts/verify-macos-bundle.py" Fovelle.app --thin-arm64 --sanitize
+
 echo "Running codesign"
 if [[ "$APPLE_NOTARIZE_REQUESTED" == "true" ]]; then
     APP_IDENTIFIER=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "Fovelle.app/Contents/Info.plist")
@@ -35,7 +38,7 @@ fi
 
 echo "Creating disk image"
 BUILD_NAME=Fovelle-$1
-DMG_FILENAME=$BUILD_NAME-macOS$2.dmg
+DMG_FILENAME=$BUILD_NAME-macOS-arm64.dmg
 hdiutil create -srcfolder "Fovelle.app" -volname "$BUILD_NAME" -format UDSB "Fovelle.sparsebundle"
 hdiutil convert "Fovelle.sparsebundle" -format ULFO -o "$DMG_FILENAME"
 rm -r Fovelle.sparsebundle
@@ -46,4 +49,4 @@ if [[ "$APPLE_NOTARIZE_REQUESTED" == "true" ]]; then
     xcrun stapler validate "$DMG_FILENAME"
 fi
 
-rm -r *.app
+rm -r Fovelle.app

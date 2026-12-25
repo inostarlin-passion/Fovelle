@@ -480,12 +480,6 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) : QDialog(parent), ui(new Ui::
     populateComboBoxes();
     populateLanguages();
 
-    if (QOperatingSystemVersion::current()
-        < QOperatingSystemVersion(QOperatingSystemVersion::MacOS, 13))
-        setWindowTitle(tr("Preferences"));
-
-    ui->menubarCheckbox->hide();
-
     QString ctrlKeyName = QKeySequence(Qt::CTRL)
                                   .toString(QKeySequence::NativeText)
                                   .replace(QRegularExpression("\\+$"), "");
@@ -751,8 +745,6 @@ void QVOptionsDialog::syncSettings(bool defaults, bool makeConnections)
     // checkerboardbackground
     syncCheckbox(ui->checkerboardBackgroundCheckbox, "checkerboardbackground", defaults,
                  makeConnections);
-    // menubarenabled
-    syncCheckbox(ui->menubarCheckbox, "menubarenabled", defaults, makeConnections);
     // reusewindow
     syncCheckbox(ui->reuseWindowCheckbox, "reusewindow", defaults, makeConnections);
     // Preserve the historical inverse key and its default for existing users.

@@ -102,7 +102,6 @@
 #include <QMenu>
 #include <QStackedWidget>
 #include <QTranslator>
-#include <QOperatingSystemVersion>
 #include <QDataStream>
 #include <QScopeGuard>
 
@@ -10687,9 +10686,6 @@ void GraphicsViewTests::testNativeGestureResponsePerformance()
 // Postcondition: the recorder, window, fixture, and settings are released.
 void GraphicsViewTests::testRasterPanUsesCompleteRepaintOnMacOS()
 {
-#ifndef Q_OS_MACOS
-    QSKIP("The Cocoa backing-store presentation contract is macOS-specific.");
-#endif
     ScopedOptionValues options(
             { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
               { "calculatedzoommode", static_cast<int>(Qv::CalculatedZoomMode::OriginalSize) },
@@ -10775,9 +10771,6 @@ void GraphicsViewTests::testRasterPanUsesCompleteRepaintOnMacOS()
 // Postcondition: the recorder, window, samples, and settings are released.
 void SDRSampleInteractionTests::testProvidedSamplesUseMacOSPanPresentationPolicy()
 {
-#ifndef Q_OS_MACOS
-    QSKIP("The Cocoa backing-store presentation contract is macOS-specific.");
-#endif
     const QString sampleDirectory = QString::fromUtf8(qgetenv("FOVELLE_SDR_SAMPLE_DIR"));
     const QDir directory(sampleDirectory);
     QVERIFY2(!sampleDirectory.isEmpty() && directory.exists(), qPrintable(sampleDirectory));
@@ -10913,9 +10906,6 @@ void SDRSampleInteractionTests::testProvidedSamplesUseMacOSPanPresentationPolicy
 // Postcondition: full-screen mode is exited and the test window is closed.
 void SDRSampleInteractionTests::testProvidedRasterFullScreenTransitionKeepsImageVisible()
 {
-#ifndef Q_OS_MACOS
-    QSKIP("The native Cocoa full-screen transition is macOS-specific.");
-#endif
     const QString samplePath = qEnvironmentVariable(
             "FOVELLE_FULLSCREEN_SDR_IMAGE",
             QStringLiteral("/Volumes/CRYSTAL/仓库/Fovelle App/sdr_test/1.avif"));
@@ -11083,9 +11073,6 @@ void SDRSampleInteractionTests::testProvidedRasterFullScreenTransitionKeepsImage
 // refinement. Every SDR Metal frame must use the authoritative decoded tiles.
 void SDRSampleInteractionTests::testProvidedRasterStaysAuthoritativeDuringInteraction()
 {
-#ifndef Q_OS_MACOS
-    QSKIP("The native Metal refinement contract is macOS-specific.");
-#endif
     const QDir directory(QString::fromUtf8(qgetenv("FOVELLE_SDR_SAMPLE_DIR")));
     const QString samplePath = directory.filePath(QStringLiteral("2.png"));
     QVERIFY2(QFileInfo::exists(samplePath), qPrintable(samplePath));
@@ -11158,9 +11145,6 @@ void SDRSampleInteractionTests::testProvidedRasterStaysAuthoritativeDuringIntera
 // the same interaction with an externally supplied oversized raster.
 void SDRSampleInteractionTests::testProvidedRaster120HzInteractionProbe()
 {
-#ifndef Q_OS_MACOS
-    QSKIP("The CAMetalDisplayLink cadence probe is macOS-specific.");
-#endif
     ScopedEnvironmentValue interactionEnvironment("FOVELLE_HDR_TEST_120HZ_INTERACTION");
     qputenv("FOVELLE_HDR_TEST_120HZ_INTERACTION", "1");
     const QDir directory(QString::fromUtf8(qgetenv("FOVELLE_SDR_SAMPLE_DIR")));
@@ -11266,9 +11250,6 @@ void SDRSampleInteractionTests::testProvidedRaster120HzInteractionProbe()
 // are released and all user settings are restored.
 void SDRSampleInteractionTests::testProvidedSamplesPerformanceProbe()
 {
-#ifndef Q_OS_MACOS
-    QSKIP("The native Metal comparison is macOS-specific.");
-#endif
     const QString sampleDirectory = QString::fromUtf8(qgetenv("FOVELLE_SDR_SAMPLE_DIR"));
     const QDir directory(sampleDirectory);
     QVERIFY2(!sampleDirectory.isEmpty() && directory.exists(), qPrintable(sampleDirectory));
@@ -11481,9 +11462,6 @@ void SDRSampleInteractionTests::testLargeNeighborPreloadShutdownProbe()
 // evaluating a source larger than one Metal texture as a monolithic CI graph.
 void SDRSampleInteractionTests::testLargeRasterWindowCaptureHasNoBlackTileBlock()
 {
-#ifndef Q_OS_MACOS
-    QSKIP("The native WindowServer/Metal capture contract is macOS-specific.");
-#endif
     const QString samplePath = QString::fromUtf8(qgetenv("FOVELLE_SDR_BLACK_BLOCK_SAMPLE"));
     QVERIFY2(QFileInfo::exists(samplePath), qPrintable(samplePath));
     ScopedOptionValues options(

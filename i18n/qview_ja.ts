@@ -104,11 +104,6 @@
         <translation>終了</translation>
     </message>
     <message>
-        <source>Exit</source>
-        <extracomment>The quit action is called &quot;Exit&quot; on windows</extracomment>
-        <translation>終了</translation>
-    </message>
-    <message>
         <source>New Window</source>
         <translation>新しいウインドウ</translation>
     </message>
@@ -132,15 +127,6 @@
         <source>Close All</source>
         <extracomment>Close all windows, that is</extracomment>
         <translation>すべて閉じる</translation>
-    </message>
-    <message>
-        <source>Open Containing &amp;Folder</source>
-        <translation>ファイルの場所を開く</translation>
-    </message>
-    <message>
-        <source>Show in E&amp;xplorer</source>
-        <extracomment>Open containing folder on windows</extracomment>
-        <translation>エクスプローラーで表示</translation>
     </message>
     <message>
         <source>Show in &amp;Finder</source>
@@ -304,22 +290,8 @@
         <translation>スライドショーを開始</translation>
     </message>
     <message>
-        <source>&amp;Settings</source>
-        <extracomment>This is for the options dialog on windows</extracomment>
-        <translation>設定</translation>
-    </message>
-    <message>
-        <source>Preference&amp;s...</source>
-        <extracomment>This is for the options dialog on older mac versions</extracomment>
-        <translation>環境設定...</translation>
-    </message>
-    <message>
         <source>Setting&amp;s...</source>
         <translation>設定...</translation>
-    </message>
-    <message>
-        <source>&amp;About</source>
-        <translation>このアプリについて</translation>
     </message>
     <message>
         <source>&amp;About Fovelle</source>
@@ -334,16 +306,6 @@
         <source>Clear &amp;Menu</source>
         <extracomment>This is for clearing the recents menu</extracomment>
         <translation>履歴を消去</translation>
-    </message>
-    <message>
-        <source>Other Application...</source>
-        <extracomment>Open with other program for unix non-mac</extracomment>
-        <translation>他のアプリケーション...</translation>
-    </message>
-    <message>
-        <source>Choose another app</source>
-        <extracomment>Open with other program for windows</extracomment>
-        <translation>他のアプリケーションで開く</translation>
     </message>
     <message>
         <source>Other...</source>
@@ -472,10 +434,6 @@ No write permission or file is read-only.</source>
         <translation>%1 を完全に削除しますか？この操作は元に戻せません。</translation>
     </message>
     <message>
-        <source>Are you sure you want to move %1 to the Recycle Bin?</source>
-        <translation>本当に %1 をごみ箱に移動しますか？</translation>
-    </message>
-    <message>
         <source>Are you sure you want to move %1 to the Trash?</source>
         <translation>%1 をゴミ箱に移してよろしいですか？</translation>
     </message>
@@ -589,14 +547,6 @@ No write permission or file is read-only.</source>
     <message>
         <source>Open With...</source>
         <translation>別のアプリで開く...</translation>
-    </message>
-    <message>
-        <source>Programs (*.exe *.pif *.com *.bat *.cmd)</source>
-        <translation>プログラム (*.exe *.pif *.com *.bat *.cmd)</translation>
-    </message>
-    <message>
-        <source>All Files (*)</source>
-        <translation>すべてのファイル (*)</translation>
     </message>
 </context>
 <context>
@@ -1206,10 +1156,6 @@ No write permission or file is read-only.</source>
         <translation>最大サイズ:</translation>
     </message>
     <message>
-        <source>Show menubar</source>
-        <translation>メニューバーを表示する</translation>
-    </message>
-    <message>
         <source>Choose whether or not to display the titlebar text while in fullscreen</source>
         <translation>フルスクリーン時にタイトルバーのテキストを表示するかどうかを選択する</translation>
     </message>
@@ -1449,10 +1395,6 @@ No write permission or file is read-only.</source>
     <message>
         <source>Enabled</source>
         <translation>有効</translation>
-    </message>
-    <message>
-        <source>Preferences</source>
-        <translation>環境設定</translation>
     </message>
     <message>
         <source>%1 + Double Click:</source>
@@ -1981,14 +1923,6 @@ Check the file name for invalid characters.</source>
         <translation>ファイルを再読み込み</translation>
     </message>
     <message>
-        <source>Open Containing Folder</source>
-        <translation>ファイルの場所を開く</translation>
-    </message>
-    <message>
-        <source>Show in Explorer</source>
-        <translation>エクスプローラーで表示</translation>
-    </message>
-    <message>
         <source>Show in Finder</source>
         <translation>Finderで表示</translation>
     </message>
@@ -2153,10 +2087,6 @@ Check the file name for invalid characters.</source>
         <translation>設定</translation>
     </message>
     <message>
-        <source>Preferences</source>
-        <translation>環境設定</translation>
-    </message>
-    <message>
         <source>New Window</source>
         <translation>新しいウインドウ</translation>
     </message>
@@ -2170,10 +2100,6 @@ Check the file name for invalid characters.</source>
     </message>
     <message>
         <source>Quit</source>
-        <translation>終了</translation>
-    </message>
-    <message>
-        <source>Exit</source>
         <translation>終了</translation>
     </message>
     <message>

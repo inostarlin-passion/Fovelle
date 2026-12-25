@@ -540,7 +540,6 @@ void QVGraphicsView::drawBackground(QPainter *painter, const QRectF &rect)
 void QVGraphicsView::updateViewportOpacityContract()
 {
     const auto &details = getCurrentFileDetails();
-#ifdef Q_OS_MACOS
     // Do not opt SDR raster images into QWidget's accelerated backing-store
     // scroll on macOS. QCALayerBackingStore has to synchronize the unpainted
     // part of each IOSurface before presenting it, so repainting only the
@@ -555,10 +554,6 @@ void QVGraphicsView::updateViewportOpacityContract()
     // on every animation or translucent thumbnail update.
     const bool paintsOpaqueViewportBackground = details.isPixmapLoaded && !details.isNativeHDRLoaded
             && !details.isNativeSDRLoaded && (details.isVectorLoaded || details.isMovieLoaded);
-#else
-    const bool paintsOpaqueViewportBackground =
-            details.isPixmapLoaded && !details.isNativeHDRLoaded && !details.isNativeSDRLoaded;
-#endif
     viewport()->setAttribute(Qt::WA_OpaquePaintEvent, paintsOpaqueViewportBackground);
     if (details.isVectorLoaded)
         setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);

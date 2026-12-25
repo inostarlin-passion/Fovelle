@@ -4,14 +4,36 @@ from pathlib import Path
 import argparse
 import subprocess
 import sys
+import tempfile
 
-def verify(app, sanitize=False):
+
+def require_arm64(path, *, thin=False):
+    """Only thin deployed dependencies. Reject a misconfigured main target."""
+    def slices():
+        return subprocess.check_output(['lipo', '-archs', str(path)], text=True).split()
+
+    architectures = slices()
+    if thin and 'arm64' in architectures and len(architectures) > 1:
+        with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+            output = Path(directory) / 'thin'
+            subprocess.run(['lipo', str(path), '-thin', 'arm64', '-output', str(output)], check=True)
+            output.chmod(path.stat().st_mode & 0o777)
+            output.replace(path)
+        architectures = slices()
+    if architectures != ['arm64']:
+        raise ValueError(f'Expected only arm64 in {path}: {architectures}')
+
+
+def verify(app, sanitize=False, *, thin_arm64=False):
     app=Path(app).resolve()
     main=app/'Contents/MacOS/Fovelle'
     frameworks=app/'Contents/Frameworks'
     platforms=app/'Contents/PlugIns/platforms'
+    # Our Quick Look extension must also be built natively, never repaired.
+    preview = platforms.parent / 'FovelleAXRPreview.appex/Contents/MacOS/FovelleAXRPreview'
     if not main.is_file():
         raise ValueError('Missing executable')
+    require_arm64(main)
     for plugin in ('libqcocoa.dylib', 'libqoffscreen.dylib'):
         if not (platforms/plugin).is_file():
             raise ValueError('Missing platform plugin: '+plugin)
@@ -24,6 +46,8 @@ def verify(app, sanitize=False):
             if binary.read(4) not in macho_magic: continue
         kind=subprocess.run(['file','-b',str(path)],capture_output=True,text=True,check=True).stdout
         if 'Mach-O' not in kind: continue
+        if path != main:
+            require_arm64(path, thin=thin_arm64 and path != preview)
         executable_base=path.parent if 'executable' in kind else main.parent
         if path.is_relative_to(app/'Contents/Resources/ghostscript'):
             executable_base=app/'Contents/Resources/ghostscript/bin'
@@ -84,9 +108,14 @@ def sign_adhoc(app):
     subprocess.run(['codesign','--force','--deep','--preserve-metadata=entitlements','--sign','-',str(app)],check=True,timeout=60)
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(); parser.add_argument('app'); parser.add_argument('--sanitize',action='store_true'); parser.add_argument('--sign-adhoc',action='store_true'); args=parser.parse_args()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('app')
+    parser.add_argument('--sanitize', action='store_true')
+    parser.add_argument('--sign-adhoc', action='store_true')
+    parser.add_argument('--thin-arm64', action='store_true', help='Thin staged dependencies before signing')
+    args=parser.parse_args()
     try:
-        verify(args.app,args.sanitize)
+        verify(args.app, args.sanitize, thin_arm64=args.thin_arm64)
         if args.sign_adhoc: sign_adhoc(args.app)
     except (ValueError,subprocess.CalledProcessError) as error:
         print(error,file=sys.stderr);raise SystemExit(1)

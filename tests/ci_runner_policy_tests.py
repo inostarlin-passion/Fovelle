@@ -160,10 +160,10 @@ class RunnerPolicyTests(unittest.TestCase):
         self.assertEqual(sum(e['script'] == Path(__file__).name for e in manifest['static']), 1)
         self.assertNotIn('budget_seconds', manifest)
 
-    def test_release_universal_and_compatibility_contracts_remain(self):
+    def test_release_arm64_and_compatibility_contracts_remain(self):
         for file in ['release.yml', 'release-compatibility.yml']:
             text = (ROOT / '.github/workflows' / file).read_text()
-            self.assertIn('-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"', text)
+            self.assertIn('-DCMAKE_OSX_ARCHITECTURES=arm64', text)
             self.assertIn('-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0', text)
             self.assertIn('test "${SDK_VERSION%%.*}" -eq 15', text)
         release = self.workflows['release.yml']['jobs']['release']['steps']

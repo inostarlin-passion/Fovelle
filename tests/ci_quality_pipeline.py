@@ -336,7 +336,7 @@ def static_release_packaging_contract(repo: Path) -> dict[str, Any]:
             'RELEASE_VALIDATE_VERSION_ONLY' in package_script,
             'FOVELLE_GHOSTSCRIPT_FORCE_SOURCE=true' in package_script,
             'FOVELLE_GHOSTSCRIPT_DEPLOYMENT_TARGET="$EXPECTED_MACOS_DEPLOYMENT_TARGET"' in package_script,
-            'FOVELLE_GHOSTSCRIPT_ARCHITECTURES="x86_64;arm64"' in package_script,
+            'FOVELLE_GHOSTSCRIPT_ARCHITECTURES="arm64"' in package_script,
             'FOVELLE_GHOSTSCRIPT_ARCHITECTURES' in ghostscript_script,
             'FOVELLE_GHOSTSCRIPT_DEPLOYMENT_TARGET' in ghostscript_script,
             '--without-tesseract' in ghostscript_script,
@@ -353,7 +353,7 @@ def static_release_packaging_contract(repo: Path) -> dict[str, Any]:
             "release_uses_macos15_target": '-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0' in workflow,
             "version_parser_handles_patch_component": 'version_is_at_most()' in package_script,
             "source_runtime_is_forced_after_macdeployqt": 'FOVELLE_GHOSTSCRIPT_FORCE_SOURCE=true' in package_script,
-            "source_runtime_is_universal": 'FOVELLE_GHOSTSCRIPT_ARCHITECTURES="x86_64;arm64"' in package_script,
+            "source_runtime_is_arm64_only": 'FOVELLE_GHOSTSCRIPT_ARCHITECTURES="arm64"' in package_script,
             "source_runtime_is_targeted": '-mmacosx-version-min=$DEPLOYMENT_TARGET' in ghostscript_script,
             "architecture_specific_ocr_is_disabled": '--without-tesseract' in ghostscript_script,
             "optional_homebrew_integrations_are_disabled": all(
@@ -556,7 +556,7 @@ def run_release_source_build(repo: Path) -> dict[str, Any]:
             {
                 "FOVELLE_GHOSTSCRIPT_FORCE_SOURCE": "true",
                 "FOVELLE_GHOSTSCRIPT_DEPLOYMENT_TARGET": "15.0",
-                "FOVELLE_GHOSTSCRIPT_ARCHITECTURES": "x86_64;arm64",
+                "FOVELLE_GHOSTSCRIPT_ARCHITECTURES": "arm64",
             },
             timeout=300,
         )
@@ -570,7 +570,7 @@ def run_release_source_build(repo: Path) -> dict[str, Any]:
             otool_result = run_command(["otool", "-l", str(executable)], repo, timeout=15)
         architectures = set(lipo_result["output_tail"].split())
         minos_values = sorted(set(re.findall(r"\bminos\s+([0-9]+(?:\.[0-9]+){1,2})", otool_result["output_tail"])))
-        universal = {"arm64", "x86_64"}.issubset(architectures)
+        arm64_only = architectures == {"arm64"}
         minos_is_targeted = minos_values == ["15.0"]
         runtime_metadata = (output / "runtime.json").is_file()
         eps_fixture = Path(directory) / "fixture.eps"
@@ -601,7 +601,7 @@ def run_release_source_build(repo: Path) -> dict[str, Any]:
         passed = bool(
             build["passed"]
             and executable.is_file()
-            and universal
+            and arm64_only
             and minos_is_targeted
             and runtime_metadata
             and render["passed"]
@@ -613,7 +613,7 @@ def run_release_source_build(repo: Path) -> dict[str, Any]:
                 "executable_exists": executable.is_file(),
                 "file_output": file_result["output_tail"],
                 "architectures": sorted(architectures),
-                "universal": universal,
+                "arm64_only": arm64_only,
                 "minos_values": minos_values,
                 "minos_is_targeted": minos_is_targeted,
                 "runtime_metadata_exists": runtime_metadata,
@@ -932,7 +932,7 @@ CASES = [
     case(
         "CI-STATIC-004",
         "static",
-        "Release 必须在 macOS 15.0 应用合同下，用修复过的三段版本比较器和固定源码构建出 x86_64/arm64 Ghostscript 运行时。",
+        "Release 必须在 macOS 15.0 应用合同下，用修复过的三段版本比较器和固定源码构建出 arm64 Ghostscript 运行时。",
         "功能正确性",
         "tests/ci_quality_pipeline.py::static_release_packaging_contract",
         "验证 Release 的依赖来源、版本解析和目标架构/最低系统版本合同在源码层面完整闭合。",
@@ -940,7 +940,7 @@ CASES = [
         {
             "release_target": "15.0",
             "ghostscript_version": "10.07.1",
-            "architectures": ["x86_64", "arm64"],
+            "architectures": ["arm64"],
         },
         ["读取 Release workflow 的 SDK/deployment target。", "读取版本比较和依赖 staging 路径。", "读取 Ghostscript configure 的架构、SDK 和可选依赖参数。"],
         "源码层面同时存在三段版本比较、15.0 deployment target、双架构 source staging、固定校验和以及禁用 Tesseract/可选 Homebrew 集成的配置。",
@@ -1154,12 +1154,12 @@ CASES = [
     case(
         "CI-INTEGRATION-004",
         "integration",
-        "固定 Ghostscript 源码必须在目标 15.0 下生成同时包含 x86_64 与 arm64 的可安装 runtime。",
+        "固定 Ghostscript 源码必须在目标 15.0 下生成仅包含 arm64 的可安装 runtime。",
         "功能正确性",
         "tests/ci_quality_pipeline.py::run_release_source_build",
         "执行真实源码下载校验、configure、编译、安装和 Mach-O 检查，闭合远端 Release 失败的依赖根因。",
         ["macOS SDK、clang、make、curl、tar、file、lipo 和 otool 可用。", "网络可访问固定 Ghostscript archive。"],
-        {"ghostscript_version": "10.07.1", "deployment_target": "15.0", "architectures": ["x86_64", "arm64"]},
+        {"ghostscript_version": "10.07.1", "deployment_target": "15.0", "architectures": ["arm64"]},
         ["调用 prepare-ghostscript.sh 的 force-source 路径。", "检查生成 bin/gs。", "读取 file/lipo/otool 输出及 runtime.json。"],
         "源码构建返回 0，bin/gs 为双架构 Mach-O，所有读取到的 minos 为 15.0，且 runtime.json 存在。",
         ["临时源码和 runtime 在测试结束后清理。"],
@@ -1303,9 +1303,9 @@ def quality_report(
             ".gitignore 增加 !reports/solution_and_proof.md，使解决方案和证明文件在静态审计与 CI artifact 之间具有显式、可审计的跟踪契约。",
             "settings_quality_pipeline.py 和 ci_quality_pipeline.py 各自加入当前 CPU 预算的静态/单元验收用例，并继续记录选择器、返回码、超时和输出摘要。",
             "package-macos-release.sh 使用三段数字版本比较，并提供无凭据的 RELEASE_VALIDATE_VERSION_ONLY 单元路径。",
-            "Release 在 macdeployqt 后强制以固定 Ghostscript 10.07.1 源码重建并覆盖运行时，显式传入 x86_64/arm64、SDKROOT 和 macOS 15.0 deployment target。",
+            "Release 在 macdeployqt 后强制以固定 Ghostscript 10.07.1 源码重建并覆盖运行时，显式传入 arm64、SDKROOT 和 macOS 15.0 deployment target。",
             "Ghostscript 源码构建关闭不属于 EPS pdfwrite 路径的 Tesseract、Fontconfig、DBus、GTK、CUPS、libidn、libpaper 和 X 集成，避免复用带有更高 minos 或 AVX 假设的 Homebrew 依赖。",
-            "打包前仍逐个检查 Mach-O 的 minos、主程序 SDK 家族、Universal 架构和 Info.plist LSMinimumSystemVersion；原有 tidy、异步矢量和全屏回归保护保持有效。",
+            "打包前仍逐个检查 Mach-O 的 minos、主程序 SDK 家族、arm64 架构和 Info.plist LSMinimumSystemVersion；原有 tidy、异步矢量和全屏回归保护保持有效。",
         ],
         "research_trace": RESEARCH_TRACE,
         "checks": checks,

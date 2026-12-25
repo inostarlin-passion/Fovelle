@@ -266,7 +266,7 @@ CASES = [
         "tests/task_acceptance_pipeline.py::static_version_contract",
         "验证源码、打包元数据和测试运行时使用同一版本号。",
         ["仓库源码可读。"],
-        {"expected_version": PROJECT_VERSION, "files": ["VERSION", "CMakeLists.txt", "qView.pro", "dist/mac/Info.plist"]},
+        {"expected_version": PROJECT_VERSION, "files": ["VERSION", "CMakeLists.txt", "cmake/Components.cmake", "dist/mac/Info.plist.in"]},
         ["读取 VERSION、构建配置和 macOS bundle 元数据。", f"比较所有版本字段与 {PROJECT_VERSION}。"],
         f"所有发布入口均从 VERSION 派生并声明 {PROJECT_VERSION}。",
         ["不修改源码或用户设置。"],
@@ -471,7 +471,7 @@ CASES = [
         "验证构建输入目录和语言枚举没有多余应用语言。",
         ["i18n 目录可读。"],
         {"allowed_languages": ["en", "zh_Hans", "zh_Hant", "es", "ja"], "allowed_catalogs": sorted(ALLOWED_CATALOGS)},
-        ["枚举 qview_*.ts 文件。", "检查 CMake/qmake 仅引用四个非英语目录。", "检查运行时枚举。"],
+        ["枚举 qview_*.ts 文件。", "检查 CMake 仅引用四个非英语目录。", "检查运行时枚举。"],
         "应用语言集合恰为五种，英语由源码提供。",
         ["保留 template.ts 作为提取模板，不将其作为运行时语言。"],
     ),
@@ -671,8 +671,8 @@ UNIT_CASES = {
 def source_files(repo: Path) -> dict[str, str]:
     return {
         "cmake": read(repo, "CMakeLists.txt"),
-        "qmake": read(repo, "qView.pro"),
-        "plist": read(repo, "dist/mac/Info.plist"),
+        "components": read(repo, "cmake/Components.cmake"),
+        "plist": read(repo, "dist/mac/Info.plist.in"),
         "options_cpp": read(repo, "src/qvoptionsdialog.cpp"),
         "options_header": read(repo, "src/qvoptionsdialog.h"),
         "options_ui": read(repo, "src/qvoptionsdialog.ui"),
@@ -689,8 +689,12 @@ def static_version_contract(repo: Path, sources: dict[str, str]) -> tuple[bool, 
     checks = {
         "version_file": read(repo, "VERSION").strip() == expected,
         "cmake_reads_version_file": 'set(FOVELLE_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")' in sources["cmake"],
-        "qmake_reads_version_file": "VERSION = $$cat($$VERSION_FILE, lines)" in sources["qmake"],
-        "plist_uses_qmake_version": "${QMAKE_FULL_VERSION}" in sources["plist"],
+        "cmake_project_version": "project(Fovelle VERSION ${FOVELLE_VERSION}" in sources["cmake"],
+        "component_exports_version": 'VERSION_STRING=\\"${PROJECT_VERSION}\\"' in sources["components"],
+        "plist_versions": all(
+            f"<key>{key}</key> <string>@PROJECT_VERSION@</string>" in " ".join(sources["plist"].split())
+            for key in ("CFBundleShortVersionString", "CFBundleVersion")
+        ),
         "test_uses_build_version": "QStringLiteral(VERSION_STRING)" in sources["tests"],
     }
     return all(checks.values()), {"expected": expected, "checks": checks}

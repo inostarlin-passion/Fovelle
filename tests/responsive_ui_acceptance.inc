@@ -14,8 +14,8 @@ void WindowBehaviorTests::testThumbnailPreviewKeepsGuiResponsive()
     QList<QString> paths;
     quint64 placeholderRasters = 0;
     {
-        ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, 3);
-        QTRY_COMPARE(busy.entered->available(), 3);
+        ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, QvAsync::thumbnailDecodeWorkers());
+        QTRY_COMPARE(busy.entered->available(), QvAsync::thumbnailDecodeWorkers());
         {
             ThumbnailWorkerGate textBusy(QvAsync::Lane::Shared, 4);
             QTRY_COMPARE(textBusy.entered->available(), 4);
@@ -71,8 +71,8 @@ void WindowBehaviorTests::testThumbnailPreviewResizeRetainsDemand()
     QCOMPARE(thumbnailCell(fixture, path).rect.width(), 144.0);
     const auto previous = thumbnailCell(fixture, path).preview;
     {
-        ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, 3);
-        QTRY_COMPARE(busy.entered->available(), 3);
+        ThumbnailWorkerGate busy(QvAsync::Lane::ThumbnailDecode, QvAsync::thumbnailDecodeWorkers());
+        QTRY_COMPARE(busy.entered->available(), QvAsync::thumbnailDecodeWorkers());
         fixture.window.resize(440, 600);
         QTRY_COMPARE(thumbnailCell(fixture, path).rect.width(), 112.0);
         fixture.strip->refresh();

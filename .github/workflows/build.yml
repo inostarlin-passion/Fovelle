@@ -125,8 +125,8 @@ jobs:
 
       - name: Deploy and validate Qt bundle
         run: |
-          macdeployqt build/Fovelle.app -always-overwrite
-          python3 dist/scripts/verify-macos-bundle.py build/Fovelle.app --sanitize --sign-adhoc
+          macdeployqt build/Fovelle.app -always-overwrite -no-codesign
+          python3 dist/scripts/verify-macos-bundle.py build/Fovelle.app --thin-arm64 --sanitize --sign-adhoc
           python3 dist/scripts/verify-macos-bundle.py build/Fovelle.app
 
       - name: Package Fovelle

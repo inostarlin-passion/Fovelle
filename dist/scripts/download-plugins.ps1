@@ -7,12 +7,16 @@ if (-not $IsMacOS) {
     throw "Fovelle supports macOS only."
 }
 
+if ($env:buildArch -and $env:buildArch -ne "Arm64") {
+    throw "Fovelle requires buildArch=Arm64."
+}
+
 $binaryBaseUrl = "https://github.com/jdpurcell/kimageformats-binaries/releases/download/cont"
 
 $pluginNames = @('QtApng', 'KImageFormats')
 
 foreach ($pluginName in $pluginNames) {
-    $artifactName = "$pluginName-macOS-$qtVersion-$env:buildArch.zip"
+    $artifactName = "$pluginName-macOS-$qtVersion-Arm64.zip"
     $downloadUrl = "$binaryBaseUrl/$artifactName"
 
     Write-Host "Downloading $downloadUrl"

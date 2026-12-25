@@ -109,7 +109,7 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
                 // work. Explicit navigation still takes priority.
                 const auto size = currentFileDetails.baseImageSize;
                 const bool oversizedNative = (currentFileDetails.isNativeSDRLoaded
-                                               || currentFileDetails.isNativeHDRLoaded)
+                                              || currentFileDetails.isNativeHDRLoaded)
                         && qMax(size.width(), size.height()) > largestDimension;
                 const bool cold = !navigationDirection && !debouncePreloading
                         && (oversizedNative || currentFileDetails.isMovieLoaded

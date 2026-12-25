@@ -17,7 +17,7 @@ def run(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]
     return subprocess.run(args, cwd=cwd, text=True, capture_output=True, check=False)
 
 
-def universal_macho_files(app: Path) -> tuple[bool, list[dict]]:
+def arm64_macho_files(app: Path) -> tuple[bool, list[dict]]:
     observations: list[dict] = []
     for candidate in app.joinpath("Contents").rglob("*"):
         if not candidate.is_file():
@@ -28,7 +28,7 @@ def universal_macho_files(app: Path) -> tuple[bool, list[dict]]:
         lipo_result = run("lipo", "-archs", str(candidate))
         architectures = lipo_result.stdout.strip()
         observations.append({"path": str(candidate), "architectures": architectures, "return_code": lipo_result.returncode})
-        if lipo_result.returncode != 0 or not {"arm64", "x86_64"}.issubset(set(architectures.split())):
+        if lipo_result.returncode != 0 or architectures.split() != ["arm64"]:
             return False, observations
     return bool(observations), observations
 
@@ -56,7 +56,7 @@ def main() -> int:
             **os.environ,
             "RELEASE_DRY_RUN": "true",
             "RELEASE_APP_PATH": "fixture/Fovelle.app",
-            "RELEASE_DMG_PATH": "fixture/Fovelle-universal.dmg",
+            "RELEASE_DMG_PATH": "fixture/Fovelle-arm64.dmg",
             "NOTARIZATION_TIMEOUT": "45s",
         },
         check=False,
@@ -87,7 +87,7 @@ def main() -> int:
             **os.environ,
             "RELEASE_DRY_RUN": "true",
             "RELEASE_APP_PATH": "fixture/Fovelle.app",
-            "RELEASE_DMG_PATH": "fixture/Fovelle-universal.dmg",
+            "RELEASE_DMG_PATH": "fixture/Fovelle-arm64.dmg",
             "NOTARIZATION_TIMEOUT": "forever",
         },
         check=False,
@@ -107,7 +107,7 @@ def main() -> int:
     if args.app is not None and args.dmg is not None:
         app = args.app.resolve()
         release_dmg = args.dmg.resolve()
-        universal, macho_observations = universal_macho_files(app)
+        arm64, macho_observations = arm64_macho_files(app)
         signature = run("codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app))
         stapler = run("xcrun", "stapler", "validate", str(app))
         gatekeeper = run("spctl", "--assess", "--type", "execute", "--verbose=4", "--ignore-cache", str(app))
@@ -115,21 +115,21 @@ def main() -> int:
             extract = run(sys.executable, str(repo / "dist/scripts/release_dmg.py"),
                           "install", str(release_dmg), str(Path(directory) / app.name), "--signed")
             extracted_app = Path(directory) / app.name
-            extracted_universal, extracted_macho_observations = universal_macho_files(extracted_app) if extracted_app.is_dir() else (False, [])
+            extracted_arm64, extracted_macho_observations = arm64_macho_files(extracted_app) if extracted_app.is_dir() else (False, [])
         artifact_validation = "executed"
         artifact_observations = {
-            "app_universal": universal,
+            "app_arm64": arm64,
             "app_macho_files": macho_observations,
             "codesign_return_code": signature.returncode,
             "stapler_return_code": stapler.returncode,
             "gatekeeper_return_code": gatekeeper.returncode,
             "dmg_install_return_code": extract.returncode,
-            "extracted_app_universal": extracted_universal,
+            "extracted_app_arm64": extracted_arm64,
             "extracted_macho_files": extracted_macho_observations,
         }
         cases.extend(
             [
-                {"id": "TC-REL-SYSTEM-UNIVERSAL", "test": "final app Universal architecture", "status": "passed" if universal and extracted_universal else "failed"},
+                {"id": "TC-REL-SYSTEM-ARM64", "test": "final app arm64 architecture", "status": "passed" if arm64 and extracted_arm64 else "failed"},
                 {"id": "TC-REL-SYSTEM-SIGNATURE", "test": "final app Developer ID code signature", "status": "passed" if signature.returncode == 0 else "failed"},
                 {"id": "TC-REL-SYSTEM-NOTARIZATION", "test": "final app stapled notarization ticket", "status": "passed" if stapler.returncode == 0 else "failed"},
                 {"id": "TC-REL-SYSTEM-GATEKEEPER", "test": "final app Gatekeeper assessment", "status": "passed" if gatekeeper.returncode == 0 else "failed"},

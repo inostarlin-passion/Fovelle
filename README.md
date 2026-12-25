@@ -8,11 +8,13 @@ Fovelle incorporates portions of commits from [jdpurcell/qView](https://github.c
 
 ## System Requirements
 
-macOS 15.0 or later.
+A Mac with Apple Silicon running macOS 15.0 or later.
+
+Intel Mac users can download [Fovelle v1.6.0](https://github.com/inostarlin-passion/Fovelle/releases/tag/v1.6.0), the last Universal release.
 
 ## Install on macOS
 
-1. Download the Universal `.dmg` from [GitHub Releases](https://github.com/inostarlin-passion/Fovelle/releases/latest).
+1. Download the `.dmg` from [GitHub Releases](https://github.com/inostarlin-passion/Fovelle/releases/latest).
 2. Double-click the disk image and drag **Fovelle** onto **Applications**.
 3. Open Fovelle from Applications and eject the disk image.
 

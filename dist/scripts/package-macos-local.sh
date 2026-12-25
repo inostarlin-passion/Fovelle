@@ -10,7 +10,7 @@ fi
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 scripts="$repo/dist/scripts"
 qt="$(cd "$1" && pwd)"
-architecture="$(uname -m)"
+architecture=arm64
 minimum=15.0
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
@@ -41,23 +41,12 @@ FOVELLE_GHOSTSCRIPT_ARCHITECTURES="$architecture" \
 FOVELLE_GHOSTSCRIPT_DEPLOYMENT_TARGET="$minimum" \
     bash "$scripts/prepare-ghostscript.sh" --output "$app/Contents/Resources/ghostscript"
 
-# The official Qt and Sparkle SDKs supply Universal binaries.
-while IFS= read -r -d '' binary; do
-    if ! file -b "$binary" | grep -q 'Mach-O'; then
-        continue
-    fi
-    if [[ "$(lipo -archs "$binary")" != "$architecture" ]]; then
-        lipo "$binary" -thin "$architecture" -output "$stage/thin"
-        mv -f "$stage/thin" "$binary"
-    fi
-done < <(find "$app/Contents" -type f -print0)
-
-python3 "$scripts/verify-macos-bundle.py" "$app" --sanitize --sign-adhoc
+python3 "$scripts/verify-macos-bundle.py" "$app" --thin-arm64 --sanitize --sign-adhoc
 codesign --verify --deep --strict "$app"
 evidence="$build/test-results/local-package"
 python3 "$scripts/verify-release-artifact.py" "$app" \
     --minimum "$minimum" --sdk-major "${sdk_version%%.*}" \
-    --architecture "$architecture" --version "$(cat "$repo/VERSION")" \
+    --version "$(cat "$repo/VERSION")" \
     --output "$evidence/contract.json"
 python3 "$scripts/smoke-release-artifact.py" "$app" --output "$evidence"
 

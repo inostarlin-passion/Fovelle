@@ -977,7 +977,7 @@ def main() -> int:
                     "ST-HDR-INTERACTION-NO-REACTIVATION", "UT-HDR-FORMAT-COVERAGE",
                     "ST-HDR-DISPLAYLINK-LATEST-ONLY", "ST-HDR-UI-REQUEST-COALESCING",
                     "ST-HDR-NAV-NO-SAMPLING", "ST-HDR-NAV-NATIVE-COMPOSITOR",
-                    "ST-HDR-VERSION-0.1.4",
+                    "ST-HDR-VERSION",
                 ],
                 "facts": [
                     "One native CIImage abstraction serves RAW and non-RAW HDR and one Metal renderer serves both.",

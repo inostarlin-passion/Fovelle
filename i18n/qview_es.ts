@@ -104,11 +104,6 @@
         <translation>Salir</translation>
     </message>
     <message>
-        <source>Exit</source>
-        <extracomment>The quit action is called &quot;Exit&quot; on windows</extracomment>
-        <translation>Salir</translation>
-    </message>
-    <message>
         <source>New Window</source>
         <translation>Ventana nueva</translation>
     </message>
@@ -132,15 +127,6 @@
         <source>Close All</source>
         <extracomment>Close all windows, that is</extracomment>
         <translation>Cerrar todas</translation>
-    </message>
-    <message>
-        <source>Open Containing &amp;Folder</source>
-        <translation>Abrir la carpeta contenedora</translation>
-    </message>
-    <message>
-        <source>Show in E&amp;xplorer</source>
-        <extracomment>Open containing folder on windows</extracomment>
-        <translation>Mostrar en el explorador</translation>
     </message>
     <message>
         <source>Show in &amp;Finder</source>
@@ -304,22 +290,8 @@
         <translation>Iniciar la presentación</translation>
     </message>
     <message>
-        <source>&amp;Settings</source>
-        <extracomment>This is for the options dialog on windows</extracomment>
-        <translation>Configuración</translation>
-    </message>
-    <message>
-        <source>Preference&amp;s...</source>
-        <extracomment>This is for the options dialog on older mac versions</extracomment>
-        <translation>Configuración...</translation>
-    </message>
-    <message>
         <source>Setting&amp;s...</source>
         <translation>Configuración...</translation>
-    </message>
-    <message>
-        <source>&amp;About</source>
-        <translation>Acerca de</translation>
     </message>
     <message>
         <source>&amp;About Fovelle</source>
@@ -334,16 +306,6 @@
         <source>Clear &amp;Menu</source>
         <extracomment>This is for clearing the recents menu</extracomment>
         <translation>Borrar la lista</translation>
-    </message>
-    <message>
-        <source>Other Application...</source>
-        <extracomment>Open with other program for unix non-mac</extracomment>
-        <translation>Otra aplicación...</translation>
-    </message>
-    <message>
-        <source>Choose another app</source>
-        <extracomment>Open with other program for windows</extracomment>
-        <translation>Elegir otra aplicación</translation>
     </message>
     <message>
         <source>Other...</source>
@@ -472,10 +434,6 @@ No se tiene permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>¿Seguro que quieres eliminar %1 permanentemente? Esta acción no se puede deshacer.</translation>
     </message>
     <message>
-        <source>Are you sure you want to move %1 to the Recycle Bin?</source>
-        <translation>¿Seguro que quiere mover %1 a la papelera de reciclaje?</translation>
-    </message>
-    <message>
         <source>Are you sure you want to move %1 to the Trash?</source>
         <translation>¿Seguro que quieres mover %1 a la papelera?</translation>
     </message>
@@ -589,14 +547,6 @@ No tienes permiso de escritura o el archivo es de solo lectura.</translation>
     <message>
         <source>Open With...</source>
         <translation>Abrir con...</translation>
-    </message>
-    <message>
-        <source>Programs (*.exe *.pif *.com *.bat *.cmd)</source>
-        <translation>Programas (*.exe *.pif *.com *.bat *.cmd)</translation>
-    </message>
-    <message>
-        <source>All Files (*)</source>
-        <translation>Todos los archivos (*)</translation>
     </message>
 </context>
 <context>
@@ -1206,10 +1156,6 @@ No tienes permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>Tamaño máximo:</translation>
     </message>
     <message>
-        <source>Show menubar</source>
-        <translation>Mostrar la barra de menú</translation>
-    </message>
-    <message>
         <source>Choose whether or not to display the titlebar text while in fullscreen</source>
         <translation>Elija si se muestra el texto de la barra de título a pantalla completa</translation>
     </message>
@@ -1449,10 +1395,6 @@ No tienes permiso de escritura o el archivo es de solo lectura.</translation>
     <message>
         <source>Enabled</source>
         <translation>Habilitado</translation>
-    </message>
-    <message>
-        <source>Preferences</source>
-        <translation>Configuración</translation>
     </message>
     <message>
         <source>%1 + Double Click:</source>
@@ -1981,14 +1923,6 @@ Comprueba si el nombre del archivo contiene caracteres no válidos.</translation
         <translation>Recargar archivo</translation>
     </message>
     <message>
-        <source>Open Containing Folder</source>
-        <translation>Abrir la carpeta contenedora</translation>
-    </message>
-    <message>
-        <source>Show in Explorer</source>
-        <translation>Mostrar en el explorador</translation>
-    </message>
-    <message>
         <source>Show in Finder</source>
         <translation>Mostrar en el Finder</translation>
     </message>
@@ -2153,10 +2087,6 @@ Comprueba si el nombre del archivo contiene caracteres no válidos.</translation
         <translation>Configuración</translation>
     </message>
     <message>
-        <source>Preferences</source>
-        <translation>Configuración</translation>
-    </message>
-    <message>
         <source>New Window</source>
         <translation>Ventana nueva</translation>
     </message>
@@ -2170,10 +2100,6 @@ Comprueba si el nombre del archivo contiene caracteres no válidos.</translation
     </message>
     <message>
         <source>Quit</source>
-        <translation>Salir</translation>
-    </message>
-    <message>
-        <source>Exit</source>
         <translation>Salir</translation>
     </message>
     <message>

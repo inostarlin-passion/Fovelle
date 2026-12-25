@@ -242,7 +242,7 @@ void SettingsManager::migrateOldSettings()
         settings.setValue("language", QStringLiteral("system"));
     for (const QString &key :
          { QStringLiteral("updatenotifications"), QStringLiteral("disabledfileextensions"),
-           QStringLiteral("slideshowkeepswindowontop") }) {
+           QStringLiteral("slideshowkeepswindowontop"), QStringLiteral("menubarenabled") }) {
         if (settings.contains(key))
             settings.remove(key);
     }
@@ -329,7 +329,6 @@ void SettingsManager::initializeSettingsLibrary()
                            { static_cast<int>(Qv::AfterMatchingSize::CenterOnPrevious), { } });
     settingsLibrary.insert("minwindowresizedpercentage", { 20, { } });
     settingsLibrary.insert("maxwindowresizedpercentage", { 70, { } });
-    settingsLibrary.insert("menubarenabled", { false, { } });
     settingsLibrary.insert("fullscreendetails", { false, { } });
     settingsLibrary.insert("mainmenuicons", { false, { } });
     settingsLibrary.insert("contextmenuicons", { true, { } });

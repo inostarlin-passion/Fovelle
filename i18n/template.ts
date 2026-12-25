@@ -104,11 +104,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Exit</source>
-        <extracomment>The quit action is called &quot;Exit&quot; on windows</extracomment>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>New Window</source>
         <translation type="unfinished"></translation>
     </message>
@@ -131,15 +126,6 @@
     <message>
         <source>Close All</source>
         <extracomment>Close all windows, that is</extracomment>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Open Containing &amp;Folder</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Show in E&amp;xplorer</source>
-        <extracomment>Open containing folder on windows</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -304,21 +290,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&amp;Settings</source>
-        <extracomment>This is for the options dialog on windows</extracomment>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Preference&amp;s...</source>
-        <extracomment>This is for the options dialog on older mac versions</extracomment>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Setting&amp;s...</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&amp;About</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -333,16 +305,6 @@
     <message>
         <source>Clear &amp;Menu</source>
         <extracomment>This is for clearing the recents menu</extracomment>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Other Application...</source>
-        <extracomment>Open with other program for unix non-mac</extracomment>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Choose another app</source>
-        <extracomment>Open with other program for windows</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -465,10 +427,6 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Are you sure you want to move %1 to the Recycle Bin?</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Are you sure you want to move %1 to the Trash?</source>
         <translation type="unfinished"></translation>
     </message>
@@ -579,14 +537,6 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Open With...</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Programs (*.exe *.pif *.com *.bat *.cmd)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>All Files (*)</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -1190,10 +1140,6 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Show menubar</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Choose whether or not to display the titlebar text while in fullscreen</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1452,10 +1398,6 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Enabled</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Preferences</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1965,14 +1907,6 @@ Check the file name for invalid characters.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Open Containing Folder</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Show in Explorer</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Show in Finder</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2137,10 +2071,6 @@ Check the file name for invalid characters.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Preferences</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>New Window</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2154,10 +2084,6 @@ Check the file name for invalid characters.</source>
     </message>
     <message>
         <source>Quit</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Exit</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

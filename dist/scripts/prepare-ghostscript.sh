@@ -12,26 +12,13 @@ SOURCE_URL="https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/downl
 OUTPUT=""
 FORCE_SOURCE="${FOVELLE_GHOSTSCRIPT_FORCE_SOURCE:-false}"
 DEPLOYMENT_TARGET="${FOVELLE_GHOSTSCRIPT_DEPLOYMENT_TARGET:-${MACOSX_DEPLOYMENT_TARGET:-15.0}}"
-ARCHITECTURES_VALUE="${FOVELLE_GHOSTSCRIPT_ARCHITECTURES:-$(uname -m)}"
+ARCHITECTURES_VALUE="${FOVELLE_GHOSTSCRIPT_ARCHITECTURES-arm64}"
 
 validate_deployment_target() {
     [[ "$DEPLOYMENT_TARGET" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || {
         echo "FOVELLE_GHOSTSCRIPT_DEPLOYMENT_TARGET must be a numeric macOS version: $DEPLOYMENT_TARGET" >&2
         exit 1
     }
-}
-
-validate_architectures() {
-    local architecture
-    for architecture in "${TARGET_ARCHITECTURES[@]}"; do
-        case "$architecture" in
-            arm64|x86_64) ;;
-            *)
-                echo "FOVELLE_GHOSTSCRIPT_ARCHITECTURES contains unsupported architecture: $architecture" >&2
-                exit 1
-                ;;
-        esac
-    done
 }
 
 while [[ $# -gt 0 ]]; do
@@ -49,11 +36,11 @@ done
 
 [[ -n "$OUTPUT" ]] || { echo "--output is required" >&2; exit 2; }
 
-ARCHITECTURES_VALUE="${ARCHITECTURES_VALUE//;/ }"
-read -r -a TARGET_ARCHITECTURES <<< "$ARCHITECTURES_VALUE"
-[[ "${#TARGET_ARCHITECTURES[@]}" -gt 0 ]] || { echo "FOVELLE_GHOSTSCRIPT_ARCHITECTURES must not be empty" >&2; exit 1; }
 validate_deployment_target
-validate_architectures
+if [[ "$ARCHITECTURES_VALUE" != arm64 ]]; then
+    echo "FOVELLE_GHOSTSCRIPT_ARCHITECTURES must be arm64" >&2
+    exit 1
+fi
 
 TEMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/fovelle-ghostscript.XXXXXX")"
 cleanup() {
@@ -97,10 +84,7 @@ if [[ -z "$ghostscript" || ! -d "$runtime_root/share/ghostscript" ]]; then
     [[ -n "$compiler" ]] || { echo "clang was not found for the Ghostscript source build" >&2; exit 1; }
     sdk_path="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
     [[ -n "$sdk_path" ]] || { echo "the macOS SDK was not found for the Ghostscript source build" >&2; exit 1; }
-    compiler_flags=()
-    for architecture in "${TARGET_ARCHITECTURES[@]}"; do
-        compiler_flags+=("-arch" "$architecture")
-    done
+    compiler_flags=("-arch" "arm64")
     compiler_command="$compiler ${compiler_flags[*]}"
     cpp_command="$compiler -E"
     export MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET"
@@ -110,9 +94,6 @@ if [[ -z "$ghostscript" || ! -d "$runtime_root/share/ghostscript" ]]; then
     export LDFLAGS="${LDFLAGS:+$LDFLAGS }-isysroot $sdk_path -mmacosx-version-min=$DEPLOYMENT_TARGET ${compiler_flags[*]}"
     (
         cd "$source_root"
-        # Ghostscript documents separate CC and CPP settings for multi-arch
-        # macOS builds because configure's preprocessor probes do not accept
-        # multiple -arch options.
         # The EPS loader uses pdfwrite to retain vector output.
         ./configure \
             --prefix="$install_root" \
@@ -146,7 +127,15 @@ fi
 
 STAGE="$TEMP_ROOT/stage"
 mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/share/ghostscript" "$STAGE/licenses"
-cp "$ghostscript" "$STAGE/bin/gs"
+# Only inspect the arm64 dependency graph, even for a multi-slice local runtime.
+stage_binary() {
+    /usr/bin/ditto --arch arm64 "$1" "$2"
+    [[ "$(lipo -archs "$2")" == arm64 ]] || {
+        echo "Expected an arm64 slice in $1" >&2
+        exit 1
+    }
+}
+stage_binary "$ghostscript" "$STAGE/bin/gs"
 chmod 755 "$STAGE/bin/gs"
 cp -R "$share_root/." "$STAGE/share/ghostscript/"
 
@@ -210,9 +199,8 @@ copy_dependencies() {
     local object="$1"
     local dependency
     local dependencies
-    # otool emits a separate unindented heading for each architecture. Use
-    # only dependency rows and keep spaces inside install names intact.
-    dependencies="$(otool -arch all -L "$object" | awk '
+    # Skip the unindented header but keep spaces inside install names intact.
+    dependencies="$(otool -arch arm64 -L "$object" | awk '
         /^[[:space:]].* \(compatibility version / {
             sub(/^[[:space:]]+/, "")
             sub(/ \(compatibility version .*/, "")
@@ -231,7 +219,7 @@ copy_dependencies() {
         name="$(basename "$resolved")"
         local destination="$STAGE/lib/$name"
         if [[ ! -f "$destination" ]]; then
-            cp "$resolved" "$destination"
+            stage_binary "$resolved" "$destination"
             chmod 755 "$destination"
             install_name_tool -id "@loader_path/$name" "$destination"
             copy_dependencies "$destination"
@@ -245,9 +233,7 @@ copy_dependencies() {
     done <<< "$dependencies"
 }
 
-if file -b "$STAGE/bin/gs" | grep -q 'Mach-O'; then
-    copy_dependencies "$STAGE/bin/gs"
-fi
+copy_dependencies "$STAGE/bin/gs"
 
 rm -rf "$OUTPUT"
 mkdir -p "$(dirname "$OUTPUT")"

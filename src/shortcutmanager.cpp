@@ -76,8 +76,7 @@ void ShortcutManager::initializeShortcutsList()
                            { } });
     shortcutsList.append({ tr("Convert Format…"), "convertformat", { }, { } });
     shortcutsList.append({ tr("Batch Convert…"), "batchconvert", { }, { } });
-    shortcutsList.append({ tr("Open Containing Folder"), "opencontainingfolder", { }, { } });
-    shortcutsList.last().readableName = tr("Show in Finder");
+    shortcutsList.append({ tr("Show in Finder"), "opencontainingfolder", { }, { } });
     shortcutsList.append({ tr("Show File Info"),
                            "showfileinfo",
                            QStringList(QKeySequence(Qt::Key_I).toString()),
@@ -209,10 +208,6 @@ void ShortcutManager::initializeShortcutsList()
     shortcutsList.append({ tr("Toggle Slideshow"), "slideshow", { }, { } });
     shortcutsList.append(
             { tr("Settings"), "options", keyBindingsToStringList(QKeySequence::Preferences), { } });
-    if (QOperatingSystemVersion::current()
-        < QOperatingSystemVersion(QOperatingSystemVersion::MacOS, 13)) {
-        shortcutsList.last().readableName = tr("Preferences");
-    }
     shortcutsList.append(
             { tr("New Window"), "newwindow", keyBindingsToStringList(QKeySequence::New), { } });
     shortcutsList.append({ tr("Close Window"),

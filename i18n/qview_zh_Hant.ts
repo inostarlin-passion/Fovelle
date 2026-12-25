@@ -80,12 +80,6 @@
         <translation>離開(&amp;Q)</translation>
     </message>
     <message>
-        <location filename="../src/actionmanager.cpp" line="664"/>
-        <source>Exit</source>
-        <extracomment>The quit action is called &quot;Exit&quot; on windows</extracomment>
-        <translation>離開</translation>
-    </message>
-    <message>
         <location filename="../src/actionmanager.cpp" line="667"/>
         <source>New Window</source>
         <translation>新視窗</translation>
@@ -115,17 +109,6 @@
         <source>Close All</source>
         <extracomment>Close all windows, that is</extracomment>
         <translation>全部關閉</translation>
-    </message>
-    <message>
-        <location filename="../src/actionmanager.cpp" line="687"/>
-        <source>Open Containing &amp;Folder</source>
-        <translation>開啟所在資料夾(&amp;F)</translation>
-    </message>
-    <message>
-        <location filename="../src/actionmanager.cpp" line="690"/>
-        <source>Show in E&amp;xplorer</source>
-        <extracomment>Open containing folder on windows</extracomment>
-        <translation>在檔案總管中顯示(&amp;X)</translation>
     </message>
     <message>
         <location filename="../src/actionmanager.cpp" line="693"/>
@@ -283,31 +266,9 @@
         <translation>開始幻燈片(&amp;L)</translation>
     </message>
     <message>
-        <location filename="../src/actionmanager.cpp" line="812"/>
-        <source>&amp;Settings</source>
-        <extracomment>This is for the options dialog on windows</extracomment>
-        <translation>設定(&amp;S)</translation>
-    </message>
-    <message>
-        <source>Preference&amp;s</source>
-        <extracomment>This is for the options dialog on non-mac unix platforms</extracomment>
-        <translation type="vanished">偏好設定</translation>
-    </message>
-    <message>
-        <location filename="../src/actionmanager.cpp" line="816"/>
-        <source>Preference&amp;s...</source>
-        <extracomment>This is for the options dialog on older mac versions</extracomment>
-        <translation>偏好設定(&amp;S)…</translation>
-    </message>
-    <message>
         <location filename="../src/actionmanager.cpp" line="818"/>
         <source>Setting&amp;s...</source>
         <translation>設定(&amp;S)…</translation>
-    </message>
-    <message>
-        <location filename="../src/actionmanager.cpp" line="823"/>
-        <source>&amp;About</source>
-        <translation>關於(&amp;A)</translation>
     </message>
     <message>
         <location filename="../src/actionmanager.cpp" line="826"/>
@@ -325,18 +286,6 @@
         <source>Clear &amp;Menu</source>
         <extracomment>This is for clearing the recents menu</extracomment>
         <translation>清除清單(&amp;M)</translation>
-    </message>
-    <message>
-        <location filename="../src/actionmanager.cpp" line="838"/>
-        <source>Other Application...</source>
-        <extracomment>Open with other program for unix non-mac</extracomment>
-        <translation>其他應用程式…</translation>
-    </message>
-    <message>
-        <location filename="../src/actionmanager.cpp" line="841"/>
-        <source>Choose another app</source>
-        <extracomment>Open with other program for windows</extracomment>
-        <translation>選擇另一個應用程式</translation>
     </message>
     <message>
         <location filename="../src/actionmanager.cpp" line="844"/>
@@ -542,11 +491,6 @@ No write permission or file is read-only.</source>
         <translation>您確定要將 %1 移至垃圾桶嗎？</translation>
     </message>
     <message>
-        <location filename="../src/mainwindow.cpp" line="797"/>
-        <source>Are you sure you want to move %1 to the Recycle Bin?</source>
-        <translation>您確定要將 %1 移至資源回收筒嗎？</translation>
-    </message>
-    <message>
         <location filename="../src/mainwindow.cpp" line="803"/>
         <source>Delete</source>
         <translation>刪除</translation>
@@ -714,16 +658,6 @@ No write permission or file is read-only.</source>
         <location filename="../src/openwith.cpp" line="163"/>
         <source>All Applications (*.app)</source>
         <translation>全部應用程式(*.app)</translation>
-    </message>
-    <message>
-        <location filename="../src/openwith.cpp" line="175"/>
-        <source>Programs (*.exe *.pif *.com *.bat *.cmd)</source>
-        <translation>程式(*.exe *.pif *.com *.bat *.cmd)</translation>
-    </message>
-    <message>
-        <location filename="../src/openwith.cpp" line="175"/>
-        <source>All Files (*)</source>
-        <translation>全部檔案(*)</translation>
     </message>
 </context>
 <context>
@@ -1371,11 +1305,6 @@ No write permission or file is read-only.</source>
         <translation>標題列始終為深色(&amp;T)</translation>
     </message>
     <message>
-        <location filename="../src/qvoptionsdialog.ui" line="232"/>
-        <source>Show menubar</source>
-        <translation>顯示選單列</translation>
-    </message>
-    <message>
         <location filename="../src/qvoptionsdialog.ui" line="239"/>
         <source>Choose whether or not to display the titlebar text while in fullscreen</source>
         <translation>選擇是否在全螢幕模式展示標題列文本</translation>
@@ -1773,10 +1702,6 @@ No write permission or file is read-only.</source>
         <translation> 秒延遲</translation>
     </message>
     <message>
-        <source>Preferences</source>
-        <translation>偏好設定</translation>
-    </message>
-    <message>
         <source>%1 + Double Click:</source>
         <translation>%1 + 雙擊:</translation>
     </message>
@@ -2164,16 +2089,6 @@ Check the file name for invalid characters.</source>
         <translation>重新載入檔案</translation>
     </message>
     <message>
-        <location filename="../src/shortcutmanager.cpp" line="48"/>
-        <source>Open Containing Folder</source>
-        <translation>開啟所在資料夾</translation>
-    </message>
-    <message>
-        <location filename="../src/shortcutmanager.cpp" line="51"/>
-        <source>Show in Explorer</source>
-        <translation>在檔案總管中顯示</translation>
-    </message>
-    <message>
         <location filename="../src/shortcutmanager.cpp" line="53"/>
         <source>Show in Finder</source>
         <translation>在 Finder 中顯示</translation>
@@ -2337,11 +2252,6 @@ Check the file name for invalid characters.</source>
         <translation type="vanished">選項</translation>
     </message>
     <message>
-        <location filename="../src/shortcutmanager.cpp" line="117"/>
-        <source>Preferences</source>
-        <translation>偏好設定</translation>
-    </message>
-    <message>
         <location filename="../src/shortcutmanager.cpp" line="121"/>
         <source>New Window</source>
         <translation>新視窗</translation>
@@ -2359,11 +2269,6 @@ Check the file name for invalid characters.</source>
     <message>
         <location filename="../src/shortcutmanager.cpp" line="125"/>
         <source>Quit</source>
-        <translation>離開</translation>
-    </message>
-    <message>
-        <location filename="../src/shortcutmanager.cpp" line="130"/>
-        <source>Exit</source>
         <translation>離開</translation>
     </message>
     <message>

@@ -9,7 +9,6 @@ import plistlib
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from cocoa_sources import IMPLEMENTATIONS, INTERFACES, read_sources
 
@@ -195,7 +194,7 @@ def main() -> int:
         ),
     )
     linked_frameworks = all_present(
-        text("CMakeLists.txt") + text("qView.pro") + text("tests/CMakeLists.txt"),
+        text("CMakeLists.txt") + text("cmake/Components.cmake") + text("tests/CMakeLists.txt"),
         ("CoreGraphics", "ImageIO", "CoreImage", "Metal", "ColorSync", "CoreServices"),
     )
     add_check(
@@ -358,34 +357,21 @@ def main() -> int:
         "CTest executes the configured Qt integration test target successfully",
     )
 
-    qmake_path = subprocess.run(["/usr/bin/env", "bash", "-lc", "command -v qmake || true"], text=True, capture_output=True, check=False).stdout.strip()
-    qmake_result: subprocess.CompletedProcess[str] | None = None
-    if qmake_path:
-        with tempfile.TemporaryDirectory(prefix="fovelle-qmake-") as directory:
-            qmake_result = subprocess.run(
-                [qmake_path, str(repo / "qView.pro"), "-o", str(Path(directory) / "Makefile")],
-                cwd=repo,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
+    plugin = bundle / "Contents/PlugIns/platforms/libqoffscreen.dylib"
+    versions = {key: info.get(key) for key in ("CFBundleShortVersionString", "CFBundleVersion")}
     add_check(
         checks,
         "I-07",
-        qmake_result is not None and qmake_result.returncode == 0,
-        {
-            "qmake": qmake_path or None,
-            "return_code": qmake_result.returncode if qmake_result else None,
-            "output": (qmake_result.stdout + qmake_result.stderr)[-3000:] if qmake_result else "qmake not found",
-        },
-        "the legacy macOS qmake project still configures with the native frameworks",
+        plugin.is_file() and all(value == project_version for value in versions.values()),
+        {"offscreen": plugin.is_file(), "versions": versions, "expected": project_version},
+        "the CMake app contains the conversion plugin and both bundle versions match VERSION",
     )
 
     diff_scope_paths = (
         "src",
         "tests",
         "CMakeLists.txt",
-        "qView.pro",
+        "cmake",
         "build.sh",
         ".clang-tidy",
         ".github",
@@ -453,13 +439,13 @@ def main() -> int:
         "the integrated test source contains one deterministic case for each current-scope acceptance criterion",
     )
 
-    version_sources = text("CMakeLists.txt") + text("qView.pro") + text("tests/tst_qviewtests.cpp")
+    version_sources = text("CMakeLists.txt") + text("cmake/Components.cmake") + text("tests/tst_qviewtests.cpp")
     apng_test_source = text("tests/tst_qviewtests.cpp")
     version_ci_contract = (
         text("VERSION").strip() == project_version
         and 'set(FOVELLE_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")'
         in version_sources
-        and "VERSION = $$cat($$VERSION_FILE, lines)" in version_sources
+        and "VERSION_STRING=\\\"${PROJECT_VERSION}\\\"" in version_sources
         and "QStringLiteral(VERSION_STRING)" in version_sources
         and "FOVELLE_APNG_FIXTURE" in apng_test_source
         and "tinyAnimatedPngBase64" in apng_test_source
@@ -472,7 +458,7 @@ def main() -> int:
         {
             "version_file": text("VERSION").strip() == project_version,
             "cmake_reads_version_file": 'set(FOVELLE_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")' in version_sources,
-            "qmake_reads_version_file": "VERSION = $$cat($$VERSION_FILE, lines)" in version_sources,
+            "component_exports_version": "VERSION_STRING=\\\"${PROJECT_VERSION}\\\"" in version_sources,
             "runtime_uses_build_version": "QStringLiteral(VERSION_STRING)" in version_sources,
             "apng_env_override": "FOVELLE_APNG_FIXTURE" in apng_test_source,
             "embedded_apng_fallback": "tinyAnimatedPngBase64" in apng_test_source and "fallbackDirectory" in apng_test_source,

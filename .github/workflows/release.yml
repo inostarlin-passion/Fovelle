@@ -108,7 +108,7 @@ jobs:
           -DFOVELLE_BUILD_TRANSLATIONS=ON
           -DQV_DISABLE_ONLINE_VERSION_CHECK=OFF
           -DPython3_EXECUTABLE="$(command -v python)"
-          -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+          -DCMAKE_OSX_ARCHITECTURES=arm64
           -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
           -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"
 
@@ -158,7 +158,7 @@ jobs:
           SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
           RELEASE_TAG: ${{ steps.identity.outputs.tag }}
           RELEASE_APP_PATH: build/Fovelle.app
-          RELEASE_DMG_PATH: Fovelle-${{ steps.identity.outputs.tag }}-macOS-universal.dmg
+          RELEASE_DMG_PATH: Fovelle-${{ steps.identity.outputs.tag }}-macOS-arm64.dmg
           NOTARIZATION_TIMEOUT: "30m"
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
@@ -173,7 +173,7 @@ jobs:
           name: signed-release-candidate
           if-no-files-found: error
           path: |
-            Fovelle-${{ steps.identity.outputs.tag }}-macOS-universal.dmg
+            Fovelle-${{ steps.identity.outputs.tag }}-macOS-arm64.dmg
             build/update-release/appcast.xml
 
       - name: Upload final artifact evidence
@@ -212,7 +212,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python dist/scripts/verify-dmg-install.py "candidate/Fovelle-${RELEASE_TAG}-macOS-universal.dmg" \
+          python dist/scripts/verify-dmg-install.py "candidate/Fovelle-${RELEASE_TAG}-macOS-arm64.dmg" \
             --tag "$RELEASE_TAG" --appcast candidate/build/update-release/appcast.xml \
             --output build/test-results/dmg-install
       - name: Upload installation evidence
@@ -250,9 +250,12 @@ jobs:
           name: Fovelle ${{ github.ref_name }}
           prerelease: false
           generate_release_notes: true
+          body: |
+            Requires Apple silicon and macOS 15.0 or later.
+            Intel Mac users should keep [Fovelle v1.6.0](https://github.com/inostarlin-passion/Fovelle/releases/tag/v1.6.0).
           fail_on_unmatched_files: true
           files: |
-            candidate/Fovelle-${{ github.ref_name }}-macOS-universal.dmg
+            candidate/Fovelle-${{ github.ref_name }}-macOS-arm64.dmg
             candidate/build/update-release/appcast.xml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -13,6 +13,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from project_version import read_project_version
 from cocoa_sources import IMPLEMENTATIONS, INTERFACES, read_sources
 
 
@@ -49,8 +50,8 @@ def main() -> int:
     application = (repo / "src/qvapplication.cpp").read_text(encoding="utf-8")
     loader = (repo / "src/qvimageloader.cpp").read_text(encoding="utf-8")
     cmake = (repo / "CMakeLists.txt").read_text(encoding="utf-8")
-    qmake = (repo / "qView.pro").read_text(encoding="utf-8")
-    plist = (repo / "dist/mac/Info.plist").read_text(encoding="utf-8")
+    components = (repo / "cmake/Components.cmake").read_text(encoding="utf-8")
+    plist = (repo / "dist/mac/Info.plist.in").read_text(encoding="utf-8")
     tests = (repo / "tests/tst_qviewtests.cpp").read_text(encoding="utf-8")
     workflow_paths = (
         repo / ".github/workflows/test.yml",
@@ -82,7 +83,7 @@ def main() -> int:
     release_script = (repo / "dist/scripts/package-macos-release.sh").read_text(encoding="utf-8")
 
     case("ST-CI-APPLE-SDK", {
-        "build_uses_arm_sdk26_and_format_uses_linux": "runs-on: macos-15" in build_workflow and "runs-on: ubuntu-24.04-arm" in test_workflow,
+        "build_uses_arm_sdk26_and_format_uses_linux": "runs-on: macos-26" in build_workflow and "runs-on: ubuntu-24.04-arm" in test_workflow,
         "release_uses_macos_15": "runs-on: macos-15" in release_workflow,
         "release_compatibility_uses_macos_15": "runs-on: macos-15" in compatibility_workflow,
         "legacy_macos_14_runner_absent": all("runs-on: macos-14" not in workflow for workflow in workflows.values()),
@@ -242,7 +243,7 @@ def main() -> int:
         "entire_drawable_is_opaque": (
             "metalLayer.opaque = YES" in renderer and "alpha:1" in renderer
         ),
-        "quartzcore_linked": "-framework QuartzCore" in cmake and "-framework QuartzCore" in qmake,
+        "quartzcore_linked": "-framework QuartzCore" in components,
     })
     case("ST-HDR-DISPLAY-ADAPTATION", {
         "current_headroom_per_render": "maximumExtendedDynamicRangeColorComponentValue" in renderer,
@@ -816,11 +817,16 @@ def main() -> int:
             and "QMainWindow::contextMenuEvent(event)" not in main_window
         ),
     })
-    case("ST-HDR-VERSION-0.1.4", {
-        "cmake_version": "project(Fovelle VERSION 0.1.4" in cmake,
-        "qmake_version": "VERSION = 0.1.4" in qmake,
-        "plist_version_twice": plist.count("<string>0.1.4</string>") >= 2,
-        "runtime_assertion": 'QString("0.1.4")' in tests,
+    case("ST-HDR-VERSION", {
+        "version_file": bool(read_project_version(repo)),
+        "cmake_version": 'set(FOVELLE_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")' in cmake
+            and "project(Fovelle VERSION ${FOVELLE_VERSION}" in cmake,
+        "version_definition": 'VERSION_STRING=\\"${PROJECT_VERSION}\\"' in components,
+        "plist_versions": all(
+            f"<key>{key}</key> <string>@PROJECT_VERSION@</string>" in " ".join(plist.split())
+            for key in ("CFBundleShortVersionString", "CFBundleVersion")
+        ),
+        "runtime_assertion": "QStringLiteral(VERSION_STRING)" in tests,
     })
 
     started = time.perf_counter()
@@ -832,20 +838,19 @@ def main() -> int:
         bundled_tidy = Path("/opt/homebrew/opt/llvm/bin/clang-tidy")
         clang_tidy_binary = str(bundled_tidy) if bundled_tidy.is_file() else None
     clang_tidy_sdk_args: list[str] = []
-    if platform.system() == "Darwin":
-        sdk_result = subprocess.run(
-            ["xcrun", "--show-sdk-path"], text=True, capture_output=True, check=False
-        )
-        sdk_path = Path(sdk_result.stdout.strip())
-        libcxx_path = sdk_path / "usr/include/c++/v1"
-        if sdk_result.returncode == 0 and sdk_path.is_dir() and libcxx_path.is_dir():
-            # CMake's compile database uses Apple's /usr/bin/c++, whose driver
-            # discovers the active SDK automatically. Homebrew clang-tidy uses
-            # a different driver and otherwise cannot resolve <type_traits>.
-            clang_tidy_sdk_args = [
-                "--extra-arg=-isysroot", f"--extra-arg={sdk_path}",
-                "--extra-arg=-isystem", f"--extra-arg={libcxx_path}",
-            ]
+    sdk_result = subprocess.run(
+        ["xcrun", "--show-sdk-path"], text=True, capture_output=True, check=False
+    )
+    sdk_path = Path(sdk_result.stdout.strip())
+    libcxx_path = sdk_path / "usr/include/c++/v1"
+    if sdk_result.returncode == 0 and sdk_path.is_dir() and libcxx_path.is_dir():
+        # CMake's compile database uses Apple's /usr/bin/c++, whose driver
+        # discovers the active SDK automatically. Homebrew clang-tidy uses
+        # a different driver and otherwise cannot resolve <type_traits>.
+        clang_tidy_sdk_args = [
+            "--extra-arg=-isysroot", f"--extra-arg={sdk_path}",
+            "--extra-arg=-isystem", f"--extra-arg={libcxx_path}",
+        ]
     clang_tidy_command = [
         clang_tidy_binary or "clang-tidy",
         "-p",

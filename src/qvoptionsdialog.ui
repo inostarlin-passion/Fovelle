@@ -620,14 +620,6 @@
          </widget>
         </item>
        </layout>
-       <widget class="QCheckBox" name="menubarCheckbox">
-        <property name="text">
-         <string>Show menubar</string>
-        </property>
-        <property name="visible">
-         <bool>false</bool>
-        </property>
-       </widget>
       </widget>
      </widget>
      <widget class="QWidget" name="shortcuts">

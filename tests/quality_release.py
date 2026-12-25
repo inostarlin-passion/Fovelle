@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the Universal, signed, notarized macOS release contract."""
+"""Validate the arm64, signed, notarized macOS release contract."""
 
 from __future__ import annotations
 
@@ -27,24 +27,24 @@ def main() -> int:
     artifact_validator = (repo / "dist/scripts/verify-release-artifact.py").read_text(encoding="utf-8")
     checks: list[dict] = []
 
-    universal_contract = all(
+    arm64_contract = all(
         marker in workflow
         for marker in (
-            'CMAKE_OSX_ARCHITECTURES="x86_64;arm64"',
-            "macOS-universal.zip",
+            'CMAKE_OSX_ARCHITECTURES=arm64',
+            "macOS-arm64.dmg",
         )
-    ) and all(marker in script for marker in ("lipo -archs", '"arm64"', '"x86_64"'))
+    ) and '--thin-arm64' in script and "architectures != ['arm64']" in artifact_validator
     add_check(
         checks,
         "R-01",
-        universal_contract,
+        arm64_contract,
         {
-            "cmake_universal_flag": 'CMAKE_OSX_ARCHITECTURES="x86_64;arm64"' in workflow,
-            "universal_asset_name": "macOS-universal.zip" in workflow,
-            "lipo_verification": "lipo -archs" in script,
-            "both_architectures_checked": '"arm64"' in script and '"x86_64"' in script,
+            "cmake_arm64_flag": 'CMAKE_OSX_ARCHITECTURES=arm64' in workflow,
+            "arm64_asset_name": "macOS-arm64.dmg" in workflow,
+            "dependency_thinning": "--thin-arm64" in script,
+            "exact_arm64_check": "architectures != ['arm64']" in artifact_validator,
         },
-        "Release builds and verifies both arm64 and x86_64 in the app and publishes an explicitly Universal asset",
+        "Release builds and verifies only arm64 in the app and publishes an arm64 DMG",
     )
 
     sdk15_contract = all(
@@ -89,7 +89,7 @@ def main() -> int:
             "version_is_at_most",
             "FOVELLE_GHOSTSCRIPT_FORCE_SOURCE=true",
             'FOVELLE_GHOSTSCRIPT_DEPLOYMENT_TARGET="$EXPECTED_MACOS_DEPLOYMENT_TARGET"',
-            'FOVELLE_GHOSTSCRIPT_ARCHITECTURES="x86_64;arm64"',
+            'FOVELLE_GHOSTSCRIPT_ARCHITECTURES="arm64"',
             "prepare-ghostscript.sh",
         )
     ) and all(
@@ -112,7 +112,7 @@ def main() -> int:
         {
             "three_component_version_comparison": "version_is_at_most" in script,
             "source_runtime_forced_after_deploy": "FOVELLE_GHOSTSCRIPT_FORCE_SOURCE=true" in script,
-            "universal_runtime_requested": 'FOVELLE_GHOSTSCRIPT_ARCHITECTURES="x86_64;arm64"' in script,
+            "arm64_runtime_requested": 'FOVELLE_GHOSTSCRIPT_ARCHITECTURES="arm64"' in script,
             "pinned_archive_checksum": "ARCHIVE_SHA256" in ghostscript_script,
             "targeted_source_build": "-mmacosx-version-min=$DEPLOYMENT_TARGET" in ghostscript_script,
             "avx_and_optional_dependency_surface_reduced": all(
@@ -120,7 +120,7 @@ def main() -> int:
                 for marker in ("--without-tesseract", "--disable-fontconfig", "--disable-dbus")
             ),
         },
-        "the Release path replaces the too-new Homebrew Ghostscript runtime with a pinned, target-versioned, Universal source build and validates three-component minos values",
+        "the Release path replaces the too-new Homebrew Ghostscript runtime with a pinned, target-versioned, arm64 source build and validates three-component minos values",
     )
 
     deployment_contract = "macdeployqt" in script and "-always-overwrite" in script and "Sign, notarize, validate, and package" in workflow
@@ -262,7 +262,7 @@ def main() -> int:
             **os.environ,
             "RELEASE_DRY_RUN": "true",
             "RELEASE_APP_PATH": "fixture/Fovelle.app",
-            "RELEASE_DMG_PATH": "fixture/Fovelle-universal.dmg",
+            "RELEASE_DMG_PATH": "fixture/Fovelle-arm64.dmg",
             "NOTARIZATION_TIMEOUT": "30m",
         },
         check=False,
@@ -291,7 +291,7 @@ def main() -> int:
             **os.environ,
             "RELEASE_DRY_RUN": "true",
             "RELEASE_APP_PATH": "fixture/Fovelle.app",
-            "RELEASE_DMG_PATH": "fixture/Fovelle-universal.dmg",
+            "RELEASE_DMG_PATH": "fixture/Fovelle-arm64.dmg",
             "NOTARIZATION_TIMEOUT": "45s",
         },
         check=False,
@@ -305,7 +305,7 @@ def main() -> int:
             **os.environ,
             "RELEASE_DRY_RUN": "true",
             "RELEASE_APP_PATH": "fixture/Fovelle.app",
-            "RELEASE_DMG_PATH": "fixture/Fovelle-universal.dmg",
+            "RELEASE_DMG_PATH": "fixture/Fovelle-arm64.dmg",
             "NOTARIZATION_TIMEOUT": "forever",
         },
         check=False,
@@ -315,10 +315,10 @@ def main() -> int:
         for marker in (
             'NOTARIZATION_TIMEOUT="${NOTARIZATION_TIMEOUT:-30m}"',
             "validate_notarization_timeout",
-            'if ! xcrun notarytool submit',
+            'xcrun notarytool submit "$1"',
             '--timeout "$NOTARIZATION_TIMEOUT"',
             "--verbose",
-            "no release artifact was created",
+            "--verbose || fail \"Apple notarization failed",
         )
     ) and all(
         marker in workflow
@@ -340,7 +340,7 @@ def main() -> int:
             "notary_timeout_argument": '--timeout "$NOTARIZATION_TIMEOUT"' in script,
             "notary_verbose_output": "--verbose" in script,
             "workflow_notarization_timeout": 'NOTARIZATION_TIMEOUT: "30m"' in workflow,
-            "failure_is_fail_closed": "no release artifact was created" in script,
+            "failure_is_fail_closed": "--verbose || fail \"Apple notarization failed" in script,
             "workflow_step_timeout": "timeout-minutes: 90" in workflow,
             "custom_timeout_dry_run": custom_timeout.returncode == 0 and "DRY_RUN_NOTARIZATION_TIMEOUT: 45s" in (custom_timeout.stdout + custom_timeout.stderr),
             "invalid_timeout_rejected": invalid_timeout.returncode != 0 and "NOTARIZATION_TIMEOUT" in (invalid_timeout.stdout + invalid_timeout.stderr),
@@ -355,7 +355,7 @@ def main() -> int:
         "passed": all(item["pass"] for item in checks),
         "limitations": [
             "Dry-run validates orchestration without consuming Apple credentials; actual notarization requires the configured GitHub Secrets and Apple service.",
-            "Artifact-level Gatekeeper acceptance is verified by the Release workflow after the signed zip is produced.",
+            "Artifact-level Gatekeeper acceptance is verified by the Release workflow after the signed DMG is produced.",
         ],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
