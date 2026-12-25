@@ -902,6 +902,8 @@ private slots:
     void testNavigationButtonUsesTransparentPaintOnlyFade();
     void testNavigationButtonsFadeTransition();
     void testNavigationButtonsClickSwitchesFiles();
+    void testNavigationClickIsolation_data();
+    void testNavigationClickIsolation();
     void testPreviousNavigationButtonAtFirst();
     void testNextNavigationButtonAtLast();
     void testNavigationBoundaryHintFeedbackAndAppearance();
@@ -17356,6 +17358,132 @@ void WindowBehaviorTests::testNavigationButtonsClickSwitchesFiles()
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
 }
 
+void WindowBehaviorTests::testNavigationClickIsolation_data()
+{
+    QTest::addColumn<bool>("native");
+    QTest::addColumn<bool>("previous");
+    QTest::newRow("layer-next") << true << false;
+    QTest::newRow("layer-previous") << true << true;
+    QTest::newRow("widget-next") << false << false;
+    QTest::newRow("widget-previous") << false << true;
+}
+
+void WindowBehaviorTests::testNavigationClickIsolation()
+{
+    QFETCH(bool, native);
+    QFETCH(bool, previous);
+    using Action = Qv::ViewportClickAction;
+    ScopedOptionValues options({ { "sortmode", int(Qv::SortMode::Name) },
+                                 { "sortdescending", false },
+                                 { "viewportdoubleclickaction", int(Action::ToggleFullScreen) },
+                                 { "viewportaltdoubleclickaction", int(Action::ZoomToFit) },
+                                 { "viewportmiddleclickaction", int(Action::ZoomToFit) },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    QTemporaryDir dir;
+    QStringList paths;
+    for (int i = 0; i < 3; ++i) {
+        const auto name = QString::number(i);
+        paths.append(native ? createTestImage(dir, name, Qt::red, QSize(1200, 800))
+                            : createSVGVectorImage(dir, name));
+        QVERIFY(!paths.last().isEmpty());
+    }
+    const auto restore = qScopeGuard(
+            [quit = qvApp->quitOnLastWindowClosed()] { qvApp->setQuitOnLastWindowClosed(quit); });
+    qvApp->setQuitOnLastWindowClosed(false);
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    const auto close = qScopeGuard([&] { window.close(); });
+    window.resize(800, 600);
+    window.showNormal();
+    nativeActivateTestWindow(window.windowHandle());
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    QVERIFY(!window.isFullScreen());
+    window.openFile(paths.first());
+    const auto &details = window.getCurrentFileDetails();
+    QTRY_COMPARE(details.loadedIndexInFolder, 0);
+    auto *view = window.graphicsView;
+    auto *viewport = view->viewport();
+    auto *button = previous ? window.previousImageButton : window.nextImageButton;
+    QVERIFY(button);
+    QCOMPARE(view->nativePresentation().usesNativeHDRNavigationOverlay(), native);
+    const auto center = [&] { return viewport->mapFrom(view, button->geometry().center()); };
+    const auto reveal = [&] { sendMouseMove(viewport, center()); };
+    auto *target = native ? viewport : static_cast<QWidget *>(button);
+    const auto send = [&](QWidget *receiver, QEvent::Type type, Qt::MouseButton key, QPoint point,
+                          Qt::KeyboardModifiers mods = Qt::NoModifier) {
+        QMouseEvent event(type, point, receiver->mapToGlobal(point), key,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : key, mods);
+        QCoreApplication::sendEvent(receiver, &event);
+    };
+    const auto onButton = [&](QEvent::Type type, Qt::MouseButton key = Qt::LeftButton) {
+        send(target, type, key, native ? center() : button->rect().center());
+    };
+    reveal();
+    QTRY_VERIFY(button->property("paintOpacity").toReal() > .99);
+    QSignalSpy requests(&view->thumbnailImageCore(), &QVImageCore::imageRequestStarted);
+    // Qt replaces the second press with MouseButtonDblClick.
+    onButton(QEvent::MouseButtonPress);
+    onButton(QEvent::MouseButtonRelease);
+    onButton(QEvent::MouseButtonDblClick);
+    onButton(QEvent::MouseButtonRelease);
+    QVERIFY(!window.isFullScreen());
+    QCOMPARE(requests.count(), 2);
+    QTRY_COMPARE(details.loadedIndexInFolder, previous ? 1 : 2);
+    QCOMPARE(window.pressedNavigationButton, -1);
+    QVERIFY(!button->isDown());
+    QTRY_VERIFY(!view->thumbnailImageCore().thumbnailNavigationBusy());
+    view->zoomAbsolute(1.75);
+    reveal();
+    QTRY_VERIFY(button->property("paintOpacity").toReal() > .99);
+    for (auto key : { Qt::MiddleButton, Qt::BackButton, Qt::ForwardButton, Qt::RightButton }) {
+        onButton(QEvent::MouseButtonPress, key);
+        onButton(QEvent::MouseButtonRelease, key);
+    }
+    // Qt sends this independently of whether the right press was accepted.
+    const QPoint local = native ? center() : button->rect().center();
+    QContextMenuEvent menu(QContextMenuEvent::Mouse, local, target->mapToGlobal(local));
+    menu.ignore();
+    QVERIFY(window.eventFilter(target, &menu));
+    QVERIFY(menu.isAccepted());
+    QContextMenuEvent keyboard(QContextMenuEvent::Keyboard, local, target->mapToGlobal(local));
+    QVERIFY(!window.eventFilter(target, &keyboard));
+    QVERIFY(!window.filteredNavigationPresses);
+    QCOMPARE(requests.count(), 2);
+    QCOMPARE(view->getZoomLevel(), 1.75);
+    // A release outside the pressed button cancels even a double-click press.
+    send(target, QEvent::MouseButtonDblClick, Qt::LeftButton,
+         native ? center() : button->rect().center(), Qt::ControlModifier);
+    send(target, QEvent::MouseButtonRelease, Qt::LeftButton,
+         target->mapFromGlobal(viewport->mapToGlobal(viewport->rect().center())));
+    QCOMPARE(window.pressedNavigationButton, -1);
+    QCOMPARE(requests.count(), 2);
+    QCOMPARE(view->getZoomLevel(), 1.75);
+    // A file change can temporarily hide either type of overlay between clicks.
+    reveal();
+    onButton(QEvent::MouseButtonPress);
+    onButton(QEvent::MouseButtonRelease);
+    window.hideNavigationButtonsImmediately();
+    send(viewport, QEvent::MouseButtonDblClick, Qt::LeftButton, center());
+    send(viewport, QEvent::MouseButtonRelease, Qt::LeftButton, center());
+    QVERIFY(!window.isFullScreen());
+    QVERIFY(!window.filteredNavigationPresses);
+    QCOMPARE(requests.count(), 3);
+    QTRY_COMPARE(details.loadedIndexInFolder, 0);
+    // A double-click away from the controls still reaches the viewport.
+    view->zoomAbsolute(1.75);
+    send(viewport, QEvent::MouseButtonDblClick, Qt::LeftButton, viewport->rect().center(),
+         Qt::ControlModifier);
+    QVERIFY(view->getCalculatedZoomMode() == Qv::CalculatedZoomMode::ZoomToFit);
+    QCOMPARE(requests.count(), 3);
+    if (native && !previous) {
+        send(viewport, QEvent::MouseButtonDblClick, Qt::LeftButton, viewport->rect().center());
+        send(viewport, QEvent::MouseButtonRelease, Qt::LeftButton, viewport->rect().center());
+        QTRY_VERIFY_WITH_TIMEOUT(window.isFullScreen(), 2000);
+        window.exitFullScreen();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isFullScreen(), 5000);
+    }
+}
+
 // The first image has a previous target even with an old disabled preference.
 void WindowBehaviorTests::testPreviousNavigationButtonAtFirst()
 {
@@ -17523,12 +17651,31 @@ void WindowBehaviorTests::testNavigationBoundaryHintFeedbackAndAppearance()
     QVERIFY(!view->hasPreviousFile() && !view->hasNextFile());
     QSignalSpy requests(&view->thumbnailImageCore(), &QVImageCore::imageRequestStarted);
     QSignalSpy changed(view, &QVGraphicsView::fileChanged);
-    window.previousFile();
-    QCOMPARE(hint->property("hintMessageId").toString(), QStringLiteral("single"));
-    QCOMPARE(hint->accessibleName(), MainWindow::tr("Only one image available"));
+    QTRY_VERIFY(view->thumbnailImageCore().thumbnailListingReady());
+    QSignalSpy transitions(fade, &QPropertyAnimation::stateChanged);
+    for (int i = 0; i < 3; ++i) {
+        window.previousFile();
+        window.nextFile();
+    }
+    QCoreApplication::processEvents();
+    QCOMPARE(transitions.count(), 0);
+    QVERIFY(!displayTimer->isActive());
+    QVERIFY(!hint->isVisible());
+    QVERIFY(hint->accessibleName().isEmpty());
+    QCOMPARE(window.property("boundaryHintOpacity").toReal(), 0.0);
+    QVERIFY(!view->nativePresentation().nativeMetalRendererDiagnostics().nativeBoundaryHintVisible);
+    QCOMPARE(changed.size(), 0);
+    QCOMPARE(requests.size(), 0);
+
+    // Thumbnail feedback still uses the shared overlay and must survive silent navigation.
+    nativeActivateTestWindow(window.windowHandle());
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    const auto message = QStringLiteral("Thumbnail unavailable");
+    window.showThumbnailMessage(message);
     fade->setCurrentTime(90);
     window.nextFile();
     QCOMPARE(fade->currentTime(), 90);
+    QCOMPARE(hint->accessibleName(), message);
     QCOMPARE(fade->duration(), MainWindow::NavigationBoundaryHintAnimationDuration);
     QTRY_VERIFY_WITH_TIMEOUT(window.property("boundaryHintOpacity").toReal() > 0.99, 1000);
     QCOMPARE(hint->property("hintAppearance").toString(), QStringLiteral("light"));
@@ -17542,33 +17689,14 @@ void WindowBehaviorTests::testNavigationBoundaryHintFeedbackAndAppearance()
     {
         ScopedOptionValues darkTheme(
                 { { QStringLiteral("theme"), static_cast<int>(Qv::Theme::Dark) } });
-        window.previousFile();
+        window.showThumbnailMessage(message);
         QCOMPARE(hint->property("hintAppearance").toString(), QStringLiteral("dark"));
         QCOMPARE(hint->property("hintBackground").value<QColor>(), QColor(242, 242, 242, 238));
         QCOMPARE(hint->property("hintForeground").value<QColor>(), QColor(28, 28, 28));
     }
 
-#ifdef FOVELLE_TRANSLATIONS_DIR
-    QTRY_VERIFY(view->thumbnailImageCore().thumbnailListingReady());
-    const QList<QPair<QString, QString>> localizedMessages{
-        { QStringLiteral("qview_zh_Hans.qm"), QStringLiteral("当前只有一张图片") },
-        { QStringLiteral("qview_zh_Hant.qm"), QStringLiteral("目前只有一張圖片") },
-        { QStringLiteral("qview_es.qm"), QStringLiteral("Solo hay una imagen disponible") },
-        { QStringLiteral("qview_ja.qm"), QStringLiteral("画像は1枚だけです") }
-    };
-    for (const auto &localizedMessage : localizedMessages) {
-        QTranslator translator;
-        QVERIFY(translator.load(QStringLiteral(FOVELLE_TRANSLATIONS_DIR) + QLatin1Char('/')
-                                + localizedMessage.first));
-        QCoreApplication::installTranslator(&translator);
-        window.previousFile();
-        QCOMPARE(hint->accessibleName(), localizedMessage.second);
-        QCoreApplication::removeTranslator(&translator);
-    }
-#endif
-
-    window.nextFile();
-    QCOMPARE(hint->property("hintMessageId").toString(), QStringLiteral("single"));
+    window.previousFile();
+    QCOMPARE(hint->accessibleName(), message);
     QCOMPARE(changed.size(), 0);
     QCOMPARE(requests.size(), 0);
     QTRY_VERIFY_WITH_TIMEOUT(window.property("boundaryHintOpacity").toReal() > 0.99, 1000);
@@ -17674,7 +17802,7 @@ void WindowBehaviorTests::testNavigationBoundaryHintTracksViewport()
     QSignalSpy finished(fade, &QPropertyAnimation::finished);
     QSignalSpy expired(timer, &QTimer::timeout);
     // Exercise the shared overlay with a live multi-image strip.
-    window.showThumbnailMessage(MainWindow::tr("Only one image available"));
+    window.showThumbnailMessage(QStringLiteral("Thumbnail unavailable"));
     QCOMPARE(hint->property("hintMessageId").toString(), QStringLiteral("thumbnail"));
     QCOMPARE(fade->duration(), 180);
     QCOMPARE(timer->interval(), 4000);

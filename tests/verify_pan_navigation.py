@@ -11,16 +11,40 @@ NAVIGATION = """
     (ite (= dir 1) (ite (= x (- n 1)) 0 (+ x 1))
       (ite (<= x 0) (- n 1) (- x 1)))))
 (define-fun j () Int (step i d))
-(declare-const user Bool)
-(declare-const ready Bool)
 (declare-const loaded Bool)
 (declare-const pending Bool)
-(define-fun hint () Bool
-  (and loaded (= i j) (not pending) user (= n 1) ready))
+(define-fun unchanged () Bool (and loaded (= i j)))
+(define-fun load () Bool (and (>= j 0) (not unchanged)))
+(define-fun cancel () Bool (and unchanged pending))
 (define-fun edge () Bool (or (and (= i 0) (= d -1)) (and (= i (- n 1)) (= d 1))))
 (define-fun afterDelete () Int (ite (and (>= (+ i d) 0) (< (+ i d) n)) (+ i d) -1))
 (declare-const tried Int)
 (define-fun remaining () Int (- n tried))
+"""
+# -1 means no button. Model one press/release pair, allowing the layout
+# and the pressed control to disappear between events.
+BUTTONS = """
+(declare-const hit Int)
+(declare-const up Int)
+(assert (and (<= -1 hit) (<= hit 1) (<= -1 up) (<= up 1)))
+(declare-const left Bool)
+(declare-const dbl Bool)
+(declare-const previousRectContains Bool)
+(declare-const widget Bool)
+(declare-const canceled Bool)
+(declare-const mouseMenu Bool)
+(define-fun onButton () Bool (>= hit 0))
+(define-fun continuation () Bool (and dbl left previousRectContains))
+(define-fun handled () Bool (or onButton continuation))
+(define-fun delegate () Bool (and handled onButton widget left))
+(define-fun filtered () Bool (and handled (not delegate)))
+(define-fun viewport () Bool (not (or filtered delegate)))
+(define-fun captured () Int
+  (ite (and filtered left onButton (not canceled)) hit -1))
+(define-fun layerClick () Bool (and filtered (>= captured 0) (= up captured)))
+(define-fun widgetClick () Bool (and delegate (not canceled) (= up hit)))
+(define-fun clicks () Int (+ (ite layerClick 1 0) (ite widgetClick 1 0)))
+(define-fun menuPass () Bool (not (and mouseMenu onButton)))
 """
 TIMING = """
 (declare-const T Real)
@@ -86,10 +110,23 @@ def main():
         "delete": "(and (>= i 0) edge (>= afterDelete 0))",
         "delete-neighbor": "(and (>= i 0) (not edge) (not (= afterDelete j)))",
         "search-terminates": "(and (>= tried 0) (< tried n) (or (< (- remaining 1) 0) (>= (- remaining 1) remaining)))",
-        "hint-iff": "(xor hint (and user ready loaded (not pending) (= i 0) (= n 1)))",
+        "single-unchanged": "(and loaded (= i 0) (= n 1) (or load (not unchanged)))",
+        "cancel-first": "(and loaded pending (= i j) (or load (not cancel)))",
     }.items():
         check(name, NAVIGATION, violation)
-    check("count-alone-counterexample", NAVIGATION, "(and (= n 1) (= i -1) (not hint))", "sat")
+    check("outside-single-loads", NAVIGATION, "(and (= n 1) (= i -1) load)", "sat")
+    for name, violation in {
+        "exclusive-owner": "(not (= 1 (+ (ite filtered 1 0) (ite delegate 1 0) (ite viewport 1 0))))",
+        "no-leak": "(and onButton viewport)",
+        "hidden-second": "(and (= hit -1) dbl left previousRectContains (or viewport (> clicks 0)))",
+        "ordinary-viewport": "(and (= hit -1) (not continuation) (not viewport))",
+        "exactly-once": "(and left onButton (= hit up) (not canceled) (not (= clicks 1)))",
+        "cancel-or-other": "(and (or canceled (not left) (not (= hit up))) (> clicks 0))",
+        "menu-isolation": "(or (and mouseMenu onButton menuPass) (and (not mouseMenu) (not menuPass)))",
+    }.items():
+        check(name, BUTTONS, violation)
+    check("legacy-layer-leak", BUTTONS,
+          "(and onButton (not widget) left dbl (not (and left (not dbl) onButton)))", "sat")
     for name, violation in {
         "late": "(and accept (>= now (- D (/ T 32))))",
         "stale-ticket": "(and write (not (= ticket generation)))",

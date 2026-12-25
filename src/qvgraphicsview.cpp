@@ -2602,8 +2602,7 @@ void QVGraphicsView::goToFile(const Qv::GoToFileMode mode, const int index,
     if (comparison)
         return;
 
-    if (imageCore.goToFile(mode, index, origin) == QVImageCore::GoToFileResult::SingleImage)
-        emit navigationBoundaryReached(mode);
+    imageCore.goToFile(mode, index, origin);
 }
 
 void QVGraphicsView::fitOrConstrainImage()

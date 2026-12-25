@@ -269,8 +269,6 @@ private:
 
     qreal boundaryHintOpacity() const;
     void setBoundaryHintOpacity(qreal opacity);
-    void showNavigationBoundaryHint(Qv::GoToFileMode mode);
-    void showNavigationHint(const QString &message, const QString &id);
     void hideNavigationBoundaryHint();
     void scheduleNavigationBoundaryHintGeometryUpdate();
     void updateNavigationBoundaryHintGeometry();
@@ -347,6 +345,8 @@ private:
     bool previousImageButtonHovered{ false };
     bool nextImageButtonHovered{ false };
     int pressedNavigationButton{ -1 };
+    Qt::MouseButtons filteredNavigationPresses;
+    QRect lastNavigationPressRect;
 
     QMenu *contextMenu{ nullptr };
     QMenu *virtualMenu{ nullptr };

@@ -64,7 +64,8 @@ void WindowBehaviorTests::testGoMenuNavigationAvailability()
     QVERIFY(lastAction->isEnabled());
 
     auto *view = window.graphicsView;
-    QSignalSpy boundaries(view, &QVGraphicsView::navigationBoundaryReached);
+    QSignalSpy boundaries(window.navigationBoundaryHintAnimation,
+                          &QPropertyAnimation::stateChanged);
     QVERIFY(slideshow->isEnabled());
     slideshow->trigger();
     QCOMPARE(slideshow->text(), MainWindow::tr("Stop S&lideshow"));
@@ -119,7 +120,7 @@ void WindowBehaviorTests::testDeleteDoesNotWrap()
         window.show();
         window.openFile(forward ? last : first);
         QTRY_COMPARE(window.getCurrentFileDetails().loadedIndexInFolder, forward ? 1 : 0);
-        QSignalSpy hint(window.graphicsView, &QVGraphicsView::navigationBoundaryReached);
+        QSignalSpy hint(window.navigationBoundaryHintAnimation, &QPropertyAnimation::stateChanged);
         QSignalSpy requests(&window.graphicsView->thumbnailImageCore(),
                             &QVImageCore::imageRequestStarted);
         window.deleteFile(true);

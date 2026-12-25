@@ -299,8 +299,6 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
             &MainWindow::syncFileNavigationActions);
     connect(&graphicsView->thumbnailImageCore(), &QVImageCore::fileNavigationStateChanged, this,
             &MainWindow::syncFileNavigationActions);
-    connect(graphicsView, &QVGraphicsView::navigationBoundaryReached, this,
-            &MainWindow::showNavigationBoundaryHint);
 
     titlebarBubble = new TitlebarBubble(graphicsView);
     titlebarBubble->move(12, 4);
@@ -334,10 +332,6 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
     connect(&graphicsView->getLoadedMovie(), &QVMovie::stateChanged, this,
             &MainWindow::pauseChanged);
     connect(graphicsView, &QVGraphicsView::folderInfoChanged, this, [this] {
-        if (navigationBoundaryHint && navigationBoundaryHint->property("hintMessageId") == "single"
-            && (getCurrentFileDetails().folderFileInfoList.size() != 1
-                || getCurrentFileDetails().loadedIndexInFolder != 0))
-            hideNavigationBoundaryHint();
         if (!hasSlideshowTarget())
             cancelSlideshow();
         buildWindowTitle();
@@ -679,6 +673,12 @@ bool MainWindow::event(QEvent *event)
         if (graphicsView)
             graphicsView->nativePresentation().setHDRPresentationActive(true);
     } else if (deactivated && graphicsView) {
+        lastNavigationPressRect = { };
+        filteredNavigationPresses = { };
+        if (pressedNavigationButton >= 0) {
+            pressedNavigationButton = -1;
+            syncNavigationButtonOverlays();
+        }
         graphicsView->nativePresentation().setHDRPresentationActive(false);
     }
     if (isComparing() && (activated || deactivated)) {
@@ -709,13 +709,21 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     const auto navigationWindowRect = [this](QPushButton *button) {
         return QRect(graphicsView->mapTo(this, button->geometry().topLeft()), button->size());
     };
-    const auto updateNativeHover = [this, &navigationWindowRect](const QPoint &position) {
+    const auto navigationButtonAt = [&](const QPoint &position) {
+        if (previousImageButtonRequestedVisible
+            && navigationWindowRect(previousImageButton).contains(position))
+            return 0;
+        if (nextImageButtonRequestedVisible
+            && navigationWindowRect(nextImageButton).contains(position))
+            return 1;
+        return -1;
+    };
+    const auto updateNativeHover = [&](const QPoint &position) {
         if (!graphicsView->nativePresentation().usesNativeHDRNavigationOverlay())
             return;
-        const bool previousHovered = previousImageButtonRequestedVisible
-                && navigationWindowRect(previousImageButton).contains(position);
-        const bool nextHovered = nextImageButtonRequestedVisible
-                && navigationWindowRect(nextImageButton).contains(position);
+        const int hit = navigationButtonAt(position);
+        const bool previousHovered = hit == 0;
+        const bool nextHovered = hit == 1;
         if (previousHovered == previousImageButtonHovered && nextHovered == nextImageButtonHovered)
             return;
         previousImageButtonHovered = previousHovered;
@@ -747,47 +755,60 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
             updateNavigationButtonVisibility(mapFromGlobal(QCursor::pos()));
             updateNativeHover(mapFromGlobal(QCursor::pos()));
         }
-    } else if ((event->type() == QEvent::MouseButtonPress
-                || event->type() == QEvent::MouseButtonRelease)
-               && watchedWidget
-               && graphicsView->nativePresentation().usesNativeHDRNavigationOverlay()) {
-        const auto *mouseEvent = static_cast<QMouseEvent *>(event);
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-        const QPoint watchedPosition = mouseEvent->position().toPoint();
-#else
-        const QPoint watchedPosition = mouseEvent->pos();
-#endif
-        const QPoint windowPosition = watchedWidget->mapTo(this, watchedPosition);
-        if (event->type() == QEvent::MouseButtonPress && mouseEvent->button() == Qt::LeftButton) {
-            if (previousImageButtonRequestedVisible
-                && navigationWindowRect(previousImageButton).contains(windowPosition))
-                pressedNavigationButton = 0;
-            else if (nextImageButtonRequestedVisible
-                     && navigationWindowRect(nextImageButton).contains(windowPosition))
-                pressedNavigationButton = 1;
-            if (pressedNavigationButton >= 0) {
-                updateNativeHover(windowPosition);
-                syncNavigationButtonOverlays();
-                return true;
-            }
-        } else if (event->type() == QEvent::MouseButtonRelease && pressedNavigationButton >= 0) {
-            const int releasedButton = pressedNavigationButton;
-            const bool activate = mouseEvent->button() == Qt::LeftButton
-                    && ((releasedButton == 0 && previousImageButtonRequestedVisible
-                         && navigationWindowRect(previousImageButton).contains(windowPosition))
-                        || (releasedButton == 1 && nextImageButtonRequestedVisible
-                            && navigationWindowRect(nextImageButton).contains(windowPosition)));
-            pressedNavigationButton = -1;
-            updateNativeHover(windowPosition);
-            syncNavigationButtonOverlays();
-            if (activate) {
-                if (releasedButton == 0)
-                    previousFile();
-                else
-                    nextFile();
-            }
+    } else if (event->type() == QEvent::ContextMenu && watchedWidget) {
+        auto *menu = static_cast<QContextMenuEvent *>(event);
+        if (menu->reason() == QContextMenuEvent::Mouse
+            && navigationButtonAt(watchedWidget->mapTo(this, menu->pos())) >= 0) {
+            event->accept();
             return true;
         }
+    } else if (watchedWidget
+               && (event->type() == QEvent::MouseButtonPress
+                   || event->type() == QEvent::MouseButtonDblClick
+                   || event->type() == QEvent::MouseButtonRelease)) {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        const auto key = mouse->button();
+        const QPoint position = watchedWidget->mapTo(this, mouse->position().toPoint());
+        const int hit = navigationButtonAt(position);
+        if (event->type() == QEvent::MouseButtonRelease) {
+            // A viewport drag ending over a button still belongs to the viewport.
+            if (!filteredNavigationPresses.testFlag(key))
+                return QMainWindow::eventFilter(watched, event);
+            filteredNavigationPresses.setFlag(key, false);
+            if (key == Qt::LeftButton && pressedNavigationButton >= 0) {
+                const int pressed = pressedNavigationButton;
+                pressedNavigationButton = -1;
+                updateNativeHover(position);
+                syncNavigationButtonOverlays();
+                if (hit == pressed)
+                    (pressed == 0 ? previousImageButton : nextImageButton)->click();
+            }
+        } else {
+            // Qt replaces the second press with a double-click. A file change
+            // can hide the first target before that event reaches the viewport.
+            const bool continuation = event->type() == QEvent::MouseButtonDblClick
+                    && key == Qt::LeftButton && lastNavigationPressRect.contains(position);
+            filteredNavigationPresses.setFlag(key, false);
+            if (key == Qt::LeftButton) {
+                lastNavigationPressRect = hit < 0
+                        ? QRect{ }
+                        : navigationWindowRect(hit == 0 ? previousImageButton : nextImageButton);
+            }
+            if (hit < 0 && !continuation)
+                return QMainWindow::eventFilter(watched, event);
+            // A real QPushButton owns its left clicks. For layer hits the
+            // viewport is the receiver, so keep the press until its release.
+            if (key == Qt::LeftButton && hit >= 0) {
+                if (watched == previousImageButton || watched == nextImageButton)
+                    return QMainWindow::eventFilter(watched, event);
+                pressedNavigationButton = hit;
+                updateNativeHover(position);
+                syncNavigationButtonOverlays();
+            }
+            filteredNavigationPresses.setFlag(key);
+        }
+        event->accept();
+        return true;
     }
 
     return QMainWindow::eventFilter(watched, event);
@@ -949,39 +970,16 @@ void MainWindow::setBoundaryHintOpacity(const qreal opacity)
         syncNavigationBoundaryHintOverlay();
 }
 
-void MainWindow::showNavigationBoundaryHint(const Qv::GoToFileMode mode)
-{
-    if (mode != Qv::GoToFileMode::Previous && mode != Qv::GoToFileMode::Next)
-        return;
-
-    showNavigationHint(tr("Only one image available"), QStringLiteral("single"));
-}
-
 void MainWindow::showThumbnailMessage(const QString &message)
 {
-    if (isActiveWindow() && !isClosing)
-        showNavigationHint(message, QStringLiteral("thumbnail"));
-}
-
-void MainWindow::showNavigationHint(const QString &message, const QString &id)
-{
+    if (!isActiveWindow() || isClosing)
+        return;
     ensureImageNavigation();
     auto *hint = static_cast<NavigationBoundaryHint *>(navigationBoundaryHint);
-    const bool repeat = id == QStringLiteral("single") && hint->accessibleName() == message
-            && hint->property("hintMessageId").toString() == id
-            && (navigationBoundaryHintTimer->isActive()
-                || navigationBoundaryHintAnimation->state() == QAbstractAnimation::Running);
     hint->setMessage(message);
-    hint->setMessageId(id);
+    hint->setMessageId(QStringLiteral("thumbnail"));
     const Qv::Theme configuredTheme = qvApp->getSettingsManager().getEnum<Qv::Theme>("theme");
     hint->setAppearance(QVCocoaFunctions::resolvedTheme(configuredTheme));
-    if (repeat && navigationBoundaryHintTimer->isActive()) {
-        navigationBoundaryHintTimer->start();
-        syncNavigationBoundaryHintOverlay();
-        return;
-    }
-    if (repeat && navigationBoundaryHintAnimation->endValue().toReal() == 1.0)
-        return;
     navigationBoundaryHintTimer->stop();
     navigationBoundaryHintAnimation->stop();
     hint->setPaintOpacity(currentBoundaryHintOpacity);
@@ -989,10 +987,8 @@ void MainWindow::showNavigationHint(const QString &message, const QString &id)
     hint->show();
     syncNavigationBoundaryHintOverlay();
 
-    if (!repeat) {
-        QAccessibleEvent accessibleEvent(hint, QAccessible::Alert);
-        QAccessible::updateAccessibility(&accessibleEvent);
-    }
+    QAccessibleEvent accessibleEvent(hint, QAccessible::Alert);
+    QAccessible::updateAccessibility(&accessibleEvent);
 
     navigationBoundaryHintAnimation->setStartValue(currentBoundaryHintOpacity);
     navigationBoundaryHintAnimation->setEndValue(1.0);

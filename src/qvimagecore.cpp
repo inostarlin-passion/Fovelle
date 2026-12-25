@@ -609,8 +609,6 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(Qv::GoToFileMode mode, int ind
             emit fileNavigationStateChanged();
         } else if (sequential && origin == FileNavigation::Origin::User && fileList.size() == 1
                    && currentFileDetails.isPixmapLoaded) {
-            if (thumbnailListingReady())
-                return GoToFileResult::SingleImage;
             refreshThumbnailListing();
         }
         return GoToFileResult::Unchanged;

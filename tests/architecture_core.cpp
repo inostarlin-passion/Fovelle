@@ -168,7 +168,7 @@ private slots:
         QCOMPARE(details.loadedIndexInFolder, -1);
         QCOMPARE(core.goToFile(Mode::Previous), Result::LoadRequested);
         QTRY_COMPARE(details.fileInfo.absoluteFilePath(), a);
-        QCOMPARE(core.goToFile(Mode::Previous), Result::SingleImage);
+        QCOMPARE(core.goToFile(Mode::Previous), Result::Unchanged);
     }
 
     void injectedSettings()
@@ -193,7 +193,7 @@ private slots:
         QTRY_COMPARE(core.getCurrentFileDetails().loadedIndexInFolder, 0);
         using Result = QVImageCore::GoToFileResult;
         using Mode = Qv::GoToFileMode;
-        QCOMPARE(core.goToFile(Mode::Previous), Result::SingleImage);
+        QCOMPARE(core.goToFile(Mode::Previous), Result::Unchanged);
         QCOMPARE(core.goToFile(Mode::Next, 0, FileNavigation::Origin::Slideshow),
                  Result::Unchanged);
         QCOMPARE(core.goToFile(Mode::Next, 0, FileNavigation::Origin::AfterDelete),
@@ -208,7 +208,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(core.getCurrentFileDetails().targetColorSpace,
                                   QColorSpace(QColorSpace::DisplayP3), 5000);
         QTRY_VERIFY(core.thumbnailListingReady());
-        QCOMPARE(core.goToFile(Mode::Next), Result::SingleImage);
+        QCOMPARE(core.goToFile(Mode::Next), Result::Unchanged);
         core.shutdownAsyncWork();
     }
 };

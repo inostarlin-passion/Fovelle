@@ -142,7 +142,9 @@ void GraphicsViewTests::testBoundaryNavigationKeepsZoom()
     const auto transform = view->transform();
     QSignalSpy fileChanged(view, &QVGraphicsView::fileChanged);
     QSignalSpy zoomChanged(view, &QVGraphicsView::zoomLevelChanged);
-    QSignalSpy boundary(view, &QVGraphicsView::navigationBoundaryReached);
+    QSignalSpy feedback(
+            window.findChild<QPropertyAnimation *>("navigationBoundaryHintOpacityAnimation"),
+            &QPropertyAnimation::stateChanged);
     QSignalSpy slideshowStopped(view, &QVGraphicsView::cancelSlideshow);
     if (previous)
         window.previousFile();
@@ -152,7 +154,7 @@ void GraphicsViewTests::testBoundaryNavigationKeepsZoom()
     if (!singleImage) {
         QTRY_COMPARE(details.loadedIndexInFolder, 1 - currentIndex);
         QCOMPARE(fileChanged.size(), 1);
-        QCOMPARE(boundary.size(), 0);
+        QCOMPARE(feedback.size(), 0);
         return;
     }
     // A repeated load can be delivered from cache on a later event-loop turn.
@@ -163,10 +165,8 @@ void GraphicsViewTests::testBoundaryNavigationKeepsZoom()
     QCOMPARE(details.fileInfo.absoluteFilePath(), openPath);
     QCOMPARE(fileChanged.size(), 0);
     QCOMPARE(zoomChanged.size(), 0);
-    QCOMPARE(boundary.size(), 1);
+    QCOMPARE(feedback.size(), 0);
     QCOMPARE(slideshowStopped.size(), 0);
-    QCOMPARE(boundary.constFirst().constFirst().value<Qv::GoToFileMode>(),
-             previous ? Qv::GoToFileMode::Previous : Qv::GoToFileMode::Next);
 }
 
 void GraphicsViewTests::testSuccessfulNavigationAppliesZoomPreference_data()
@@ -219,7 +219,9 @@ void GraphicsViewTests::testSuccessfulNavigationAppliesZoomPreference()
     view->zoomAbsolute(zoom);
     QCOMPARE(view->getZoomLevel(), zoom);
     QVERIFY(!view->getCalculatedZoomMode().has_value());
-    QSignalSpy boundary(view, &QVGraphicsView::navigationBoundaryReached);
+    QSignalSpy feedback(
+            window.findChild<QPropertyAnimation *>("navigationBoundaryHintOpacityAnimation"),
+            &QPropertyAnimation::stateChanged);
     if (resetZoom != loop)
         window.nextFile();
     else
@@ -228,7 +230,7 @@ void GraphicsViewTests::testSuccessfulNavigationAppliesZoomPreference()
     QTRY_COMPARE_WITH_TIMEOUT(window.getCurrentFileDetails().fileInfo.absoluteFilePath(),
                               resetZoom ? last : first, 5000);
     QVERIFY(window.getIsPixmapLoaded());
-    QCOMPARE(boundary.size(), 0);
+    QCOMPARE(feedback.size(), 0);
     if (resetZoom) {
         QVERIFY(view->getCalculatedZoomMode() == fitMode);
         QVERIFY(view->getZoomLevel() != zoom);

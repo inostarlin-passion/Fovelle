@@ -476,10 +476,6 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Only one image available</source>
-        <translation></translation>
-    </message>
-    <message>
         <source>Unsupported image format: %1</source>
         <translation type="unfinished"></translation>
     </message>

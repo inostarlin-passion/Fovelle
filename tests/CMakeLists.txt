@@ -351,6 +351,7 @@ set_tests_properties(FovelleViewportInteraction PROPERTIES RUN_SERIAL TRUE
 
 add_test(NAME FovelleNavigationHintViewport COMMAND fovelle_tests
     testPreviousNavigationButtonAtFirst testNextNavigationButtonAtLast
+    testNavigationButtonsClickSwitchesFiles testNavigationClickIsolation
     testNavigationBoundaryHintFeedbackAndAppearance testNavigationBoundaryHintTracksViewport -v1)
 set_tests_properties(FovelleNavigationHintViewport PROPERTIES RUN_SERIAL TRUE
     LABELS "navigation;hint;viewport"

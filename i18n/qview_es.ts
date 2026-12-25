@@ -492,10 +492,6 @@ No tienes permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>Archivo siguiente</translation>
     </message>
     <message>
-        <source>Only one image available</source>
-        <translation>Solo hay una imagen disponible</translation>
-    </message>
-    <message>
         <source>Error: %1</source>
         <translation>Error: %1</translation>
     </message>

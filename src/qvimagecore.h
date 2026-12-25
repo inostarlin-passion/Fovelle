@@ -52,7 +52,7 @@ public:
         void updateLoadedIndexInFolder();
     };
 
-    enum class GoToFileResult { Unavailable, SingleImage, Unchanged, LoadRequested };
+    enum class GoToFileResult { Unavailable, Unchanged, LoadRequested };
 
     struct ThumbnailSource
     {

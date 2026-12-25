@@ -491,10 +491,6 @@ No write permission or file is read-only.</source>
         <translation>下一个文件</translation>
     </message>
     <message>
-        <source>Only one image available</source>
-        <translation>当前只有一张图片</translation>
-    </message>
-    <message>
         <source>Error: %1</source>
         <translation>错误：%1</translation>
     </message>

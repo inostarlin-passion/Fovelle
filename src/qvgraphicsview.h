@@ -226,8 +226,6 @@ signals:
     void sortParametersChanged();
     void folderInfoChanged();
 
-    void navigationBoundaryReached(Qv::GoToFileMode mode);
-
 protected:
     void resizeEvent(QResizeEvent *event) override;
 

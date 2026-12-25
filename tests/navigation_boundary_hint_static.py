@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static acceptance checks for image-boundary hints and focus-safe rendering."""
+"""Static acceptance checks for silent navigation, thumbnail hints and focus-safe rendering."""
 
 from __future__ import annotations
 
@@ -60,39 +60,29 @@ def main() -> int:
     ))
     single = "Only one image available"
     cases.append(check(
-        "AC-NAV-HINT-SINGLE",
-        "GoToFileResult::SingleImage" in qv_view
-        and "navigationBoundaryReached(mode)" in qv_view
-        and "origin == FileNavigation::Origin::User" in navigation
-        and "fileList.size() == 1" in navigation
-        and "thumbnailListingReady()" in navigation
-        and f'tr("{single}")' in mainwindow
-        and "testNavigationBoundaryHintFeedbackAndAppearance" in test_cpp,
-        "Only a confirmed single image can cause a manual navigation hint",
+        "AC-NAV-SILENT",
+        "GoToFileResult::SingleImage" not in navigation
+        and "navigationBoundaryReached" not in qv_view_h + qv_view + mainwindow
+        and single not in mainwindow
+        and "testNavigationBoundaryHintFeedbackAndAppearance" in test_cpp
+        and "QCOMPARE(transitions.count(), 0)" in test_cpp,
+        "Single-image navigation cannot publish a hint or accessibility alert",
     ))
-
-    expected_translations = {
-        "qview_zh_Hans.ts": "当前只有一张图片",
-        "qview_zh_Hant.ts": "目前只有一張圖片",
-        "qview_es.ts": "Solo hay una imagen disponible",
-        "qview_ja.ts": "画像は1枚だけです",
-    }
-    localization_ok = True
-    for filename, expected in expected_translations.items():
-        catalog = ET.parse(ROOT / "i18n" / filename).getroot()
-        messages = [
-            message.findtext("translation")
-            for context in catalog.findall("context")
-            if context.findtext("name") == "MainWindow"
-            for message in context.findall("message")
-            if message.findtext("source") == single
-            and message.find("translation").get("type") is None
-        ]
-        localization_ok &= messages == [expected]
+    catalogs = list((ROOT / "i18n").glob("*.ts"))
     cases.append(check(
-        "AC-NAV-HINT-LOCALIZED",
-        localization_ok and "QAccessible::Alert" in mainwindow,
-        "All four catalogs translate the shared accessible single-image message",
+        "AC-NAV-NO-STALE-TEXT",
+        len(catalogs) >= 5 and all(
+            node.text != single for path in catalogs
+            for node in ET.parse(path).iter("source")
+        ) and "QAccessible::Alert" in mainwindow and "showThumbnailMessage" in mainwindow,
+        "The removed message is absent in all catalogs and thumbnail alerts remain available",
+    ))
+    cases.append(check(
+        "AC-NAV-CLICK-ISOLATION",
+        "QEvent::MouseButtonDblClick" in mainwindow
+        and "QContextMenuEvent::Mouse" in mainwindow
+        and "testNavigationClickIsolation" in test_cpp,
+        "Buttons cover second presses and mouse context menus",
     ))
 
     appearance = (
