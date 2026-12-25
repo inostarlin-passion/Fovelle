@@ -139,35 +139,44 @@ int nativeWindowNumber(QWindow *window)
     return static_cast<int>(view.window.windowNumber);
 }
 
-static NSSegmentedControl *nativeSettingsTabs(QWindow *window)
-{
-    auto *view = reinterpret_cast<NSView *>(window->winId());
-    for (NSToolbarItem *item in view.window.toolbar.visibleItems) {
-        if ([item.view isKindOfClass:[NSSegmentedControl class]])
-            return static_cast<NSSegmentedControl *>(item.view);
-    }
-    return nil;
-}
-
 QStringList nativeSettingsPaneLabels(QWindow *window)
 {
-    NSSegmentedControl *tabs = nativeSettingsTabs(window);
+    auto *view = reinterpret_cast<NSView *>(window->winId());
+    NSToolbar *toolbar = view.window.toolbar;
+    if (![toolbar.delegate respondsToSelector:@selector(toolbarSelectableItemIdentifiers:)])
+        return { };
+    NSArray *selectable = [toolbar.delegate toolbarSelectableItemIdentifiers:toolbar];
     QStringList labels;
-    for (NSInteger index = 0; index < tabs.segmentCount; ++index) {
-        if (![tabs imageForSegment:index])
+    for (NSToolbarItem *item in toolbar.visibleItems) {
+        if (!item.image || !item.enabled || ![selectable containsObject:item.itemIdentifier])
             return { };
-        labels.append(QString::fromNSString([tabs labelForSegment:index]));
+        labels.append(QString::fromNSString(item.label));
     }
     return labels;
 }
 
+int nativeSelectedSettingsPane(QWindow *window)
+{
+    auto *view = reinterpret_cast<NSView *>(window->winId());
+    NSToolbar *toolbar = view.window.toolbar;
+    int index = 0;
+    for (NSToolbarItem *item in toolbar.visibleItems) {
+        if ([item.itemIdentifier isEqualToString:toolbar.selectedItemIdentifier] &&
+            [item.label isEqualToString:view.window.title])
+            return index;
+        ++index;
+    }
+    return -1;
+}
+
 bool nativeSelectSettingsPane(QWindow *window, int pane)
 {
-    NSSegmentedControl *tabs = nativeSettingsTabs(window);
-    if (pane < 0 || pane >= tabs.segmentCount)
+    auto *view = reinterpret_cast<NSView *>(window->winId());
+    NSArray<NSToolbarItem *> *items = view.window.toolbar.visibleItems;
+    if (pane < 0 || static_cast<NSUInteger>(pane) >= items.count)
         return false;
-    tabs.selectedSegment = pane;
-    return [tabs sendAction:tabs.action to:tabs.target];
+    NSToolbarItem *item = items[pane];
+    return item.enabled && [NSApp sendAction:item.action to:item.target from:item];
 }
 
 void nativeActivateTestWindow(QWindow *window)

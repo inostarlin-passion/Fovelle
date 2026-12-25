@@ -100,12 +100,11 @@ static void notifyFullScreenLifecycle(NSWindow *window, const bool transitioning
 @interface FovelleSettingsToolbarController : NSObject <NSToolbarDelegate> {
 @private
     QPointer<QTabBar> *_categoryTabs;
-    NSSegmentedControl *_tabs;
 }
 
 - (instancetype)initWithCategoryTabs:(QTabBar *)categoryTabs;
-- (void)selectPane:(NSSegmentedControl *)sender;
-- (void)syncSelection:(NSInteger)index;
+- (void)selectPane:(NSToolbarItem *)sender;
+- (void)syncSelection:(NSInteger)index inToolbar:(NSToolbar *)toolbar;
 @end
 
 @implementation FovelleSettingsToolbarController
@@ -117,42 +116,28 @@ static void notifyFullScreenLifecycle(NSWindow *window, const bool transitioning
         return nil;
 
     _categoryTabs = new QPointer<QTabBar>(categoryTabs);
-    auto *labels = [NSMutableArray<NSString *> array];
-    for (int index = 0; index < categoryTabs->count(); ++index)
-        [labels addObject:categoryTabs->tabText(index).toNSString()];
-
-    _tabs = [[NSSegmentedControl segmentedControlWithLabels:labels
-                                               trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                     target:self
-                                                     action:@selector(selectPane:)] retain];
-    _tabs.segmentStyle = NSSegmentStyleRounded;
-    _tabs.segmentDistribution = NSSegmentDistributionFit;
-    const NSArray<NSString *> *symbols = @[ @"gearshape", @"keyboard", @"computermouse" ];
-    auto *configuration =
-            [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightRegular];
-    for (NSUInteger index = 0; index < symbols.count && index < labels.count; ++index) {
-        NSImage *image = [NSImage imageWithSystemSymbolName:symbols[index]
-                                   accessibilityDescription:labels[index]];
-        [_tabs setImage:[image imageWithSymbolConfiguration:configuration] forSegment:index];
-    }
-    [_tabs sizeToFit];
     return self;
 }
 
 - (void)dealloc
 {
     delete _categoryTabs;
-    [_tabs release];
     [super dealloc];
 }
 
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar
 {
     Q_UNUSED(toolbar);
-    return @[ @"io.github.inostarlin-passion.Fovelle.settings.panes" ];
+    // In the same order as QVOptionsDialog::populateCategories, independent of locale.
+    return @[ @"general", @"shortcuts", @"mouse" ];
 }
 
 - (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar
+{
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+
+- (NSArray<NSToolbarItemIdentifier> *)toolbarSelectableItemIdentifiers:(NSToolbar *)toolbar
 {
     return [self toolbarDefaultItemIdentifiers:toolbar];
 }
@@ -161,27 +146,39 @@ static void notifyFullScreenLifecycle(NSWindow *window, const bool transitioning
             itemForItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier
         willBeInsertedIntoToolbar:(BOOL)flag
 {
-    Q_UNUSED(toolbar);
     Q_UNUSED(flag);
+    const NSUInteger index =
+            [[self toolbarDefaultItemIdentifiers:toolbar] indexOfObject:itemIdentifier];
+    NSArray<NSString *> *symbols = @[ @"gearshape", @"keyboard", @"computermouse" ];
+    if (_categoryTabs->isNull() || index >= symbols.count
+        || index >= static_cast<NSUInteger>((*_categoryTabs)->count()))
+        return nil;
+
     auto *item = [[[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier] autorelease];
-    item.view = _tabs;
+    item.label = (*_categoryTabs)->tabText(static_cast<int>(index)).toNSString();
+    item.image = [NSImage imageWithSystemSymbolName:symbols[index]
+                           accessibilityDescription:item.label];
+    item.target = self;
+    item.action = @selector(selectPane:);
     return item;
 }
 
-- (void)selectPane:(NSSegmentedControl *)sender
+- (void)selectPane:(NSToolbarItem *)sender
 {
-    if (!_categoryTabs || _categoryTabs->isNull() || sender.selectedSegment < 0)
-        return;
-    (*_categoryTabs)->setCurrentIndex(static_cast<int>(sender.selectedSegment));
+    const NSUInteger index = [[self toolbarDefaultItemIdentifiers:sender.toolbar]
+            indexOfObject:sender.itemIdentifier];
+    if (!_categoryTabs->isNull() && index < static_cast<NSUInteger>((*_categoryTabs)->count()))
+        (*_categoryTabs)->setCurrentIndex(static_cast<int>(index));
 }
 
-- (void)syncSelection:(NSInteger)index
+- (void)syncSelection:(NSInteger)index inToolbar:(NSToolbar *)toolbar
 {
-    if (!_categoryTabs || _categoryTabs->isNull() || index < 0
-        || index >= (*_categoryTabs)->count())
+    NSArray<NSToolbarItemIdentifier> *identifiers = [self toolbarDefaultItemIdentifiers:toolbar];
+    if (_categoryTabs->isNull() || index < 0 || index >= (*_categoryTabs)->count()
+        || static_cast<NSUInteger>(index) >= identifiers.count)
         return;
 
-    _tabs.selectedSegment = index;
+    toolbar.selectedItemIdentifier = identifiers[index];
     QWidget *settingsWindow = (*_categoryTabs)->window();
     if (settingsWindow)
         settingsWindow->setWindowTitle((*_categoryTabs)->tabText(static_cast<int>(index)));
@@ -682,7 +679,7 @@ void QVCocoaFunctions::configureSettingsToolbar(QWindow *window, QTabBar *catego
     auto *controller = static_cast<FovelleSettingsToolbarController *>(
             objc_getAssociatedObject(nativeWindow, &SettingsToolbarAssociationKey));
     if (controller) {
-        [controller syncSelection:categoryTabs->currentIndex()];
+        [controller syncSelection:categoryTabs->currentIndex() inToolbar:nativeWindow.toolbar];
         return;
     }
 
@@ -691,13 +688,15 @@ void QVCocoaFunctions::configureSettingsToolbar(QWindow *window, QTabBar *catego
             initWithIdentifier:@"io.github.inostarlin-passion.Fovelle.settings.toolbar"];
     toolbar.delegate = controller;
     toolbar.allowsUserCustomization = NO;
+    toolbar.allowsDisplayModeCustomization = NO;
+    toolbar.displayMode = NSToolbarDisplayModeIconAndLabel;
     toolbar.autosavesConfiguration = NO;
     toolbar.allowsExtensionItems = NO;
     toolbar.visible = YES;
 
-    nativeWindow.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
-    nativeWindow.titleVisibility = NSWindowTitleHidden;
-    nativeWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleLine;
+    nativeWindow.toolbarStyle = NSWindowToolbarStylePreference;
+    nativeWindow.titleVisibility = NSWindowTitleVisible;
+    nativeWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
     nativeWindow.tabbingMode = NSWindowTabbingModeDisallowed;
     nativeWindow.toolbar = toolbar;
 
@@ -708,6 +707,7 @@ void QVCocoaFunctions::configureSettingsToolbar(QWindow *window, QTabBar *catego
 
     objc_setAssociatedObject(nativeWindow, &SettingsToolbarAssociationKey, controller,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [controller syncSelection:categoryTabs->currentIndex() inToolbar:toolbar];
     [toolbar release];
     [controller release];
 
@@ -720,11 +720,8 @@ void QVCocoaFunctions::configureSettingsToolbar(QWindow *window, QTabBar *catego
                 auto *toolbarController =
                         static_cast<FovelleSettingsToolbarController *>(objc_getAssociatedObject(
                                 nativeView.window, &SettingsToolbarAssociationKey));
-                [toolbarController syncSelection:index];
+                [toolbarController syncSelection:index inToolbar:nativeView.window.toolbar];
             });
-    [static_cast<FovelleSettingsToolbarController *>(
-            objc_getAssociatedObject(nativeWindow, &SettingsToolbarAssociationKey))
-            syncSelection:categoryTabs->currentIndex()];
 }
 
 bool QVCocoaFunctions::hasNativeSettingsToolbar(const QWindow *window)
@@ -737,7 +734,9 @@ bool QVCocoaFunctions::hasNativeSettingsToolbar(const QWindow *window)
     return toolbar &&
             [toolbar.identifier
                     isEqualToString:@"io.github.inostarlin-passion.Fovelle.settings.toolbar"]
-            && view.window.toolbarStyle == NSWindowToolbarStyleUnifiedCompact;
+            && view.window.toolbarStyle == NSWindowToolbarStylePreference
+            && view.window.titleVisibility == NSWindowTitleVisible
+            && toolbar.displayMode == NSToolbarDisplayModeIconAndLabel;
 }
 
 int QVCocoaFunctions::getObscuredHeight(QWindow *window)

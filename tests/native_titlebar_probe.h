@@ -20,6 +20,7 @@ bool nativeAcceptAlert(QWindow *window);
 int nativeWindowNumber(QWindow *window);
 void nativeActivateTestWindow(QWindow *window);
 QStringList nativeSettingsPaneLabels(QWindow *window);
+int nativeSelectedSettingsPane(QWindow *window);
 bool nativeSelectSettingsPane(QWindow *window, int pane);
 
 // Observe the public proxy lifecycle: presentation geometry while running,

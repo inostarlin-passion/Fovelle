@@ -869,6 +869,7 @@ private slots:
     void testSettingsDefaultViewerSwitchLayout();
     void testSettingsDefaultViewerSwitchActivation();
     void testSettingsEveryTabFitsEveryLanguage();
+    void testSettingsNativeAppearance_data();
     void testSettingsNativeAppearance();
     void testSettingsShortcutsThemeChange();
     void testSettingsHoverDoesNotShowTooltips();
@@ -13795,6 +13796,7 @@ void WindowBehaviorTests::testSettingsDialogUsesNativeTabContractAndImmediatePer
     QCOMPARE(qvApp->getSettingsManager().getEnum<Qv::Theme>("theme"), Qv::Theme::Dark);
     QTRY_COMPARE_WITH_TIMEOUT(QVCocoaFunctions::getWindowAppearanceName(dialog.windowHandle()),
                               QStringLiteral("DarkAqua"), 2000);
+    QCOMPARE(nativeSelectedSettingsPane(dialog.windowHandle()), 0);
     dialog.close();
 }
 
@@ -14219,6 +14221,7 @@ void WindowBehaviorTests::testSettingsTabTransitionAndMouseReopen()
     QTRY_VERIFY_WITH_TIMEOUT(reopened.isVisible(), 1000);
     QCoreApplication::processEvents();
     QCOMPARE(reopened.size(), mouseSize);
+    QTRY_COMPARE(nativeSelectedSettingsPane(reopened.windowHandle()), 2);
     QVERIFY(!reopened.property("settingsCategoryTransitionActive").toBool());
     reopened.close();
     QVERIFY(!QSettings().contains(QStringLiteral("optionsgeometry")));
@@ -14634,19 +14637,44 @@ void WindowBehaviorTests::testSettingsShortcutsThemeChange()
     QCOMPARE(scrollbar->value(), scroll);
 }
 
+void WindowBehaviorTests::testSettingsNativeAppearance_data()
+{
+    QTest::addColumn<QString>("language");
+    QTest::newRow("en") << QStringLiteral("en");
+#ifdef FOVELLE_TRANSLATIONS_DIR
+    for (const char *language : { "es", "ja", "zh_Hans", "zh_Hant" })
+        QTest::newRow(language) << QString::fromLatin1(language);
+#endif
+}
+
 void WindowBehaviorTests::testSettingsNativeAppearance()
 {
+    QFETCH(QString, language);
+    SourceLanguageTranslator english;
+    QTranslator catalog;
+    QTranslator *translator = &english;
+#ifdef FOVELLE_TRANSLATIONS_DIR
+    if (language != "en") {
+        QVERIFY(catalog.load(
+                QStringLiteral(FOVELLE_TRANSLATIONS_DIR "/qview_%1.qm").arg(language)));
+        translator = &catalog;
+    }
+#endif
+    QVERIFY(QCoreApplication::installTranslator(translator));
+    const auto restore = qScopeGuard([&] { QCoreApplication::removeTranslator(translator); });
     const QString output = qEnvironmentVariable("FOVELLE_SETTINGS_SCREENSHOT_DIR");
     for (const auto &[theme, appearance, suffix] :
          { std::tuple{ Qv::Theme::Light, "Aqua", "light" },
            std::tuple{ Qv::Theme::Dark, "DarkAqua", "dark" } }) {
         ScopedOptionValues options(
-                { { "language", QStringLiteral("en") }, { "theme", static_cast<int>(theme) } });
+                { { "language", language }, { "theme", static_cast<int>(theme) } });
         QVOptionsDialog dialog;
         dialog.setAttribute(Qt::WA_DeleteOnClose, false);
         auto *tabs = dialog.findChild<QTabBar *>("categoryTabs");
         auto *appearancePopup = dialog.findChild<QComboBox *>("themeComboBox");
-        QVERIFY(tabs && appearancePopup);
+        auto *stack = dialog.findChild<QStackedWidget *>("stackedWidget");
+        QVERIFY(tabs && appearancePopup && stack);
+        QCOMPARE(tabs->count(), 3);
         // Exercise the normal theme-setting path even when a previous test
         // left the application's palette in the other appearance.
         appearancePopup->setCurrentIndex(
@@ -14656,6 +14684,8 @@ void WindowBehaviorTests::testSettingsNativeAppearance()
         dialog.show();
         dialog.raise();
         dialog.activateWindow();
+        // AppKit can still route actions to the previous modal panel until activation.
+        QVERIFY(QTest::qWaitForWindowActive(&dialog));
         QTRY_VERIFY(QVCocoaFunctions::hasNativeSettingsToolbar(dialog.windowHandle()));
         QTRY_COMPARE(QVCocoaFunctions::getWindowAppearanceName(dialog.windowHandle()),
                      QString::fromLatin1(appearance));
@@ -14666,9 +14696,22 @@ void WindowBehaviorTests::testSettingsNativeAppearance()
         QVERIFY(!off.isNull());
         QVERIFY(!on.isNull());
         QVERIFY(off != on);
+        QTRY_COMPARE(nativeSettingsPaneLabels(dialog.windowHandle()),
+                     (QStringList{ tabs->tabText(0), tabs->tabText(1), tabs->tabText(2) }));
+        QTRY_COMPARE(nativeSelectedSettingsPane(dialog.windowHandle()), tabs->currentIndex());
         constexpr const char *panes[] = { "general", "shortcuts", "mouse" };
         for (int index = 0; index < tabs->count(); ++index) {
             tabs->setCurrentIndex(index);
+            // Traverse every directed pair via AppKit and return via the Qt model.
+            for (int target = 0; target < tabs->count(); ++target) {
+                QVERIFY(nativeSelectSettingsPane(dialog.windowHandle(), target));
+                QCOMPARE(tabs->currentIndex(), target);
+                QCOMPARE(stack->currentIndex(), target);
+                QCOMPARE(nativeSelectedSettingsPane(dialog.windowHandle()), target);
+                tabs->setCurrentIndex(index);
+                QCOMPARE(stack->currentIndex(), index);
+                QCOMPARE(nativeSelectedSettingsPane(dialog.windowHandle()), index);
+            }
             QTRY_VERIFY(!dialog.property("settingsCategoryTransitionActive").toBool());
             QCOMPARE(dialog.width(), 500);
             QVERIFY(!dialog.grab().isNull());
@@ -14677,9 +14720,9 @@ void WindowBehaviorTests::testSettingsNativeAppearance()
                 const QRect frame = dialog.frameGeometry();
                 const auto capture = dialog.screen()->grabWindow(0, frame.x(), frame.y(),
                                                                  frame.width(), frame.height());
-                QVERIFY2(capture.save(QDir(output).filePath(
-                                 QStringLiteral("%1-%2.png").arg(panes[index], suffix))),
-                         qPrintable(output));
+                const QString prefix = language == "en" ? QString() : language + "-";
+                const QString file = prefix + QStringLiteral("%1-%2.png").arg(panes[index], suffix);
+                QVERIFY2(capture.save(QDir(output).filePath(file)), qPrintable(output));
             }
         }
         dialog.close();
