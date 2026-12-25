@@ -43,7 +43,7 @@ def main() -> int:
             r".*?case Mode::Next:.*?if \(current == fileCount - 1\).*?return \{.*?1, !wrap \};",
             policy, re.S,
         ))
-        and navigation.index("return result;", navigation.index("if (result.reachedEnd)"))
+        and navigation.index("return GoToFileResult::Unavailable;", navigation.index("if (destination.reachedEnd"))
             < navigation.index("QvAsync::run"),
         "Previous and Next return the boundary result before searching for a file",
     ))
@@ -51,52 +51,48 @@ def main() -> int:
         "S02",
         bool(re.search(
             r"const bool hasCurrentPath = !currentFileDetails\.fileInfo\.filePath\(\)\.isEmpty\(\);"
-            r".*?\(hasCurrentPath && newIndex == loadedIndex\).*?return result;"
+            r".*?\(hasCurrentPath && newIndex == loadedIndex\).*?return GoToFileResult::Unchanged;"
             r".*?QvAsync::run.*?\(hasCurrentPath && candidate == loadedIndex\).*?break;",
             navigation,
             re.S,
         )),
         "Navigation skips the current index only if a file is open",
     ))
-    boundary_gate = (
-        "if (result.reachedEnd)" in qv_view
-        and "reportNavigationBoundary" in qv_view
-        and "navigationBoundaryReached(mode)" in qv_view
-        and "mode == Qv::GoToFileMode::Previous" in qv_view
-        and "mode == Qv::GoToFileMode::Next" in qv_view
-        and 'tr("No previous image")' in mainwindow
-        and 'tr("No next image")' in mainwindow
-        and "navigationBoundaryReached" in mainwindow
-    )
+    single = "Only one image available"
     cases.append(check(
-        "AC-NAV-HINT-BOUNDARY",
-        boundary_gate and "testNavigationBoundaryHintFeedbackAndAppearance" in test_cpp,
-        "Previous/Next messages are emitted only for a rejected boundary request and have a dynamic test",
+        "AC-NAV-HINT-SINGLE",
+        "GoToFileResult::SingleImage" in qv_view
+        and "navigationBoundaryReached(mode)" in qv_view
+        and "origin == FileNavigation::Origin::User" in navigation
+        and "fileList.size() == 1" in navigation
+        and "thumbnailListingReady()" in navigation
+        and f'tr("{single}")' in mainwindow
+        and "testNavigationBoundaryHintFeedbackAndAppearance" in test_cpp,
+        "Only a confirmed single image can cause a manual navigation hint",
     ))
 
     expected_translations = {
-        "qview_zh_Hans.ts": ("没有上一张图片", "没有下一张图片"),
-        "qview_zh_Hant.ts": ("沒有上一張圖片", "沒有下一張圖片"),
-        "qview_es.ts": ("No hay imagen anterior", "No hay imagen siguiente"),
-        "qview_ja.ts": ("前の画像はありません", "次の画像はありません"),
+        "qview_zh_Hans.ts": "当前只有一张图片",
+        "qview_zh_Hant.ts": "目前只有一張圖片",
+        "qview_es.ts": "Solo hay una imagen disponible",
+        "qview_ja.ts": "画像は1枚だけです",
     }
     localization_ok = True
     for filename, expected in expected_translations.items():
         catalog = ET.parse(ROOT / "i18n" / filename).getroot()
-        messages = {
-            message.findtext("source"): message.findtext("translation")
+        messages = [
+            message.findtext("translation")
             for context in catalog.findall("context")
             if context.findtext("name") == "MainWindow"
             for message in context.findall("message")
-        }
-        localization_ok &= (
-            messages.get("No previous image") == expected[0]
-            and messages.get("No next image") == expected[1]
-        )
+            if message.findtext("source") == single
+            and message.find("translation").get("type") is None
+        ]
+        localization_ok &= messages == [expected]
     cases.append(check(
         "AC-NAV-HINT-LOCALIZED",
         localization_ok and "QAccessible::Alert" in mainwindow,
-        "All four shipped non-English catalogs translate both strings; the accessible alert uses the same text",
+        "All four catalogs translate the shared accessible single-image message",
     ))
 
     appearance = (

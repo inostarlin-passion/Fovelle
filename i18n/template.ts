@@ -476,11 +476,7 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>No previous image</source>
-        <translation></translation>
-    </message>
-    <message>
-        <source>No next image</source>
+        <source>Only one image available</source>
         <translation></translation>
     </message>
     <message>

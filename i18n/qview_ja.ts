@@ -492,12 +492,8 @@ No write permission or file is read-only.</source>
         <translation>次のファイル</translation>
     </message>
     <message>
-        <source>No previous image</source>
-        <translation>前の画像はありません</translation>
-    </message>
-    <message>
-        <source>No next image</source>
-        <translation>次の画像はありません</translation>
+        <source>Only one image available</source>
+        <translation>画像は1枚だけです</translation>
     </message>
     <message>
         <source>Error: %1</source>

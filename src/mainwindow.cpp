@@ -334,6 +334,12 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
     connect(&graphicsView->getLoadedMovie(), &QVMovie::stateChanged, this,
             &MainWindow::pauseChanged);
     connect(graphicsView, &QVGraphicsView::folderInfoChanged, this, [this] {
+        if (navigationBoundaryHint && navigationBoundaryHint->property("hintMessageId") == "single"
+            && (getCurrentFileDetails().folderFileInfoList.size() != 1
+                || getCurrentFileDetails().loadedIndexInFolder != 0))
+            hideNavigationBoundaryHint();
+        if (!hasSlideshowTarget())
+            cancelSlideshow();
         buildWindowTitle();
         disableActions();
         updateNavigationButtonVisibility(mapFromGlobal(QCursor::pos()));
@@ -948,9 +954,7 @@ void MainWindow::showNavigationBoundaryHint(const Qv::GoToFileMode mode)
     if (mode != Qv::GoToFileMode::Previous && mode != Qv::GoToFileMode::Next)
         return;
 
-    const bool previous = mode == Qv::GoToFileMode::Previous;
-    showNavigationHint(previous ? tr("No previous image") : tr("No next image"),
-                       previous ? QStringLiteral("previous") : QStringLiteral("next"));
+    showNavigationHint(tr("Only one image available"), QStringLiteral("single"));
 }
 
 void MainWindow::showThumbnailMessage(const QString &message)
@@ -963,10 +967,21 @@ void MainWindow::showNavigationHint(const QString &message, const QString &id)
 {
     ensureImageNavigation();
     auto *hint = static_cast<NavigationBoundaryHint *>(navigationBoundaryHint);
+    const bool repeat = id == QStringLiteral("single") && hint->accessibleName() == message
+            && hint->property("hintMessageId").toString() == id
+            && (navigationBoundaryHintTimer->isActive()
+                || navigationBoundaryHintAnimation->state() == QAbstractAnimation::Running);
     hint->setMessage(message);
     hint->setMessageId(id);
     const Qv::Theme configuredTheme = qvApp->getSettingsManager().getEnum<Qv::Theme>("theme");
     hint->setAppearance(QVCocoaFunctions::resolvedTheme(configuredTheme));
+    if (repeat && navigationBoundaryHintTimer->isActive()) {
+        navigationBoundaryHintTimer->start();
+        syncNavigationBoundaryHintOverlay();
+        return;
+    }
+    if (repeat && navigationBoundaryHintAnimation->endValue().toReal() == 1.0)
+        return;
     navigationBoundaryHintTimer->stop();
     navigationBoundaryHintAnimation->stop();
     hint->setPaintOpacity(currentBoundaryHintOpacity);
@@ -974,8 +989,10 @@ void MainWindow::showNavigationHint(const QString &message, const QString &id)
     hint->show();
     syncNavigationBoundaryHintOverlay();
 
-    QAccessibleEvent accessibleEvent(hint, QAccessible::Alert);
-    QAccessible::updateAccessibility(&accessibleEvent);
+    if (!repeat) {
+        QAccessibleEvent accessibleEvent(hint, QAccessible::Alert);
+        QAccessible::updateAccessibility(&accessibleEvent);
+    }
 
     navigationBoundaryHintAnimation->setStartValue(currentBoundaryHintOpacity);
     navigationBoundaryHintAnimation->setEndValue(1.0);
@@ -987,12 +1004,12 @@ void MainWindow::hideNavigationBoundaryHint()
     if (!navigationBoundaryHint)
         return;
     navigationBoundaryHintTimer->stop();
+    navigationBoundaryHintAnimation->stop();
     if (currentBoundaryHintOpacity <= 0.001) {
         navigationBoundaryHint->hide();
         graphicsView->nativePresentation().clearHDRBoundaryHintOverlay();
         return;
     }
-    navigationBoundaryHintAnimation->stop();
     navigationBoundaryHintAnimation->setStartValue(currentBoundaryHintOpacity);
     navigationBoundaryHintAnimation->setEndValue(0.0);
     navigationBoundaryHintAnimation->start();
@@ -2523,9 +2540,9 @@ void MainWindow::deleteTarget(const DeleteTarget &target, bool permanent)
 
     auto afterDelete = qvApp->getSettingsManager().getEnum<Qv::AfterDelete>("afterdelete");
     if (wasCurrent && afterDelete == Qv::AfterDelete::MoveForward)
-        nextFile();
+        graphicsView->goToFile(Qv::GoToFileMode::Next, 0, FileNavigation::Origin::AfterDelete);
     else if (wasCurrent && afterDelete == Qv::AfterDelete::MoveBack)
-        previousFile();
+        graphicsView->goToFile(Qv::GoToFileMode::Previous, 0, FileNavigation::Origin::AfterDelete);
 
     if (!deleted.trashPath.isEmpty())
         lastDeletedFiles.push({ deleted.trashPath, filePath });
@@ -2917,15 +2934,7 @@ Qv::GoToFileMode MainWindow::slideshowNavigationMode() const
 
 bool MainWindow::hasSlideshowTarget() const
 {
-    const auto &core = graphicsView->thumbnailImageCore();
-    const auto count = getCurrentFileDetails().folderFileInfoList.size();
-    const int index = core.navigationIndex();
-    if (count == 0)
-        return false;
-    const auto mode = slideshowNavigationMode();
-    if (mode == Qv::GoToFileMode::Random || core.thumbnailLoopEnabled())
-        return count > 1 || index < 0;
-    return mode == Qv::GoToFileMode::Next ? index < count - 1 : index > 0;
+    return getCurrentFileDetails().folderFileInfoList.size() > 1;
 }
 
 void MainWindow::slideshowAction()
@@ -2938,7 +2947,7 @@ void MainWindow::slideshowAction()
     }
 
     const auto mode = slideshowNavigationMode();
-    graphicsView->goToFile(mode, 0, FileNavigation::reportsBoundary(mode, true));
+    graphicsView->goToFile(mode, 0, FileNavigation::Origin::Slideshow);
 }
 
 void MainWindow::decreaseSpeed()

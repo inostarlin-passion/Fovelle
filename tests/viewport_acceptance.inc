@@ -211,9 +211,12 @@ void GraphicsViewTests::testViewportWheelActionsApplyOverScrollBars()
     auto *viewport = fixture.view->viewport();
     const auto *mouse = QPointingDevice::primaryPointingDevice();
     fixture.view->zoomAbsolute(1.0, Qv::CalculateViewportCenterPos);
+    QTRY_VERIFY(fixture.view->hasPreviousFile());
+    const auto first = fixture.view->getCurrentFileDetails().fileInfo.absoluteFilePath();
     send(viewport, mouse, QPoint(120, 0));
     send(viewport, mouse, QPoint(0, 120));
     QCOMPARE(fixture.view->getZoomLevel(), 1.25);
+    QTRY_COMPARE(fixture.view->getCurrentFileDetails().fileInfo.absoluteFilePath(), next);
 
     QPointingDevice trackpad("viewport test trackpad", 73, QInputDevice::DeviceType::TouchPad,
                              QPointingDevice::PointerType::Finger, QInputDevice::Capability::Scroll,
@@ -254,7 +257,7 @@ void GraphicsViewTests::testViewportWheelActionsApplyOverScrollBars()
     QCOMPARE(fixture.view->getZoomLevel(), 1.25);
     QTRY_VERIFY(fixture.view->hasNextFile());
     QVERIFY(sendNativeGesture(fixture.view, Qt::SwipeNativeGesture, center, 180));
-    QTRY_COMPARE(fixture.view->getCurrentFileDetails().fileInfo.absoluteFilePath(), next);
+    QTRY_COMPARE(fixture.view->getCurrentFileDetails().fileInfo.absoluteFilePath(), first);
 }
 
 void GraphicsViewTests::testMouseWheelSettings_data()

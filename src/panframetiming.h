@@ -28,7 +28,6 @@ public:
             queued = false;
         }
         lastTarget = lastInputTarget = retryTarget = queuedArrival = 0;
-        firstFingerStamp = 0;
     }
 
     void wake(double refresh, double interval, double now)
@@ -73,8 +72,6 @@ public:
         // work for the next tick. Never bridge a skipped tick or rate change.
         const bool adjacent = std::abs(interval - period) <= interval / 32
                 && std::abs(next - target - interval) <= interval / 32;
-        if (!adjacent)
-            firstFingerStamp = 0;
         const bool pendingHere =
                 queuedArrival > 0 && queuedArrival >= target - period && queuedArrival < target;
         const bool lateStart = batchEnded || queuedArrival > batchEnd;
@@ -96,19 +93,20 @@ public:
             batchEnded = true;
     }
 
-    Ticket schedule(double arrival, bool pending)
+    Ticket schedule(double arrival, bool pending, bool finger = false)
     {
         if (!pending || !std::isfinite(arrival))
             return 0;
         // A coalesced move changes the pose owned by an existing ticket.
         queuedArrival = arrival;
+        direct = finger;
         if (queued || !available || waitForTick(arrival))
             return 0;
         queued = true;
         return generation;
     }
 
-    double consume(Ticket ticket, double now, bool pending = true, double fingerStamp = 0)
+    double consume(Ticket ticket, double now, bool pending = true)
     {
         if (!queued || ticket != generation)
             return 0;
@@ -120,9 +118,16 @@ public:
         }
         available = false;
         // Check actual remaining time after queueing and any coalescing.
-        if (!std::isfinite(now)
-            || (now >= target - period / 8 && !canCommitEarly(queuedArrival, now)))
+        if (!std::isfinite(now))
             return 0;
+        if (direct) {
+            // Only transform the cached layers on contact.
+            // Recheck the actual budget, even for a coalesced or retried move.
+            if (now >= target - period / 32)
+                return 0;
+        } else if (now >= target - period / 8 && !canCommitEarly(queuedArrival, now)) {
+            return 0;
+        }
 
         // Keep one phase through finger lift, sparse momentum and empty ticks.
         // A change of input batch alone must never move a pose by a refresh.
@@ -137,24 +142,16 @@ public:
         const double reference = sameCadence ? lastInputTarget : lastTarget;
         const bool deferred = aligned ? lastSwitch > reference + lastPeriod
                                       : batchEnded || queuedArrival > batchEnd;
-        // On wake the first finger sample can arrive late in one turn
-        // and the second just inside the turn after the next. Both the
-        // source and dispatch intervals must indicate a single step.
-        const bool resumeEarly = aligned && deferred && !retry && !batchEnded && !recovered
-                && firstFingerStamp > 0
-                && std::abs(fingerStamp - firstFingerStamp - period) < period / 4
-                && std::abs(queuedArrival - lastArrival - period) < period / 2
-                && std::abs(target - lastTarget - 2 * period) < period / 32
-                && queuedArrival >= target - period && queuedArrival <= batchEnd;
-        const bool carry = (retry && (!aligned || sameCadence)) || resumeEarly;
-        double boundary = target + (deferred && !carry ? 1.5 : .5) * period;
+        // Contact always takes the current turn. Keep the early phase as
+        // the reference for lift, even after a missed or post-batch input.
+        const bool carry = !direct && retry && (!aligned || sameCadence);
+        double boundary = target + (!direct && deferred && !carry ? 1.5 : .5) * period;
 
         // A faster display may need several of its shorter periods to clear
         // a switch already booked on the previous display.
         const double minimum = lastSwitch + period / 4;
         if (boundary < minimum)
             boundary += std::ceil((minimum - boundary) / period) * period;
-        firstFingerStamp = !lastTarget && !retry ? fingerStamp : 0;
         lastInputTarget = carry && boundary < target + period ? inputTarget : target;
         lastArrival = queuedArrival;
         queuedArrival = 0;
@@ -263,6 +260,8 @@ private:
 
     bool waitForTick(double arrival) const
     {
+        if (direct)
+            return arrival >= target - period / 32;
         if (recovered && sameDisplayCadence() && arrival >= target - period)
             return arrival >= target - period / 8;
         // Normally reserve T/3 for queueing and committing. If waiting for
@@ -287,9 +286,9 @@ private:
     double retryTarget = 0;
     double lastInputTarget = 0;
     double lastArrival = 0;
-    double firstFingerStamp = 0;
     double batchEnd = 0;
     double queuedArrival = 0;
+    bool direct = false;
     bool batchEnded = false;
     bool recovered = false;
     bool available = false;

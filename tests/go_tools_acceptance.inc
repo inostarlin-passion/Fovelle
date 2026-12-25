@@ -72,36 +72,63 @@ void WindowBehaviorTests::testGoMenuNavigationAvailability()
     for (auto *action : qvApp->getActionManager().getAllClonesOfAction("slideshow", &window))
         QCOMPARE(action->text(), MainWindow::tr("Stop S&lideshow"));
     previousAction->trigger();
-    QCOMPARE(boundaries.size(), 1);
-    QVERIFY(!window.slideshowTimer->isActive());
-
-    slideshow->trigger();
-    lastAction->trigger();
     QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), last);
     QVERIFY(!lastAction->isEnabled());
     QVERIFY(firstAction->isEnabled());
     nextAction->trigger();
-    QCOMPARE(boundaries.size(), 2);
-    QVERIFY(!window.slideshowTimer->isActive());
-
-    firstAction->trigger();
     QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), first);
-    slideshow->trigger();
-    window.slideshowAction();
-    QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), middle);
-    window.slideshowAction();
-    QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), last);
-    window.slideshowAction();
-    QCOMPARE(boundaries.size(), 2);
-    QVERIFY(!window.slideshowTimer->isActive());
+    QVERIFY(window.slideshowTimer->isActive());
+    for (const auto &expected : { middle, last, first }) {
+        window.slideshowAction();
+        QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), expected);
+    }
+    {
+        ScopedOptionValues reverse(
+                { { "slideshowdirection", int(Qv::SlideshowDirection::Backward) } });
+        window.slideshowAction();
+        QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), last);
+    }
+    window.cancelSlideshow();
+    nextAction->trigger();
+    previousAction->trigger();
+    QTRY_VERIFY(!view->thumbnailImageCore().thumbnailNavigationBusy());
+    QTest::qWait(100);
+    QCOMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), last);
+    QCOMPARE(boundaries.size(), 0);
 
-    ScopedOptionValues loop({ { "loopfoldersenabled", true } });
     window.openFile(hidden);
     QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), hidden);
     QCOMPARE(window.getCurrentFileDetails().loadedIndexInFolder, -1);
     QVERIFY(previousAction->isEnabled());
     previousAction->trigger();
     QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), last);
+}
+
+void WindowBehaviorTests::testDeleteDoesNotWrap()
+{
+    for (bool forward : { false, true }) {
+        ScopedOptionValues options(
+                { { "afterdelete",
+                    int(forward ? Qv::AfterDelete::MoveForward : Qv::AfterDelete::MoveBack) } });
+        QTemporaryDir dir;
+        const auto first = createTestImage(dir, "a", Qt::red);
+        const auto last = createTestImage(dir, "b", Qt::green);
+        QVERIFY(!first.isEmpty() && !last.isEmpty());
+        MainWindow window;
+        ReviewWindowScope scope(window);
+        window.show();
+        window.openFile(forward ? last : first);
+        QTRY_COMPARE(window.getCurrentFileDetails().loadedIndexInFolder, forward ? 1 : 0);
+        QSignalSpy hint(window.graphicsView, &QVGraphicsView::navigationBoundaryReached);
+        QSignalSpy requests(&window.graphicsView->thumbnailImageCore(),
+                            &QVImageCore::imageRequestStarted);
+        window.deleteFile(true);
+        QVERIFY(!QFileInfo::exists(forward ? last : first));
+        QVERIFY(QFileInfo::exists(forward ? first : last));
+        QVERIFY(!window.getIsPixmapLoaded());
+        QCOMPARE(requests.count(), 0);
+        QCOMPARE(hint.count(), 0);
+    }
 }
 
 void WindowBehaviorTests::testSlideshowNeedsTarget()

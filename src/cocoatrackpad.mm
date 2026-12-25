@@ -255,7 +255,8 @@ void CocoaPanClock::schedule(Dispatch source)
 {
     if (!running())
         return;
-    const auto ticket = timing.schedule(pendingSample.arrival, !pending.isEmpty());
+    const auto ticket =
+            timing.schedule(pendingSample.arrival, !pending.isEmpty(), !pendingSample.momentum);
     if (!ticket) {
         if (const auto expired = timing.expiredStart(pendingSample.arrival)) {
             const QPointer<CocoaPanClock> guard(this);
@@ -277,9 +278,7 @@ void CocoaPanClock::schedule(Dispatch source)
         if (!guard || !guard->running())
             return;
         const double now = CACurrentMediaTime();
-        const auto &sample = guard->pendingSample;
-        const double boundary = guard->timing.consume(ticket, now, guard->hasPending(),
-                                                      sample.momentum ? 0 : sample.firstStamp);
+        const double boundary = guard->timing.consume(ticket, now, guard->hasPending());
 #ifdef FOVELLE_PAN_TESTING
         if (auto *probe = CocoaPanObserver::active)
             probe->attempt(static_cast<QWidget *>(guard->parent()), guard->pendingSample.arrival,
@@ -322,7 +321,8 @@ void CocoaPanClock::drain(double switchTime)
         if (pane && pane->panClock == this && pane->panFramePending) {
             pane->submitPanFrame({ switchTime, lastPeriod, pendingSample.stamp,
                                    pendingSample.firstStamp, pendingSample.beginsMomentum,
-                                   pendingSample.endsMomentum, pane->pendingFingerDelta },
+                                   pendingSample.endsMomentum, pane->pendingFingerDelta,
+                                   !pendingSample.momentum },
                                  CACurrentMediaTime(), lastTarget);
             if (pane->qtPanActive && !interpolating.contains(pane))
                 interpolating.append(pane);

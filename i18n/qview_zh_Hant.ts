@@ -606,12 +606,8 @@ No write permission or file is read-only.</source>
         <translation>縮放等級（%）:</translation>
     </message>
     <message>
-        <source>No previous image</source>
-        <translation>沒有上一張圖片</translation>
-    </message>
-    <message>
-        <source>No next image</source>
-        <translation>沒有下一張圖片</translation>
+        <source>Only one image available</source>
+        <translation>目前只有一張圖片</translation>
     </message>
     <message>
         <source>Error: %1</source>

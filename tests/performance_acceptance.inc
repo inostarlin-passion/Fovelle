@@ -1025,6 +1025,10 @@ void WindowBehaviorTests::testTrackpadPan()
         timer.start();
         if (fractional) {
             QPointF precise = phase ? QPointF(-.5, .25) : QPointF(-.25, -.5);
+            // Revisit the same nine positions so a captured frame hash
+            // identifies the first visible step back after each reversal.
+            if (!phase && gesture == "reverse")
+                precise = QPointF((i / 9) % 2 ? 4 : -4, 0);
             if (decelerate) {
                 // Binary fractions keep the reference displacement exact through the tail.
                 const int units = phase ? 1 + (2 * steps - 1 - i) / 12 : 9;
@@ -1418,6 +1422,7 @@ void WindowBehaviorTests::testNavigationPreloadWindow()
     window.openFile(paths.at(0));
     QTRY_VERIFY(onFile(0));
     QTRY_VERIFY(started(1, 1));
+    QTRY_VERIFY(started(9, 1));
     QVERIFY(!started(2, 2));
     view->goToFile(Qv::GoToFileMode::Next);
     QTRY_VERIFY(onFile(1));
@@ -1613,15 +1618,39 @@ void WindowBehaviorTests::testThumbnailPreloadWindow()
         waits.append(timer.nsecsElapsed() / 1e6);
         return details.loadedIndexInFolder == index && details.isPixmapLoaded;
     };
+    QList<int> startOffsets{ 0 };
     for (int i = 1; i < paths.size(); ++i) {
         QTest::qWait(15);
+        startOffsets.append(starts.size());
         QVERIFY(activate(i));
         if (i + 2 < paths.size() && starts.contains({ paths.at(i + 2), 2 }))
             ++early;
     }
+    startOffsets.append(starts.size());
     std::sort(waits.begin(), waits.end());
     qInfo() << "Thumbnail navigation ms" << waits << "early" << early << "starts" << starts.size();
-    QCOMPARE(starts.size(), paths.size());
+    // A file evicted during the traversal can re-enter the preload window
+    // across the seam. Each ordinary and each wrapped load is unique.
+    QSet<int> ordinary, wrapped;
+    for (int i = 0; i < paths.size(); ++i) {
+        for (int j = startOffsets.at(i); j < startOffsets.at(i + 1); ++j) {
+            const auto &start = starts.at(j);
+            const int index = paths.indexOf(start.at(0).toString());
+            QVERIFY(index >= 0);
+            const int distance = index - i;
+            if (qAbs(distance) > 2) {
+                const int offset = distance < 0 ? distance + paths.size() : distance - paths.size();
+                QVERIFY(offset == -1 || offset == 1 || offset == 2);
+                QCOMPARE(start.at(1).toInt(), offset == 2 ? 2 : 1);
+                QVERIFY(!wrapped.contains(index));
+                wrapped.insert(index);
+            } else {
+                QVERIFY(!ordinary.contains(index));
+                ordinary.insert(index);
+            }
+        }
+    }
+    QCOMPARE(ordinary.size(), paths.size());
     if (details.decodeMilliseconds >= 250 || QvImage::speculativeHeadroom() <= 512ULL * 1024 * 1024)
         QSKIP("Look-ahead requires fast decodes and sufficient headroom");
     QVERIFY(early > 0);

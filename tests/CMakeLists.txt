@@ -343,12 +343,14 @@ add_test(NAME FovelleViewportInteraction COMMAND fovelle_tests
     testVectorFormatsUseDocumentSceneItem
     testTouchpadPanUsesPixelsWithoutChangingZoom testTouchpadWheelRespectsConfiguredZoomWithScrollBars
     testNativePinchZoomChangesScaleAtGesturePosition testNativePanChangesViewport
+    testBoundaryNavigationKeepsZoom testSuccessfulNavigationAppliesZoomPreference
     testPanConstraintTiming)
 set_tests_properties(FovelleViewportInteraction PROPERTIES RUN_SERIAL TRUE
     LABELS "viewport;dynamic"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=GraphicsViewTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
 add_test(NAME FovelleNavigationHintViewport COMMAND fovelle_tests
+    testPreviousNavigationButtonAtFirst testNextNavigationButtonAtLast
     testNavigationBoundaryHintFeedbackAndAppearance testNavigationBoundaryHintTracksViewport -v1)
 set_tests_properties(FovelleNavigationHintViewport PROPERTIES RUN_SERIAL TRUE
     LABELS "navigation;hint;viewport"
@@ -362,7 +364,7 @@ set_tests_properties(FovelleFileOperationRegressions PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1"
     RUN_SERIAL TRUE TIMEOUT 0)
 add_test(NAME FovelleGoToolsRegressions COMMAND fovelle_tests
-    testGoMenuNavigationAvailability testSlideshowNeedsTarget testAnimationMenuStepping
+    testGoMenuNavigationAvailability testDeleteDoesNotWrap testSlideshowNeedsTarget testAnimationMenuStepping
     testAnimationThumbnailSeekResumeKeepsZoom testAnimationSpeedMenu testAnimationPauseMenuAfterFinish
     testFrameExportFormats)
 set_tests_properties(FovelleGoToolsRegressions PROPERTIES
@@ -479,6 +481,7 @@ if(FOVELLE_REGRESSION_TESTS OR FOVELLE_EXTENDED_TESTS)
 
     if(NOT FOVELLE_EXTENDED_TESTS)
         add_test(NAME FovelleThumbnailDynamic COMMAND fovelle_tests
+            testThumbnailKeyboardBounds testThumbnailScrollBounds testThumbnailLoopContinuity testThumbnailLoopDeduplication
             testThumbnailLiveReplacement testThumbnailSupersededValidation
             testThumbnailPhasedScrollDirection testThumbnailUnphasedScrollDirection
             testThumbnailPreviewStates testThumbnailUnderSpeculativeBudgetExhaustion testThumbnailLargeTiffRejected testThumbnailLargeWebp:lossy-vp8x)

@@ -149,6 +149,12 @@ void GraphicsViewTests::testBoundaryNavigationKeepsZoom()
     else
         window.nextFile();
 
+    if (!singleImage) {
+        QTRY_COMPARE(details.loadedIndexInFolder, 1 - currentIndex);
+        QCOMPARE(fileChanged.size(), 1);
+        QCOMPARE(boundary.size(), 0);
+        return;
+    }
     // A repeated load can be delivered from cache on a later event-loop turn.
     QTest::qWait(300);
     QCOMPARE(view->getZoomLevel(), zoom);
@@ -157,12 +163,10 @@ void GraphicsViewTests::testBoundaryNavigationKeepsZoom()
     QCOMPARE(details.fileInfo.absoluteFilePath(), openPath);
     QCOMPARE(fileChanged.size(), 0);
     QCOMPARE(zoomChanged.size(), 0);
-    QCOMPARE(boundary.size(), loop ? 0 : 1);
-    QCOMPARE(slideshowStopped.size(), loop ? 0 : 1);
-    if (!loop) {
-        QCOMPARE(boundary.constFirst().constFirst().value<Qv::GoToFileMode>(),
-                 previous ? Qv::GoToFileMode::Previous : Qv::GoToFileMode::Next);
-    }
+    QCOMPARE(boundary.size(), 1);
+    QCOMPARE(slideshowStopped.size(), 0);
+    QCOMPARE(boundary.constFirst().constFirst().value<Qv::GoToFileMode>(),
+             previous ? Qv::GoToFileMode::Previous : Qv::GoToFileMode::Next);
 }
 
 void GraphicsViewTests::testSuccessfulNavigationAppliesZoomPreference_data()

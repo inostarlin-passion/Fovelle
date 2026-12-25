@@ -45,12 +45,12 @@ def main() -> int:
     navigation_markers = (
         "bool QVImageCore::hasPreviousFile()",
         "bool QVImageCore::hasNextFile()",
-        "getIsLoopFoldersEnabled()",
+        "origin != FileNavigation::Origin::AfterDelete",
         "const bool leftAvailable = graphicsView->hasPreviousFile();",
         "const bool rightAvailable = graphicsView->hasNextFile();",
         "navigationRequestedVisible",
-        "testPreviousNavigationButtonHiddenWithoutPreviousFile",
-        "testNextNavigationButtonHiddenWithoutNextFile",
+        "testPreviousNavigationButtonAtFirst",
+        "testNextNavigationButtonAtLast",
     )
     add(
         "ST-TASK-NAVIGATION",

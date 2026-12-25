@@ -13,7 +13,6 @@ struct ImageCoreSettings
     QSet<QString> mimeTypes;
     bool discoverFormatsOnScan = false;
     Qv::ColorSpaceConversion colorSpaceConversion = Qv::ColorSpaceConversion::AutoDetect;
-    bool loopFolders = false;
     bool allowMimeContentDetection = true;
     bool skipHiddenFiles = true;
 };

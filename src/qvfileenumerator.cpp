@@ -316,7 +316,6 @@ void QVFileEnumerator::applySettings(const ImageCoreSettings &settings)
     extensions = settings.extensions;
     mimeTypes = settings.mimeTypes;
     discoverFormatsOnScan = settings.discoverFormatsOnScan;
-    isLoopFoldersEnabled = settings.loopFolders;
     allowMimeContentDetection = settings.allowMimeContentDetection;
     skipHiddenFiles = settings.skipHiddenFiles;
 }

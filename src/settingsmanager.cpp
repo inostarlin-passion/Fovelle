@@ -288,7 +288,6 @@ void SettingsManager::migrateOldSettings()
         { "navigationregionsenabled", false },
         { "viewportmiddlebuttonmode", static_cast<int>(Qv::ClickOrDrag::Click) },
         { "navspeed", 50 },
-        { "loopfoldersenabled", false },
     };
     for (auto it = removedPreferenceDefaults.cbegin(); it != removedPreferenceDefaults.cend();
          ++it) {
@@ -370,7 +369,6 @@ void SettingsManager::initializeSettingsLibrary()
     // Qv::AdjacentPreloadDistance.
     settingsLibrary.insert("preloadingmode", { Qv::AdjacentPreloadDistance, { } });
     settingsLibrary.insert("navspeed", { 50, { } });
-    settingsLibrary.insert("loopfoldersenabled", { false, { } });
     settingsLibrary.insert("slideshowdirection",
                            { static_cast<int>(Qv::SlideshowDirection::Forward), { } });
     settingsLibrary.insert("slideshowtimer", { 5, { } });

@@ -1339,6 +1339,12 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 motion.update(now, pan, { old.tx, old.ty }, { transform.tx, transform.ty },
                               { old.a, old.b, old.c, old.d },
                               { transform.a, transform.b, transform.c, transform.d });
+        if (poses.size() == 1) {
+            // The enclosing transaction disables actions and assigns the
+            // complete affine transform to the persistent GPU-backed layer.
+            [layer removeAnimationForKey:key];
+            return;
+        }
         CAKeyframeAnimation *hold = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
         hold.preferredFrameRateRange = CAFrameRateRangeMake(state.requestedFrameRateMinimum,
                                                             state.requestedFrameRateMaximum,
@@ -1381,21 +1387,10 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         const CGAffineTransform transform =
                 CGAffineTransformMake(qtTransform.m11(), qtTransform.m12(), qtTransform.m21(),
                                       qtTransform.m22(), qtTransform.dx(), qtTransform.dy());
-        const CGRect viewportBounds =
-                CGRectMake(0.0, 0.0, viewportSize.width(), viewportSize.height());
         const CGFloat backingScale = nativeView.window.backingScaleFactor ?: 1.0;
         updateImageLayerMinification(transform, backingScale);
-        int visibleTileCount = 0;
-        for (const NativeSDRGraph::Tile &tile : nativeImage.sourceTiles()) {
-            CGRect viewportTile = tile.layerFrame;
-            viewportTile.origin.y = sourceSize.height() - CGRectGetMaxY(tile.layerFrame);
-            if (CGRectIntersectsRect(CGRectApplyAffineTransform(viewportTile, transform),
-                                     viewportBounds))
-                ++visibleTileCount;
-        }
         holdPanTransform(persistentSDRTileLayer, transform, pan);
         persistentSDRTileLayer.affineTransform = transform;
-        state.sdrVisibleTileCount = visibleTileCount;
         state.submittedImageBounds = corners.boundingRect();
         ++state.compositorGeometryUpdateCount;
     }
@@ -3219,9 +3214,33 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         return false;
     }
 
+    // Counting intersecting tiles is diagnostic work. Keep pan submission
+    // independent of the number of source tiles.
+    int visibleSDRTileCount(const NativeSDRGraph &nativeImage) const
+    {
+        const auto viewportSize = latestViewportSize;
+        const auto sourceSize = nativeImage.pixelSize();
+        const auto transform = persistentSDRTileLayer.affineTransform;
+        const CGRect viewportBounds =
+                CGRectMake(0.0, 0.0, viewportSize.width(), viewportSize.height());
+        int visibleTileCount = 0;
+        for (const NativeSDRGraph::Tile &tile : nativeImage.sourceTiles()) {
+            CGRect viewportTile = tile.layerFrame;
+            viewportTile.origin.y = sourceSize.height() - CGRectGetMaxY(tile.layerFrame);
+            if (CGRectIntersectsRect(CGRectApplyAffineTransform(viewportTile, transform),
+                                     viewportBounds))
+                ++visibleTileCount;
+        }
+        return visibleTileCount;
+    }
+
     HDRRendererDiagnostics diagnostics()
     {
         syncPresentationDiagnostics();
+        if (persistentSDRTileSurfaceReady) {
+            if (const auto *sdr = dynamic_cast<const NativeSDRGraph *>(image.get()))
+                state.sdrVisibleTileCount = visibleSDRTileCount(*sdr);
+        }
         return state;
     }
 

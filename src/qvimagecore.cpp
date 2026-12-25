@@ -320,7 +320,10 @@ bool QVImageCore::openThumbnail(const int index, const QString &path, const quin
         return false;
     }
 
-    const int step = index - currentFileDetails.loadedIndexInFolder;
+    const int current = currentFileDetails.loadedIndexInFolder;
+    int step = index - current;
+    if (current >= 0 && listing.size() > 2 && qAbs(step) == listing.size() - 1)
+        step = step < 0 ? 1 : -1;
     const bool jump = qAbs(step) > 1;
     preloadDebounceTimer.stop();
     pendingLoadDebouncesPreloading = jump;
@@ -565,7 +568,7 @@ void QVImageCore::loadEmptyPixmap()
 bool QVImageCore::canNavigateFiles() const
 {
     return !asyncWorkShutDown && !thumbnailValidating && !openDirectoryAfterScan
-            && (!loadInProgress || pendingNavigationIndex >= 0)
+            && !loadedSourceLifetime && (!loadInProgress || pendingNavigationIndex >= 0)
             && !currentFileDetails.folderFileInfoList.isEmpty();
 }
 
@@ -575,30 +578,26 @@ int QVImageCore::navigationIndex() const
                                        : currentFileDetails.loadedIndexInFolder;
 }
 
-QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, const int index)
+QVImageCore::GoToFileResult QVImageCore::goToFile(Qv::GoToFileMode mode, int index,
+                                                  FileNavigation::Origin origin)
 {
-    GoToFileResult result;
     if (!canNavigateFiles())
-        return result;
+        return GoToFileResult::Unavailable;
 
     const auto &fileList = currentFileDetails.folderFileInfoList;
+    const bool sequential = mode == Qv::GoToFileMode::Next || mode == Qv::GoToFileMode::Previous;
+    const bool wrap = sequential && origin != FileNavigation::Origin::AfterDelete;
     const auto destination =
-            FileNavigation::destination(mode, navigationIndex(), index, fileList.size(),
-                                        fileEnumerator.getIsLoopFoldersEnabled());
-    result.reachedEnd = destination.reachedEnd;
+            FileNavigation::destination(mode, navigationIndex(), index, fileList.size(), wrap);
     const int newIndex = destination.index;
     const int searchDirection = destination.direction;
-
-    if (result.reachedEnd) {
-        if (folderInfoDirty)
-            updateFolderInfo();
-        return result;
+    if (destination.reachedEnd || newIndex < 0 || newIndex >= fileList.size()) {
+        refreshThumbnailListing();
+        return GoToFileResult::Unavailable;
     }
 
     const int loadedIndex = currentFileDetails.loadedIndexInFolder;
     const bool hasCurrentPath = !currentFileDetails.fileInfo.filePath().isEmpty();
-    if (newIndex < 0 || newIndex >= fileList.size())
-        return result;
     if (hasCurrentPath && newIndex == loadedIndex) {
         if (pendingNavigationIndex >= 0) {
             cancelFileResolution();
@@ -608,31 +607,35 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
             loadInProgress = false;
             refreshDesiredImages();
             emit fileNavigationStateChanged();
+        } else if (sequential && origin == FileNavigation::Origin::User && fileList.size() == 1
+                   && currentFileDetails.isPixmapLoaded) {
+            if (thumbnailListingReady())
+                return GoToFileResult::SingleImage;
+            refreshThumbnailListing();
         }
-        return result;
+        return GoToFileResult::Unchanged;
     }
 
     cancelFileResolution();
     loadInProgress = true;
     pendingNavigationIndex = newIndex;
     const auto count = fileList.size();
-    const auto adjacent = [this, loadedIndex, count](Qv::GoToFileMode direction) {
-        return FileNavigation::destination(direction, loadedIndex, 0, count,
-                                           fileEnumerator.getIsLoopFoldersEnabled())
-                .index;
+    const auto adjacent = [loadedIndex, count](Qv::GoToFileMode direction) {
+        return FileNavigation::destination(direction, loadedIndex, 0, count, true).index;
     };
     const bool isAdjacent = newIndex == adjacent(Qv::GoToFileMode::Next)
             || newIndex == adjacent(Qv::GoToFileMode::Previous);
-    const bool sequential = mode == Qv::GoToFileMode::Next || mode == Qv::GoToFileMode::Previous;
     const QString intendedPath = fileList.at(newIndex).absoluteFilePath;
     pendingLoadRequestId = 0;
     fileResolutionTicket = QvAsync::run(
             *this,
-            [fileList, newIndex, searchDirection, loadedIndex, hasCurrentPath,
+            [fileList, newIndex, searchDirection, loadedIndex, hasCurrentPath, wrap,
              sourceLifetime = loadedSourceLifetime]() -> QString {
                 Q_UNUSED(sourceLifetime);
-                for (qsizetype candidate = newIndex; candidate >= 0 && candidate < fileList.size();
-                     candidate += searchDirection) {
+                // A snapshot may contain missing files. Visit each at most
+                // once, including when the current file is outside the list.
+                qsizetype candidate = newIndex;
+                for (qsizetype tried = 0; tried < fileList.size(); ++tried) {
                     if (QvAsync::isCanceled() || (hasCurrentPath && candidate == loadedIndex))
                         break;
                     const auto &path = fileList.at(candidate).absoluteFilePath;
@@ -640,6 +643,12 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
                         return path;
                     if (searchDirection == 0)
                         break;
+                    candidate += searchDirection;
+                    if (candidate < 0 || candidate >= fileList.size()) {
+                        if (!wrap)
+                            break;
+                        candidate = candidate < 0 ? fileList.size() - 1 : 0;
+                    }
                 }
                 return { };
             },
@@ -672,33 +681,19 @@ QVImageCore::GoToFileResult QVImageCore::goToFile(const Qv::GoToFileMode mode, c
             0, QvAsync::Lane::Foreground);
     emit imageRequestStarted();
 
-    return result;
+    return GoToFileResult::LoadRequested;
 }
 
 bool QVImageCore::hasPreviousFile()
 {
-    if (folderInfoDirty)
-        updateFolderInfo();
-
-    const auto &fileList = currentFileDetails.folderFileInfoList;
-    const int currentIndex = currentFileDetails.loadedIndexInFolder;
-    if (fileList.size() < 2 || currentIndex < 0)
-        return false;
-
-    return currentIndex > 0 || fileEnumerator.getIsLoopFoldersEnabled();
+    refreshThumbnailListing();
+    return !loadedSourceLifetime && currentFileDetails.folderFileInfoList.size() > 1
+            && currentFileDetails.loadedIndexInFolder >= 0;
 }
 
 bool QVImageCore::hasNextFile()
 {
-    if (folderInfoDirty)
-        updateFolderInfo();
-
-    const auto &fileList = currentFileDetails.folderFileInfoList;
-    const int currentIndex = currentFileDetails.loadedIndexInFolder;
-    if (fileList.size() < 2 || currentIndex < 0)
-        return false;
-
-    return currentIndex < fileList.size() - 1 || fileEnumerator.getIsLoopFoldersEnabled();
+    return hasPreviousFile();
 }
 
 void QVImageCore::updateFolderInfo(QString dirPath)
@@ -759,7 +754,7 @@ QList<QVImageLoader::DesiredImage> QVImageCore::getDesiredImages(const bool incl
     const auto &fileList = currentFileDetails.folderFileInfoList;
     static const bool preloadsDisabled =
             qEnvironmentVariableIsSet("FOVELLE_DISABLE_IMAGE_PRELOADS");
-    if (!includePreloads || preloadsDisabled || fileList.isEmpty())
+    if (!includePreloads || preloadsDisabled || loadedSourceLifetime || fileList.size() < 2)
         return desiredImages;
 
     const int loadedIndex = currentFileDetails.loadedIndexInFolder;
@@ -771,18 +766,13 @@ QList<QVImageLoader::DesiredImage> QVImageCore::getDesiredImages(const bool incl
             && currentFileDetails.decodeMilliseconds < 250
             && QvImage::speculativeHeadroom() > 512ULL * 1024 * 1024;
     QSet<QString> seenPaths{ absoluteTargetPath };
-    const bool loopFolders = fileEnumerator.getIsLoopFoldersEnabled();
     const int firstDirection = browsingDirection == 0 ? -1 : browsingDirection;
     for (int distance = 1; distance <= preloadDistance + int(canLookAhead); ++distance) {
         for (const int direction : { firstDirection, -firstDirection }) {
             if (distance > preloadDistance && direction != browsingDirection)
                 continue;
-            int index = loadedIndex + (distance * direction);
-            if (loopFolders)
-                index = (index % fileList.size() + fileList.size()) % fileList.size();
-            else if (index < 0 || index >= fileList.size())
-                continue;
-
+            const auto index =
+                    (loadedIndex + fileList.size() + distance * direction) % fileList.size();
             const auto &path = fileList.at(index).absoluteFilePath;
             if (seenPaths.contains(path))
                 continue;

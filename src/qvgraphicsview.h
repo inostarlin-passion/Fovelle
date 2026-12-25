@@ -106,7 +106,7 @@ public:
     void setLoadIsFromSessionRestore(const bool value);
 
     void goToFile(const Qv::GoToFileMode mode, const int index = 0,
-                  const bool reportNavigationBoundary = true);
+                  FileNavigation::Origin origin = FileNavigation::Origin::User);
 
     void settingsUpdated(const bool isInitialLoad);
 

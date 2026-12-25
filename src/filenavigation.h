@@ -4,6 +4,8 @@
 #include "qvnamespace.h"
 
 namespace FileNavigation {
+enum class Origin { User, Slideshow, AfterDelete };
+
 struct Destination
 {
     int index = -1;
@@ -13,7 +15,6 @@ struct Destination
 
 Destination destination(Qv::GoToFileMode mode, int current, int requested, int fileCount,
                         bool wrap);
-bool reportsBoundary(Qv::GoToFileMode mode, bool slideshowRunning);
 } // namespace FileNavigation
 
 #endif

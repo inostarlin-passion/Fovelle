@@ -1155,7 +1155,7 @@ bool QVThumbnailStrip::entriesReady() const
 
 bool QVThumbnailStrip::loopEntries() const
 {
-    return !frameStrip && imageCore.thumbnailLoopEnabled();
+    return !frameStrip;
 }
 
 bool QVThumbnailStrip::sameEntry(const Cell &a, const Cell &b) const

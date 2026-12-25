@@ -296,7 +296,7 @@ CASES = [
     c("ST-IMAGE-COLORSPACE", "Color space conversion 控件移除，默认 Auto-detect。", "static", "tests/requirements_pipeline.py::static_contracts"),
     c("UT-IMAGE-DEFAULTS", "Image 固定默认值在 SettingsManager 中可重复读取。", "unit", "tests/tst_qviewtests.cpp::FeatureTests::testPreferencesDefaultsAndRemovedControls"),
     c("ST-MISC-NAV-SPEED", "Navigation speed 控件移除，默认值为 50ms。", "static", "tests/requirements_pipeline.py::static_contracts"),
-    c("ST-MISC-LOOP", "Loop through folders 控件移除，默认不勾选。", "static", "tests/requirements_pipeline.py::static_contracts"),
+    c("ST-MISC-LOOP", "循环浏览固定开启，忽略旧设置。", "static", "tests/requirements_pipeline.py::static_contracts"),
     c("ST-MISC-MIME-REMOVED", "Allow MIME content detection 控件移除，默认值为勾选。", "static", "tests/requirements_pipeline.py::static_contracts"),
     c("ST-MISC-SKIP-HIDDEN-REMOVED", "Skip hidden files 控件移除，默认值为勾选。", "static", "tests/requirements_pipeline.py::static_contracts"),
     c("ST-MISC-SAVE-RECENTS-REMOVED", "Save recent files 控件移除，默认值为勾选。", "static", "tests/requirements_pipeline.py::static_contracts"),
@@ -436,7 +436,7 @@ def static_contracts(repo: Path, specification_valid: bool) -> dict[str, dict[st
         "toggle_false": '"originalsizeastoggle", {false' in settings,
         "color_auto": "ColorSpaceConversion::AutoDetect" in settings,
         "nav_50": '"navspeed", {50' in settings,
-        "loop_false": '"loopfoldersenabled", {false' in settings,
+        "loop_removed": "loopfoldersenabled" not in settings,
         "weekly": "UpdateCheckFrequency::Weekly" in settings,
     }
     theme_section = options_cpp[options_cpp.find("QVOptionsDialog::mapTheme") :]
@@ -589,7 +589,7 @@ def static_contracts(repo: Path, specification_valid: bool) -> dict[str, dict[st
 
     result["ST-THEME-LABELS"] = check(theme_ok, {"theme_mapping": theme_ok, "old_labels_absent": "Light Theme" not in options_ui and "Dark Theme" not in options_ui})
     result["ST-MISC-NAV-SPEED"] = check("navSpeedSpinBox" not in options_ui and defaults["nav_50"], {"widget_absent": "navSpeedSpinBox" not in options_ui, "default_50": defaults["nav_50"]})
-    result["ST-MISC-LOOP"] = check("loopFoldersCheckbox" not in options_ui and defaults["loop_false"], {"widget_absent": "loopFoldersCheckbox" not in options_ui, "default_false": defaults["loop_false"]})
+    result["ST-MISC-LOOP"] = check("loopFoldersCheckbox" not in options_ui and defaults["loop_removed"], {"widget_absent": "loopFoldersCheckbox" not in options_ui, "legacy_key_removed": defaults["loop_removed"]})
     result["ST-MISC-MIME-REMOVED"] = check("mimeContentDetectionCheckbox" not in options_ui and defaults["mime_true"], {"widget_absent": "mimeContentDetectionCheckbox" not in options_ui, "default_true": defaults["mime_true"]})
     result["ST-MISC-SKIP-HIDDEN-REMOVED"] = check("skipHiddenCheckbox" not in options_ui and defaults["skip_true"], {"widget_absent": "skipHiddenCheckbox" not in options_ui, "default_true": defaults["skip_true"]})
     result["ST-MISC-SAVE-RECENTS-REMOVED"] = check("saveRecentsCheckbox" not in options_ui and defaults["recents_true"], {"widget_absent": "saveRecentsCheckbox" not in options_ui, "default_true": defaults["recents_true"]})

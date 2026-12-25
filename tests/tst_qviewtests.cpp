@@ -813,6 +813,7 @@ private slots:
     void testFrameExportSnapshot();
     void testGoMenuNavigationAvailability();
     void testSlideshowNeedsTarget();
+    void testDeleteDoesNotWrap();
     void testAnimationMenuStepping();
     void testAnimationThumbnailSeekResumeKeepsZoom_data();
     void testAnimationThumbnailSeekResumeKeepsZoom();
@@ -901,8 +902,8 @@ private slots:
     void testNavigationButtonUsesTransparentPaintOnlyFade();
     void testNavigationButtonsFadeTransition();
     void testNavigationButtonsClickSwitchesFiles();
-    void testPreviousNavigationButtonHiddenWithoutPreviousFile();
-    void testNextNavigationButtonHiddenWithoutNextFile();
+    void testPreviousNavigationButtonAtFirst();
+    void testNextNavigationButtonAtLast();
     void testNavigationBoundaryHintFeedbackAndAppearance();
     void testNavigationBoundaryHintTracksViewport_data();
     void testNavigationBoundaryHintTracksViewport();
@@ -4980,7 +4981,8 @@ void FeatureTests::testPreloadingIgnoresDisabledUserSetting()
                 || (path == QFileInfo(adjacentPath).absoluteFilePath() && priority == 1);
         QVERIFY(priority <= 1);
         QVERIFY(path != QFileInfo(distantPath).absoluteFilePath());
-        QVERIFY(path != QFileInfo(lastPath).absoluteFilePath());
+        if (path == lastPath)
+            QCOMPARE(priority, 1);
     }
     QVERIFY(sawForeground);
     QVERIFY(sawAdjacent);
@@ -5821,7 +5823,7 @@ void FeatureTests::testPreferencesDefaultsAndRemovedControls()
     QCOMPARE(settings.getEnum<Qv::ClickOrDrag>("viewportmiddlebuttonmode", true),
              Qv::ClickOrDrag::Click);
     QCOMPARE(settings.getInteger("navspeed", true), 50);
-    QCOMPARE(settings.getBoolean("loopfoldersenabled", true), false);
+    QVERIFY(!settings.getSettings().contains("loopfoldersenabled"));
     QCOMPARE(settings.getEnum<Qv::UpdateCheckFrequency>("updatecheckfrequency", true),
              Qv::UpdateCheckFrequency::Weekly);
 
@@ -17354,18 +17356,8 @@ void WindowBehaviorTests::testNavigationButtonsClickSwitchesFiles()
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
 }
 
-// AC-NAV-PREVIOUS-ABSENT
-// Test purpose: verify the Previous button is unavailable at the first image
-// when folder looping is disabled, while Next remains available.
-// Preconditions: a visible three-image folder is opened with a known name sort
-// and loopfoldersenabled=false.
-// Input data: 01-boundary.png, 02-boundary.png, and 03-boundary.png.
-// Steps: open the first image, move to the left edge, inspect the requested
-// visibility state, then move to the right edge and inspect Next.
-// Expected result: Previous stays hidden at index 0; Next is requested visible
-// at the right edge.
-// Postcondition: the window and temporary files are released; settings restore.
-void WindowBehaviorTests::testPreviousNavigationButtonHiddenWithoutPreviousFile()
+// The first image has a previous target even with an old disabled preference.
+void WindowBehaviorTests::testPreviousNavigationButtonAtFirst()
 {
     ScopedOptionValues options(
             { { QStringLiteral("loopfoldersenabled"), false },
@@ -17404,8 +17396,7 @@ void WindowBehaviorTests::testPreviousNavigationButtonHiddenWithoutPreviousFile(
     QVERIFY(nextButton);
     const int middleY = view->viewport()->height() / 2;
     sendMouseMove(view->viewport(), QPoint(1, middleY));
-    QTRY_VERIFY_WITH_TIMEOUT(!previousButton->property("navigationRequestedVisible").toBool(),
-                             1000);
+    QTRY_VERIFY_WITH_TIMEOUT(previousButton->property("navigationRequestedVisible").toBool(), 1000);
 
     sendMouseMove(view->viewport(), QPoint(view->viewport()->width() - 1, middleY));
     QTRY_VERIFY_WITH_TIMEOUT(nextButton->property("navigationRequestedVisible").toBool(), 1000);
@@ -17414,18 +17405,8 @@ void WindowBehaviorTests::testPreviousNavigationButtonHiddenWithoutPreviousFile(
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
 }
 
-// AC-NAV-NEXT-ABSENT
-// Test purpose: verify the Next button is unavailable at the last image when
-// folder looping is disabled, while Previous remains available.
-// Preconditions: a visible three-image folder is opened with a known name sort
-// and loopfoldersenabled=false.
-// Input data: the same sorted boundary folder, opened at 03-boundary.png.
-// Steps: open the last image, move to the right edge, inspect the requested
-// visibility state, then move to the left edge and inspect Previous.
-// Expected result: Next stays hidden at the final index; Previous is requested
-// visible at the left edge.
-// Postcondition: the window and temporary files are released; settings restore.
-void WindowBehaviorTests::testNextNavigationButtonHiddenWithoutNextFile()
+// The last image has a next target even with an old disabled preference.
+void WindowBehaviorTests::testNextNavigationButtonAtLast()
 {
     ScopedOptionValues options(
             { { QStringLiteral("loopfoldersenabled"), false },
@@ -17464,7 +17445,7 @@ void WindowBehaviorTests::testNextNavigationButtonHiddenWithoutNextFile()
     QVERIFY(nextButton);
     const int middleY = view->viewport()->height() / 2;
     sendMouseMove(view->viewport(), QPoint(view->viewport()->width() - 1, middleY));
-    QTRY_VERIFY_WITH_TIMEOUT(!nextButton->property("navigationRequestedVisible").toBool(), 1000);
+    QTRY_VERIFY_WITH_TIMEOUT(nextButton->property("navigationRequestedVisible").toBool(), 1000);
 
     sendMouseMove(view->viewport(), QPoint(1, middleY));
     QTRY_VERIFY_WITH_TIMEOUT(previousButton->property("navigationRequestedVisible").toBool(), 1000);
@@ -17473,16 +17454,7 @@ void WindowBehaviorTests::testNextNavigationButtonHiddenWithoutNextFile()
     qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
 }
 
-// AC-NAV-BOUNDARY-HINT
-// Test purpose: prove unavailable Previous/Next requests show directional,
-// localized feedback while successful navigation remains silent.
-// Preconditions: loopfoldersenabled=false and a sorted three-image folder.
-// Input data: 01-hint.png, 02-hint.png, and 03-hint.png.
-// Steps: navigate successfully in both directions, request Previous at index 0,
-// then Next at index 2, inspecting hint identity and animation metadata.
-// Expected result: only boundary attempts show one hint; it uses a 180 ms fade
-// and remains fully visible for the specified 4000 ms dwell.
-// Postcondition: close the window and restore settings and temporary files.
+// Only explicit requests in a single-image listing produce feedback.
 void WindowBehaviorTests::testNavigationBoundaryHintFeedbackAndAppearance()
 {
     ScopedOptionValues options(
@@ -17537,8 +17509,26 @@ void WindowBehaviorTests::testNavigationBoundaryHintFeedbackAndAppearance()
     QCOMPARE(hint->property("hintMessageId").toString(), QString());
 
     window.previousFile();
-    QTRY_COMPARE_WITH_TIMEOUT(hint->property("hintMessageId").toString(),
-                              QStringLiteral("previous"), 1000);
+    QTRY_COMPARE(window.getCurrentFileDetails().loadedIndexInFolder, 2);
+    window.nextFile();
+    QTRY_COMPARE(window.getCurrentFileDetails().loadedIndexInFolder, 0);
+    QCOMPARE(hint->property("hintMessageId").toString(), QString());
+
+    QTemporaryDir single;
+    const auto only = createTestImage(single, "only", Qt::blue);
+    window.openFile(only);
+    QTRY_COMPARE(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), only);
+    QTRY_COMPARE(window.getCurrentFileDetails().loadedIndexInFolder, 0);
+    auto *view = window.graphicsView;
+    QVERIFY(!view->hasPreviousFile() && !view->hasNextFile());
+    QSignalSpy requests(&view->thumbnailImageCore(), &QVImageCore::imageRequestStarted);
+    QSignalSpy changed(view, &QVGraphicsView::fileChanged);
+    window.previousFile();
+    QCOMPARE(hint->property("hintMessageId").toString(), QStringLiteral("single"));
+    QCOMPARE(hint->accessibleName(), MainWindow::tr("Only one image available"));
+    fade->setCurrentTime(90);
+    window.nextFile();
+    QCOMPARE(fade->currentTime(), 90);
     QCOMPARE(fade->duration(), MainWindow::NavigationBoundaryHintAnimationDuration);
     QTRY_VERIFY_WITH_TIMEOUT(window.property("boundaryHintOpacity").toReal() > 0.99, 1000);
     QCOMPARE(hint->property("hintAppearance").toString(), QStringLiteral("light"));
@@ -17559,11 +17549,12 @@ void WindowBehaviorTests::testNavigationBoundaryHintFeedbackAndAppearance()
     }
 
 #ifdef FOVELLE_TRANSLATIONS_DIR
+    QTRY_VERIFY(view->thumbnailImageCore().thumbnailListingReady());
     const QList<QPair<QString, QString>> localizedMessages{
-        { QStringLiteral("qview_zh_Hans.qm"), QStringLiteral("没有上一张图片") },
-        { QStringLiteral("qview_zh_Hant.qm"), QStringLiteral("沒有上一張圖片") },
-        { QStringLiteral("qview_es.qm"), QStringLiteral("No hay imagen anterior") },
-        { QStringLiteral("qview_ja.qm"), QStringLiteral("前の画像はありません") }
+        { QStringLiteral("qview_zh_Hans.qm"), QStringLiteral("当前只有一张图片") },
+        { QStringLiteral("qview_zh_Hant.qm"), QStringLiteral("目前只有一張圖片") },
+        { QStringLiteral("qview_es.qm"), QStringLiteral("Solo hay una imagen disponible") },
+        { QStringLiteral("qview_ja.qm"), QStringLiteral("画像は1枚だけです") }
     };
     for (const auto &localizedMessage : localizedMessages) {
         QTranslator translator;
@@ -17576,10 +17567,10 @@ void WindowBehaviorTests::testNavigationBoundaryHintFeedbackAndAppearance()
     }
 #endif
 
-    window.openFile(lastPath);
-    QTRY_COMPARE_WITH_TIMEOUT(window.getCurrentFileDetails().loadedIndexInFolder, 2, 5000);
     window.nextFile();
-    QCOMPARE(hint->property("hintMessageId").toString(), QStringLiteral("next"));
+    QCOMPARE(hint->property("hintMessageId").toString(), QStringLiteral("single"));
+    QCOMPARE(changed.size(), 0);
+    QCOMPARE(requests.size(), 0);
     QTRY_VERIFY_WITH_TIMEOUT(window.property("boundaryHintOpacity").toReal() > 0.99, 1000);
 
     if (auto *view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
@@ -17591,7 +17582,8 @@ void WindowBehaviorTests::testNavigationBoundaryHintFeedbackAndAppearance()
     }
 
     {
-        ScopedOptionValues loopEnabled({ { QStringLiteral("loopfoldersenabled"), true } });
+        window.openFile(lastPath);
+        QTRY_COMPARE(window.getCurrentFileDetails().loadedIndexInFolder, 2);
         window.nextFile();
         QTRY_COMPARE_WITH_TIMEOUT(window.getCurrentFileDetails().loadedIndexInFolder, 0, 5000);
         QTRY_COMPARE_WITH_TIMEOUT(window.property("boundaryHintOpacity").toReal(), 0.0, 1000);
@@ -17681,12 +17673,9 @@ void WindowBehaviorTests::testNavigationBoundaryHintTracksViewport()
     QSignalSpy transitions(fade, &QPropertyAnimation::stateChanged);
     QSignalSpy finished(fade, &QPropertyAnimation::finished);
     QSignalSpy expired(timer, &QTimer::timeout);
-    if (native)
-        window.previousFile();
-    else
-        window.nextFile();
-    QCOMPARE(hint->property("hintMessageId").toString(),
-             native ? QStringLiteral("previous") : QStringLiteral("next"));
+    // Exercise the shared overlay with a live multi-image strip.
+    window.showThumbnailMessage(MainWindow::tr("Only one image available"));
+    QCOMPARE(hint->property("hintMessageId").toString(), QStringLiteral("thumbnail"));
     QCOMPARE(fade->duration(), 180);
     QCOMPARE(timer->interval(), 4000);
     view->zoomAbsolute(zoomed);

@@ -14,6 +14,7 @@ struct PanFrame
     double stamp = 0, firstStamp = 0;
     bool beginsMomentum = false, endsMomentum = false;
     QPointF fingerDelta = { };
+    bool directPan = false;
 
     static PanFrame direct(double refresh, double interval, double now, double linkStart = 0,
                            double linkTarget = 0)
@@ -54,6 +55,7 @@ public:
     {
         poses.clear();
         last = { };
+        lastDelta = { };
         restart({ });
     }
 
@@ -76,6 +78,23 @@ public:
             reset();
 
         const auto delta = next - previous;
+        // Positive dot products tolerate off-axis jitter. Once the effective
+        // motion reverses, no future sample on the old path remains useful.
+        if (frame.directPan && (last.stamp > 0 || QPointF::dotProduct(delta, lastDelta) < 0)) {
+            // Drop every future switch. If the previous contact has already
+            // entered the compositor's half-turn, hold its model value until
+            // our boundary. Removing that hold can erase both the peak and
+            // the first step back when the transaction arrives early.
+            const bool hold = last.directPan && last.boundary <= now + frame.period / 2;
+            restart(delta);
+            last = frame;
+            lastDelta = delta;
+            poses.clear();
+            if (hold)
+                poses.push_back({ now, previous, previousLinear });
+            poses.push_back({ hold ? frame.boundary : now, next, nextLinear });
+            return poses;
+        }
         const double end = poses.empty() ? 0 : poses.back().time;
         const auto span = schedule(frame, end, delta);
         const double first = frame.boundary + span.offset * frame.period;

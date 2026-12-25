@@ -80,7 +80,6 @@ public:
     QvAsync::Ticket scanAsync(const QString &dirPath, QObject *receiver,
                               std::function<void(CompatibleFileList)> completion,
                               std::shared_ptr<void> sourceLifetime = { }) const;
-    bool getIsLoopFoldersEnabled() const { return isLoopFoldersEnabled; }
     Qv::SortMode getSortMode() const { return sortMode; }
     void setSortMode(const Qv::SortMode mode);
     bool getSortDescending() const { return sortDescending; }
@@ -102,7 +101,6 @@ private:
     QSet<QString> extensions;
     QSet<QString> mimeTypes;
     bool discoverFormatsOnScan = false;
-    bool isLoopFoldersEnabled{ false };
     Qv::SortMode sortMode{ Qv::SortMode::Name };
     bool sortDescending{ false };
     bool allowMimeContentDetection{ false };

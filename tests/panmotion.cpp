@@ -42,7 +42,7 @@ struct Commit
 // received in the same turn at lift-off. Then sample the replacement
 // animations independently, as if they reached the server on different turns.
 std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF expected, int count,
-                            int gaps, int extra)
+                            int gaps, int extra, bool direct = false)
 {
     std::ifstream file(path + "/" + std::to_string(id) + ".txt");
     PanReplay trace;
@@ -92,7 +92,7 @@ std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF 
             }
             position = next;
             arrival = 10 + .0006 + input.arrivalNs * 1e-9;
-            const auto current = timing.schedule(arrival, true);
+            const auto current = timing.schedule(arrival, true, direct && input.finger);
             if (current)
                 ticket = current;
         } while (i != trace.inputs.end() && trace.frame(*i) == index);
@@ -100,13 +100,13 @@ std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF 
             continue;
         const double now = std::max(target - T + .0007, arrival) + .0001;
         CHECK(ticket && now < target);
-        const double boundary =
-                timing.consume(ticket, now, true, frame.stamp ? 0 : frame.firstStamp);
-        CHECK(std::abs(boundary - target - (late ? 1.5 : .5) * T) < 1e-8);
+        const double boundary = timing.consume(ticket, now);
+        frame.directPan = direct && !frame.stamp;
+        CHECK(std::abs(boundary - target - (late && !direct ? 1.5 : .5) * T) < 1e-8);
         frame.boundary = boundary;
         const auto &poses = motion.update(now, frame, old, position);
         CHECK(poses.back().position == position);
-        CHECK(poses.size() >= 2 && poses.size() <= 12);
+        CHECK(poses.size() >= (frame.directPan ? 1 : 2) && poses.size() <= 12);
         for (size_t j = 1; j < poses.size(); ++j) {
             CHECK(poses[j].time > poses[j - 1].time);
             // The Qt scene is positioned relative to the logical endpoint.
@@ -117,7 +117,7 @@ std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF 
         CHECK(motion.offsetAt(poses.back().time).isNull());
         if (!frame.stamp) {
             finger = position;
-            CHECK(poses.back().time == boundary);
+            CHECK(poses.back().time == (poses.size() == 1 ? now : boundary));
         } else if (!start) {
             start = boundary;
         } else {
@@ -127,7 +127,7 @@ std::vector<QPointF> replay(const std::string &path, int id, bool late, QPointF 
     }
     CHECK(position - lastContact == expected);
     CHECK(rawGaps == gaps);
-    const double lastWrite = commits.back().target + (late ? 1.5 : .5) * T;
+    const double lastWrite = commits.back().target + (late && !direct ? 1.5 : .5) * T;
     CHECK(std::abs(lastWrite - start - (count - 1) * T) < 1e-8);
     CHECK(std::abs(commits.back().poses.back().time - lastWrite - extra * T) < 1e-8);
     count += extra;
@@ -235,6 +235,7 @@ void session(const char *timeline)
             for (int i = 1; i < turns; ++i)
                 visit(boundary + i * T);
         }
+        pending.directPan = !pending.stamp;
         committed = motion.update(row["ca_s"].toDouble(), pending, native, point);
         CHECK(committed.back().position == point);
         if (pending.stamp) {
@@ -247,7 +248,8 @@ void session(const char *timeline)
             visit(boundary);
             extra = int(std::round((committed.back().time - boundary) / T));
         } else {
-            CHECK(committed.back().time == pending.boundary);
+            CHECK(committed.back().time
+                  == (committed.size() == 1 ? row["ca_s"].toDouble() : pending.boundary));
             longest = std::max(longest, extra);
             boundary = 0;
         }
@@ -410,6 +412,47 @@ void directGestures(double period)
     const auto &fresh = motion.update(11, { 11 + period, period }, a, b, original, scaled);
     CHECK(fresh.size() == 2 && fresh.front().linear == original && fresh.back().linear == scaled);
 }
+
+void reverseContact(double period)
+{
+    PanMotion contact;
+    QPointF point;
+    for (int i = 0; i < 3; ++i) {
+        const double now = 10 + (i + .1) * period;
+        PanFrame frame{ 10 + (i + 1.5) * period, period };
+        frame.directPan = true;
+        const QPointF next = point + QPointF(i == 2 ? -8 : 8, i == 1 ? -.1 : .1);
+        const auto &poses = contact.update(now, frame, point, next);
+        if (i == 1)
+            CHECK(poses.size() == 3); // Ignore minor-axis jitter.
+        if (i == 2) {
+            CHECK(poses.size() == 2 && poses.front().time == now);
+            CHECK(poses.front().position == point && poses.back().position == next);
+            CHECK(poses.back().time == frame.boundary);
+        }
+        point = next;
+    }
+    for (QPointF step : { QPointF(8, .125), QPointF(.125, -8), QPointF(-8, 8) }) {
+        PanMotion motion;
+        QPointF position;
+        // Begin with an unexpired inertial animation.
+        motion.update(9.99, { 10 + period, period, 1, 1 }, -step, position);
+        for (int i = 0; i < 128; ++i) {
+            const auto delta = i % 4 < 2 ? step : -step;
+            const double now = 10 + (i + .22) * period;
+            PanFrame frame{ 10 + (i + 2.5) * period, period };
+            frame.directPan = true;
+            const auto &poses = motion.update(now, frame, position, position + delta);
+            position += delta;
+            CHECK(poses.back().position == position);
+            if (i % 2 == 0) {
+                CHECK(poses.size() == 1 && poses.front().time == now);
+                CHECK(sample(poses, now) == position && motion.offsetAt(now).isNull());
+            }
+        }
+        CHECK(position.isNull());
+    }
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -420,6 +463,8 @@ int main(int argc, char **argv)
         const auto early = replay(path, id, false, net, count, gaps, extra);
         const auto late = replay(path, id, true, net, count, gaps, extra);
         CHECK(early == late);
+        for (bool afterBatch : { false, true })
+            CHECK(early == replay(path, id, afterBatch, net, count, gaps, extra, true));
     };
     compare(101, { 0, -2004 }, 144, 36);
     compare(102, { -725, 2060 }, 143, 41);
@@ -451,6 +496,7 @@ int main(int argc, char **argv)
     compare(133, { -1831, 1203 }, 56, 1);
     compare(172, { -1698, 0 }, 58, 1);
     for (double hz : { 60., 120., 240. }) {
+        reverseContact(1 / hz);
         steady(1 / hz);
         directGestures(1 / hz);
     }

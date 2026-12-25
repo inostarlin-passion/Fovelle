@@ -69,7 +69,6 @@ ImageCoreSettings imageCoreSettings(const SettingsManager &settings)
     snapshot.discoverFormatsOnScan = true;
     snapshot.colorSpaceConversion =
             settings.getEnum<Qv::ColorSpaceConversion>("colorspaceconversion");
-    snapshot.loopFolders = settings.getBoolean("loopfoldersenabled");
     snapshot.allowMimeContentDetection = settings.getBoolean("allowmimecontentdetection");
     snapshot.skipHiddenFiles = settings.getBoolean("skiphidden");
     return snapshot;
@@ -2598,19 +2597,13 @@ void QVGraphicsView::setLoadIsFromSessionRestore(const bool value)
 }
 
 void QVGraphicsView::goToFile(const Qv::GoToFileMode mode, const int index,
-                              const bool reportNavigationBoundary)
+                              FileNavigation::Origin origin)
 {
     if (comparison)
         return;
 
-    const QVImageCore::GoToFileResult result = imageCore.goToFile(mode, index);
-
-    if (result.reachedEnd) {
-        emit cancelSlideshow();
-        if (reportNavigationBoundary
-            && (mode == Qv::GoToFileMode::Previous || mode == Qv::GoToFileMode::Next))
-            emit navigationBoundaryReached(mode);
-    }
+    if (imageCore.goToFile(mode, index, origin) == QVImageCore::GoToFileResult::SingleImage)
+        emit navigationBoundaryReached(mode);
 }
 
 void QVGraphicsView::fitOrConstrainImage()

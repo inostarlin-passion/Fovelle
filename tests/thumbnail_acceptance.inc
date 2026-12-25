@@ -299,8 +299,8 @@ void WindowBehaviorTests::testThumbnailKeyboardBounds_data()
     QTest::addColumn<int>("key");
     QTest::addColumn<int>("start");
     QTest::addColumn<int>("target");
-    QTest::newRow("first-closed") << false << int(Qt::Key_Left) << 1 << 0;
-    QTest::newRow("last-closed") << false << int(Qt::Key_Right) << 15 << 16;
+    QTest::newRow("first-legacy-disabled") << false << int(Qt::Key_Left) << 1 << 16;
+    QTest::newRow("last-legacy-disabled") << false << int(Qt::Key_Right) << 15 << 0;
     QTest::newRow("first-wraps") << true << int(Qt::Key_Left) << 1 << 16;
     QTest::newRow("last-wraps") << true << int(Qt::Key_Right) << 15 << 0;
 }
@@ -322,7 +322,6 @@ void WindowBehaviorTests::testThumbnailKeyboardBounds()
     fixture.window.openFile(original);
     QTRY_COMPARE(core.getCurrentFileDetails().loadedIndexInFolder, start);
     QTRY_VERIFY(fixture.strip->available());
-    QCOMPARE(core.thumbnailLoopEnabled(), loop);
     fixture.strip->focusStrip();
     QTRY_COMPARE(fixture.strip->opacity(), 1.0);
 
@@ -332,8 +331,7 @@ void WindowBehaviorTests::testThumbnailKeyboardBounds()
     QTest::keyClick(viewport, Qt::Key(key));
     QCOMPARE(core.getCurrentFileDetails().fileInfo.absoluteFilePath(), original);
     QVERIFY(!core.thumbnailNavigationBusy());
-    if (!loop)
-        QCOMPARE(fixture.strip->browseIndex(), before);
+    QCOMPARE(fixture.strip->browseIndex(), before);
     QVERIFY(fixture.strip->panelRect().contains(fixture.cellCenter(target)));
     QTest::keyClick(viewport, Qt::Key_Return);
     QTRY_COMPARE(core.getCurrentFileDetails().fileInfo.absoluteFilePath(), destination);
@@ -859,11 +857,11 @@ void WindowBehaviorTests::testThumbnailScrollBounds()
     QTRY_COMPARE(fixture.strip->opacity(), 1.0);
     const QPoint pos = fixture.strip->panelRect().center();
     QVERIFY(sendThumbnailWheel(fixture, pos, { }, QPoint(-12000, 0)));
-    QCOMPARE(fixture.strip->browseIndex(), 7.0);
+    QCOMPARE(fixture.strip->browseIndex(), 4.0);
     QVERIFY(sendThumbnailWheel(fixture, pos, { }, QPoint(-120, 0)));
-    QCOMPARE(fixture.strip->browseIndex(), 7.0);
+    QCOMPARE(fixture.strip->browseIndex(), 5.0);
     QVERIFY(sendThumbnailWheel(fixture, pos, { }, QPoint(12000, 0)));
-    QCOMPARE(fixture.strip->browseIndex(), 0.0);
+    QCOMPARE(fixture.strip->browseIndex(), 1.0);
     QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), fixture.first);
 }
 
@@ -2525,8 +2523,7 @@ void WindowBehaviorTests::testThumbnailOrdinals()
                         && thumbnailCaption(cell) != captions[0];
         return false;
     }());
-    QVERIFY(sendThumbnailWheel(fixture, fixture.strip->panelRect().center(), QPoint(-3000, 0),
-                               QPoint()));
+    QVERIFY(sendThumbnailWheel(fixture, fixture.strip->panelRect().center(), { }, QPoint(120, 0)));
     QTRY_COMPARE(fixture.strip->browseIndex(), 5.0);
     const auto lastPainted = [&] {
         return std::find_if(

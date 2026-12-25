@@ -507,7 +507,7 @@ void checkContact(double t)
         const double first = 10 + phase * t;
         cold.wake(10 - t, t, first);
         const auto ticket = cold.schedule(first, true);
-        const auto boundary = cold.consume(ticket, first + .04 * t, true, 1);
+        const auto boundary = cold.consume(ticket, first + .04 * t);
         CHECK(boundary > first);
         CHECK(!cold.open(10 + t, t));
         CHECK(!cold.schedule(10 + .99 * t, true));
@@ -515,7 +515,7 @@ void checkContact(double t)
         CHECK(!cold.recover(10, 10 + 1.14 * t));
         CHECK(cold.recover(10 + t, 10 + 1.14 * t));
         const auto next = cold.schedule(10 + .99 * t, true);
-        CHECK(std::abs(cold.consume(next, 10 + 1.15 * t, true, 1 + t) - boundary - t) < 1e-9);
+        CHECK(std::abs(cold.consume(next, 10 + 1.15 * t) - boundary - t) < 1e-9);
     }
     PanFrameTiming stale;
     stale.wake(10 - 3 * t, t, 10);
@@ -573,14 +573,14 @@ void checkContact(double t)
     PanFrameTiming wake;
     wake.open(10, t);
     const auto first = wake.schedule(10 - .91 * t, true);
-    CHECK(wake.consume(first, 10 - .83 * t, true, 1));
+    CHECK(wake.consume(first, 10 - .83 * t));
     const double arrival = 10 + .278 * t;
     CHECK(!wake.schedule(arrival, true));
     CHECK(wake.checkTime(arrival) > 10 && wake.checkTime(arrival) <= arrival);
     CHECK(!wake.recover(10 - t, arrival));
     CHECK(wake.recover(10, arrival));
     const auto second = wake.schedule(arrival, true);
-    CHECK(std::abs(wake.consume(second, arrival + .01 * t, true, 1 + t) - 10 - 1.5 * t) < 1e-9);
+    CHECK(std::abs(wake.consume(second, arrival + .01 * t) - 10 - 1.5 * t) < 1e-9);
     CHECK(!wake.open(10 + t, t));
     CHECK(!wake.recover(10, 10 + .851 * t));
 
@@ -595,44 +595,42 @@ void checkContact(double t)
         CHECK(delayed.recover(d, d + .753 * t));
         const auto ticket = delayed.schedule(packet, true);
         CHECK(ticket);
-        const double result = delayed.consume(ticket, d + (late ? .88 : .77) * t, true, 1 + 2 * t);
+        const double result = delayed.consume(ticket, d + (late ? .88 : .77) * t);
         CHECK(late ? !result : std::abs(result - d - 1.5 * t) < 1e-9);
         CHECK(!delayed.consume(ticket, d + .8 * t));
     }
 
-    const auto run = [t](double lead, double source, double arrival, bool early,
-                         bool emptyTick = true, bool afterBatch = false) {
+    // Vary the contact phase on either side of the old batch threshold,
+    // including the late execution pair from the sustained-pan regression.
+    for (bool afterBatch : { false, true }) {
         PanFrameTiming clock;
-        constexpr double target = 10;
-        clock.open(target, t);
-        const double start = target - lead * t;
-        const auto ticket = clock.schedule(start, true);
-        const double first = clock.consume(ticket, start + .13 * t, true, 42);
-        CHECK(std::abs(first - target - 1.5 * t) < 1e-9);
-        if (emptyTick) {
-            clock.endBatch(clock.open(target + t, t));
-            CHECK(!clock.schedule(start + arrival * t, true));
+        double prior = 0;
+        for (int i = 0; i < 96; ++i) {
+            const double start = 10 + i * t;
+            const auto turn = clock.open(start + t, t);
+            if (afterBatch)
+                clock.endBatch(turn);
+            const double input = start + (i < 2 ? .92 : (i - 2) / 100.) * t;
+            const auto ticket = clock.schedule(input, true, true);
+            const auto now = input + (i == 1 ? .03 : .01) * t;
+            const double at = clock.consume(ticket, now);
+            CHECK(std::abs(at - start - 1.5 * t) < 1e-9);
+            CHECK(!i || std::abs(at - prior - t) < 1e-9);
+            CHECK(clock.needsImmediateCommit() == afterBatch);
+            CHECK(!clock.consume(ticket, now) && !clock.schedule(now, true, true));
+            prior = at;
         }
-        const auto next = clock.open(target + 2 * t, t);
-        if (afterBatch)
-            clock.endBatch(next);
-        const auto second = clock.schedule(start + arrival * t, true);
-        const double stamp = source ? 42 + source * t : 0;
-        const double at = clock.consume(second, start + (arrival + .04) * t, true, stamp);
-        CHECK(std::abs(at - first - (early ? 1 : 2) * t) < 1e-9);
-        CHECK(!clock.needsImmediateCommit());
-        clock.open(target + 3 * t, t);
-        const auto third = clock.schedule(target + 2.06 * t, true);
-        CHECK(std::abs(clock.consume(third, target + 2.1 * t, true, stamp + t) - at - t) < 1e-9);
-    };
-    run(.002993458 / period, .009135250 / period, .011914750 / period, true);
-    run(.002988874 / period, .009587333 / period, .011918458 / period, true);
-    run(.36, 0, 1.43, false); // Momentum or unavailable source stamp.
-    run(.36, 2, 1.43, false);
-    run(.36, 1, 1.55, false);
-    run(.36, 1, 1.43, false, false);
-    run(.36, 1, 1.43, false, true, true);
-    run(.36, std::numeric_limits<double>::quiet_NaN(), 1.43, false);
+        clock.open(12, t);
+        const auto ticket = clock.schedule(12 - t / 8, true, true);
+        CHECK(ticket && !clock.consume(ticket, 12 - t / 32));
+        clock.open(12 + t, t);
+        const auto retry = clock.schedule(12 - t / 8, true, true);
+        CHECK(retry && !clock.schedule(12 + .1 * t, true, true));
+        CHECK(std::abs(clock.consume(retry, 12 + .2 * t) - 12 - 1.5 * t) < 1e-9);
+        clock.open(12 + 2 * t, t);
+        const auto lift = clock.schedule(12 + 1.2 * t, true);
+        CHECK(std::abs(clock.consume(lift, 12 + 1.3 * t) - 12 - 2.5 * t) < 1e-9);
+    }
 }
 } // namespace
 

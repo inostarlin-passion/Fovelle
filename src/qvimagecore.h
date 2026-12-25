@@ -2,6 +2,7 @@
 #define QVIMAGECORE_H
 
 #include "imageresources.h"
+#include "filenavigation.h"
 #include "qvnamespace.h"
 #include "qvfileenumerator.h"
 #include "qvimageloader.h"
@@ -51,10 +52,7 @@ public:
         void updateLoadedIndexInFolder();
     };
 
-    struct GoToFileResult
-    {
-        bool reachedEnd = false;
-    };
+    enum class GoToFileResult { Unavailable, SingleImage, Unchanged, LoadRequested };
 
     struct ThumbnailSource
     {
@@ -75,7 +73,8 @@ public:
     void commitComparisonImage(const ReadData &data);
     void setComparisonPreloadsSuspended(bool suspended);
     void noteViewportMotion();
-    GoToFileResult goToFile(const Qv::GoToFileMode mode, const int index = 0);
+    GoToFileResult goToFile(Qv::GoToFileMode mode, int index = 0,
+                            FileNavigation::Origin origin = FileNavigation::Origin::User);
     bool canNavigateFiles() const;
     int navigationIndex() const;
     void markFolderInfoDirty();
@@ -90,7 +89,6 @@ public:
     quint64 thumbnailListVersion() const { return folderScanGeneration; }
     bool thumbnailListingReady() const { return !folderInfoDirty && pendingFolderPath.isEmpty(); }
     bool thumbnailNavigationBusy() const { return loadInProgress || openDirectoryAfterScan; }
-    bool thumbnailLoopEnabled() const { return fileEnumerator.getIsLoopFoldersEnabled(); }
 
     Qv::SortMode getSortMode() const { return fileEnumerator.getSortMode(); }
     void setSortMode(const Qv::SortMode mode) { fileEnumerator.setSortMode(mode); }

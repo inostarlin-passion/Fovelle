@@ -1,12 +1,6 @@
 #include "filenavigation.h"
 #include <QRandomGenerator>
 
-bool FileNavigation::reportsBoundary(Qv::GoToFileMode mode, bool slideshowRunning)
-{
-    return !slideshowRunning
-            || (mode != Qv::GoToFileMode::Next && mode != Qv::GoToFileMode::Previous);
-}
-
 FileNavigation::Destination FileNavigation::destination(Qv::GoToFileMode mode, int current,
                                                         int requested, int fileCount, bool wrap)
 {
