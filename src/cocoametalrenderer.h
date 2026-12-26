@@ -150,6 +150,7 @@ struct HDRRendererDiagnostics
     quint64 sdrAuthoritativePresentedFrameCount{ 0 };
     quint64 sdrMaterializedBytes{ 0 };
     int sdrTileCount{ 0 };
+    int sdrSurfaceTileCount{ 0 };
     int sdrVisibleTileCount{ 0 };
     int framesInFlight{ 0 };
     int nativeWindowNumber{ 0 };

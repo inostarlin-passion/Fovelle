@@ -49,7 +49,7 @@ using Status = PerformanceDisplayProbe::Status;
     const auto record = [&](Status kind, quint64 hash = 0) {
         @synchronized(self) {
             // Three minutes at up to 320 Hz, plus startup and shutdown.
-            if (times.size() < (self.windowOnly ? 65536 : 2048))
+            if (times.size() < (self.windowOnly ? 65536 : 8192))
                 times.append(Sample{ seconds, kind, hash });
         }
     };

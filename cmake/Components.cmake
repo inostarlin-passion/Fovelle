@@ -39,6 +39,7 @@ target_link_libraries(fovelle_platform_imaging
         "-framework CoreImage"
         "-framework Metal"
         "-framework ColorSync"
+        "-framework IOSurface"
         "-framework UniformTypeIdentifiers"
 )
 

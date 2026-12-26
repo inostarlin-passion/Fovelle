@@ -5,6 +5,7 @@
 #include <QImage>
 #include <QString>
 #import <CoreImage/CoreImage.h>
+#import <IOSurface/IOSurface.h>
 
 namespace CocoaImageInternal {
 QString QStringFromCFString(CFStringRef value);
@@ -13,6 +14,7 @@ CGColorSpaceRef colorSyncSrgbColorSpace();
 CGColorSpaceRef colorSyncDisplayP3ColorSpace(bool extendedLinear);
 CIContext *metalCIContext(CGColorSpaceRef workingColorSpace, CGColorSpaceRef outputColorSpace);
 QColorSpace qColorSpaceFromCGColorSpace(CGColorSpaceRef colorSpace);
+IOSurfaceRef copyBGRASurface(const QImage &image, const QRect &rect, CGColorSpaceRef space);
 QImage imageFromCGImage(CGImageRef cgImage, int largestDimension = 0, bool interpolate = true);
 bool maximumCIImageRGBComponent(CIImage *source, CIContext *context, CGColorSpaceRef colorSpace,
                                 float &maximum);

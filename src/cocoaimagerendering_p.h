@@ -4,6 +4,7 @@
 #include "imageresources.h"
 #include <QVector>
 #import <CoreImage/CoreImage.h>
+#import <IOSurface/IOSurface.h>
 
 namespace CocoaImageInternal {
 class NativeMetalImageGraph
@@ -26,6 +27,7 @@ public:
     {
         CIImage *image{ nil };
         CGImageRef layerImage{ nullptr };
+        IOSurfaceRef surface{ nullptr }; // Borrowed from the immutable pixel provider.
         CGRect dataRect{ CGRectZero };
         CGRect coreRect{ CGRectZero };
         CGRect layerFrame{ CGRectZero };

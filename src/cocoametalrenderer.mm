@@ -969,47 +969,16 @@ struct QVCocoaFunctions::HDRRenderer::Impl
 
     // CALayer can display a BGRA IOSurface directly. Supplying a CGImage here
     // makes the main thread render and color-convert new tiles at CA commit.
-    static IOSurfaceRef copyThumbnailSurface(const QImage &image)
-    {
-        if (image.format() != QImage::Format_ARGB32_Premultiplied
-            || image.colorSpace() != QColorSpace::SRgb)
-            return nullptr;
-        const auto surface = IOSurfaceCreate((CFDictionaryRef) @{
-            (id)kIOSurfaceWidth : @(image.width()),
-            (id)kIOSurfaceHeight : @(image.height()),
-            (id)kIOSurfaceBytesPerElement : @4,
-            (id)kIOSurfacePixelFormat : @(kCVPixelFormatType_32BGRA)
-        });
-        if (!surface)
-            return nullptr;
-        if (IOSurfaceLock(surface, 0, nullptr) != kIOReturnSuccess) {
-            CFRelease(surface);
-            return nullptr;
-        }
-        auto *row = static_cast<uchar *>(IOSurfaceGetBaseAddress(surface));
-        const size_t stride = IOSurfaceGetBytesPerRow(surface);
-        for (int y = 0; y < image.height(); ++y, row += stride)
-            std::memcpy(row, image.constScanLine(y), size_t(image.width()) * 4);
-        if (IOSurfaceUnlock(surface, 0, nullptr) != kIOReturnSuccess) {
-            CFRelease(surface);
-            return nullptr;
-        }
-
-        const auto srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        const auto profile = srgb ? CGColorSpaceCopyPropertyList(srgb) : nullptr;
-        CGColorSpaceRelease(srgb);
-        if (!profile) {
-            CFRelease(surface);
-            return nullptr;
-        }
-        IOSurfaceSetValue(surface, kIOSurfaceColorSpace, profile);
-        CFRelease(profile);
-        return surface;
-    }
-
     bool uploadThumbnailImage(CALayer *layer, const QImage &image)
     {
-        CFTypeRef contents = copyThumbnailSurface(image);
+        CFTypeRef contents = nullptr;
+        if (image.format() == QImage::Format_ARGB32_Premultiplied
+            && image.colorSpace() == QColorSpace::SRgb) {
+            const auto srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            contents = copyBGRASurface(image, image.rect(), srgb);
+            if (srgb)
+                CGColorSpaceRelease(srgb);
+        }
         if (!contents)
             contents = createNativeImageCGImage(image);
         if (!contents)
@@ -1300,7 +1269,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                 continue;
             CALayer *tileLayer = [CALayer layer];
             tileLayer.frame = tile.layerFrame;
-            tileLayer.contents = reinterpret_cast<id>(tile.layerImage);
+            tileLayer.contents = tile.surface ? (id)tile.surface : (id)tile.layerImage;
+            if (tile.surface)
+                ++state.sdrSurfaceTileCount;
             tileLayer.contentsRect = tile.layerContentsRect;
             tileLayer.contentsGravity = kCAGravityResize;
             tileLayer.contentsScale = 1.0;
@@ -2018,6 +1989,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.sdrAuthoritativePresentedFrameCount = 0;
         state.sdrMaterializedBytes = 0;
         state.sdrTileCount = 0;
+        state.sdrSurfaceTileCount = 0;
         state.sdrVisibleTileCount = 0;
         pendingRenderGeneration = 0;
         if (nativeImage) {

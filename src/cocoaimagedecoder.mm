@@ -1410,6 +1410,17 @@ private:
         tiles.append(tile);
     }
 
+    static constexpr int SafeFullImageDimension = 8192;
+
+    // Keep a single pixel source at every zoom. Four times fewer layers on
+    // large 8-bit images, still below 8192 even with both sampling borders.
+    int tileEdge() const
+    {
+        const int largest = std::max(sourceSize.width(), sourceSize.height());
+        return largest > SafeFullImageDimension && imageMetadata.bitsPerComponent == 8 ? 4096
+                                                                                       : 2048;
+    }
+
     void buildFullSingleImage()
     {
         if (!materializedImage || sourceSize.isEmpty())
@@ -1417,7 +1428,6 @@ private:
         // A single full-resolution CIImage is the fastest path at or below the
         // conservative 8192-pixel Apple-family 2D texture-limit floor. Larger
         // sources always use the bounded authoritative tiles below.
-        constexpr int SafeFullImageDimension = 8192;
         const int largest = std::max(sourceSize.width(), sourceSize.height());
         if (largest <= SafeFullImageDimension)
             fullSingleImage = [[CIImage imageWithCGImage:materializedImage] retain];
@@ -1428,14 +1438,14 @@ private:
         if (!materializedImage || sourceSize.isEmpty())
             return;
 
-        constexpr int TileSize = 2048;
+        const int tileSize = tileEdge();
         constexpr int SamplingBorder = 2;
         const int width = sourceSize.width();
         const int height = sourceSize.height();
-        for (int coreY = 0; coreY < height; coreY += TileSize) {
-            for (int coreX = 0; coreX < width; coreX += TileSize) {
-                const QRect core(coreX, coreY, std::min(TileSize, width - coreX),
-                                 std::min(TileSize, height - coreY));
+        for (int coreY = 0; coreY < height; coreY += tileSize) {
+            for (int coreX = 0; coreX < width; coreX += tileSize) {
+                const QRect core(coreX, coreY, std::min(tileSize, width - coreX),
+                                 std::min(tileSize, height - coreY));
                 const QRect data = core.adjusted(-SamplingBorder, -SamplingBorder, SamplingBorder,
                                                  SamplingBorder)
                                            .intersected(QRect(0, 0, width, height));
@@ -1458,17 +1468,20 @@ private:
         if (backingImage.isNull() || sourceSize.isEmpty())
             return;
 
-        constexpr int TileSize = 2048;
+        const int tileSize = tileEdge();
         constexpr int SamplingBorder = 2;
         const int width = sourceSize.width();
         const int height = sourceSize.height();
-        if (backingImage.sizeInBytes() > std::numeric_limits<qint32>::max()) {
-            buildCompactQImageTiles(TileSize, SamplingBorder);
+        const bool displayable = backingImage.format() == QImage::Format_RGB32
+                || backingImage.format() == QImage::Format_ARGB32_Premultiplied;
+        if (backingImage.sizeInBytes() > std::numeric_limits<qint32>::max()
+            || (displayable && std::max(width, height) > SafeFullImageDimension)) {
+            buildCompactQImageTiles(tileSize, SamplingBorder);
             return;
         }
         const qsizetype stride = backingImage.bytesPerLine();
         const int safeRows = int(qMin<qsizetype>(
-                TileSize, std::numeric_limits<qint32>::max() / stride - 2 * SamplingBorder));
+                tileSize, std::numeric_limits<qint32>::max() / stride - 2 * SamplingBorder));
         if (safeRows <= 0)
             return;
         for (int coreY = 0; coreY < height; coreY += safeRows) {
@@ -1480,8 +1493,8 @@ private:
             if (!bandImage)
                 continue;
 
-            for (int coreX = 0; coreX < width; coreX += TileSize) {
-                const QRect core(coreX, coreY, std::min(TileSize, width - coreX), rowCore.height());
+            for (int coreX = 0; coreX < width; coreX += tileSize) {
+                const QRect core(coreX, coreY, std::min(tileSize, width - coreX), rowCore.height());
                 const QRect data = core.adjusted(-SamplingBorder, -SamplingBorder, SamplingBorder,
                                                  SamplingBorder)
                                            .intersected(QRect(0, 0, width, height));
@@ -1495,12 +1508,41 @@ private:
         }
     }
 
+    // A large CGImage tree can spend seconds in prepare_contents on the main
+    // thread. Put the compact pixel copy directly in displayable storage on
+    // the decoder thread. The CGImage provider and export share those bytes.
+    QImage copySurfaceTile(const QRect &data, CGColorSpaceRef space, IOSurfaceRef &surface) const
+    {
+        auto buffer = copyBGRASurface(backingImage, data, space);
+        if (!buffer)
+            return { };
+
+        const auto base = IOSurfaceGetBaseAddress(buffer);
+        const auto stride = IOSurfaceGetBytesPerRow(buffer);
+        QImage pixels(
+                static_cast<const uchar *>(base), data.width(), data.height(), stride,
+                backingImage.format(), [](void *p) { CFRelease(p); }, buffer);
+        if (pixels.isNull()) {
+            CFRelease(buffer);
+            return { };
+        }
+        pixels.setColorSpace(backingImage.colorSpace());
+        if (pixels.constBits() == base)
+            surface = buffer;
+        return pixels;
+    }
+
     void buildCompactQImageTiles(int tileSize, int border)
     {
         // A crop of a wide CGImage may still import the whole backing band.
         // Give every large-image layer an independent, tightly packed provider.
         // Once all providers are built they own the only full-resolution pixels.
         const QRect source(QPoint(), sourceSize);
+        const auto space = colorSpaceForQImage(backingImage);
+        const auto releaseSpace = qScopeGuard([&] {
+            if (space)
+                CGColorSpaceRelease(space);
+        });
         quint64 retainedBytes = 0;
         for (int y = 0; y < sourceSize.height(); y += tileSize) {
             for (int x = 0; x < sourceSize.width(); x += tileSize) {
@@ -1509,8 +1551,11 @@ private:
                 const QRect core = QRect(x, y, tileSize, tileSize).intersected(source);
                 const QRect data =
                         core.adjusted(-border, -border, border, border).intersected(source);
-                const QImage pixels = backingImage.copy(data);
-                const auto provider = createQImageBand(pixels, 0, pixels.height());
+                IOSurfaceRef surface = nullptr;
+                QImage pixels = copySurfaceTile(data, space, surface);
+                if (pixels.isNull())
+                    pixels = backingImage.copy(data);
+                const auto provider = createQImageBand(pixels, 0, pixels.height(), space);
                 if (!provider)
                     break;
                 const auto count = tiles.size();
@@ -1518,6 +1563,7 @@ private:
                 CGImageRelease(provider);
                 if (tiles.size() == count)
                     break;
+                tiles.last().surface = surface;
                 compactTiles.append(pixels);
                 retainedBytes += quint64(pixels.sizeInBytes());
             }

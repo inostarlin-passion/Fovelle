@@ -506,6 +506,7 @@ private slots:
     void testMouseWheelSettings_data();
     void testMouseWheelSettings();
     void testNativeRasterHonorsSmoothScalingSetting();
+    void testLargeSDRSurfaces();
     void testViewportZoomKeepsPanAndClearsOldPointer();
     void testViewportResizePreservesOnlyExactEdges();
     void testNativeGestureResponsePerformance();
@@ -11468,10 +11469,13 @@ void SDRSampleInteractionTests::testLargeRasterWindowCaptureHasNoBlackTileBlock(
 {
     const QString samplePath = QString::fromUtf8(qgetenv("FOVELLE_SDR_BLACK_BLOCK_SAMPLE"));
     QVERIFY2(QFileInfo::exists(samplePath), qPrintable(samplePath));
+    const bool smooth = qEnvironmentVariableIsSet("FOVELLE_TEST_SDR_SMOOTH");
     ScopedOptionValues options(
             { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
               { "calculatedzoommode", static_cast<int>(Qv::CalculatedZoomMode::ZoomToFit) },
-              { "smoothscalingmode", static_cast<int>(Qv::SmoothScalingMode::Disabled) },
+              { "smoothscalingmode",
+                static_cast<int>(smooth ? Qv::SmoothScalingMode::Bilinear
+                                        : Qv::SmoothScalingMode::Disabled) },
               { "preloadingmode", Qv::AdjacentPreloadDistance },
               { "checkerboardbackground", false },
               { "onetoonepixelsizing", false } });
@@ -11577,22 +11581,18 @@ void SDRSampleInteractionTests::testLargeRasterWindowCaptureHasNoBlackTileBlock(
                                  .arg(fittedPresentation.height());
     QVERIFY2(fittedCorrelation > 0.90, qPrintable(QString::number(fittedCorrelation)));
 
-    const quint64 fullBeforeZoom = beforeZoom.sdrAuthoritativePresentedFrameCount;
+    const auto state = [&] { return view->nativePresentation().nativeMetalRendererDiagnostics(); };
+    qInfo() << "SDR_SURFACES" << beforeZoom.sdrSurfaceTileCount;
+    if (qEnvironmentVariableIsSet("FOVELLE_REQUIRE_SDR_SURFACES"))
+        QCOMPARE(beforeZoom.sdrSurfaceTileCount, beforeZoom.sdrTileCount);
+    const quint64 fullBeforeZoom = beforeZoom.compositorGeometryUpdateCount;
     QElapsedTimer zoomTimer;
     zoomTimer.start();
     view->zoomAbsolute(4.0, Qv::CalculateViewportCenterPos);
-    while (view->nativePresentation()
-                           .nativeMetalRendererDiagnostics()
-                           .sdrAuthoritativePresentedFrameCount
-                   <= fullBeforeZoom
-           && zoomTimer.elapsed() < 120000) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents);
-        QTest::qWait(1);
-    }
-    QVERIFY(view->nativePresentation()
-                    .nativeMetalRendererDiagnostics()
-                    .sdrAuthoritativePresentedFrameCount
-            > fullBeforeZoom);
+    // A persistent layer commit has no drawable presentation timestamp.
+    // Check submission here, then verify the actual window pixels below.
+    QTRY_VERIFY_WITH_TIMEOUT(state().compositorGeometryUpdateCount > fullBeforeZoom, 5000);
+    QCOMPARE(state().sdrSurfaceTileCount, beforeZoom.sdrSurfaceTileCount);
     const double zoomMilliseconds = zoomTimer.nsecsElapsed() / 1000000.0;
     QTest::qWait(150);
 

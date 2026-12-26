@@ -503,3 +503,60 @@ void GraphicsViewTests::testPanConstraintTiming()
         QVERIFY(!timer->isActive());
     }
 }
+
+void GraphicsViewTests::testLargeSDRSurfaces()
+{
+    QWidget viewport;
+    viewport.resize(640, 320);
+    QVERIFY(showActiveHDRTestViewport(viewport));
+    QVCocoaFunctions::HDRRenderer renderer(&viewport);
+    const auto state = [&] { return renderer.diagnostics(); };
+    const auto draw = [&](double width, double height) {
+        width /= viewport.devicePixelRatioF();
+        height /= viewport.devicePixelRatioF();
+        const QPolygonF corners{ { 0, 0 }, { width, 0 }, { width, height }, { 0, height } };
+        renderer.render(viewport.size(), corners, 1.);
+        QCOMPARE(state().submittedImageBounds, corners.boundingRect());
+    };
+    // Odd extents exercise every sampling border, the final partial column,
+    // and IOSurface row padding. Include non-opaque pixels and an ICC profile.
+    for (auto format : { QImage::Format_RGB32, QImage::Format_ARGB32_Premultiplied }) {
+        QImage source(8201, 513, format);
+        source.setColorSpace(QColorSpace::DisplayP3);
+        for (int y = 0; y < source.height(); ++y) {
+            auto *row = reinterpret_cast<QRgb *>(source.scanLine(y));
+            for (int x = 0; x < source.width(); ++x)
+                row[x] = qPremultiply(qRgba(x & 255, y & 255, (x + y) & 255,
+                                            source.hasAlphaChannel() ? x % 256 : 255));
+        }
+        const auto graph = QVCocoaFunctions::createSDRImage(source, source.hasAlphaChannel());
+        QVERIFY(graph);
+        const auto copy = QVCocoaFunctions::copySDRImage(graph);
+        QCOMPARE(copy, source);
+        QCOMPARE(copy.colorSpace(), source.colorSpace());
+        QVERIFY(renderer.setSDRImage(graph));
+        renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Bilinear);
+        draw(2000, 120);
+        QCOMPARE(state().sdrTileCount, 3);
+        QCOMPARE(state().sdrSurfaceTileCount, 3);
+        for (auto mode : { Qv::SmoothScalingMode::Disabled, Qv::SmoothScalingMode::Expensive,
+                           Qv::SmoothScalingMode::Bilinear }) {
+            renderer.setSmoothScalingMode(mode);
+            draw(1200, 80);
+            draw(source.width(), source.height());
+            draw(2 * source.width(), 2 * source.height());
+            QCOMPARE(state().sdrSurfaceTileCount, 3);
+            QVERIFY(state().usesPersistentSDRTileSurface);
+        }
+    }
+    for (const auto size : { QSize(8192, 32), QSize(8193, 32) }) {
+        QImage original(size, size.width() == 8192 ? QImage::Format_RGB32 : QImage::Format_RGBX64);
+        original.fill(Qt::cyan);
+        const auto graph = QVCocoaFunctions::createSDRImage(original, false);
+        QVERIFY(renderer.setSDRImage(graph));
+        draw(1000, 4);
+        QCOMPARE(state().sdrTileCount, size.width() == 8192 ? 4 : 5);
+        QCOMPARE(state().sdrSurfaceTileCount, 0);
+        QCOMPARE(QVCocoaFunctions::copySDRImage(graph), original);
+    }
+}

@@ -3,7 +3,9 @@
 
 #import <ColorSync/ColorSync.h>
 #import <Metal/Metal.h>
+#include <QScopeGuard>
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <limits>
 
@@ -95,6 +97,45 @@ QColorSpace qColorSpaceFromCGColorSpace(CGColorSpaceRef colorSpace)
     const QColorSpace result = QColorSpace::fromIccProfile(data);
     CFRelease(iccData);
     return result;
+}
+
+IOSurfaceRef copyBGRASurface(const QImage &image, const QRect &data, CGColorSpaceRef space)
+{
+    if (!space || data.isEmpty() || !image.rect().contains(data)
+        || (image.format() != QImage::Format_RGB32
+            && image.format() != QImage::Format_ARGB32_Premultiplied))
+        return nullptr;
+
+    auto buffer = IOSurfaceCreate((CFDictionaryRef) @{
+        (id)kIOSurfaceWidth : @(data.width()),
+        (id)kIOSurfaceHeight : @(data.height()),
+        (id)kIOSurfaceBytesPerElement : @4,
+        (id)kIOSurfacePixelFormat : @(kCVPixelFormatType_32BGRA)
+    });
+    if (!buffer)
+        return nullptr;
+    auto cleanup = qScopeGuard([&] { CFRelease(buffer); });
+    const auto profile = CGColorSpaceCopyPropertyList(space);
+    if (!profile)
+        return nullptr;
+    IOSurfaceSetValue(buffer, kIOSurfaceColorSpace, profile);
+    CFRelease(profile);
+    if (IOSurfaceLock(buffer, 0, nullptr) != kIOReturnSuccess)
+        return nullptr;
+    auto *base = static_cast<uchar *>(IOSurfaceGetBaseAddress(buffer));
+    const size_t stride = IOSurfaceGetBytesPerRow(buffer);
+    if (!base || stride < size_t(data.width()) * 4) {
+        IOSurfaceUnlock(buffer, 0, nullptr);
+        return nullptr;
+    }
+    for (int y = 0; y < data.height(); ++y)
+        std::memcpy(base + y * stride, image.constScanLine(data.y() + y) + qsizetype(data.x()) * 4,
+                    size_t(data.width()) * 4);
+    if (IOSurfaceUnlock(buffer, 0, nullptr) != kIOReturnSuccess)
+        return nullptr;
+
+    cleanup.dismiss();
+    return buffer;
 }
 
 QImage imageFromCGImage(CGImageRef cgImage, const int largestDimension, const bool interpolate)

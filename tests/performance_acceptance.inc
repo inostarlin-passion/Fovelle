@@ -1685,8 +1685,23 @@ void WindowBehaviorTests::testInteractionCadence()
     QVERIFY(showActiveHDRTestViewport(window));
     auto *view = window.findChild<QVGraphicsView *>();
     QVERIFY(view);
+    const int imageWidth = qEnvironmentVariableIntValue("FOVELLE_CADENCE_WIDTH");
+    // A transaction may spend much longer importing pixels on the next run-loop
+    // turn than it takes to submit geometry. Include that turn in the probe.
+    QElapsedTimer gap;
+    QTimer heartbeat;
+    qint64 worstGap = 0;
+    if (imageWidth > 0) {
+        heartbeat.setTimerType(Qt::PreciseTimer);
+        connect(&heartbeat, &QTimer::timeout, &window, [&] {
+            worstGap = std::max(worstGap, gap.nsecsElapsed());
+            gap.restart();
+        });
+        gap.start();
+        heartbeat.start(4);
+    }
     window.openFile(QDir(root).filePath(strip || step ? "07.gif" : eps ? "04.eps" : "08.png"));
-    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), imageWidth ? 60000 : 15000);
     auto *viewport = view->viewport();
     const auto &movie = view->getLoadedMovie();
     auto *bar = window.findChild<QVThumbnailStrip *>();
@@ -1742,7 +1757,18 @@ void WindowBehaviorTests::testInteractionCadence()
         QCOMPARE(movie.state(), QVMovie::Running);
     } else {
         QCOMPARE(view->getCurrentFileDetails().isVectorLoaded, eps);
-        view->zoomAbsolute(eps ? view->getZoomLevel() * 1.35 : 2., Qv::CalculateViewportCenterPos);
+        const auto size = view->getCurrentFileDetails().loadedPixmapSize;
+        const double zoom = imageWidth > 0 ? double(imageWidth) / size.width()
+                : eps                      ? view->getZoomLevel() * 1.35
+                                           : 2.;
+        view->zoomAbsolute(zoom, Qv::CalculateViewportCenterPos);
+        if (imageWidth > 0) {
+            const auto info = view->nativePresentation().nativeMetalRendererDiagnostics();
+            QVERIFY(info.usesPersistentSDRTileSurface);
+            qInfo() << "CADENCE_SOURCE" << size << viewport->size() << view->getZoomLevel()
+                    << viewport->devicePixelRatioF() << info.sdrTileCount
+                    << info.sdrMaterializedBytes;
+        }
         for (auto *axis : { view->horizontalScrollBar(), view->verticalScrollBar() })
             axis->setValue((axis->minimum() + axis->maximum()) / 2);
     }
@@ -1750,7 +1776,11 @@ void WindowBehaviorTests::testInteractionCadence()
     std::unique_ptr<Probe> windowProbe;
     if (!strip && qEnvironmentVariableIsSet("FOVELLE_CADENCE_WINDOW"))
         windowProbe = std::make_unique<Probe>(window.windowHandle()->winId());
-    TrackpadStart::dispatchFor(1400);
+    TrackpadStart::dispatchFor(imageWidth > 0 ? 4000 : 1400);
+    if (imageWidth > 0) {
+        heartbeat.stop();
+        qInfo() << "CADENCE_OPEN_GAP_MS" << worstGap / 1.e6;
+    }
     if (windowProbe)
         QVERIFY(windowProbe->available());
     QVERIFY(probe.available());
@@ -1793,7 +1823,9 @@ void WindowBehaviorTests::testInteractionCadence()
         }
         QList<Probe::Tick> ticks;
         int moved = 0;
-        constexpr int count = 120;
+        // Repeat the same travel without lifting to isolate sustained motion.
+        const bool sustained = imageWidth > 0 && qEnvironmentVariableIsSet("FOVELLE_CADENCE_LONG");
+        const int count = sustained ? 720 : 120;
         const auto input = [&](int i, double) {
             if (i >= count)
                 return;
@@ -1802,7 +1834,7 @@ void WindowBehaviorTests::testInteractionCadence()
                     sendNativeGesture(view, Qt::BeginNativeGesture, pivot);
                 const auto zoom = view->getZoomLevel();
                 sendNativeGesture(view, Qt::ZoomNativeGesture, pivot,
-                                  i < count / 2 ? .009 : 1. / 1.009 - 1.);
+                                  i % 120 < 60 ? .009 : 1. / 1.009 - 1.);
                 moved += view->getZoomLevel() != zoom;
             } else {
                 const auto before =
@@ -1810,7 +1842,9 @@ void WindowBehaviorTests::testInteractionCadence()
                 const bool lift = i == 10 && mode == "lift";
                 if (lift)
                     sendScrollSample(viewport, { }, Qt::ScrollEnd, false, false, true, pivot);
-                sendScrollSample(viewport, QPointF(pass == 1 ? 6 : -6, 0),
+                const int distance = imageWidth > 0 ? 2 : 6;
+                const bool positive = (pass == 1) != (i / 120 % 2 == 1);
+                sendScrollSample(viewport, QPointF(positive ? distance : -distance, 0),
                                  !i ? Qt::ScrollBegin
                                          : mode == "lift" && i >= 10 ? Qt::ScrollMomentum
                                                                      : Qt::ScrollUpdate,
@@ -1824,13 +1858,15 @@ void WindowBehaviorTests::testInteractionCadence()
         // Let the final paint reach the screen on the same run loop.
         ticks.resize(count);
         TrackpadStart::dispatchFor(65);
-        QJsonArray changes, targets;
+        QJsonArray changes, targets, costs;
         const auto start = ticks.first().input;
         for (auto t : probe.changedFrameTimes())
             if (t > start && t < ticks.last().input + .055)
                 changes.append(qRound((t - start) * 1e6));
-        for (auto t : ticks)
+        for (auto t : ticks) {
             targets.append(qRound((t.target - start) * 1e6));
+            costs.append(qRound((t.finished - t.input) * 1e6));
+        }
         QJsonArray samples;
         for (auto sample : probe.samples())
             if (sample.time > start && sample.time < ticks.last().input + .055)
@@ -1839,6 +1875,7 @@ void WindowBehaviorTests::testInteractionCadence()
         QJsonObject row{ { "mode", QString::fromLatin1(mode) },
                          { "changes", changes },
                          { "targets", targets },
+                         { "input_us", costs },
                          { "moves", moved },
                          { "paints", counter.paints },
                          { "paintMoves", counter.changes },
