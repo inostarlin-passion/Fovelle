@@ -11525,6 +11525,17 @@ void SDRSampleInteractionTests::testLargeRasterWindowCaptureHasNoBlackTileBlock(
     fittedPixelRect = fittedPixelRect.intersected(fittedWindow.rect()).adjusted(4, 4, -4, -4);
     QVERIFY(fittedPixelRect.width() > 400 && fittedPixelRect.height() > 300);
     const QImage fittedPresentation = fittedWindow.copy(fittedPixelRect);
+    const auto captureDir = qEnvironmentVariable("FOVELLE_SDR_CAPTURE_DIR");
+    if (!captureDir.isEmpty()) {
+        QVERIFY(fittedPresentation.save(captureDir + "/fit.png"));
+        for (double scale : { .0625, .125, .18, .25, .5, 2.0 }) {
+            view->zoomAbsolute(scale, Qv::CalculateViewportCenterPos);
+            QTest::qWait(350);
+            const auto grab = window.screen()->grabWindow(window.winId()).toImage();
+            QVERIFY(grab.copy(grab.width() / 2 - 880, grab.height() / 2 - 540, 1760, 1080)
+                            .save(captureDir + "/" + QString::number(scale) + ".png"));
+        }
+    }
     QVGraphicsImageItem *proxyItem = nullptr;
     for (QGraphicsItem *item : view->scene()->items()) {
         if (auto *candidate = dynamic_cast<QVGraphicsImageItem *>(item)) {

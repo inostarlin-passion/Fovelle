@@ -36,6 +36,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
+#import <Metal/Metal.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 using namespace CocoaImageInternal;
@@ -1412,8 +1413,7 @@ private:
 
     static constexpr int SafeFullImageDimension = 8192;
 
-    // Keep a single pixel source at every zoom. Four times fewer layers on
-    // large 8-bit images, still below 8192 even with both sampling borders.
+    // Keep the smaller tiles for shared, potentially full-stride providers.
     int tileEdge() const
     {
         const int largest = std::max(sourceSize.width(), sourceSize.height());
@@ -1476,7 +1476,30 @@ private:
                 || backingImage.format() == QImage::Format_ARGB32_Premultiplied;
         if (backingImage.sizeInBytes() > std::numeric_limits<qint32>::max()
             || (displayable && std::max(width, height) > SafeFullImageDimension)) {
-            buildCompactQImageTiles(tileSize, SamplingBorder);
+            // A compact BGRA surface owns its stride. Group neighbouring
+            // pixels up to the safe texture extent, including both borders.
+            // This reduces the layer tree and crossings of the viewport edge
+            // without changing the samples or switching levels on a pinch.
+            // Preserve the original 4096 px grid's sampling phase through
+            // five successive 2x reductions. Simply using 8188 shifts the
+            // internal origins by half a sample at 1:8.
+            constexpr int alignment = 1 << 5;
+            constexpr auto coreFor = [](int limit) {
+                return (limit - 2 * SamplingBorder) / alignment * alignment;
+            };
+            // Use wider surfaces only on sources beyond a 16K texture.
+            // Keep the portable limit for CGImage providers and for failures.
+            constexpr int wide = 16384;
+            constexpr int compact = coreFor(SafeFullImageDimension);
+            if (displayable && std::max(width, height) > wide
+                && IOSurfaceGetPropertyMaximum(kIOSurfaceWidth) >= wide
+                && IOSurfaceGetPropertyMaximum(kIOSurfaceHeight) >= wide
+                && !QvImage::underMemoryPressure()) {
+                buildCompactQImageTiles(coreFor(wide), SamplingBorder);
+                if (!tiles.isEmpty() || QvAsync::isCanceled())
+                    return;
+            }
+            buildCompactQImageTiles(displayable ? compact : tileSize, SamplingBorder);
             return;
         }
         const qsizetype stride = backingImage.bytesPerLine();
@@ -1532,6 +1555,30 @@ private:
         return pixels;
     }
 
+    // The width limit alone does not guarantee the actual BGRA stride.
+    // Validate a read-only, zero-copy texture view on every installed GPU.
+    static bool canSampleWideSurface(IOSurfaceRef surface)
+    {
+        if (!surface)
+            return false;
+        NSArray<id<MTLDevice>> *devices = MTLCopyAllDevices();
+        const auto release = qScopeGuard([&] { [devices release]; });
+        MTLTextureDescriptor *info =
+                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                   width:IOSurfaceGetWidth(surface)
+                                                                  height:IOSurfaceGetHeight(surface)
+                                                               mipmapped:NO];
+        info.storageMode = MTLStorageModeShared;
+        info.usage = MTLTextureUsageShaderRead;
+        for (id<MTLDevice> device in devices) {
+            id<MTLTexture> view = [device newTextureWithDescriptor:info iosurface:surface plane:0];
+            if (!view)
+                return false;
+            [view release];
+        }
+        return devices.count > 0;
+    }
+
     void buildCompactQImageTiles(int tileSize, int border)
     {
         // A crop of a wide CGImage may still import the whole backing band.
@@ -1544,15 +1591,29 @@ private:
                 CGColorSpaceRelease(space);
         });
         quint64 retainedBytes = 0;
-        for (int y = 0; y < sourceSize.height(); y += tileSize) {
-            for (int x = 0; x < sourceSize.width(); x += tileSize) {
+        // The first row and column have no leading sampling border.
+        // Keep their extent unchanged so every pixel retains the same
+        // sampling phase, including at the transition to the inner grid.
+        const int firstEdge = std::min(tileSize, 4096);
+        const auto countFor = [=](int length) {
+            return length <= firstEdge ? 1 : 2 + (length - firstEdge - 1) / tileSize;
+        };
+        const auto origin = [=](int i) { return i ? firstEdge + (i - 1) * tileSize : 0; };
+        const int columns = countFor(sourceSize.width());
+        const int rows = countFor(sourceSize.height());
+        for (int row = 0; row < rows; ++row) {
+            for (int column = 0; column < columns; ++column) {
                 if (QvAsync::isCanceled())
                     break;
-                const QRect core = QRect(x, y, tileSize, tileSize).intersected(source);
+                const QRect core = QRect(origin(column), origin(row), column ? tileSize : firstEdge,
+                                         row ? tileSize : firstEdge)
+                                           .intersected(source);
                 const QRect data =
                         core.adjusted(-border, -border, border, border).intersected(source);
                 IOSurfaceRef surface = nullptr;
                 QImage pixels = copySurfaceTile(data, space, surface);
+                if (tileSize > SafeFullImageDimension && !canSampleWideSurface(surface))
+                    break;
                 if (pixels.isNull())
                     pixels = backingImage.copy(data);
                 const auto provider = createQImageBand(pixels, 0, pixels.height(), space);
@@ -1567,8 +1628,7 @@ private:
                 compactTiles.append(pixels);
                 retainedBytes += quint64(pixels.sizeInBytes());
             }
-            const auto columns = (sourceSize.width() - 1) / tileSize + 1;
-            if (tiles.size() != qsizetype(y / tileSize + 1) * columns) {
+            if (tiles.size() != qsizetype(row + 1) * columns) {
                 for (const auto &tile : std::as_const(tiles)) {
                     [tile.image release];
                     CGImageRelease(tile.layerImage);

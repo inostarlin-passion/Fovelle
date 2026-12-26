@@ -1804,7 +1804,24 @@ void WindowBehaviorTests::testInteractionCadence()
     } counter;
     counter.position = [&] { return strip ? bar->browseIndex() : view->getZoomLevel(); };
     (strip ? static_cast<QWidget *>(bar) : viewport)->installEventFilter(&counter);
-    for (int pass = 0; pass < 3; ++pass) {
+    // Keep the same decoded image, window, captures and input clock for a
+    // matched series. Allow the animations and display link to park between runs.
+    const bool series = imageWidth == 1920 && qEnvironmentVariableIsSet("FOVELLE_CADENCE_SERIES");
+    const int passes = series ? (pinch ? 18 : 15) : 3;
+    for (int run = 0; run < passes; ++run) {
+        const int pass = run % 3;
+        const int group = run / 3;
+        const int width = !series            ? imageWidth
+                : group == 5                 ? 1080
+                : (group == 1 || group == 3) ? 3200
+                                             : 1920;
+        if (series && run && !pass) {
+            const auto size = view->getCurrentFileDetails().loadedPixmapSize;
+            view->zoomAbsolute(double(width) / size.width(), Qv::CalculateViewportCenterPos);
+            for (auto *axis : { view->horizontalScrollBar(), view->verticalScrollBar() })
+                axis->setValue((axis->minimum() + axis->maximum()) / 2);
+            TrackpadStart::dispatchFor(4000);
+        }
         TrackpadStart::dispatchFor(450);
         const auto pivot = area.center();
         const int frame = movie.currentFrameNumber();
@@ -1824,7 +1841,9 @@ void WindowBehaviorTests::testInteractionCadence()
         QList<Probe::Tick> ticks;
         int moved = 0;
         // Repeat the same travel without lifting to isolate sustained motion.
-        const bool sustained = imageWidth > 0 && qEnvironmentVariableIsSet("FOVELLE_CADENCE_LONG");
+        const bool sustained = series
+                ? group == 2
+                : imageWidth > 0 && qEnvironmentVariableIsSet("FOVELLE_CADENCE_LONG");
         const int count = sustained ? 720 : 120;
         const auto input = [&](int i, double) {
             if (i >= count)
@@ -1873,6 +1892,8 @@ void WindowBehaviorTests::testInteractionCadence()
                 samples.append(
                         QJsonArray{ qRound((sample.time - start) * 1e6), int(sample.status) });
         QJsonObject row{ { "mode", QString::fromLatin1(mode) },
+                         { "width", width },
+                         { "run", run },
                          { "changes", changes },
                          { "targets", targets },
                          { "input_us", costs },

@@ -518,10 +518,11 @@ void GraphicsViewTests::testLargeSDRSurfaces()
         renderer.render(viewport.size(), corners, 1.);
         QCOMPARE(state().submittedImageBounds, corners.boundingRect());
     };
-    // Odd extents exercise every sampling border, the final partial column,
-    // and IOSurface row padding. Include non-opaque pixels and an ICC profile.
+    // The middle tile includes all 8160 core pixels and both sampling
+    // borders. Check partial rows and columns, row padding and colour.
     for (auto format : { QImage::Format_RGB32, QImage::Format_ARGB32_Premultiplied }) {
-        QImage source(8201, 513, format);
+        QImage source(format == QImage::Format_RGB32 ? QSize(16381, 513) : QSize(513, 16381),
+                      format);
         source.setColorSpace(QColorSpace::DisplayP3);
         for (int y = 0; y < source.height(); ++y) {
             auto *row = reinterpret_cast<QRgb *>(source.scanLine(y));
@@ -548,6 +549,35 @@ void GraphicsViewTests::testLargeSDRSurfaces()
             QCOMPARE(state().sdrSurfaceTileCount, 3);
             QVERIFY(state().usesPersistentSDRTileSurface);
         }
+    }
+    for (int width : { 8193, 8201, 12256, 12257, 16384, 16385 }) {
+        QImage image(width, 31, QImage::Format_RGB32);
+        image.fill(Qt::green);
+        const auto graph = QVCocoaFunctions::createSDRImage(image, false);
+        QVERIFY(renderer.setSDRImage(graph));
+        draw(1200, 4);
+        if (width == 16385)
+            QVERIFY(state().sdrTileCount == 2 || state().sdrTileCount == 3);
+        else
+            QCOMPARE(state().sdrTileCount, width <= 12256 ? 2 : 3);
+        QCOMPARE(state().sdrSurfaceTileCount, state().sdrTileCount);
+        QCOMPARE(QVCocoaFunctions::copySDRImage(graph), image);
+    }
+    // A 16K-capable machine can bind the larger surfaces. The compact
+    // fallback must also round-trip every row on other machines.
+    for (const QSize size : { QSize(32709, 31), QSize(31, 32709) }) {
+        QImage source(size, QImage::Format_RGB32);
+        for (int y = 0; y < size.height(); ++y) {
+            auto *row = reinterpret_cast<QRgb *>(source.scanLine(y));
+            for (int x = 0; x < size.width(); ++x)
+                row[x] = qRgb(x & 255, y & 255, (x ^ y) & 255);
+        }
+        const auto graph = QVCocoaFunctions::createSDRImage(source, false);
+        QVERIFY(renderer.setSDRImage(graph));
+        draw(1000, 100);
+        QVERIFY(state().sdrTileCount == 3 || state().sdrTileCount == 5);
+        QCOMPARE(state().sdrSurfaceTileCount, state().sdrTileCount);
+        QCOMPARE(QVCocoaFunctions::copySDRImage(graph), source);
     }
     for (const auto size : { QSize(8192, 32), QSize(8193, 32) }) {
         QImage original(size, size.width() == 8192 ? QImage::Format_RGB32 : QImage::Format_RGBX64);
