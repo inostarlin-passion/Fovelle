@@ -666,5 +666,23 @@ void ImageLoaderTests::testVectorZoomReuse()
         item.setVectorInteractionActive(true);
         paint(2, 3);
         QCOMPARE(item.vectorRequestDepth(), 0);
+
+        // Two large steps before the event loop publishes the first tile.
+        // Both results should become available, with only the newest pending.
+        paint(1.5, 500);
+        paint(1.2, 500);
+        QCOMPARE(item.vectorRequestDepth(), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(item.vectorTileGenerationCount(), quint64(8), 5000);
+        paint(1.2, 500);
+        // Zoom out with a 180-device-pixel shift beyond the old 128 px edge.
+        paint(1.1, 350);
+        QCOMPARE(item.vectorRequestDepth(), 0);
+        item.setVectorInteractionActive(false);
+        paint(1.1, 350);
+        QTRY_COMPARE_WITH_TIMEOUT(item.vectorRequestDepth(), 0, 5000);
+        paint(1.1, 350);
+        const double settled =
+                item.lastVectorRasterSize().width() / item.lastVectorSourceRect().width();
+        QVERIFY(qAbs(settled - 1.1) < 1e-8);
     }
 }

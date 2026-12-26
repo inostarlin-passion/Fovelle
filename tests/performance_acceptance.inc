@@ -1668,7 +1668,8 @@ void WindowBehaviorTests::testThumbnailPreloadWindow()
 void WindowBehaviorTests::testInteractionCadence()
 {
     const auto root = qEnvironmentVariable("FOVELLE_CADENCE_IMAGES");
-    if (root.isEmpty())
+    const auto file = qEnvironmentVariable("FOVELLE_CADENCE_FILE");
+    if (root.isEmpty() && file.isEmpty())
         QSKIP("Opt-in foreground measurement on a 120 Hz display");
     const auto mode = qgetenv("FOVELLE_CADENCE_CASE");
     const bool strip = mode == "strip", step = mode == "step", eps = mode == "eps";
@@ -1700,7 +1701,13 @@ void WindowBehaviorTests::testInteractionCadence()
         gap.start();
         heartbeat.start(4);
     }
-    window.openFile(QDir(root).filePath(strip || step ? "07.gif" : eps ? "04.eps" : "08.png"));
+    const auto source = file.isEmpty() ? QDir(root).filePath(strip || step ? "07.gif"
+                                                                     : eps ? "04.eps"
+                                                                           : "08.png")
+                                       : file;
+    const auto suffix = QFileInfo(source).suffix().toLower();
+    const bool vector = suffix == "eps" || suffix == "svg" || suffix == "svgz";
+    window.openFile(source);
     QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), imageWidth ? 60000 : 15000);
     auto *viewport = view->viewport();
     const auto &movie = view->getLoadedMovie();
@@ -1756,7 +1763,7 @@ void WindowBehaviorTests::testInteractionCadence()
         QVERIFY(area.center().y() > viewport->height() / 2);
         QCOMPARE(movie.state(), QVMovie::Running);
     } else {
-        QCOMPARE(view->getCurrentFileDetails().isVectorLoaded, eps);
+        QCOMPARE(view->getCurrentFileDetails().isVectorLoaded, vector);
         const auto size = view->getCurrentFileDetails().loadedPixmapSize;
         const double zoom = imageWidth > 0 ? double(imageWidth) / size.width()
                 : eps                      ? view->getZoomLevel() * 1.35
@@ -1764,7 +1771,8 @@ void WindowBehaviorTests::testInteractionCadence()
         view->zoomAbsolute(zoom, Qv::CalculateViewportCenterPos);
         if (imageWidth > 0) {
             const auto info = view->nativePresentation().nativeMetalRendererDiagnostics();
-            QVERIFY(info.usesPersistentSDRTileSurface);
+            if (file.isEmpty())
+                QVERIFY(info.usesPersistentSDRTileSurface);
             qInfo() << "CADENCE_SOURCE" << size << viewport->size() << view->getZoomLevel()
                     << viewport->devicePixelRatioF() << info.sdrTileCount
                     << info.sdrMaterializedBytes;
@@ -1772,9 +1780,15 @@ void WindowBehaviorTests::testInteractionCadence()
         for (auto *axis : { view->horizontalScrollBar(), view->verticalScrollBar() })
             axis->setValue((axis->minimum() + axis->maximum()) / 2);
     }
-    PerformanceDisplayProbe probe(QRect(viewport->mapToGlobal(area.topLeft()), area.size()));
-    std::unique_ptr<Probe> windowProbe;
-    if (!strip && qEnvironmentVariableIsSet("FOVELLE_CADENCE_WINDOW"))
+    // Instruments can also trace the unobserved workload. Keep those runs
+    // distinct: they supply neither screen samples nor a cadence verdict.
+    const bool profileOnly =
+            !file.isEmpty() && qEnvironmentVariableIsSet("FOVELLE_CADENCE_PROFILE");
+    std::unique_ptr<Probe> screenProbe, windowProbe;
+    if (!profileOnly)
+        screenProbe =
+                std::make_unique<Probe>(QRect(viewport->mapToGlobal(area.topLeft()), area.size()));
+    if (!profileOnly && !strip && qEnvironmentVariableIsSet("FOVELLE_CADENCE_WINDOW"))
         windowProbe = std::make_unique<Probe>(window.windowHandle()->winId());
     TrackpadStart::dispatchFor(imageWidth > 0 ? 4000 : 1400);
     if (imageWidth > 0) {
@@ -1783,8 +1797,18 @@ void WindowBehaviorTests::testInteractionCadence()
     }
     if (windowProbe)
         QVERIFY(windowProbe->available());
-    QVERIFY(probe.available());
-    QCOMPARE(probe.maximumFramesPerSecond(), 120.);
+    if (screenProbe) {
+        QVERIFY(screenProbe->available());
+        QCOMPARE(screenProbe->maximumFramesPerSecond(), 120.);
+    }
+    const auto diagnostics = view->nativePresentation().nativeMetalRendererDiagnostics();
+    const auto &details = view->getCurrentFileDetails();
+    const QString backend = vector                                                  ? suffix
+            : details.isNativeHDRLoaded && diagnostics.persistentHDRSurfaceReady    ? "hdr"
+            : details.isNativeSDRLoaded && diagnostics.usesPersistentSDRTileSurface ? "sdr"
+                                                                                    : "other";
+    qInfo() << "CADENCE_BACKEND" << backend << diagnostics.displayCurrentHeadroom
+            << diagnostics.persistentHDRSurfaceBytes << diagnostics.sdrTileCount;
     struct MotionPaint : QObject
     {
         std::function<qreal()> position;
@@ -1802,7 +1826,11 @@ void WindowBehaviorTests::testInteractionCadence()
             return false;
         }
     } counter;
-    counter.position = [&] { return strip ? bar->browseIndex() : view->getZoomLevel(); };
+    counter.position = [&] {
+        return strip    ? bar->browseIndex()
+                : pinch ? view->getZoomLevel()
+                        : view->horizontalScrollBar()->value();
+    };
     (strip ? static_cast<QWidget *>(bar) : viewport)->installEventFilter(&counter);
     // Keep the same decoded image, window, captures and input clock for a
     // matched series. Allow the animations and display link to park between runs.
@@ -1877,21 +1905,29 @@ void WindowBehaviorTests::testInteractionCadence()
         // Let the final paint reach the screen on the same run loop.
         ticks.resize(count);
         TrackpadStart::dispatchFor(65);
-        QJsonArray changes, targets, costs;
+        QJsonArray changes, targets, costs, arrivals;
         const auto start = ticks.first().input;
-        for (auto t : probe.changedFrameTimes())
-            if (t > start && t < ticks.last().input + .055)
-                changes.append(qRound((t - start) * 1e6));
+        QJsonArray samples;
+        if (screenProbe) {
+            for (auto sample : screenProbe->samples()) {
+                if (sample.time <= start || sample.time >= ticks.last().input + .055)
+                    continue;
+                const auto us = qRound((sample.time - start) * 1e6);
+                samples.append(QJsonArray{ us, int(sample.status) });
+                if (sample.status == Probe::Status::Changed)
+                    changes.append(us);
+            }
+        }
         for (auto t : ticks) {
+            arrivals.append(qRound((t.input - start) * 1e6));
             targets.append(qRound((t.target - start) * 1e6));
             costs.append(qRound((t.finished - t.input) * 1e6));
         }
-        QJsonArray samples;
-        for (auto sample : probe.samples())
-            if (sample.time > start && sample.time < ticks.last().input + .055)
-                samples.append(
-                        QJsonArray{ qRound((sample.time - start) * 1e6), int(sample.status) });
         QJsonObject row{ { "mode", QString::fromLatin1(mode) },
+                         { "profileOnly", profileOnly },
+                         { "backend", backend },
+                         { "start", start },
+                         { "arrivals", arrivals },
                          { "width", width },
                          { "run", run },
                          { "changes", changes },

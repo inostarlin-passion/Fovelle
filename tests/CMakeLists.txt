@@ -156,6 +156,8 @@ add_test(NAME FovellePerformanceCatalog
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/interaction_performance.py --check-catalog)
 add_test(NAME FovellePerformanceFrameStatistics
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_interaction_frames.py)
+add_test(NAME FovelleRefresh120Statistics
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_refresh_120.py)
 add_test(NAME FovellePerformanceVectorReuse COMMAND fovelle_tests testVectorZoomReuse)
 set_tests_properties(FovellePerformanceVectorReuse PROPERTIES RUN_SERIAL TRUE LABELS "vector;performance"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=ImageLoaderTests")

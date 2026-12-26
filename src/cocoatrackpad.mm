@@ -79,6 +79,15 @@ CocoaPanClock::~CocoaPanClock()
 {
     [link invalidate];
     [link release];
+    endActivity();
+}
+
+void CocoaPanClock::endActivity()
+{
+    if (auto *token = std::exchange(activity, nullptr)) {
+        [NSProcessInfo.processInfo endActivity:token];
+        [token release];
+    }
 }
 
 bool CocoaPanClock::running() const
@@ -90,6 +99,7 @@ void CocoaPanClock::park()
 {
     watchdog.stop();
     link.paused = YES;
+    endActivity();
     tickDisplay = 0;
     for (const auto &pane : std::exchange(interpolating, { }))
         if (pane && pane->panClock == this)
@@ -131,6 +141,11 @@ PanFrame CocoaPanClock::directGestureFrame() const
             && tickDisplay == [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
     const double start = current ? link.timestamp : 0;
     const double target = current ? link.targetTimestamp : 0;
+    // Avoid a second display-clock query while the view's current callback
+    // already brackets the event. A stale or cross-display link falls back.
+    if (const auto frame = PanFrame::direct(0, 0, CACurrentMediaTime(), start, target);
+        frame.period > 0)
+        return frame;
     const double refresh = screen.lastDisplayUpdateTimestamp;
     return PanFrame::direct(refresh, screen.minimumRefreshInterval, CACurrentMediaTime(), start,
                             target);
@@ -148,6 +163,12 @@ void CocoaPanClock::wake()
     }
     if (!link.paused)
         return;
+    // One signposted interaction per window, including the handoff to inertia.
+    // The same watchdog that parks the display link bounds the activity even
+    // when AppKit cancels tracking without delivering an end event.
+    activity = [[NSProcessInfo.processInfo
+            beginActivityWithOptions:NSActivityUserInteractive | NSActivityAnimationTrackingEnabled
+                              reason:@"Fovelle viewport interaction"] retain];
     auto *window = static_cast<QWidget *>(parent());
     auto *view = reinterpret_cast<NSView *>(window->winId());
     NSScreen *screen = view.window.screen;

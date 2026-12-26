@@ -10,9 +10,11 @@ class NativeImagePresentation;
 #ifdef __OBJC__
 @class NSEvent;
 @class CADisplayLink;
+@class NSObject;
 #else
 class NSEvent;
 class CADisplayLink;
+class NSObject;
 #endif
 
 #ifdef FOVELLE_PAN_TESTING
@@ -58,6 +60,7 @@ private:
     friend class NativeImagePresentation;
     friend class CocoaTrackpad;
     bool hasPending();
+    void endActivity();
     void park();
     void tick();
     enum class Dispatch { Input, DisplayLink, Recovery };
@@ -66,6 +69,7 @@ private:
     void armRefreshCheck();
     void drain(double switchTime = 0);
     CADisplayLink *link = nullptr;
+    NSObject *activity = nullptr;
     quint32 tickDisplay = 0;
     QTimer watchdog;
     QTimer refreshCheck;

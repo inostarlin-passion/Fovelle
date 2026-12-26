@@ -2990,7 +2990,8 @@ bool QVGraphicsView::processNativeGesture(QNativeGestureEvent *event, const QPoi
     QScopedValueRollback<bool> gesture(presentation->directGesture, direct);
     if (isVisible() && qApp->platformName() == "cocoa"
         && (event->gestureType() == Qt::BeginNativeGesture
-            || event->gestureType() == Qt::ZoomNativeGesture))
+            || event->gestureType() == Qt::ZoomNativeGesture
+            || event->gestureType() == Qt::PanNativeGesture))
         CocoaPanClock::forWindow(window())->sustain();
     switch (event->gestureType()) {
     case Qt::BeginNativeGesture:

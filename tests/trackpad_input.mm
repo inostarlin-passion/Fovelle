@@ -15,10 +15,27 @@
     NSEventPhase finger, inertia;
     NSTimeInterval stamp;
     BOOL precise, shift;
+    CGEventRef traceEvent;
 }
 @end
 
 @implementation FovelleScrollSample
+// Animation Hitches asks AppKit for the backing CGEvent during sendEvent:.
+// A synthetic NSEvent has no initialized native type for AppKit to convert.
+// Supply it lazily and keep the exact fractional deltas in the accessors below.
+- (CGEventRef)CGEvent
+{
+    if (!traceEvent)
+        traceEvent = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 2,
+                                                   qRound(delta.y()), qRound(delta.x()));
+    return traceEvent;
+}
+- (void)dealloc
+{
+    if (traceEvent)
+        CFRelease(traceEvent);
+    [super dealloc];
+}
 - (NSEventType)type
 {
     return NSEventTypeScrollWheel;

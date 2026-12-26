@@ -47,18 +47,28 @@ bool drawFilteredTile(QPainter &painter, const QRectF &dest, const QImage &image
 {
     const QRect bounds = dest.toRect();
     const qint64 pixels = qint64(bounds.width()) * bounds.height();
+    constexpr int maxPixels = 12 * 1024 * 1024;
     constexpr int stripes = 16;
-    if (pixels < 1024 * 1024 || pixels > 12 * 1024 * 1024 || bounds.height() < stripes
+    if (pixels < 1024 * 1024 || pixels > maxPixels || bounds.height() < stripes
         || QvImage::underMemoryPressure())
         return false;
     if (output.width() < bounds.width() || output.height() < bounds.height()) {
-        auto lease = QvImage::reserveResources(4 * pixels, false);
+        // Grow only the axes that ran out of room. Reserve the full stride,
+        // but write and composite just the active rows and columns.
+        const auto grow = [](int current, int needed) {
+            return current >= needed ? current : needed + VectorTileInteractionOverscanPixels;
+        };
+        const int width =
+                std::min(grow(output.width(), bounds.width()), maxPixels / bounds.height());
+        const int height = std::min(grow(output.height(), bounds.height()), maxPixels / width);
+        auto lease = QvImage::reserveResources(4LL * width * height, false);
         if (!lease)
             return false;
-        output = QImage(bounds.size(), QImage::Format_ARGB32_Premultiplied);
-        resources = std::move(lease);
-        if (output.isNull())
+        QImage larger(width, height, QImage::Format_ARGB32_Premultiplied);
+        if (larger.isNull())
             return false;
+        output = std::move(larger);
+        resources = std::move(lease);
     }
     struct Job
     {
@@ -765,7 +775,11 @@ void QVGraphicsImageItem::asyncVectorTileFinished(const AsyncTileResult &result)
     const bool supersededScale = pendingAsyncRequest
             && (!scaleEquivalent(pendingAsyncRequest->deviceScaleX, result.tile.deviceScaleX)
                 || !scaleEquivalent(pendingAsyncRequest->deviceScaleY, result.tile.deviceScaleY));
-    if (!supersededScale && result.generation == vectorSourceGeneration
+    // A worker that takes longer than a display interval can otherwise lose
+    // every result to the next pinch step. Retain intermediate coverage only
+    // while zooming the same source. Idle refinement still requires its scale.
+    const bool refining = vectorInteractionActive && deferredVectorRefinement;
+    if ((!supersededScale || refining) && result.generation == vectorSourceGeneration
         && result.tile.outputSpace == displayColorSpace && !result.tile.outputImage.isNull()) {
         // Retain both transient interaction tiles and the exact tile requested
         // after the gesture becomes idle.  Vector parsing/rasterization never
@@ -780,7 +794,7 @@ void QVGraphicsImageItem::asyncVectorTileFinished(const AsyncTileResult &result)
         // During pinch reuse the next zoom paint consumes this tile.
         // A separate full-viewport paint between inputs can block the next
         // display callback. The idle transition already invalidates the item.
-        if (!vectorInteractionActive || !deferredVectorRefinement || !pdfDocument)
+        if (!refining)
             update(result.tile.sourceRect);
     } else if (!result.errorString.isEmpty()
                && qEnvironmentVariableIsSet("FOVELLE_VECTOR_RENDER_LOG")) {
@@ -969,11 +983,13 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
                     return scaleEquivalent(tile.deviceScaleX, deviceScaleX)
                             && scaleEquivalent(tile.deviceScaleY, deviceScaleY);
                 });
-        // Larger margins pay off during a pan. A new zoom needs its first
-        // exact tile promptly, so leave the extra prefetch for that scale.
+        // A pinch can reverse before the next worker tile arrives. Protect
+        // both edges, even on zoom-in. Only a pan biases the margin below.
         const bool panning = vectorInteractionActive && current != vectorTiles.crend();
-        const int overscanPixels =
-                panning ? VectorTileInteractionOverscanPixels : VectorTilePanOverscanPixels;
+        const bool pinch =
+                vectorInteractionActive && useVectorPixelGrid && !panning && !vectorTiles.isEmpty();
+        const int overscanPixels = panning || pinch ? VectorTileInteractionOverscanPixels
+                                                    : VectorTilePanOverscanPixels;
         const qreal overscanX = overscanPixels / deviceScaleX;
         const qreal overscanY = overscanPixels / deviceScaleY;
         // Bias the existing margin towards the newly exposed side. The
@@ -1059,6 +1075,8 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
         // During a pinch a slightly denser tile can serve several adjacent
         // scales. Always return to the exact sampling grid after the gesture.
         const bool pinch = vectorInteractionActive && reusedVectorTile && useVectorPixelGrid;
+        if (pinch && !scaleEquivalent(vectorTiles.at(tileIndex).deviceScaleX, deviceScaleX))
+            deferredVectorRefinement = true;
         const auto covers = [&](const QRectF &area, const QSize &pixels) {
             const auto ratioX = pixels.width() / area.width() / deviceScaleX;
             const auto ratioY = pixels.height() / area.height() / deviceScaleY;
