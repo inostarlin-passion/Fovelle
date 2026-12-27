@@ -7,6 +7,7 @@
 #include <memory>
 
 namespace QvImage {
+struct NativeProbe;
 struct Dimensions
 {
     QSize source;
@@ -63,6 +64,14 @@ struct MovieFrame
     HDRImagePtr surface;
     int delay = 0;
     bool end = false;
+    bool sourceHDR = false;
+};
+
+struct MovieFrameInfo
+{
+    QSize size;
+    int delay = 0;
+    bool hdr = false;
 };
 
 class AnimatedImage
@@ -77,6 +86,12 @@ public:
     virtual int frameDelay(int frameNumber) const = 0;
     virtual bool isTimed() const { return true; }
     virtual bool hasNativeFrames() const { return false; }
+    virtual MovieFrameInfo inspectFrame(int index) const
+    {
+        const auto value = sdrFrame(index);
+        return { value.image.size(), value.delay, value.sourceHDR };
+    }
+    virtual MovieFrame sdrFrame(int index, QSize = { }) const { return presentationFrame(index); }
     virtual MovieFrame presentationFrame(int frameNumber) const
     {
         return { frame(frameNumber), { }, frameDelay(frameNumber) };

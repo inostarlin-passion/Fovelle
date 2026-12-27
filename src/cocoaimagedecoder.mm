@@ -41,6 +41,21 @@
 
 using namespace CocoaImageInternal;
 
+// Owned only by the admission/read pair. No global file cache or cross-thread reader.
+struct QvImage::NativeProbe
+{
+    CGImageSourceRef source = nullptr;
+    QVCocoaFunctions::ImageProbe plan;
+    QString path;
+    int requested = -1;
+    int mpoCount = 0, mpoIndex = 0;
+    ~NativeProbe()
+    {
+        if (source)
+            CFRelease(source);
+    }
+};
+
 namespace {
 constexpr int RawHeadroomProbeLargestDimension = 1024;
 
@@ -2753,9 +2768,10 @@ QVCocoaFunctions::ImageProbe imageIOProbe(CGImageSourceRef source, int requested
         }
     }
     plan.index = int(index);
-    plan.dimensions.source = sourcePixelSize(source, index);
-    plan.dimensions.oriented =
-            orientedPixelSize(plan.dimensions.source, sourceOrientation(source, index));
+    plan.encodedSize = plan.dimensions.source = sourcePixelSize(source, index);
+    const auto orientation = sourceOrientation(source, index);
+    plan.orientation = int(orientation);
+    plan.dimensions.oriented = orientedPixelSize(plan.dimensions.source, orientation);
     plan.canDownsample =
             CFEqual(type, CFSTR("public.jpeg")) || CFEqual(type, CFSTR("public.mpo-image"));
     // The SDR proxy uses only index, oriented size, SVG and subsampling.
@@ -2771,15 +2787,25 @@ QVCocoaFunctions::ImageProbe imageIOProbe(CGImageSourceRef source, int requested
             plan.decoderBits = int(depth);
         CFRelease(properties);
     }
-    plan.mayUseHDR = raw || heif || plan.decoderBits > 8
-            || hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeHDRGainMap)
-            || hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeISOGainMap);
+    plan.mayUseHDR = raw || heif || plan.decoderBits > 8;
+    if (!plan.mayUseHDR) {
+        plan.checkedGainMaps = true;
+        plan.appleGainMap =
+                hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeHDRGainMap, &plan.gainMapSize);
+        plan.isoGainMap =
+                hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeISOGainMap, &plan.gainMapSize);
+        plan.mayUseHDR = plan.appleGainMap || plan.isoGainMap;
+    }
     return plan;
 }
 } // namespace
 
-QVCocoaFunctions::ImageProbe QVCocoaFunctions::probeImage(const QString &path, int imageIndex)
+QVCocoaFunctions::ImageProbe
+QVCocoaFunctions::probeImage(const QString &path, int imageIndex,
+                             std::shared_ptr<QvImage::NativeProbe> *reuse)
 {
+    if (reuse)
+        reuse->reset();
     if (const auto png = probePngHeader(path)) {
         ImageProbe plan;
         plan.recognized = true;
@@ -2801,6 +2827,16 @@ QVCocoaFunctions::ImageProbe QVCocoaFunctions::probeImage(const QString &path, i
             return { };
         const auto release = qScopeGuard([source] { CFRelease(source); });
         auto plan = imageIOProbe(source, imageIndex);
+        if (reuse) {
+            auto saved = std::make_shared<QvImage::NativeProbe>();
+            saved->source = (CGImageSourceRef)CFRetain(source);
+            saved->plan = plan;
+            saved->requested = imageIndex;
+            saved->path = path;
+            saved->mpoCount = mpoCount;
+            saved->mpoIndex = mpoIndex;
+            *reuse = std::move(saved);
+        }
         if (mpoCount) {
             plan.count = mpoCount;
             plan.index = mpoIndex;
@@ -3115,7 +3151,7 @@ static QVCocoaFunctions::NativeImageReadResult readFloatmap(QFile &file)
 
 QVCocoaFunctions::NativeImageReadResult
 QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallbackLargestDimension,
-                                       int imageIndex)
+                                       int imageIndex, const QvImage::NativeProbe *reuse)
 {
     NativeImageReadResult result;
 
@@ -3157,8 +3193,12 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
         const QUrl fileUrl = QUrl::fromLocalFile(filePath);
         const auto url = (CFURLRef)fileUrl.toNSURL();
         const auto suffix = QFileInfo(filePath).suffix().toLower();
-        int mpoCount = 0, mpoIndex = 0;
-        CGImageSourceRef source = openImageSource(filePath, url, imageIndex, mpoCount, mpoIndex);
+        if (reuse && (reuse->path != filePath || reuse->requested != imageIndex))
+            reuse = nullptr;
+        int mpoCount = reuse ? reuse->mpoCount : 0, mpoIndex = reuse ? reuse->mpoIndex : 0;
+        CGImageSourceRef source = reuse
+                ? (CGImageSourceRef)CFRetain(reuse->source)
+                : openImageSource(filePath, url, imageIndex, mpoCount, mpoIndex);
         const auto releaseSource = qScopeGuard([source] {
             if (source)
                 CFRelease(source);
@@ -3273,7 +3313,7 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                 return result;
             }
         }
-        const auto plan = imageIOProbe(source, imageIndex);
+        const auto plan = reuse ? reuse->plan : imageIOProbe(source, imageIndex);
         const size_t selectedImageIndex = size_t(plan.index);
         const size_t imageCount = CGImageSourceGetCount(source);
         const bool icon = sourceType
@@ -3285,21 +3325,25 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                 || (imageCount > 1
                     && (icon || plan.count > 1
                         || (sourceType && CFEqual(sourceType, CFSTR("public.jpeg-2000")))));
-        const auto orientation = sourceOrientation(source, selectedImageIndex);
+        const auto orientation = CGImagePropertyOrientation(plan.orientation);
         result.fileProperties = sourceFileProperties(
                 source, selectedImageIndex, mpoCount ? size_t(mpoCount) : imageCount, sourceType);
         if (mpoCount)
             result.fileProperties.format = QStringLiteral("MPO");
-        const QSize sourceSize = sourcePixelSize(source, selectedImageIndex);
+        const QSize sourceSize = plan.encodedSize;
         result.dimensions = plan.dimensions;
         result.intrinsicSize = orientedPixelSize(sourceSize, orientation);
         result.hdrMetadata.typeIdentifier = result.typeIdentifier;
         result.hdrMetadata.isRaw = result.isRaw;
-        result.hdrMetadata.hasAppleGainMap = hasAuxiliaryImage(
-                source, kCGImageAuxiliaryDataTypeHDRGainMap, &result.hdrMetadata.gainMapSize);
-        if (@available(macOS 15.0, *))
-            result.hdrMetadata.hasISOGainMap = hasAuxiliaryImage(
-                    source, kCGImageAuxiliaryDataTypeISOGainMap, &result.hdrMetadata.gainMapSize);
+        result.hdrMetadata.gainMapSize = plan.gainMapSize;
+        result.hdrMetadata.hasAppleGainMap = plan.checkedGainMaps
+                ? plan.appleGainMap
+                : hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeHDRGainMap,
+                                    &result.hdrMetadata.gainMapSize);
+        result.hdrMetadata.hasISOGainMap = plan.checkedGainMaps
+                ? plan.isoGainMap
+                : hasAuxiliaryImage(source, kCGImageAuxiliaryDataTypeISOGainMap,
+                                    &result.hdrMetadata.gainMapSize);
 
         if (result.isRaw) {
             const bool hasGainMap =

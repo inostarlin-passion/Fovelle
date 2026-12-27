@@ -24,6 +24,7 @@ fovelle_component(fovelle_platform_imaging
     src/cocoahdr.mm
     src/cocoaimagedecoder.mm
     src/heifsequence.mm
+    src/videotrack.mm
     src/axrpreview.mm
     src/rawpreview.mm
     src/cocoaimageutils.mm
@@ -38,12 +39,14 @@ target_link_libraries(fovelle_platform_imaging
         "-framework ImageIO"
         "-framework CoreImage"
         "-framework Metal"
+        "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo"
         "-framework ColorSync"
         "-framework IOSurface"
         "-framework UniformTypeIdentifiers"
 )
 
 fovelle_component(fovelle_platform
+    src/metalvector.mm
     src/cocoametalrenderer.mm
     src/panmotion.h
     src/cocoawindow.mm
@@ -52,7 +55,7 @@ fovelle_component(fovelle_platform
 target_link_libraries(fovelle_platform
     PUBLIC fovelle_platform_imaging ${FOVELLE_QT}::Widgets
     PRIVATE "-framework Cocoa" "-framework CoreGraphics" "-framework CoreImage"
-        "-framework Metal" "-framework QuartzCore" "-framework IOSurface" "-framework CoreServices"
+        "-framework Metal" "-framework MetalPerformanceShaders" "-framework QuartzCore" "-framework IOSurface" "-framework CoreServices"
         "-framework UniformTypeIdentifiers"
 )
 

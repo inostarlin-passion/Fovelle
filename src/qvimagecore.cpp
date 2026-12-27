@@ -34,10 +34,14 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
 
     connect(&loadedMovie, &QVMovie::updated, this, [this](QRect rect) {
         QImage movieImage = loadedMovie.currentImage();
-        handleColorSpaceConversion(movieImage, currentFileDetails.targetColorSpace);
-        currentFileDetails.actualColorSpace = movieImage.colorSpace();
-        loadedPixmap = QPixmap::fromImage(std::move(movieImage));
-        if (const auto surface = loadedMovie.currentNativeFrame()) {
+        const auto surface = loadedMovie.currentNativeFrame();
+        if (surface) {
+            // Retain the shared SDR endpoint until Qt actually needs to paint.
+            pendingMovieProxy = std::move(movieImage);
+            loadedPixmap = { };
+            currentFileDetails.actualColorSpace = currentFileDetails.targetColorSpace.isValid()
+                    ? currentFileDetails.targetColorSpace
+                    : pendingMovieProxy.colorSpace();
             loadedHDRImage = surface;
             currentFileDetails.hdrMetadata = surface->metadata();
             currentFileDetails.isNativeHDRLoaded = surface->metadata().decodedToHDR;
@@ -47,6 +51,11 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
             currentFileDetails.sourceColor.properties.depth = surface->metadata().bitsPerComponent;
             currentFileDetails.sourceColor.decoderSpace = surface->metadata().colorSpaceName;
             currentFileDetails.sourceColor.transfer = surface->metadata().transferFunction;
+        } else {
+            pendingMovieProxy = { };
+            handleColorSpaceConversion(movieImage, currentFileDetails.targetColorSpace);
+            currentFileDetails.actualColorSpace = movieImage.colorSpace();
+            loadedPixmap = QPixmap::fromImage(std::move(movieImage));
         }
         emit animatedFrameChanged(rect);
     });
@@ -426,6 +435,7 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
         return;
     }
 
+    pendingMovieProxy = { };
     QImage readImage = readData.image;
     loadedThumbnailSource = !readData.fileVersionStamp.isEmpty() && !readData.sourceLifetime
                     && readData.imageIndex == 0 && !readData.playback.animated
@@ -478,6 +488,12 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
     loadedMovie.stop();
     loadedMovie.setFormat("");
     loadedMovie.setCacheMode(QVMovie::CacheAll);
+    // Let a 4K native frame fit when the global speculative budget allows.
+    const bool largeSequence = readData.playback.native
+            && readData.playback.native->hasNativeFrames()
+            && qint64(readData.image.width()) * readData.image.height() * 12 > 64LL * 1024 * 1024
+            && QvImage::speculativeHeadroom() >= 256ULL * 1024 * 1024;
+    loadedMovie.setCacheByteLimit((largeSequence ? 128ULL : 64ULL) * 1024 * 1024);
     loadedMovie.setAsyncPlayback(true);
     // Vector documents own their repaint lifecycle. In particular, do not
     // probe a DOS EPS through QImageReader after the native loader has already
@@ -551,6 +567,7 @@ void QVImageCore::closeImage(const bool stayInDir)
 
 void QVImageCore::loadEmptyPixmap()
 {
+    pendingMovieProxy = { };
     loadedPixmap = QPixmap();
     loadedThumbnailSource = { };
     loadedVectorImage = { };
@@ -896,6 +913,16 @@ void QVImageCore::setSpeed(int desiredSpeed)
                 std::clamp(desiredSpeed, Qv::MinimumAnimationSpeed, Qv::MaximumAnimationSpeed));
 }
 
+const QPixmap &QVImageCore::getLoadedPixmap() const
+{
+    if (!pendingMovieProxy.isNull()) {
+        handleColorSpaceConversion(pendingMovieProxy, currentFileDetails.targetColorSpace);
+        loadedPixmap = QPixmap::fromImage(std::move(pendingMovieProxy));
+        pendingMovieProxy = { };
+    }
+    return loadedPixmap;
+}
+
 QImage QVImageCore::clipboardImage() const
 {
     if (!currentFileDetails.isPixmapLoaded)
@@ -929,6 +956,7 @@ QImage QVImageCore::clipboardImage() const
 
 QPixmap QVImageCore::scaleExpensively(const QSizeF desiredSize)
 {
+    getLoadedPixmap();
     if (!currentFileDetails.isPixmapLoaded)
         return QPixmap();
 

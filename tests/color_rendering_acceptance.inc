@@ -365,6 +365,13 @@ void ImageLoaderTests::testColorHdrHeifFrames()
     QCOMPARE(sequence->isTimed(), timed);
     QCOMPARE(sequence->frameCount(), 3);
     QCOMPARE(sequence->loopCount(), repeats);
+    const auto reduced = sequence->sdrFrame(0, QSize(24, 24));
+    QVERIFY(!reduced.surface && reduced.sourceHDR);
+    QCOMPARE(reduced.image.size(), rotated ? QSize(18, 24) : QSize(24, 18));
+    QCOMPARE(reduced.delay, delays.at(0));
+    const auto full = sequence->sdrFrame(0);
+    QCOMPARE(full.image.size(), rotated ? QSize(72, 96) : QSize(96, 72));
+    QVERIFY(!full.surface && full.sourceHDR);
     // Include a backwards seek after the last frame.
     for (const int index : { 0, 1, 2, 0 }) {
         const auto frame = sequence->presentationFrame(index);

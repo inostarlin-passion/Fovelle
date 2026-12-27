@@ -279,14 +279,19 @@ void QVGraphicsImageItem::refreshDisplayColorSpace()
         profileRefreshTimer.stop();
         return;
     }
-    if (QvImage::underMemoryPressure() && vectorTiles.size() > 1) {
+    const bool pressured = QvImage::underMemoryPressure();
+    if (pressured) {
+        for (auto &tile : vectorTiles)
+            tile.texture.reset();
+        filteredTile = { };
+        filterResources.reset();
+    }
+    if (pressured && vectorTiles.size() > 1) {
         const auto recent = std::max_element(
                 vectorTiles.cbegin(), vectorTiles.cend(),
                 [](const VectorTile &a, const VectorTile &b) { return a.lastUse < b.lastUse; });
         if (!recent->grid) {
             auto visibleTile = *recent;
-            filteredTile = { };
-            filterResources.reset();
             vectorTiles.clear();
             vectorTiles.append(std::move(visibleTile));
         }
@@ -617,6 +622,7 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
         && !vectorTiles.constLast().grid && !QvImage::underMemoryPressure()) {
         previous = vectorTiles.constLast();
         previous.compositedImage = { };
+        previous.texture.reset();
     }
     activeAsyncRequest = request;
     asyncTileTicket = QvAsync::run(
@@ -762,6 +768,10 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
                 if (resources && !result.tile.outputImage.isNull()) {
                     resources->resize(quint64(result.tile.retainedBytes()));
                     result.tile.resources = std::move(resources);
+                    if (!request.grid)
+                        result.tile.texture = QVCocoaFunctions::VectorTexture::create(
+                                result.tile.isOpaque ? result.tile.outputImage
+                                                     : result.tile.compositedImage);
                 }
                 return result;
             },
@@ -1205,9 +1215,13 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
                 painter->drawImage(deviceRect, pixels, alignedTilePixels.toRect());
             } else {
                 const auto dest = deviceTransform.mapRect(drawnSourceRect);
-                if (!vectorInteractionActive || !isPdf || nearestSampling
-                    || !drawFilteredTile(*painter, dest, pixels, tilePixelRect, filteredTile,
-                                         filterResources))
+                const bool sampled = vectorInteractionActive && !nearestSampling
+                        && replaceCoveredPixels && tile.texture
+                        && tile.texture->draw(*painter, dest, tilePixelRect);
+                if (!sampled
+                    && (!vectorInteractionActive || !isPdf || nearestSampling
+                        || !drawFilteredTile(*painter, dest, pixels, tilePixelRect, filteredTile,
+                                             filterResources)))
                     painter->drawImage(dest, pixels, tilePixelRect);
             }
         } else {

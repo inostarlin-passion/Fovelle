@@ -235,9 +235,16 @@ QString QVImageLoader::normalizePath(const QString &path)
 QVImageLoader::PreloadAdmission
 QVImageLoader::preloadAdmissionForFile(const QString &absoluteFilePath, int imageIndex)
 {
+    return probeForAdmission(absoluteFilePath, imageIndex, nullptr);
+}
+
+QVImageLoader::PreloadAdmission
+QVImageLoader::probeForAdmission(const QString &absoluteFilePath, int imageIndex,
+                                 std::shared_ptr<QvImage::NativeProbe> *reuse)
+{
     PreloadAdmission admission;
     admission.fileSize = QFileInfo(absoluteFilePath).size();
-    const auto native = QVCocoaFunctions::probeImage(absoluteFilePath, imageIndex);
+    const auto native = QVCocoaFunctions::probeImage(absoluteFilePath, imageIndex, reuse);
     bool vector =
             native.isSvg || absoluteFilePath.endsWith(QStringLiteral(".eps"), Qt::CaseInsensitive);
     admission.pixelSize = native.dimensions.oriented.isEmpty() ? native.dimensions.source
@@ -336,7 +343,8 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath, i
     QElapsedTimer decodeTimer;
     decodeTimer.start();
 
-    const auto admission = preloadAdmissionForFile(absoluteFilePath, imageIndex);
+    std::shared_ptr<QvImage::NativeProbe> sourceProbe;
+    const auto admission = probeForAdmission(absoluteFilePath, imageIndex, &sourceProbe);
     const auto metadata = [&] {
         Result result;
         result.absoluteFilePath = fileInfo.absoluteFilePath();
@@ -393,7 +401,7 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath, i
     bool isMultiFrameImage = false;
     const QVCocoaFunctions::NativeImageReadResult nativeResult =
             QVCocoaFunctions::readImageWithImageIO(absoluteFilePath, qMin(largestDimension, 2048),
-                                                   imageIndex);
+                                                   imageIndex, sourceProbe.get());
     if (QvAsync::isCanceled())
         return { };
     isMultiFrameImage = nativeResult.isMultiFrameImage;

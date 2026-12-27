@@ -21,7 +21,6 @@
 namespace ImageConversion {
 using namespace Internal;
 
-namespace {
 QJsonObject codecOptions(const QJsonObject &options)
 {
     // Batch naming, conflict review and publication history belong to the parent.
@@ -35,7 +34,6 @@ QJsonObject codecOptions(const QJsonObject &options)
     }
     return result;
 }
-} // namespace
 
 QJsonObject callWorker(QJsonObject request, const std::atomic_bool &cancel, int stage, int lease,
                        qint64 timeLimit, const QString &workerExecutable)

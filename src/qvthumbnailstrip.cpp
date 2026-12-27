@@ -127,10 +127,17 @@ QImage preparePreviewImage(QImage image, const QSize &size)
 {
     if (image.width() > size.width() || image.height() > size.height())
         image = image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    if (image.colorSpace().isValid())
-        image.convertToColorSpace(QColorSpace::SRgb);
-    else
+    if (!image.colorSpace().isValid())
         image.setColorSpace(QColorSpace::SRgb);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    if (image.colorSpace() != QColorSpace(QColorSpace::SRgb)) {
+        auto converted =
+                image.convertedToColorSpace(QColorSpace::SRgb, QImage::Format_ARGB32_Premultiplied);
+        if (!converted.isNull())
+            return converted;
+    }
+#endif
+    image.convertToColorSpace(QColorSpace::SRgb);
     return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 

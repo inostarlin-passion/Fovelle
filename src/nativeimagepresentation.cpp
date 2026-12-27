@@ -599,6 +599,11 @@ bool NativeImagePresentation::nativeImageFullyVisible(
 void NativeImagePresentation::updateQtProxyVisibility()
 {
     const bool useQt = !imageChangePending && !hdrRendererActive;
+    if (useQt && view.getCurrentFileDetails().isMovieLoaded
+        && view.imageCore.getLoadedMovie().currentNativeFrame()) {
+        view.loadedPixmapItem->setPixmap(view.imageCore.getLoadedPixmap());
+        view.updateProxyTransform();
+    }
     view.loadedPixmapItem->setVisible(useQt && !view.imageCore.getLoadedPixmap().isNull());
 }
 
@@ -684,8 +689,14 @@ void NativeImagePresentation::updateSequenceFrame()
 {
     if (!renderer)
         return;
-    if (!renderer->setSequenceFrame(view.imageCore.getLoadedHDRImage()))
+    if (!renderer->setSequenceFrame(view.imageCore.getLoadedHDRImage())) {
+        hdrRendererActive = false;
+        renderer->clear();
+        hdrPresentationTimer->stop();
+        updateQtProxyVisibility();
+        view.viewport()->update();
         return;
+    }
     requestHDRRendererUpdate();
 }
 

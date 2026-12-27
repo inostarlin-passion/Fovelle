@@ -114,6 +114,7 @@ struct AsyncMovieDecoder
     bool claimed = false;
     int lastFrame = -1;
     bool nativeFrames = false;
+    QSize previewBounds;
     QFrameInfo read(int target, SeekResult *seek = nullptr, quint64 historyBudget = 0)
     {
         Q_ASSERT(QThread::currentThread() != QCoreApplication::instance()->thread());
@@ -133,7 +134,9 @@ struct AsyncMovieDecoder
         if (native) {
             if (native->frameCount() > 0 && target >= native->frameCount())
                 return QFrameInfo::endMarker();
-            auto frame = QFrameInfo(native->presentationFrame(target));
+            auto frame =
+                    QFrameInfo(previewBounds.isEmpty() ? native->presentationFrame(target)
+                                                       : native->sdrFrame(target, previewBounds));
             if (frame.isValid())
                 lastFrame = target;
             return frame;
@@ -224,7 +227,7 @@ public:
 
     QVMovie::MovieState movieState = QVMovie::NotRunning;
     QRect frameRect;
-    QPixmap currentPixmap;
+    QImage currentPixels;
     QvImage::HDRImagePtr currentSurface;
     QvImage::ResourceReservation currentResources;
     int preparedCount = -1;
@@ -292,7 +295,7 @@ void QVMoviePrivate::reset()
     currentFrameNumber = -1;
     currentSurface.reset();
     currentResources.reset();
-    currentPixmap = { };
+    currentPixels = { };
     preparedCount = -1;
     nextFrameNumber = 0;
     greatestFrameNumber = -1;
@@ -535,7 +538,7 @@ bool QVMoviePrivate::next()
     }
     // Image and delay OK, update internal state
     currentFrameNumber = nextFrameNumber++;
-    currentPixmap = QPixmap::fromImage(info.image);
+    currentPixels = info.image;
     currentSurface = info.surface;
 
     if (!speed)
@@ -597,12 +600,12 @@ void QVMoviePrivate::publishFrame(const QFrameInfo &info)
     Q_Q(QVMovie);
     const quint64 generation = playbackGeneration;
     currentFrameNumber = nextFrameNumber++;
-    currentPixmap = QPixmap::fromImage(info.image);
+    currentPixels = info.image;
     currentSurface = info.surface;
     currentResources = info.reservation;
     nextDelay = speed ? speedAdjustedDelay(qMax(1, info.delay)) : 0;
-    if (frameRect.size() != currentPixmap.rect().size()) {
-        frameRect = currentPixmap.rect();
+    if (frameRect.size() != currentPixels.rect().size()) {
+        frameRect = currentPixels.rect();
         emit q->resized(frameRect.size());
     }
     if (generation != playbackGeneration)
@@ -1016,8 +1019,8 @@ void QVMoviePrivate::_q_loadNextFrame(bool starting)
             emit q->started();
         }
 
-        if (frameRect.size() != currentPixmap.rect().size()) {
-            frameRect = currentPixmap.rect();
+        if (frameRect.size() != currentPixels.rect().size()) {
+            frameRect = currentPixels.rect();
             emit q->resized(frameRect.size());
         }
 
@@ -1333,13 +1336,13 @@ QRect QVMovie::frameRect() const
 QPixmap QVMovie::currentPixmap() const
 {
     Q_D(const QVMovie);
-    return d->currentPixmap;
+    return QPixmap::fromImage(d->currentPixels);
 }
 
 QImage QVMovie::currentImage() const
 {
     Q_D(const QVMovie);
-    return d->currentPixmap.toImage();
+    return d->currentPixels;
 }
 
 QvImage::HDRImagePtr QVMovie::currentNativeFrame() const
@@ -1489,8 +1492,9 @@ QVMovie::PreviewReader QVMovie::framePreviewReader() const
                 true);
         if (!resources || QvAsync::isCanceled())
             return QImage();
+        decoder->previewBounds = size;
         const auto frame = decoder->read(index);
-        if (decoder->nativeFrames && frame.surface) {
+        if (decoder->nativeFrames && !frame.image.isNull()) {
             // Native sequence readers retain their latest decoded frame.
             if (!decoder->decoderResources)
                 decoder->decoderResources = QvImage::reserveResources(frame.sizeInBytes(), true);

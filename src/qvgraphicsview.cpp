@@ -2311,8 +2311,10 @@ void QVGraphicsView::animatedFrameChanged(QRect rect)
                 != QSizeF(getCurrentFileDetails().loadedPixmapSize);
         if (sizeChanged)
             presentation->prepareImageChange();
-        loadedPixmapItem->setPixmap(imageCore.getLoadedPixmap());
-        updateProxyTransform();
+        if (sizeChanged || !presentation->hdrRendererActive) {
+            loadedPixmapItem->setPixmap(imageCore.getLoadedPixmap());
+            updateProxyTransform();
+        }
         if (sizeChanged) {
             updateSceneRect();
             if (calculatedZoomMode)

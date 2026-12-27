@@ -1,4 +1,5 @@
 #include "cocoahdr.h"
+#include "imagedecoding.h"
 #include "cocoaimageutils_p.h"
 
 #import <ColorSync/ColorSync.h>
@@ -76,10 +77,25 @@ CIContext *metalCIContext(CGColorSpaceRef workingColorSpace, CGColorSpaceRef out
         (id)kCIContextOutputColorSpace : (id)outputColorSpace,
         (id)kCIContextWorkingFormat : @(kCIFormatRGBAh)
     };
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    // NSCache can evict under pressure. Only cache immutable contexts, never
+    // a mutable filter. Retain across concurrent eviction under manual reference counting.
+    static NSCache *cache = [] {
+        auto *result = [[NSCache alloc] init];
+        result.countLimit = 4;
+        return result;
+    }();
+    static id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (QvImage::underMemoryPressure()) {
+        [cache removeAllObjects];
+        return device ? [CIContext contextWithMTLDevice:device options:options]
+                      : [CIContext contextWithOptions:options];
+    }
+    if (CIContext *hit = [cache objectForKey:options])
+        return [[hit retain] autorelease];
     CIContext *context = device ? [CIContext contextWithMTLDevice:device options:options]
                                 : [CIContext contextWithOptions:options];
-    [device release];
+    if (context)
+        [cache setObject:context forKey:options];
     return context;
 }
 

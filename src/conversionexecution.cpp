@@ -5,6 +5,8 @@
 #include "conversionprotocol.h"
 #include "conversionprocess.h"
 #include "fileversion.h"
+#include "imagedecoding.h"
+#include <future>
 
 #include <QDir>
 #include <QFile>
@@ -383,23 +385,15 @@ QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
     int completed = 0;
     QString pausedDirectoryError;
     const auto handled = options.value("published").toObject();
-    for (int position = 0; position < items.size(); ++position) {
-        const auto item = items.at(position).toObject();
+    using Staged = std::pair<std::shared_ptr<Staging>, QJsonObject>;
+    const auto encode = [&](const QJsonObject &item) -> Staged {
+        const auto source = item.value("source").toString();
         const auto names = item.value("outputs").toArray();
-        if (item.contains("error"))
-            continue;
-        const QString source = item.value("source").toString();
-        const auto past = handled.value(QString::number(position)).toArray();
-        if (past.size() >= names.size())
-            continue;
-        if (progress)
-            progress(completed, total, source);
         QJsonObject work;
-        Staging staging(destination.fd);
+        auto stage = std::make_shared<Staging>(destination.fd);
+        auto &staging = *stage;
         if (cancel)
             work = failure("cancelled");
-        else if (!pausedDirectoryError.isEmpty())
-            work = failure(pausedDirectoryError);
         else if (directoryIdentity(directory) != identity)
             work = failure("destination-changed");
         else if (QString::fromLatin1(QvFile::version(source)) != item.value("version").toString())
@@ -417,6 +411,60 @@ QJsonObject execute(const QJsonObject &plan, const std::atomic_bool &cancel,
                                 { "stageFiles", staging.files } },
                               cancel, staging.stage.fd, staging.journal.fd);
         }
+        return { std::move(stage), work };
+    };
+    const auto lightweight = [&](const QJsonObject &item) {
+        if (item.contains("error") || item.value("type") != "still"
+            || item.value("outputs").toArray().size() != 1)
+            return false;
+        // Larger WebP jobs already use codec-level parallelism.
+        const qint64 maxPixels = options.value("target") == "webp" ? 1024 * 1024 - 1 : 2000000;
+        for (const auto *field : { "sizes", "dimensions" }) {
+            const auto entries = item.value(field).toArray();
+            if (entries.size() != 1)
+                return false;
+            const auto shape = entries.first().toArray();
+            if (shape.size() != 2 || shape.at(0).toInt() <= 0 || shape.at(1).toInt() <= 0
+                || qint64(shape.at(0).toInt()) * shape.at(1).toInt() > maxPixels)
+                return false;
+        }
+        return QFileInfo(item.value("source").toString()).size() <= 8 * 1024 * 1024;
+    };
+    std::future<Staged> pending;
+    for (int position = 0; position < items.size(); ++position) {
+        const auto item = items.at(position).toObject();
+        const auto names = item.value("outputs").toArray();
+        if (item.contains("error"))
+            continue;
+        const QString source = item.value("source").toString();
+        const auto past = handled.value(QString::number(position)).toArray();
+        if (past.size() >= names.size())
+            continue;
+        if (progress)
+            progress(completed, total, source);
+        const bool prefetched = pending.valid();
+        if (!prefetched && !cancel && pausedDirectoryError.isEmpty() && position + 1 < items.size()
+            && lightweight(item)
+            && handled.value(QString::number(position + 1)).toArray().isEmpty()) {
+            const auto next = items.at(position + 1).toObject();
+            if (lightweight(next)) {
+                if (auto lease = QvImage::reserveResources(128ULL * 1024 * 1024, false))
+                    pending = std::async(std::launch::async | std::launch::deferred,
+                                         [&, next, lease] { return encode(next); });
+            }
+        }
+        auto staged = prefetched ? pending.get()
+                : pausedDirectoryError.isEmpty()
+                ? encode(item)
+                : Staged{ std::make_shared<Staging>(destination.fd),
+                          failure(pausedDirectoryError) };
+        auto &staging = *staged.first;
+        auto &work = staged.second;
+        if (!pausedDirectoryError.isEmpty())
+            work = failure(pausedDirectoryError);
+        else if (!work.contains("error")
+                 && QvFile::version(source) != item.value("version").toString().toLatin1())
+            work = failure("source-changed");
         bool sourceFailed = work.contains("error");
         if (!sourceFailed && past.size() < names.size()
             && work.value("written").toInt() != names.size()) {

@@ -17,7 +17,7 @@ import time
 import unittest
 import zlib
 
-from PIL import Image, ImageCms, ImageSequence, features
+from PIL import Image, ImageChops, ImageCms, ImageSequence, ImageStat, features
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = Path(sys.argv.pop(1)).resolve()
@@ -103,6 +103,40 @@ class ConversionTests(unittest.TestCase):
         self.assertIn("--conversion-run", (ROOT / "dist/scripts/smoke-release-artifact.py").read_text())
         for path in ("cmake/Components.cmake", "src/src.pri"):
             self.assertIn("conversionplanning.cpp", (ROOT / path).read_text())
+
+    def test_accelerated_reduction_and_batch_order(self):
+        a = Image.linear_gradient("L").resize((2048, 2048))
+        b = a.rotate(90)
+        source = self.root / "alpha.png"
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        Image.merge("RGBA", (a, b, a, b)).save(source, icc_profile=profile)
+        copies = []
+        for flag in ("FOVELLE_DISABLE_METAL_CONVERSION", "FOVELLE_FORCE_METAL_REDUCTION"):
+            result = self.conversion([source], "jpg", {flag: "1"}, approved=True,
+                                     width=640, quality=95)
+            path, = self.outputs(result)
+            with Image.open(path) as decoded:
+                self.assertEqual(decoded.size, (640, 640))
+                copies.append(decoded.convert("RGB"))
+            path.unlink()
+        stats = ImageStat.Stat(ImageChops.difference(*copies))
+        self.assertLess(max(stats.mean), 3)
+        self.assertLessEqual(max(high for low, high in stats.extrema), 12)
+        oriented = self.root / "portrait.jpg"
+        exif = Image.Exif()
+        exif[274] = 6
+        a.resize((2048, 1024)).convert("RGB").save(oriented, exif=exif)
+        result = self.conversion([oriented], "jpg", approved=True, width=125)
+        with Image.open(self.outputs(result)[0]) as decoded:
+            self.assertEqual(decoded.size, (125, 250))
+            self.assertGreater(decoded.getpixel((0, 100))[0], 235)
+            self.assertLess(decoded.getpixel((124, 100))[0], 20)
+        files = [self.image(f"item-{i}.png", color=(10, i*20, 30)) for i in range(9)]
+        result = self.conversion(files, "png", approved=True)
+        self.assertEqual(len(self.outputs(result)), len(files))
+        for i, path in enumerate(self.outputs(result)):
+            with Image.open(path) as decoded:
+                self.assertEqual(decoded.convert("RGB").getpixel((0, 0)), (10, i*20, 30))
 
     def test_cl01_batch_naming_reuses_preflight_geometry(self):
         engine = (ROOT / "src/conversionplanning.cpp").read_text()
@@ -1000,6 +1034,21 @@ static const struct {
                             decoded.seek(index)
                             decoded.load()
                             self.assertEqual(decoded.info["duration"], delay)
+
+        # The fixture stores three variable-length samples in one chunk.
+        # Damage only the last sample. Even first-frame export must reject it.
+        data = bytearray((folder / "PQ.avifs").read_bytes())
+        sizes = struct.unpack_from(">3I", data, data.index(b"stsz") + 16)
+        offset, = struct.unpack_from(">I", data, data.index(b"stco") + 12)
+        start = offset + sum(sizes[:2])
+        self.assertLessEqual(start + sizes[2], len(data))
+        data[start:start + sizes[2]] = bytes(sizes[2])
+        broken = self.root / "last-sample.avifs"
+        broken.write_bytes(data)
+        before = set(self.output.iterdir())
+        result = self.conversion([broken], "png", approved=True)
+        self.assertFalse(self.outputs(result), result)
+        self.assertEqual(set(self.output.iterdir()), before)
 
     def test_cv09_source_version(self):
         path = self.image()

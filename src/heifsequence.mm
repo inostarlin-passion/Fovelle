@@ -1,4 +1,7 @@
 #include "heifsequence_p.h"
+#include "heifpacking_p.h"
+#include "imagedecoding.h"
+#include "videotrack_p.h"
 #include "asyncwork.h"
 #include "cocoaimagerendering_p.h"
 #include "cocoaimageutils_p.h"
@@ -33,27 +36,39 @@ namespace {
 class SequenceSurface final : public QvImage::HDRImage, public NativeMetalImageGraph
 {
 public:
-    SequenceSurface(CGImageRef pixels, CGImageRef base, QvImage::HDRMetadata metadata, bool alpha)
-        : pixels(CGImageRetain(pixels)),
-          base(CGImageRetain(base)),
-          details(std::move(metadata)),
-          alpha(alpha)
+    SequenceSurface(CGImageRef pixels, const QImage &base, QvImage::HDRMetadata metadata,
+                    bool alpha)
+        : pixels(CGImageRetain(pixels)), base(base), details(std::move(metadata)), alpha(alpha)
     {
     }
-    ~SequenceSurface() override
-    {
-        CGImageRelease(pixels);
-        CGImageRelease(base);
-    }
+    ~SequenceSurface() override { CGImageRelease(pixels); }
     const QvImage::HDRMetadata &metadata() const override { return details; }
     const QvImage::HDRMetadata &rendererMetadata() const override { return details; }
     quint64 retainedBytes() const override
     {
-        return quint64(CGImageGetBytesPerRow(pixels)) * CGImageGetHeight(pixels)
-                + quint64(CGImageGetBytesPerRow(base)) * CGImageGetHeight(base);
+        // The shared QImage endpoint is charged once by MovieFrame.
+        return quint64(CGImageGetBytesPerRow(pixels)) * CGImageGetHeight(pixels);
     }
     CIImage *hdrCIImage() const override { return [CIImage imageWithCGImage:pixels]; }
-    CIImage *sdrCIImage() const override { return [CIImage imageWithCGImage:base]; }
+    CIImage *sdrCIImage() const override
+    {
+        // Rebuild the lightweight CI wrapper only when a blend needs SDR.
+        auto *owner = new QImage(base);
+        NSData *bytes = [[[NSData alloc]
+                initWithBytesNoCopy:const_cast<uchar *>(base.constBits())
+                             length:base.sizeInBytes()
+                        deallocator:^(void *, NSUInteger) { delete owner; }] autorelease];
+        const auto space = colorSyncDisplayP3ColorSpace(false);
+        if (!space)
+            return nil;
+        auto *result = [CIImage imageWithBitmapData:bytes
+                                        bytesPerRow:base.bytesPerLine()
+                                               size:CGSizeMake(base.width(), base.height())
+                                             format:kCIFormatRGBA8
+                                         colorSpace:space];
+        CGColorSpaceRelease(space);
+        return result;
+    }
     CIImage *gainMapCIImage() const override { return nil; }
     bool isHDR() const override { return details.decodedToHDR; }
     CGImageRef sequenceSurface() const override { return pixels; }
@@ -61,12 +76,14 @@ public:
 
 private:
     CGImageRef pixels;
-    CGImageRef base;
+    QImage base;
     QvImage::HDRMetadata details;
     bool alpha;
 };
 
-QvImage::MovieFrame makeFrame(CIImage *source, int bits, int delay, CFStringRef type, bool alpha)
+QvImage::MovieFrame makeFrame(CIImage *source, int bits, int delay, CFStringRef type, bool alpha,
+                              bool sdrOnly, QSize limit,
+                              QvImage::MovieFrameInfo *inspection = nullptr)
 {
     if (!source || !source.colorSpace)
         return { };
@@ -76,6 +93,16 @@ QvImage::MovieFrame makeFrame(CIImage *source, int bits, int delay, CFStringRef 
         || extent.size.height > 16384)
         return { };
 
+    const auto sourceSpace = source.colorSpace;
+    float headroom = source.contentHeadroom;
+    const bool hdr = CGColorSpaceIsHDR(sourceSpace) || headroom > 1.0F
+            || CGColorSpaceUsesExtendedRange(sourceSpace);
+    // Validate every compressed sample, but do not materialize presentation
+    // surfaces or tone-map pixels to learn the frame geometry and timeline.
+    if (inspection) {
+        *inspection = { QSize(int(extent.size.width), int(extent.size.height)), delay, hdr };
+        return { };
+    }
     const auto working = colorSyncDisplayP3ColorSpace(true);
     const auto sdrSpace = colorSyncDisplayP3ColorSpace(false);
     const auto releaseSpaces = qScopeGuard([&] {
@@ -97,10 +124,6 @@ QvImage::MovieFrame makeFrame(CIImage *source, int bits, int delay, CFStringRef 
     if (!context)
         return { };
 
-    const auto sourceSpace = source.colorSpace;
-    float headroom = source.contentHeadroom;
-    const bool hdr = CGColorSpaceIsHDR(sourceSpace) || headroom > 1.0F
-            || CGColorSpaceUsesExtendedRange(sourceSpace);
     if (hdr) {
         float peak = 1.0F;
         if (maximumCIImageRGBComponent(source, context, working, peak))
@@ -110,6 +133,34 @@ QvImage::MovieFrame makeFrame(CIImage *source, int bits, int delay, CFStringRef 
     CIImage *base = toneMapHeadroom(source, headroom, 1.0F);
     if (!base)
         return { };
+    CGRect outputExtent = extent;
+    if (!limit.isEmpty()
+        && (extent.size.width > limit.width() || extent.size.height > limit.height())) {
+        const auto size = QSize(int(extent.size.width), int(extent.size.height))
+                                  .scaled(limit, Qt::KeepAspectRatio)
+                                  .expandedTo(QSize(1, 1));
+        base = [base imageByApplyingTransform:CGAffineTransformMakeTranslation(-extent.origin.x,
+                                                                               -extent.origin.y)];
+        base = [base imageByApplyingTransform:CGAffineTransformMakeScale(
+                                                      size.width() / extent.size.width,
+                                                      size.height() / extent.size.height)
+                        highQualityDownsample:YES];
+        outputExtent = CGRectMake(0, 0, size.width(), size.height());
+    }
+    const auto sdr = [context createCGImage:base
+                                   fromRect:outputExtent
+                                     format:kCIFormatRGBA8
+                                 colorSpace:sdrSpace
+                                   deferred:NO];
+    if (!sdr)
+        return { };
+    const auto releaseSdr = qScopeGuard([sdr] { CGImageRelease(sdr); });
+
+    auto proxy = imageFromCGImage(sdr);
+    if (proxy.isNull())
+        return { };
+    if (sdrOnly)
+        return { std::move(proxy), { }, delay, false, hdr };
     const auto image = [context createCGImage:source
                                      fromRect:extent
                                        format:kCIFormatRGBAh
@@ -122,15 +173,6 @@ QvImage::MovieFrame makeFrame(CIImage *source, int bits, int delay, CFStringRef 
     if (!tagged)
         return { };
     const auto releaseTagged = qScopeGuard([tagged] { CGImageRelease(tagged); });
-    const auto sdr = [context createCGImage:base
-                                   fromRect:extent
-                                     format:kCIFormatRGBA8
-                                 colorSpace:sdrSpace
-                                   deferred:NO];
-    if (!sdr)
-        return { };
-    const auto releaseSdr = qScopeGuard([sdr] { CGImageRelease(sdr); });
-
     QvImage::HDRMetadata metadata;
     metadata.pixelSize = QSize(int(extent.size.width), int(extent.size.height));
     metadata.bitsPerComponent = bits;
@@ -143,8 +185,8 @@ QvImage::MovieFrame makeFrame(CIImage *source, int bits, int delay, CFStringRef 
                                                                    : QString();
     // Retain the materialized SDR endpoint, rather than the source decoder's
     // intermediate buffers, in the movie's bounded frame cache.
-    auto surface = std::make_shared<SequenceSurface>(tagged, sdr, std::move(metadata), alpha);
-    return { imageFromCGImage(sdr), std::move(surface), delay };
+    auto surface = std::make_shared<SequenceSurface>(tagged, proxy, std::move(metadata), alpha);
+    return { std::move(proxy), std::move(surface), delay, false, hdr };
 }
 
 bool hasAlpha(CGImageRef image)
@@ -214,13 +256,6 @@ CGImageRef trackImage(heif_image *decoded)
     if (width <= 0 || height <= 0 || width > 16384 || height > 16384
         || quint64(width) * height > 64ULL * 1000 * 1000)
         return nullptr;
-    struct Plane
-    {
-        const uint8_t *data = nullptr;
-        size_t stride = 0;
-        unsigned peak = 0;
-        bool wide = false;
-    };
     const bool alpha = heif_image_has_channel(decoded, heif_channel_Alpha);
     constexpr heif_channel channelIds[] = { heif_channel_R, heif_channel_G, heif_channel_B,
                                             heif_channel_Alpha };
@@ -243,19 +278,7 @@ CGImageRef trackImage(heif_image *decoded)
     if (!buffer)
         return nullptr;
     auto *output = static_cast<quint16 *>(buffer.mutableBytes);
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            for (const auto &plane : planes) {
-                const auto *row = plane.data ? plane.data + y * plane.stride : nullptr;
-                if (!row) {
-                    *output++ = 65535;
-                    continue;
-                }
-                const unsigned value = plane.wide ? qFromUnaligned<quint16>(row + 2 * x) : row[x];
-                *output++ = quint16((value * 65535U + plane.peak / 2) / plane.peak);
-            }
-        }
-    }
+    packPlanes(planes, output, width, height);
     const auto space = trackColorSpace(decoded);
     if (!space)
         return nullptr;
@@ -276,7 +299,7 @@ CGImageRef trackImage(heif_image *decoded)
 class HeifFrames final : public QvImage::AnimatedImage
 {
 public:
-    HeifFrames(QString path, QByteArray data, CGImageSourceRef source)
+    HeifFrames(QString path, QByteArray data, CGImageSourceRef source, bool allowHardware)
         : path(std::move(path)),
           data(std::move(data)),
           source(source),
@@ -286,6 +309,10 @@ public:
     {
         CFRetain(source);
         timed = openTrack();
+        if (allowHardware && timed && count > 0
+            && heif_context_number_of_sequence_tracks(context) == 1)
+            hardware = VideoTrack::open(this->path, this->data, trackId, count,
+                                        heif_track_get_timescale(track));
         if (!timed && !isHeifSequence(type)) {
             // Count only top-level images. If the two parsers disagree on
             // item indexing, the primary remains safe to expose.
@@ -314,19 +341,65 @@ public:
     QImage frame(int index) const override { return presentationFrame(index).image; }
     QvImage::MovieFrame presentationFrame(int index) const override
     {
+        return readFrame(index, false, { });
+    }
+    QvImage::MovieFrame sdrFrame(int index, QSize limit) const override
+    {
+        return readFrame(index, true, limit);
+    }
+    QvImage::MovieFrameInfo inspectFrame(int index) const override
+    {
+        if (!timed)
+            return AnimatedImage::inspectFrame(index);
+        QvImage::MovieFrameInfo info;
+        readFrame(index, true, { }, &info);
+        return info;
+    }
+
+private:
+    QvImage::MovieFrame readFrame(int index, bool sdrOnly, QSize limit,
+                                  QvImage::MovieFrameInfo *inspection = nullptr) const
+    {
         @autoreleasepool {
             if (index < 0 || QvAsync::isCanceled())
                 return { };
             if (count > 0 && index >= count)
                 return { { }, { }, 0, true };
-            if (index == lastIndex)
+            if (!inspection && index == lastIndex && lastLimit == limit
+                && bool(lastFrame.surface) == !sdrOnly && !lastFrame.image.isNull())
                 return lastFrame;
+            if (lastLimit != limit)
+                lastFrame = { };
+            lastLimit = limit;
             if (!timed) {
                 lastIndex = index;
-                lastFrame = indexedFrame(index);
+                lastFrame = indexedFrame(index, sdrOnly, limit);
                 return lastFrame;
             }
-            if (index < lastIndex && !openTrack())
+            if (hardware) {
+                int depth = 0, delay = 0;
+                if (auto *graph = hardware->decode(index, depth, delay)) {
+                    graph = CGAffineTransformIsIdentity(trackTransform)
+                            ? orient(graph, index)
+                            : [graph imageByApplyingTransform:trackTransform];
+                    auto frame =
+                            makeFrame(graph, depth, delay, type, false, sdrOnly, limit, inspection);
+                    if (!frame.image.isNull() || (inspection && inspection->size.isValid())) {
+                        if (qEnvironmentVariableIsSet("FOVELLE_TRACE_ACCELERATION"))
+                            qInfo("VideoToolbox frame %d depth %d", index, depth);
+                        lastIndex = index;
+                        lastFrame = std::move(frame);
+                        return lastFrame;
+                    }
+                }
+                // The libheif reader has never advanced. Replay to this index.
+                hardware.reset();
+                lastIndex = -1;
+                lastFrame = { };
+                if (QvAsync::isCanceled())
+                    return { };
+            }
+            if (index <= lastIndex && !openTrack())
                 return { };
             if (!track || count <= 0)
                 return { };
@@ -336,12 +409,16 @@ public:
                 return { };
             options->output_image_nclx_profile_passthrough = 1;
             options->ignore_sequence_editlist = 1;
+            if (!QvImage::underMemoryPressure())
+                options->num_codec_threads = 2;
             const auto releaseOptions =
                     qScopeGuard([options] { heif_decoding_options_free(options); });
             while (lastIndex < index) {
                 if (QvAsync::isCanceled())
                     return { };
                 heif_image *decoded = nullptr;
+                if (qEnvironmentVariableIsSet("FOVELLE_TRACE_ACCELERATION"))
+                    qInfo("libheif frame %d", lastIndex + 1);
                 const auto error = heif_track_decode_next_image(
                         track, &decoded, heif_colorspace_RGB, heif_chroma_444, options);
                 if (error.code == heif_error_End_of_sequence) {
@@ -378,13 +455,13 @@ public:
                 graph = CGAffineTransformIsIdentity(trackTransform)
                         ? orient(graph, index)
                         : [graph imageByApplyingTransform:trackTransform];
-                lastFrame = makeFrame(graph, bits, qRound(milliseconds), type, hasAlpha(image));
+                lastFrame = makeFrame(graph, bits, qRound(milliseconds), type, hasAlpha(image),
+                                      sdrOnly, limit, inspection);
             }
             return lastFrame;
         }
     }
 
-private:
     bool openTrack() const
     {
         if (track)
@@ -443,7 +520,7 @@ private:
         return true;
     }
 
-    QvImage::MovieFrame indexedFrame(int index) const
+    QvImage::MovieFrame indexedFrame(int index, bool sdrOnly, QSize limit) const
     {
         const int item = index == 0 ? primary : index <= primary ? index - 1 : index;
         const auto options = @{ (id)kCGImageSourceDecodeRequest : (id)kCGImageSourceDecodeToHDR };
@@ -452,7 +529,8 @@ private:
             return { };
         const auto release = qScopeGuard([image] { CGImageRelease(image); });
         CIImage *graph = orient([CIImage imageWithCGImage:image], item);
-        return makeFrame(graph, int(CGImageGetBitsPerComponent(image)), 0, type, hasAlpha(image));
+        return makeFrame(graph, int(CGImageGetBitsPerComponent(image)), 0, type, hasAlpha(image),
+                         sdrOnly, limit);
     }
 
     CIImage *orient(CIImage *graph, int index) const
@@ -473,21 +551,23 @@ private:
     mutable int count;
     int primary;
     bool timed = false;
+    mutable std::unique_ptr<VideoTrack> hardware;
     mutable heif_context *context = nullptr;
     mutable heif_track *track = nullptr;
     mutable uint32_t trackId = 0;
     mutable CGAffineTransform trackTransform = CGAffineTransformIdentity;
     mutable int repeats = 0;
     mutable int lastIndex = -1;
+    mutable QSize lastLimit;
     mutable QvImage::MovieFrame lastFrame;
 };
 std::unique_ptr<QvImage::AnimatedImage> openFrames(const QString &path, const QByteArray &data,
-                                                   CGImageSourceRef source)
+                                                   CGImageSourceRef source, bool allowHardware)
 {
     if (!source || !isHeifContainer(CGImageSourceGetType(source))
         || CGImageSourceGetCount(source) > size_t(INT_MAX))
         return { };
-    auto frames = std::make_unique<HeifFrames>(path, data, source);
+    auto frames = std::make_unique<HeifFrames>(path, data, source, allowHardware);
     if (!frames->isValid())
         return { };
     return frames;
@@ -496,12 +576,12 @@ std::unique_ptr<QvImage::AnimatedImage> openFrames(const QString &path, const QB
 
 std::unique_ptr<QvImage::AnimatedImage> openHeifFrames(const QString &path, CGImageSourceRef source)
 {
-    return openFrames(path, { }, source);
+    return openFrames(path, { }, source, true);
 }
 
 std::unique_ptr<QvImage::AnimatedImage> openHeifFrames(const QByteArray &data,
-                                                       CGImageSourceRef source)
+                                                       CGImageSourceRef source, bool allowHardware)
 {
-    return data.isEmpty() ? nullptr : openFrames({ }, data, source);
+    return data.isEmpty() ? nullptr : openFrames({ }, data, source, allowHardware);
 }
 } // namespace CocoaImageInternal

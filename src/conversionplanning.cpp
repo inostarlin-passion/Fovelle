@@ -3,6 +3,11 @@
 #include "conversionlimits.h"
 #include "conversionprocess.h"
 #include "fileversion.h"
+#include "imagedecoding.h"
+#include <QJsonDocument>
+#include <QCache>
+#include <QMutex>
+#include <future>
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -316,6 +321,9 @@ QJsonObject measureSizes(QJsonObject plan, const std::atomic_bool &cancel, bool 
     const qint64 maxSourcePixels = quick ? 1500 * 1000 : maxPreviewPixels;
     const qint64 maxPreviewTime = quick ? 350 : 12000;
     const qint64 maxSourceTime = quick ? 250 : 10000;
+    // Shared across preview revisions; keep only verified sizes and bounded keys.
+    static QMutex cacheMutex;
+    static QCache<QByteArray, qint64> sizes(1024 * 1024);
     QElapsedTimer clock;
     clock.start();
     qint64 remainingPixels = maxPreviewPixels;
@@ -330,8 +338,38 @@ QJsonObject measureSizes(QJsonObject plan, const std::atomic_bool &cancel, bool 
         const auto dimensions = item.value("dimensions").toArray();
         const auto sources = item.value("sizes").toArray();
         const int first = item.value("first").toInt();
+        auto options = plan.value("options").toObject();
+        options.insert("lossless", item.value("lossless"));
+        const auto version = item.value("version").toString();
+        const auto path = item.value("source").toString();
+        if (version.isEmpty() || QvFile::version(path) != version.toLatin1())
+            continue;
+        const QJsonObject fields{ { "source", path },
+                                  { "version", version },
+                                  { "dimensions", dimensions },
+                                  { "first", first },
+                                  { "sequence", item.value("sequence") },
+                                  { "options", codecOptions(options) } };
+        const auto key = QJsonDocument(fields).toJson(QJsonDocument::Compact);
+        {
+            QMutexLocker lock(&cacheMutex);
+            if (const auto *hit = sizes.object(key)) {
+                item.insert("estimatedBytes", double(*hit));
+                items.replace(index, item);
+                continue;
+            }
+        }
         qint64 decodePixels = 0;
         qint64 outputPixels = 0;
+        // A sequential reader must also consume any skipped leading samples.
+        if (item.value("type") == "animation") {
+            for (int skipped = 0; skipped < first; ++skipped) {
+                const auto source = sources.at(skipped).toArray();
+                decodePixels += qint64(source.at(0).toInt()) * source.at(1).toInt();
+                if (decodePixels > remainingPixels)
+                    break;
+            }
+        }
         for (qsizetype frame = 0; frame < dimensions.size(); ++frame) {
             const auto output = dimensions.at(frame).toArray();
             const auto source = sources.at(first + frame).toArray();
@@ -345,8 +383,6 @@ QJsonObject measureSizes(QJsonObject plan, const std::atomic_bool &cancel, bool 
             || decodePixels > qMin(remainingPixels, maxSourcePixels) - outputPixels)
             continue;
         remainingPixels -= decodePixels + outputPixels;
-        auto options = plan.value("options").toObject();
-        options.insert("lossless", item.value("lossless"));
         const auto measurement = callWorker({ { "source", item.value("source") },
                                               { "version", item.value("version") },
                                               { "options", options },
@@ -354,6 +390,10 @@ QJsonObject measureSizes(QJsonObject plan, const std::atomic_bool &cancel, bool 
                                               { "measure", true } },
                                             cancel, -1, -1, qMin(remainingTime, maxSourceTime));
         if (measurement.value("bytes").toDouble() > 0) {
+            QMutexLocker lock(&cacheMutex);
+            if (key.size() < 65536)
+                sizes.insert(key, new qint64(qRound64(measurement.value("bytes").toDouble())),
+                             int(key.size()) + 128);
             item.insert("estimatedBytes", measurement.value("bytes"));
             items.replace(index, item);
         }
@@ -377,6 +417,11 @@ QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel
                         { "options", request } };
     QJsonArray items;
     QSet<QString> seen;
+    std::future<QJsonObject> pending;
+    const auto drain = [&] {
+        if (pending.valid())
+            items.append(pending.get());
+    };
     for (const auto source : sources) {
         if (cancel)
             return failure("cancelled");
@@ -386,10 +431,28 @@ QJsonObject preflight(const QJsonObject &request, const std::atomic_bool &cancel
             continue;
         if (!version.isEmpty())
             seen.insert(version);
-        auto item = prepare(path, request, cancel);
-        item.insert("source", path);
+        auto inspect = [&, path] {
+            auto item = prepare(path, request, cancel);
+            item.insert("source", path);
+            return item;
+        };
+        const bool small = sources.size() > 1 && QFileInfo(path).size() <= 8 * 1024 * 1024
+                && (path.endsWith(".jpg", Qt::CaseInsensitive)
+                    || path.endsWith(".png", Qt::CaseInsensitive));
+        if (!pending.valid() && small) {
+            if (auto lease = QvImage::reserveResources(128ULL * 1024 * 1024, false)) {
+                pending = std::async(std::launch::async | std::launch::deferred,
+                                     [inspect, lease] { return inspect(); });
+                continue;
+            }
+        }
+        if (!small || QvImage::underMemoryPressure())
+            drain();
+        const auto item = inspect();
+        drain();
         items.append(item);
     }
+    drain();
     result.insert("items", items);
     if (identity.isEmpty())
         result.insert("error",

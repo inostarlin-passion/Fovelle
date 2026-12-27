@@ -1,4 +1,6 @@
 INCLUDEPATH += $$PWD
+LIBS += -framework MetalPerformanceShaders -framework VideoToolbox -framework CoreMedia -framework CoreVideo
+SOURCES += $$PWD/videotrack.mm $$PWD/metalvector.mm
 
 SOURCES += \
     $$PWD/main.cpp \

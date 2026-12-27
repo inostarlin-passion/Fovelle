@@ -39,6 +39,7 @@
 #include <sys/stat.h>
 
 #import <CoreImage/CoreImage.h>
+#import <Metal/Metal.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <png.h>
@@ -313,6 +314,7 @@ struct Source
     CIRAWFilter *raw = nil;
     QList<QSize> sizes;
     QList<int> delays;
+    QList<bool> avifHDR;
     QString type;
     QString format;
     QString error;
@@ -377,9 +379,9 @@ struct Source
         sizes.append(decoded.intrinsicSize);
     }
 
-    void loadAvifSequence()
+    void loadAvifSequence(const QJsonObject &plan, bool allowHardware)
     {
-        avifSequence = CocoaImageInternal::openHeifFrames(content(), image.get());
+        avifSequence = CocoaImageInternal::openHeifFrames(content(), image.get(), allowHardware);
         if (!avifSequence || !avifSequence->isTimed()) {
             error = "animated-source";
             return;
@@ -389,15 +391,34 @@ struct Source
             error = "source-count";
             return;
         }
+        // An isolated inspection worker has validated every frame for this
+        // exact descriptor version. Recheck each consumed frame during encoding.
+        const auto inspected = plan.value("avisFrames").toArray();
         for (int index = 0; index < count; ++index) {
-            const auto frame = avifSequence->presentationFrame(index);
-            if (frame.image.isNull() || !frame.surface || frame.delay <= 0) {
-                error = "animated-source";
-                return;
+            if (!plan.isEmpty()) {
+                if (inspected.size() != count) {
+                    error = "source-changed";
+                    return;
+                }
+                const auto entry = inspected.at(index).toArray();
+                if (entry.size() != 4 || entry.at(2).toInt() <= 0) {
+                    error = "source-changed";
+                    return;
+                }
+                sizes.append(QSize(entry.at(0).toInt(), entry.at(1).toInt()));
+                delays.append(entry.at(2).toInt());
+                avifHDR.append(entry.at(3).toBool());
+            } else {
+                const auto frame = avifSequence->inspectFrame(index);
+                if (frame.size.isEmpty() || frame.delay <= 0) {
+                    error = "animated-source";
+                    return;
+                }
+                sizes.append(frame.size);
+                delays.append(frame.delay);
+                avifHDR.append(frame.hdr);
             }
-            sizes.append(frame.image.size());
-            delays.append(frame.delay);
-            hdr |= frame.surface->metadata().decodedToHDR;
+            hdr |= avifHDR.last();
         }
         const int loops = avifSequence->loopCount();
         repeats = loops < 0 ? 0 : loops == 0 ? -1 : loops;
@@ -549,7 +570,9 @@ struct Source
                 && QvFile::version(path) == version.toLatin1();
     }
 
-    Source(const QString &sourcePath, const QString &version) : path(sourcePath)
+    Source(const QString &sourcePath, const QString &version, const QJsonObject &plan,
+           bool allowHardware)
+        : path(sourcePath)
     {
         if (!file.open(SourceDescriptor, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)
             || fstat(file.handle(), &original) != 0 || !S_ISREG(original.st_mode)
@@ -593,7 +616,7 @@ struct Source
         const CFStringRef identifier = image ? CGImageSourceGetType(image.get()) : nullptr;
         // Image I/O recognizes this type even when the system has no matching UTType.
         if (identifier && CFEqual(identifier, CFSTR("public.avis"))) {
-            loadAvifSequence();
+            loadAvifSequence(plan, allowHardware);
             return;
         }
         UTType *nativeType =
@@ -808,6 +831,13 @@ QJsonObject inspect(const Source &source, const QJsonObject &options)
         { "type", source.type }, { "sizes", sizes },        { "count", int(source.sizes.size()) },
         { "impacts", impacts },  { "alpha", source.alpha }, { "highDepth", source.highDepth }
     };
+    if (source.avifSequence) {
+        QJsonArray frames;
+        for (int i = 0; i < source.sizes.size(); ++i)
+            frames.append(QJsonArray{ source.sizes.at(i).width(), source.sizes.at(i).height(),
+                                      source.delays.at(i), source.avifHDR.at(i) });
+        info.insert("avisFrames", frames);
+    }
     if (!timelineError.isEmpty())
         info.insert("timelineError", timelineError);
     return info;
@@ -964,6 +994,27 @@ QImage oriented(QImage image, int orientation)
     return rotation == 0 ? image : image.transformed(QTransform().rotate(rotation));
 }
 
+// Each worker handles one source. Reuse the device and context across frames.
+CIContext *conversionContext()
+{
+    static CIContext *context = []() -> CIContext * {
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        if (!device || qEnvironmentVariableIsSet("FOVELLE_DISABLE_METAL_CONVERSION"))
+            return nil;
+        return [CIContext contextWithMTLDevice:device
+                                       options:@{
+                                           kCIContextCacheIntermediates : @NO
+                                       }];
+    }();
+    return context;
+}
+
+bool lossyResize(const QJsonObject &config)
+{
+    const auto target = config.value("target").toString();
+    return target == "jpg" || (target == "webp" && !config.value("lossless").toBool());
+}
+
 struct Frames
 {
     Source &source;
@@ -984,16 +1035,25 @@ struct Frames
             WebPAnimDecoderOptions options{ };
             if (WebPAnimDecoderOptionsInit(&options)) {
                 options.color_mode = MODE_RGBA;
+                options.use_threads = !source.sizes.isEmpty()
+                        && qint64(source.sizes.first().width()) * source.sizes.first().height()
+                                >= 1024 * 1024;
                 const WebPData data{ source.bytes, size_t(source.file.size()) };
                 webp.reset(WebPAnimDecoderNew(&data, &options));
             }
         }
     }
 
-    QImage read(int index, QSize size)
+    QImage read(int index, QSize size, bool allowSubsample)
     {
-        if (source.avifSequence)
-            return source.avifSequence->frame(index);
+        if (source.avifSequence) {
+            auto frame = source.avifSequence->sdrFrame(index);
+            if (frame.image.size() != source.sizes.at(index)
+                || frame.delay != source.delays.at(index)
+                || frame.sourceHDR != source.avifHDR.at(index))
+                return { };
+            return std::move(frame.image);
+        }
         if (source.type == "vector") {
             if (source.pdf.isValid())
                 return QVCocoaFunctions::renderPDFVectorTile(
@@ -1028,13 +1088,21 @@ struct Frames
         if (source.raw) {
             CIImage *image = source.raw.outputImage;
             const CFObject<CGColorSpaceRef> space(CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
-            const CFObject<CGImageRef> developed(image ? [[CIContext contextWithOptions:@{
-                kCIContextUseSoftwareRenderer : @YES
-            }] createCGImage:image
-                                                                   fromRect:image.extent
-                                                                     format:kCIFormatRGBA16
-                                                                 colorSpace:space.get()]
-                                                       : nullptr);
+            if (!image || !space)
+                return { };
+            const auto render = [&](CIContext *context) {
+                return [context createCGImage:image
+                                     fromRect:image.extent
+                                       format:kCIFormatRGBA16
+                                   colorSpace:space.get()
+                                     deferred:NO];
+            };
+            const bool large = image.extent.size.width * image.extent.size.height >= 1024 * 1024;
+            CFObject<CGImageRef> developed(large ? render(conversionContext()) : nullptr);
+            if (!developed)
+                developed.reset(render([CIContext contextWithOptions:@{
+                    kCIContextUseSoftwareRenderer : @YES
+                }]));
             return pixels(developed.get(), true);
         }
         if (source.developedRaw)
@@ -1063,6 +1131,7 @@ struct Frames
             canvas.setColorSpace(QColorSpace(QColorSpace::SRgb));
             return canvas;
         }
+        const auto original = source.sizes.at(index);
         index += source.imageIndex;
         NSMutableDictionary *decodeOptions = [NSMutableDictionary
                 dictionaryWithObject:@NO
@@ -1070,8 +1139,23 @@ struct Frames
         if (source.hdr)
             decodeOptions[(__bridge NSString *)kCGImageSourceDecodeRequest] =
                     (__bridge NSString *)kCGImageSourceDecodeToSDR;
-        const CFObject<CGImageRef> decoded(CGImageSourceCreateImageAtIndex(
+        if (allowSubsample && source.format == "public.jpeg" && !source.hdr && !source.highDepth) {
+            for (const int factor : { 8, 4, 2 }) {
+                // Leave 2x source samples for the final linear-light filter.
+                if (original.width() / factor >= 2LL * size.width()
+                    && original.height() / factor >= 2LL * size.height()) {
+                    decodeOptions[(__bridge NSString *)kCGImageSourceSubsampleFactor] = @(factor);
+                    break;
+                }
+            }
+        }
+        CFObject<CGImageRef> decoded(CGImageSourceCreateImageAtIndex(
                 source.image.get(), index, (__bridge CFDictionaryRef)decodeOptions));
+        if (!decoded && decodeOptions[(__bridge NSString *)kCGImageSourceSubsampleFactor]) {
+            [decodeOptions removeObjectForKey:(__bridge NSString *)kCGImageSourceSubsampleFactor];
+            decoded.reset(CGImageSourceCreateImageAtIndex(source.image.get(), index,
+                                                          (__bridge CFDictionaryRef)decodeOptions));
+        }
         if (!decoded
             || CGImageSourceGetStatusAtIndex(source.image.get(), index) != kCGImageStatusComplete)
             return { };
@@ -1083,6 +1167,71 @@ struct Frames
         return oriented(pixels(decoded.get(), source.highDepth, source.hdr), orientation);
     }
 };
+
+// Use only for large lossy reductions. The regular path remains authoritative
+// for unchanged geometry, high-depth output and unsupported ICC profiles.
+QImage metalReduction(const QImage &input, QSize size, bool flatten, bool keepICC,
+                      const QString &background)
+{
+    if (input.isNull() || input.width() < size.width() || input.height() < size.height()
+        || qint64(input.width()) * input.height() < 4LL * 1024 * 1024
+        || qint64(size.width()) * size.height() * 2 > qint64(input.width()) * input.height()
+        || input.width() > 16384 || input.height() > 16384 || !input.colorSpace().isValid()
+        || (keepICC && input.colorSpace() != QColorSpace(QColorSpace::SRgb)))
+        return { };
+    CIContext *context = conversionContext();
+    if (!context)
+        return { };
+    const auto profile = input.colorSpace().iccProfile();
+    const CFObject<CGColorSpaceRef> source(
+            CGColorSpaceCreateWithICCData((__bridge CFDataRef)profile.toNSData()));
+    const CFObject<CGColorSpaceRef> output(CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
+    if (!source || !output || CGColorSpaceGetModel(source.get()) != kCGColorSpaceModelRGB)
+        return { };
+    const bool wide = input.depth() > 32;
+    const auto rgba = input.convertToFormat(wide ? QImage::Format_RGBA64_Premultiplied
+                                                 : QImage::Format_RGBA8888_Premultiplied);
+    if (rgba.isNull())
+        return { };
+    // Retain the implicitly shared storage until Core Image releases its graph.
+    NSData *pixelsData =
+            [[NSData alloc] initWithBytesNoCopy:const_cast<uchar *>(rgba.constBits())
+                                         length:rgba.sizeInBytes()
+                                    deallocator:^(void *, NSUInteger) { Q_UNUSED(rgba); }];
+    CIImage *image = [CIImage imageWithBitmapData:pixelsData
+                                      bytesPerRow:rgba.bytesPerLine()
+                                             size:CGSizeMake(rgba.width(), rgba.height())
+                                           format:wide ? kCIFormatRGBA16 : kCIFormatRGBA8
+                                       colorSpace:source.get()];
+    const auto scale = CGAffineTransformMakeScale(double(size.width()) / rgba.width(),
+                                                  double(size.height()) / rgba.height());
+    image = [image imageByApplyingTransform:scale highQualityDownsample:YES];
+    if (!image)
+        return { };
+    if (flatten) {
+        QColor fill(background);
+        if (!fill.isValid())
+            fill = Qt::white;
+        if (fill.alpha() != 255)
+            return { };
+        CIColor *color = [CIColor colorWithRed:fill.redF()
+                                         green:fill.greenF()
+                                          blue:fill.blueF()
+                                         alpha:1
+                                    colorSpace:output.get()];
+        image = [image imageByCompositingOverImage:[CIImage imageWithColor:color]];
+    }
+    const CFObject<CGImageRef> cg([context
+            createCGImage:image
+                 fromRect:CGRectMake(0, 0, size.width(), size.height())
+                   format:kCIFormatRGBA8
+               colorSpace:output.get()
+                 deferred:NO]);
+    if (!cg || CGImageGetWidth(cg.get()) != size_t(size.width())
+        || CGImageGetHeight(cg.get()) != size_t(size.height()))
+        return { };
+    return pixels(cg.get(), false, true).convertToFormat(QImage::Format_RGBA8888);
+}
 
 QImage transform(QImage image, QSize size, bool high, bool opaque, bool keepICC,
                  const QString &background)
@@ -1421,8 +1570,18 @@ public:
 
     bool add(QImage image, QSize size, int index)
     {
-        image = transform(std::move(image), size, high, opaque && input.alpha, keepICC,
-                          config.value("background").toString());
+        const auto background = config.value("background").toString();
+        // An isolated one-shot worker pays the entire Metal startup cost.
+        // Reuse an existing RAW context or amortize it over animated output.
+        const bool amortized = count > 1 || input.raw != nil
+                || qint64(image.width()) * image.height() >= 64LL * 1024 * 1024
+                || qEnvironmentVariableIsSet("FOVELLE_FORCE_METAL_REDUCTION");
+        auto reduced = lossyResize(config) && amortized
+                ? metalReduction(image, size, opaque && input.alpha, keepICC, background)
+                : QImage();
+        image = reduced.isNull() ? transform(std::move(image), size, high, opaque && input.alpha,
+                                             keepICC, background)
+                                 : std::move(reduced);
         if (image.isNull())
             return false;
         const QString unit = config.value("unit").toString();
@@ -1536,6 +1695,8 @@ private:
         options.lossless = config.value("lossless").toBool();
         options.method = qBound(0, config.value("method").toInt(4), 6);
         options.exact = options.lossless;
+        options.thread_level =
+                !options.lossless && qint64(image.width()) * image.height() >= 1024 * 1024;
         picture.width = image.width();
         picture.height = image.height();
         picture.use_argb = options.lossless;
@@ -1654,11 +1815,15 @@ QJsonObject worker(const QJsonObject &request)
         if (!formats().contains(options.value("target").toString()))
             return failure("output-format");
         const QString version = request.value("version").toString();
-        Source input(request.value("source").toString(), version);
+        const auto plan = request.value("plan").toObject();
+        // Hardware YUV conversion can differ from the reference decoder. Use
+        // the original pixels for lossless and archival targets, also during
+        // preflight when the effective lossless option is not yet finalized.
+        Source input(request.value("source").toString(), version, plan,
+                     !plan.isEmpty() && lossyResize(options));
         if (!input.error.isEmpty())
             return failure(input.error);
         const auto observed = inspect(input, options);
-        const auto plan = request.value("plan").toObject();
         if (observed.contains("error") || plan.isEmpty())
             return input.checkVersion(version) ? observed : failure("source-changed");
         if (observed.value("type") != plan.value("type")
@@ -1706,7 +1871,8 @@ QJsonObject worker(const QJsonObject &request)
                         if (!validSize(size, options.value("target").toString())
                             || !representableRaster(size))
                             return QStringLiteral("dimension-invalid");
-                        if (!encoder.add(sourceFrames.read(index, size), size, index))
+                        if (!encoder.add(sourceFrames.read(index, size, lossyResize(options)), size,
+                                         index))
                             return QStringLiteral("encode");
                     }
                 }

@@ -8,6 +8,10 @@ function(fovelle_set_test_timeouts)
     set_tests_properties(${registered_tests} PROPERTIES TIMEOUT 0)
 endfunction()
 
+add_executable(fovelle_acceleration_tests acceleration_tests.cpp)
+target_link_libraries(fovelle_acceleration_tests PRIVATE fovelle_core fovelle_platform)
+add_test(NAME FovelleAcceleration COMMAND fovelle_acceleration_tests)
+
 add_executable(fovelle_tests
     tst_qviewtests.cpp
     about_update_tests.mm

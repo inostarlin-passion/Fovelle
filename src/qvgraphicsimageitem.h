@@ -5,6 +5,7 @@
 #include "asyncwork.h"
 #include "imagedecoding.h"
 #include "imageresources.h"
+#include "metalvector.h"
 
 #include <QGraphicsObject>
 #include <QBrush>
@@ -90,6 +91,7 @@ private:
         QImage image;
         QImage outputImage;
         QImage compositedImage;
+        std::shared_ptr<QVCocoaFunctions::VectorTexture> texture;
         QColor compositedBackground;
         QColorSpace outputSpace;
         QRectF sourceRect;

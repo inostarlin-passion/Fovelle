@@ -135,6 +135,8 @@ private:
     };
 
     static QString normalizePath(const QString &path);
+    static PreloadAdmission probeForAdmission(const QString &path, int index,
+                                              std::shared_ptr<QvImage::NativeProbe> *reuse);
     static Result readFile(const QString &absoluteFilePath, int largestDimension, int imageIndex,
                            const std::atomic<int> &priority, bool thumbnailOnly = false);
     quint64 request(const QString &path, bool forceReload, std::shared_ptr<void> sourceLifetime,

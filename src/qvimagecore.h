@@ -109,7 +109,7 @@ public:
     QImage clipboardImage() const;
     const std::shared_ptr<void> &getSourceLifetime() const { return loadedSourceLifetime; }
 
-    const QPixmap &getLoadedPixmap() const { return loadedPixmap; }
+    const QPixmap &getLoadedPixmap() const;
     const ThumbnailSource &getThumbnailSource() const { return loadedThumbnailSource; }
     const Qv::VectorImageData &getLoadedVectorImage() const { return loadedVectorImage; }
     const QvImage::SDRImagePtr &getLoadedSDRImage() const { return loadedSDRImage; }
@@ -160,7 +160,8 @@ private:
     QVImageLoader imageLoader{ this };
     QTimer preloadDebounceTimer{ this };
 
-    QPixmap loadedPixmap;
+    mutable QPixmap loadedPixmap;
+    mutable QImage pendingMovieProxy;
     ThumbnailSource loadedThumbnailSource;
     Qv::VectorImageData loadedVectorImage;
     QvImage::SDRImagePtr loadedSDRImage;

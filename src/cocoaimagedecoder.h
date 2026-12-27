@@ -57,12 +57,19 @@ struct ImageProbe
     int index = 0;
     int count = 1;
     int decoderBits = 0;
+    int orientation = 1;
+    QSize encodedSize;
+    QSize gainMapSize;
+    bool checkedGainMaps = false;
+    bool appleGainMap = false;
+    bool isoGainMap = false;
     bool mayUseHDR = false;
     bool canDownsample = false;
     bool recognized = false;
     bool isSvg = false;
 };
-ImageProbe probeImage(const QString &path, int imageIndex = -1);
+ImageProbe probeImage(const QString &path, int imageIndex = -1,
+                      std::shared_ptr<QvImage::NativeProbe> *reuse = nullptr);
 QString admittedRemoteRasterSuffix(const QString &path);
 QImage readImageProxy(const QString &path, int largestDimension, quint64 availableBytes);
 
@@ -74,7 +81,8 @@ QSize imagePixelSize(const QString &filePath);
 // and HDR graphs preserve source detail while `image` is only the bounded
 // Qt compatibility proxy used until the native layer presents.
 NativeImageReadResult readImageWithImageIO(const QString &filePath,
-                                           int fallbackLargestDimension = 0, int imageIndex = -1);
+                                           int fallbackLargestDimension = 0, int imageIndex = -1,
+                                           const QvImage::NativeProbe *reuse = nullptr);
 
 // Rasterize only the requested PDF page region at the final device-pixel
 // size.  EPS uses this after its PostScript program has been normalized to

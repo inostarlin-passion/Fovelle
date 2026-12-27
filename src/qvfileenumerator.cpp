@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QMimeDatabase>
 #include <QTimeZone>
+#include <vector>
 #if QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
 #  include <QDirIterator>
 #endif
@@ -192,7 +193,30 @@ QVFileEnumerator::CompatibleFileList QVFileEnumerator::scan(const QString &dirPa
             fileList.append(std::move(*file));
     }
 
-    std::sort(fileList.begin(), fileList.end(), FileOrder{ options });
+    const FileOrder order{ options };
+    if (local && fileList.size() >= 1024 && options.sortMode == Qv::SortMode::Name
+        && options.collator.locale().language() != QLocale::C) {
+        // Keep ICU keys only for the bulk sort. Incremental changes use the same
+        // collator directly, including the path tie-break for recursive scans.
+        struct KeyedFile
+        {
+            QCollatorSortKey key;
+            File file;
+        };
+        std::vector<KeyedFile> keyed;
+        keyed.reserve(fileList.size());
+        for (auto &file : fileList)
+            keyed.push_back({ options.collator.sortKey(file.stringSortKey), std::move(file) });
+        std::sort(keyed.begin(), keyed.end(), [&](const KeyedFile &a, const KeyedFile &b) {
+            const int cmp = a.key.compare(b.key);
+            return cmp == 0 ? order(a.file, b.file) : options.sortDescending ? cmp > 0 : cmp < 0;
+        });
+        auto dest = fileList.begin();
+        for (auto &entry : keyed)
+            *dest++ = std::move(entry.file);
+    } else {
+        std::sort(fileList.begin(), fileList.end(), order);
+    }
     fileList.rebuildPathIndex();
     return fileList;
 }
