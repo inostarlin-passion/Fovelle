@@ -1,6 +1,7 @@
 #include "metalvector.h"
 #include "imagedecoding.h"
 #include <QPainter>
+#include <algorithm>
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 
 namespace QVCocoaFunctions {
@@ -36,6 +37,7 @@ public:
                 qMax(quint64(allocation.size), quint64(image.sizeInBytes())), false);
         if (!upload || !queue)
             return false;
+        sourceFormat = image.format();
         input = [device newTextureWithDescriptor:desc];
         scale = [[MPSImageBilinearScale alloc] initWithDevice:device];
         if (!input || !scale)
@@ -72,10 +74,13 @@ public:
             const auto stride = (4 * bounds.width() + alignment - 1) / alignment * alignment;
             const auto length = stride * bounds.height();
             if (buffer.length < length) {
-                auto lease = QvImage::reserveResources(length, false);
+                // A growing pinch must not allocate and fault a new Metal
+                // buffer at every scale step. Charge the unused rows as well.
+                const auto capacity = length + std::min<NSUInteger>(length / 2, 8 * megapixel);
+                auto lease = QvImage::reserveResources(capacity, false);
                 if (!lease)
                     return false;
-                auto larger = [device newBufferWithLength:length
+                auto larger = [device newBufferWithLength:capacity
                                                   options:MTLResourceStorageModeShared];
                 if (!larger)
                     return false;
@@ -106,7 +111,7 @@ public:
             if (command.status != MTLCommandBufferStatusCompleted)
                 return false;
             const QImage result(static_cast<const uchar *>(buffer.contents), bounds.width(),
-                                bounds.height(), stride, QImage::Format_RGB32);
+                                bounds.height(), stride, sourceFormat);
             if (result.isNull())
                 return false;
             if (painter)
@@ -116,6 +121,7 @@ public:
     }
 
 private:
+    QImage::Format sourceFormat = QImage::Format_Invalid;
     QvImage::ResourceReservation upload, readback;
     id<MTLCommandQueue> queue = nil;
     id<MTLTexture> input = nil;
@@ -127,8 +133,9 @@ std::shared_ptr<VectorTexture> VectorTexture::create(const QImage &image)
 {
     @autoreleasepool {
         const auto size = image.sizeInBytes();
-        if (image.format() != QImage::Format_RGB32 || size < 8 * megapixel || size > 48 * megapixel
-            || QvImage::underMemoryPressure()
+        if ((image.format() != QImage::Format_RGB32
+             && image.format() != QImage::Format_ARGB32_Premultiplied)
+            || size < 8 * megapixel || size > 48 * megapixel || QvImage::underMemoryPressure()
             || qEnvironmentVariableIsSet("FOVELLE_DISABLE_METAL_VECTOR"))
             return { };
         auto texture = std::make_shared<Filter>();

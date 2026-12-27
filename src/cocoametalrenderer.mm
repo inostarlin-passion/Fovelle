@@ -1166,6 +1166,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     void clearPersistentSDRTileSurface()
     {
         persistentSDRTileSurfaceReady = false;
+        overviewLayer = nil;
+        state.usesSDROverview = false;
+        state.sdrOverviewSize = { };
         if (!persistentSDRTileLayer)
             return;
 
@@ -1281,9 +1284,23 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             tileLayer.drawsAsynchronously = YES;
             [persistentSDRTileLayer addSublayer:tileLayer];
         }
+        if (auto surface = nativeImage.overviewSurface()) {
+            overviewLayer = [CALayer layer];
+            overviewLayer.frame = persistentSDRTileLayer.bounds;
+            overviewLayer.contents = (id)surface;
+            overviewLayer.contentsGravity = kCAGravityResize;
+            overviewLayer.opaque = YES;
+            overviewLayer.hidden = YES;
+            overviewLayer.allowsEdgeAntialiasing = NO;
+            configureImageLayerSampling(overviewLayer);
+            [persistentSDRTileLayer addSublayer:overviewLayer];
+            state.sdrOverviewSize =
+                    QSize(int(IOSurfaceGetWidth(surface)), int(IOSurfaceGetHeight(surface)));
+        }
         [CATransaction commit];
 
-        const auto layerCount = static_cast<NSUInteger>(nativeImage.sourceTiles().size());
+        const auto layerCount =
+                static_cast<NSUInteger>(nativeImage.sourceTiles().size()) + (overviewLayer ? 1 : 0);
         persistentSDRTileSurfaceReady = persistentSDRTileLayer.sublayers.count == layerCount;
         if (!persistentSDRTileSurfaceReady)
             clearPersistentSDRTileSurface();
@@ -1360,6 +1377,32 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                                       qtTransform.m22(), qtTransform.dx(), qtTransform.dy());
         const CGFloat backingScale = nativeView.window.backingScaleFactor ?: 1.0;
         updateImageLayerMinification(transform, backingScale);
+        if (overviewLayer) {
+            // The alternate layer uses exactly the same source-coordinate
+            // bounds as the full tile tree. Never magnify its samples.
+            const bool reduced = smoothScalingMode != Qv::SmoothScalingMode::Disabled
+                    && std::hypot(transform.a, transform.b) * backingScale * sourceSize.width()
+                            <= state.sdrOverviewSize.width()
+                    && std::hypot(transform.c, transform.d) * backingScale * sourceSize.height()
+                            <= state.sdrOverviewSize.height();
+            if (reduced) {
+                // The overview is already low-pass filtered. Choose mipmaps
+                // against its own texel spacing, not the original pixels.
+                const bool prefilter = smoothScalingMode == Qv::SmoothScalingMode::Expensive
+                        || std::hypot(transform.a, transform.b) * backingScale * sourceSize.width()
+                                < .5 * state.sdrOverviewSize.width()
+                        || std::hypot(transform.c, transform.d) * backingScale * sourceSize.height()
+                                < .5 * state.sdrOverviewSize.height();
+                auto filter = prefilter ? kCAFilterTrilinear : kCAFilterLinear;
+                if (overviewLayer.minificationFilter != filter)
+                    overviewLayer.minificationFilter = filter;
+            }
+            if (state.usesSDROverview != reduced) {
+                for (CALayer *layer in persistentSDRTileLayer.sublayers)
+                    layer.hidden = layer == overviewLayer ? !reduced : reduced;
+                state.usesSDROverview = reduced;
+            }
+        }
         holdPanTransform(persistentSDRTileLayer, transform, pan);
         persistentSDRTileLayer.affineTransform = transform;
         state.submittedImageBounds = corners.boundingRect();
@@ -1990,6 +2033,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.sdrMaterializedBytes = 0;
         state.sdrTileCount = 0;
         state.sdrSurfaceTileCount = 0;
+        state.usesSDROverview = false;
+        state.sdrOverviewSize = { };
+        overviewLayer = nil;
         state.sdrVisibleTileCount = 0;
         pendingRenderGeneration = 0;
         if (nativeImage) {
@@ -3221,6 +3267,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     CALayer *presentationContainerLayer{ nil };
     CALayer *viewportBackgroundLayer{ nil };
     CALayer *persistentSDRTileLayer{ nil };
+    CALayer *overviewLayer{ nil }; // Owned by the current tile container.
     CALayer *retainedSDRTileLayer{ nil };
     CALayer *persistentImageLayer{ nil };
     CAMetalLayer *metalLayer{ nil };

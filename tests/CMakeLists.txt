@@ -379,7 +379,7 @@ set_tests_properties(FovelleGoToolsRegressions PROPERTIES
     RUN_SERIAL TRUE TIMEOUT 0)
 add_test(NAME FovelleThumbnailCacheBudget COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/thumbnail_static.py
-    ThumbnailWiring.test_preview_caches_use_separate_64_mib_limits)
+    ThumbnailWiring.test_preview_caches_use_separate_128_mib_limits)
 set_tests_properties(FovelleThumbnailCacheBudget PROPERTIES LABELS "thumbnail;static" TIMEOUT 0)
 add_test(NAME FovelleSettingsShortcuts COMMAND fovelle_tests testShortcutCategoriesConflictAndRestore)
 set_tests_properties(FovelleSettingsShortcuts PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "settings"

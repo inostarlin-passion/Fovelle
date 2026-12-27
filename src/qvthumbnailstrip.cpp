@@ -41,7 +41,6 @@
 
 namespace {
 constexpr int PreviewRenderIntervalMs = 8;
-constexpr int PreviewCacheBytes = 64 * 1024 * 1024;
 constexpr int MaxImmediateFramePreviewSide = 512;
 constexpr quint64 MiB = 1024 * 1024;
 constexpr quint64 QuickPreviewBytes = 64 * MiB;
@@ -82,7 +81,7 @@ struct PreviewSource
 struct PreviewCache
 {
     QMutex mutex;
-    QCache<QString, Preview> entries{ PreviewCacheBytes };
+    QCache<QString, Preview> entries{ QVThumbnailStrip::PreviewCacheBytes };
 };
 
 QImage readQtPreview(const QString &path, const QSize &size, quint64 workingBudget)

@@ -3,6 +3,7 @@
 #include "cocoaimageutils_p.h"
 
 #import <ColorSync/ColorSync.h>
+#import <Accelerate/Accelerate.h>
 #import <Metal/Metal.h>
 #include <QScopeGuard>
 #include <algorithm>
@@ -115,16 +116,20 @@ QColorSpace qColorSpaceFromCGColorSpace(CGColorSpaceRef colorSpace)
     return result;
 }
 
-IOSurfaceRef copyBGRASurface(const QImage &image, const QRect &data, CGColorSpaceRef space)
+IOSurfaceRef copyBGRASurface(const QImage &image, const QRect &data, CGColorSpaceRef space,
+                             QSize reduced)
 {
     if (!space || data.isEmpty() || !image.rect().contains(data)
         || (image.format() != QImage::Format_RGB32
             && image.format() != QImage::Format_ARGB32_Premultiplied))
         return nullptr;
 
+    const QSize output = reduced.isEmpty() ? data.size() : reduced;
+    if (output.width() > data.width() || output.height() > data.height())
+        return nullptr;
     auto buffer = IOSurfaceCreate((CFDictionaryRef) @{
-        (id)kIOSurfaceWidth : @(data.width()),
-        (id)kIOSurfaceHeight : @(data.height()),
+        (id)kIOSurfaceWidth : @(output.width()),
+        (id)kIOSurfaceHeight : @(output.height()),
         (id)kIOSurfaceBytesPerElement : @4,
         (id)kIOSurfacePixelFormat : @(kCVPixelFormatType_32BGRA)
     });
@@ -140,14 +145,24 @@ IOSurfaceRef copyBGRASurface(const QImage &image, const QRect &data, CGColorSpac
         return nullptr;
     auto *base = static_cast<uchar *>(IOSurfaceGetBaseAddress(buffer));
     const size_t stride = IOSurfaceGetBytesPerRow(buffer);
-    if (!base || stride < size_t(data.width()) * 4) {
+    if (!base || stride < size_t(output.width()) * 4) {
         IOSurfaceUnlock(buffer, 0, nullptr);
         return nullptr;
     }
-    for (int y = 0; y < data.height(); ++y)
-        std::memcpy(base + y * stride, image.constScanLine(data.y() + y) + qsizetype(data.x()) * 4,
-                    size_t(data.width()) * 4);
-    if (IOSurfaceUnlock(buffer, 0, nullptr) != kIOReturnSuccess)
+    const auto *first = image.constScanLine(data.y()) + qsizetype(data.x()) * 4;
+    vImage_Error status = kvImageNoError;
+    if (output == data.size()) {
+        for (int y = 0; y < data.height(); ++y)
+            std::memcpy(base + y * stride, first + y * image.bytesPerLine(),
+                        size_t(data.width()) * 4);
+    } else {
+        // Each component is filtered independently, so BGRA order is preserved.
+        vImage_Buffer src{ const_cast<uchar *>(first), size_t(data.height()), size_t(data.width()),
+                           size_t(image.bytesPerLine()) };
+        vImage_Buffer dst{ base, size_t(output.height()), size_t(output.width()), stride };
+        status = vImageScale_ARGB8888(&src, &dst, nullptr, kvImageNoFlags);
+    }
+    if (IOSurfaceUnlock(buffer, 0, nullptr) != kIOReturnSuccess || status != kvImageNoError)
         return nullptr;
 
     cleanup.dismiss();

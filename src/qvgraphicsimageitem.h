@@ -101,6 +101,7 @@ private:
         QvImage::ResourceReservation resources;
         bool grid = false;
         bool isOpaque{ false };
+        bool speculative = false;
 
         qsizetype retainedBytes() const
         {
@@ -121,11 +122,15 @@ private:
         QColorSpace targetColorSpace;
         QColor solidBackground;
         bool grid = false;
+        bool speculative = false;
+        QSize scratchSize{ };
     };
 
     struct AsyncTileResult
     {
         VectorTile tile;
+        QImage scratch;
+        QvImage::ResourceReservation scratchResources;
         QString errorString;
         quint64 generation{ 0 };
         bool preparedOnGuiThread{ false };
@@ -137,8 +142,8 @@ private:
     void paintRasterFallback(QPainter *painter) const;
     void clearVectorTiles();
     int matchingVectorTile(const QRectF &sourceRect, qreal deviceScaleX, qreal deviceScaleY) const;
-    int bestReusableVectorTile(const QRectF &sourceRect, qreal deviceScaleX,
-                               qreal deviceScaleY) const;
+    int bestReusableVectorTile(const QRectF &sourceRect, qreal deviceScaleX, qreal deviceScaleY,
+                               bool allowPrefetch) const;
     void retainVectorTile(VectorTile tile) const;
     void requestAsyncVectorTile(const AsyncTileRequest &request);
     void startAsyncVectorTile(AsyncTileRequest request);

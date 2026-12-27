@@ -1808,7 +1808,8 @@ void WindowBehaviorTests::testInteractionCadence()
             : details.isNativeSDRLoaded && diagnostics.usesPersistentSDRTileSurface ? "sdr"
                                                                                     : "other";
     qInfo() << "CADENCE_BACKEND" << backend << diagnostics.displayCurrentHeadroom
-            << diagnostics.persistentHDRSurfaceBytes << diagnostics.sdrTileCount;
+            << diagnostics.persistentHDRSurfaceBytes << diagnostics.sdrTileCount << "overview"
+            << diagnostics.sdrOverviewSize << diagnostics.usesSDROverview;
     struct MotionPaint : QObject
     {
         std::function<qreal()> position;

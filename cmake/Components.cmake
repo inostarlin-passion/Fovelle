@@ -38,7 +38,7 @@ target_link_libraries(fovelle_platform_imaging
         "-framework CoreGraphics"
         "-framework ImageIO"
         "-framework CoreImage"
-        "-framework Metal"
+        "-framework Metal" "-framework Accelerate"
         "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo"
         "-framework ColorSync"
         "-framework IOSurface"

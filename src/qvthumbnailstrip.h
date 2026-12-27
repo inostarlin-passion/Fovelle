@@ -34,6 +34,9 @@ class QVThumbnailStrip : public QWidget
 public:
     enum class Contents { Files, Frames };
 
+    // Two independent QCache instances, each charged in decoded bytes.
+    static constexpr int PreviewCacheBytes = 128 * 1024 * 1024;
+
     enum class PreviewStatus {
         NotRequested,
         Queued,
@@ -211,7 +214,7 @@ private:
     QTimer pausedPreviewTimer;
     QvAsync::Ticket framePreviewTicket;
     std::function<QImage(int, const QSize &)> framePreviewReader;
-    QCache<QPair<int, QSize>, CachedFramePreview> framePreviews{ 64 * 1024 * 1024 };
+    QCache<QPair<int, QSize>, CachedFramePreview> framePreviews{ PreviewCacheBytes };
     bool resumePlayback = false;
     bool cursorHeld = false;
     Qv::Theme theme = Qv::Theme::System;

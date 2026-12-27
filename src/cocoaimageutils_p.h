@@ -14,7 +14,8 @@ CGColorSpaceRef colorSyncSrgbColorSpace();
 CGColorSpaceRef colorSyncDisplayP3ColorSpace(bool extendedLinear);
 CIContext *metalCIContext(CGColorSpaceRef workingColorSpace, CGColorSpaceRef outputColorSpace);
 QColorSpace qColorSpaceFromCGColorSpace(CGColorSpaceRef colorSpace);
-IOSurfaceRef copyBGRASurface(const QImage &image, const QRect &rect, CGColorSpaceRef space);
+IOSurfaceRef copyBGRASurface(const QImage &image, const QRect &rect, CGColorSpaceRef space,
+                             QSize reduced = { });
 QImage imageFromCGImage(CGImageRef cgImage, int largestDimension = 0, bool interpolate = true);
 bool maximumCIImageRGBComponent(CIImage *source, CIContext *context, CGColorSpaceRef colorSpace,
                                 float &maximum);

@@ -33,6 +33,7 @@ constexpr int VectorTilePrefetchMarginPixels = 96;
 constexpr qreal VectorSmallZoomStep = 1.03;
 constexpr qreal VectorZoomHeadroom = 1.08;
 constexpr qreal VectorMaxReuseRatio = 1.125;
+constexpr qreal VectorPrefetchRatio = 1.75;
 // A vector tile must never be rendered below the density at which it is
 // displayed. Downsampling during a gesture throws away vector detail, and no
 // later filtering can reconstruct it when that tile is magnified again.
@@ -52,7 +53,11 @@ bool drawFilteredTile(QPainter &painter, const QRectF &dest, const QImage &image
     if (pixels < 1024 * 1024 || pixels > maxPixels || bounds.height() < stripes
         || QvImage::underMemoryPressure())
         return false;
-    if (output.width() < bounds.width() || output.height() < bounds.height()) {
+    const auto format = image.format() == QImage::Format_RGB32
+            ? QImage::Format_RGB32
+            : QImage::Format_ARGB32_Premultiplied;
+    if (output.width() < bounds.width() || output.height() < bounds.height()
+        || output.format() != format) {
         // Grow only the axes that ran out of room. Reserve the full stride,
         // but write and composite just the active rows and columns.
         const auto grow = [](int current, int needed) {
@@ -64,7 +69,7 @@ bool drawFilteredTile(QPainter &painter, const QRectF &dest, const QImage &image
         auto lease = QvImage::reserveResources(4LL * width * height, false);
         if (!lease)
             return false;
-        QImage larger(width, height, QImage::Format_ARGB32_Premultiplied);
+        QImage larger(width, height, format);
         if (larger.isNull())
             return false;
         output = std::move(larger);
@@ -84,7 +89,7 @@ bool drawFilteredTile(QPainter &painter, const QRectF &dest, const QImage &image
         const int top = job.bounds.height() * int(i) / stripes;
         const int end = job.bounds.height() * int(i + 1) / stripes;
         QImage rows(job.data + top * job.stride, job.bounds.width(), end - top, job.stride,
-                    QImage::Format_ARGB32_Premultiplied);
+                    job.image.format());
         rows.fill(Qt::transparent);
         QPainter p(&rows);
         p.setCompositionMode(QPainter::CompositionMode_Source);
@@ -407,12 +412,19 @@ bool QVGraphicsImageItem::setVectorImage(const Qv::VectorImageData &image)
 
 void QVGraphicsImageItem::setVectorInteractionActive(const bool active)
 {
+    // An initial fit or layout can finish with an exact tile already
+    // published. Give that viewport the same idle prefetch opportunity.
+    const bool settled =
+            vectorInteractionActive && !active && displayWidget && !vectorTiles.isEmpty();
     vectorInteractionActive = active;
-    if (!active) {
+    if (!active
+        && (QvImage::underMemoryPressure()
+            || std::none_of(vectorTiles.cbegin(), vectorTiles.cend(),
+                            [](const auto &tile) { return tile.speculative; }))) {
         filteredTile = { };
         filterResources.reset();
     }
-    if (!active && deferredVectorRefinement) {
+    if (settled || (!active && deferredVectorRefinement)) {
         deferredVectorRefinement = false;
         update();
     }
@@ -470,7 +482,7 @@ int QVGraphicsImageItem::matchingVectorTile(const QRectF &sourceRect, const qrea
     // triggered it. Both still have to match the exact device density.
     for (int index = int(vectorTiles.size()) - 1; index >= 0; --index) {
         const VectorTile &tile = vectorTiles.at(index);
-        if (tile.outputSpace == displayColorSpace && !tile.outputImage.isNull()
+        if (!tile.speculative && tile.outputSpace == displayColorSpace && !tile.outputImage.isNull()
             && scaleEquivalent(tile.deviceScaleX, deviceScaleX)
             && scaleEquivalent(tile.deviceScaleY, deviceScaleY)
             && tile.sourceRect
@@ -484,13 +496,18 @@ int QVGraphicsImageItem::matchingVectorTile(const QRectF &sourceRect, const qrea
 }
 
 int QVGraphicsImageItem::bestReusableVectorTile(const QRectF &sourceRect, const qreal deviceScaleX,
-                                                const qreal deviceScaleY) const
+                                                const qreal deviceScaleY, bool allowPrefetch) const
 {
     int bestIndex = -1;
     qreal bestScore = 0.0;
     bool bestHasFullDensityCoverage = false;
     for (int index = 0; index < vectorTiles.size(); ++index) {
         const VectorTile &tile = vectorTiles.at(index);
+        if (tile.speculative
+            && (!allowPrefetch
+                || (tile.compositedBackground.isValid()
+                    && QBrush(tile.compositedBackground) != vectorBackgroundBrush)))
+            continue;
         if (tile.outputSpace != displayColorSpace || tile.outputImage.isNull())
             continue;
         const QRectF overlap = tile.sourceRect.intersected(sourceRect);
@@ -501,7 +518,7 @@ int QVGraphicsImageItem::bestReusableVectorTile(const QRectF &sourceRect, const 
         const bool hasFullDensityCoverage = tile.sourceRect.contains(sourceRect)
                 && tile.outputImage.width() / tile.sourceRect.width() >= deviceScaleX
                 && tile.outputImage.height() / tile.sourceRect.height() >= deviceScaleY;
-        if (bestHasFullDensityCoverage && !hasFullDensityCoverage)
+        if ((tile.speculative || bestHasFullDensityCoverage) && !hasFullDensityCoverage)
             continue;
         const qreal overlapArea = overlap.width() * overlap.height();
         const qreal scalePenalty = 1.0 + qAbs(std::log(deviceScaleX / tile.deviceScaleX))
@@ -538,7 +555,8 @@ void QVGraphicsImageItem::retainVectorTile(VectorTile tile) const
 
 bool QVGraphicsImageItem::sameAsyncRequest(const AsyncTileRequest &lhs, const AsyncTileRequest &rhs)
 {
-    return lhs.generation == rhs.generation && lhs.targetColorSpace == rhs.targetColorSpace
+    return lhs.speculative == rhs.speculative && lhs.generation == rhs.generation
+            && lhs.targetColorSpace == rhs.targetColorSpace
             && lhs.solidBackground == rhs.solidBackground && lhs.pixelSize == rhs.pixelSize
             && scaleEquivalent(lhs.deviceScaleX, rhs.deviceScaleX)
             && scaleEquivalent(lhs.deviceScaleY, rhs.deviceScaleY) && lhs.svgFrame == rhs.svgFrame
@@ -619,7 +637,8 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
     // running worker. Queued requests never pin a tile.
     VectorTile previous;
     if (vectorInteractionActive && request.pdfDocument && !request.grid && !vectorTiles.isEmpty()
-        && !vectorTiles.constLast().grid && !QvImage::underMemoryPressure()) {
+        && !vectorTiles.constLast().grid && !vectorTiles.constLast().speculative
+        && !QvImage::underMemoryPressure()) {
         previous = vectorTiles.constLast();
         previous.compositedImage = { };
         previous.texture.reset();
@@ -634,7 +653,11 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
                 result.tile.sourceRect = request.sourceRect;
                 result.tile.grid = request.grid;
                 auto resources = QvImage::reserveResources(
-                        ImageDecoding::estimate(request.pixelSize, 24, 64).bytes, true);
+                        ImageDecoding::estimate(request.pixelSize, 24, 64).bytes,
+                        !request.speculative);
+                if (request.speculative && !resources)
+                    return result;
+                result.tile.speculative = request.speculative;
                 result.tile.deviceScaleX = request.deviceScaleX;
                 result.tile.deviceScaleY = request.deviceScaleY;
 
@@ -761,17 +784,43 @@ void QVGraphicsImageItem::startAsyncVectorTile(AsyncTileRequest request)
                         QPainter painter(&composited);
                         painter.drawImage(QPoint(), result.tile.outputImage);
                         painter.end();
-                        result.tile.compositedImage = std::move(composited);
+                        // Only the speculative entry is background-specific.
+                        // The separate exact tile retains its alpha pixels.
+                        if (request.speculative) {
+                            result.tile.outputImage = std::move(composited);
+                            result.tile.isOpaque = true;
+                        } else {
+                            result.tile.compositedImage = std::move(composited);
+                        }
                         result.tile.compositedBackground = request.solidBackground;
                     }
                 }
                 if (resources && !result.tile.outputImage.isNull()) {
                     resources->resize(quint64(result.tile.retainedBytes()));
                     result.tile.resources = std::move(resources);
-                    if (!request.grid)
+                    // A dense pinch tile is sampled on every tick. Avoid
+                    // synchronizing the GUI with a GPU readback each time.
+                    if (!request.grid && !request.speculative)
                         result.tile.texture = QVCocoaFunctions::VectorTexture::create(
-                                result.tile.isOpaque ? result.tile.outputImage
-                                                     : result.tile.compositedImage);
+                                result.tile.isOpaque || result.tile.compositedImage.isNull()
+                                        ? result.tile.outputImage
+                                        : result.tile.compositedImage);
+                }
+                // Fault in the first zoom's destination off the GUI thread.
+                // A failed reservation leaves the on-demand fallback intact.
+                if (request.speculative && !request.scratchSize.isEmpty()
+                    && !result.tile.outputImage.isNull()) {
+                    const auto bytes = ImageDecoding::estimate(request.scratchSize, 4, 64).bytes;
+                    if (bytes <= 24 * 1024 * 1024) {
+                        if (auto lease = QvImage::reserveResources(bytes, false)) {
+                            result.scratch =
+                                    QImage(request.scratchSize, result.tile.outputImage.format());
+                            if (!result.scratch.isNull()) {
+                                result.scratch.fill(Qt::transparent);
+                                result.scratchResources = std::move(lease);
+                            }
+                        }
+                    }
                 }
                 return result;
             },
@@ -789,8 +838,27 @@ void QVGraphicsImageItem::asyncVectorTileFinished(const AsyncTileResult &result)
     // every result to the next pinch step. Retain intermediate coverage only
     // while zooming the same source. Idle refinement still requires its scale.
     const bool refining = vectorInteractionActive && deferredVectorRefinement;
-    if ((!supersededScale || refining) && result.generation == vectorSourceGeneration
-        && result.tile.outputSpace == displayColorSpace && !result.tile.outputImage.isNull()) {
+    if (result.tile.speculative) {
+        // An opportunistic result must never evict the visible exact tile,
+        // delay its invalidation or schedule a redundant viewport repaint.
+        if (!pendingAsyncRequest && result.generation == vectorSourceGeneration
+            && result.tile.outputSpace == displayColorSpace && !result.tile.outputImage.isNull()
+            && !QvImage::underMemoryPressure() && !vectorTiles.isEmpty()
+            && std::max_element(vectorTiles.cbegin(), vectorTiles.cend(),
+                                [](const auto &a, const auto &b) {
+                                    return a.lastUse < b.lastUse;
+                                })->retainedBytes()
+                            + result.tile.retainedBytes()
+                    <= MaxMultipleVectorTileBytes) {
+            retainVectorTile(result.tile);
+            if (!result.scratch.isNull()) {
+                filteredTile = result.scratch;
+                filterResources = result.scratchResources;
+            }
+        }
+    } else if ((!supersededScale || refining) && result.generation == vectorSourceGeneration
+               && result.tile.outputSpace == displayColorSpace
+               && !result.tile.outputImage.isNull()) {
         // Retain both transient interaction tiles and the exact tile requested
         // after the gesture becomes idle.  Vector parsing/rasterization never
         // needs to fall back to the GUI thread.
@@ -990,7 +1058,7 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
     const auto tileRequest = [&]() {
         const auto current = std::find_if(
                 vectorTiles.crbegin(), vectorTiles.crend(), [&](const VectorTile &tile) {
-                    return scaleEquivalent(tile.deviceScaleX, deviceScaleX)
+                    return !tile.speculative && scaleEquivalent(tile.deviceScaleX, deviceScaleX)
                             && scaleEquivalent(tile.deviceScaleY, deviceScaleY);
                 });
         // A pinch can reverse before the next worker tile arrives. Protect
@@ -998,8 +1066,8 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
         const bool panning = vectorInteractionActive && current != vectorTiles.crend();
         const bool pinch =
                 vectorInteractionActive && useVectorPixelGrid && !panning && !vectorTiles.isEmpty();
-        const int overscanPixels = panning || pinch ? VectorTileInteractionOverscanPixels
-                                                    : VectorTilePanOverscanPixels;
+        const int overscanPixels = panning || pinch || widget ? VectorTileInteractionOverscanPixels
+                                                              : VectorTilePanOverscanPixels;
         const qreal overscanX = overscanPixels / deviceScaleX;
         const qreal overscanY = overscanPixels / deviceScaleY;
         // Bias the existing margin towards the newly exposed side. The
@@ -1037,7 +1105,10 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
     };
     const auto retainedTileCoversRequest = [this](const AsyncTileRequest &request) {
         for (const VectorTile &tile : vectorTiles) {
-            if (scaleEquivalent(tile.deviceScaleX, request.deviceScaleX)
+            if (tile.speculative == request.speculative
+                && (!tile.speculative || !tile.compositedBackground.isValid()
+                    || tile.compositedBackground == request.solidBackground)
+                && scaleEquivalent(tile.deviceScaleX, request.deviceScaleX)
                 && scaleEquivalent(tile.deviceScaleY, request.deviceScaleY)
                 && tile.sourceRect.adjusted(-1e-9, -1e-9, 1e-9, 1e-9)
                            .contains(request.sourceRect)) {
@@ -1078,24 +1149,60 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
         }
     }
     const bool cacheHit = tileIndex >= 0;
+    // Prepare one denser tile for a pinch around the current viewport.
+    // Limit work to a static document and the same two-entry raster budget.
+    // The exact-density pan tile takes priority at every idle transition.
+    if (cacheHit && widget && displayWidget == widget && useVectorPixelGrid
+        && !vectorInteractionActive && !activeAsyncRequest && !pendingAsyncRequest
+        && (!isSvg || !svgRenderer->animated()) && !QvImage::underMemoryPressure()
+        && !qEnvironmentVariableIsSet("FOVELLE_DISABLE_VECTOR_PREFETCH")) {
+        const auto area =
+                sourceRect.adjusted(-64 * paddingX, -64 * paddingY, 64 * paddingX, 64 * paddingY)
+                        .intersected(boundingRect());
+        const qreal w = area.width() * deviceScaleX, h = area.height() * deviceScaleY;
+        const qreal factor = std::min({ VectorPrefetchRatio, 8192. / w, 8192. / h,
+                                        std::sqrt(12. * 1024 * 1024 / (w * h)) });
+        if (factor >= 1.2 && w * h >= 1024 * 1024) {
+            const QSize size(qFloor(w * factor), qFloor(h * factor));
+            auto next = makeRequest(area, size);
+            next.speculative = true;
+            const QSize screen = widget->size() * widget->devicePixelRatioF();
+            if (filteredTile.width() < screen.width() || filteredTile.height() < screen.height())
+                next.scratchSize = screen;
+            next.deviceScaleX = size.width() / area.width();
+            next.deviceScaleY = size.height() / area.height();
+            const auto cost = qint64(size.width()) * size.height() * 4;
+            if (!retainedTileCoversRequest(next)
+                && cost + vectorTiles.at(tileIndex).retainedBytes() <= MaxMultipleVectorTileBytes) {
+                vectorTiles[tileIndex].lastUse = ++vectorTileUseSerial;
+                requestAsyncVectorTile(next);
+            }
+        }
+    }
     bool reusedVectorTile = false;
     if (tileIndex < 0) {
-        tileIndex = bestReusableVectorTile(sourceRect, deviceScaleX, deviceScaleY);
+        const bool allowPrefetch = vectorInteractionActive && useVectorPixelGrid && widget
+                && painter->opacity() == 1.0
+                && painter->compositionMode() == QPainter::CompositionMode_SourceOver;
+        tileIndex = bestReusableVectorTile(sourceRect, deviceScaleX, deviceScaleY, allowPrefetch);
         reusedVectorTile = tileIndex >= 0;
         // During a pinch a slightly denser tile can serve several adjacent
         // scales. Always return to the exact sampling grid after the gesture.
         const bool pinch = vectorInteractionActive && reusedVectorTile && useVectorPixelGrid;
         if (pinch && !scaleEquivalent(vectorTiles.at(tileIndex).deviceScaleX, deviceScaleX))
             deferredVectorRefinement = true;
-        const auto covers = [&](const QRectF &area, const QSize &pixels) {
+        const auto covers = [&](const QRectF &area, const QSize &pixels,
+                                qreal maxRatio = VectorMaxReuseRatio) {
             const auto ratioX = pixels.width() / area.width() / deviceScaleX;
             const auto ratioY = pixels.height() / area.height() / deviceScaleY;
-            return area.contains(sourceRect) && ratioX >= 1 && ratioY >= 1
-                    && ratioX <= VectorMaxReuseRatio && ratioY <= VectorMaxReuseRatio;
+            return area.contains(sourceRect) && ratioX >= 1 && ratioY >= 1 && ratioX <= maxRatio
+                    && ratioY <= maxRatio;
         };
         if (pinch
             && covers(vectorTiles.at(tileIndex).sourceRect,
-                      vectorTiles.at(tileIndex).outputImage.size())) {
+                      vectorTiles.at(tileIndex).outputImage.size(),
+                      vectorTiles.at(tileIndex).speculative ? VectorPrefetchRatio
+                                                            : VectorMaxReuseRatio)) {
             deferredVectorRefinement = true;
         } else if (pinch && activeAsyncRequest
                    && activeAsyncRequest->generation == vectorSourceGeneration
@@ -1161,9 +1268,15 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
                                                deviceScaleY);
     const QRectF coverage = copyDevicePixels ? alignedSource : drawnSourceRect;
     // A constant background can be composited before filtering. Keep the
-    // precomposited image inside the page so its padded pixels stay clear.
+    // exact grid's subpixel padding only when it reproduces the widget's
+    // own solid background. Other targets must preserve transparent edges.
     const bool hasCompositedBackground = useVectorPixelGrid && !tile.compositedImage.isNull()
-            && tile.compositedBackground == solidBackground && boundingRect().contains(coverage);
+            && tile.compositedBackground == solidBackground
+            && (boundingRect().contains(coverage)
+                || (copyDevicePixels && widget && displayWidget == widget
+                    && boundingRect()
+                               .adjusted(-paddingX, -paddingY, paddingX, paddingY)
+                               .contains(coverage)));
     const bool replaceCoveredPixels = (tile.isOpaque || hasCompositedBackground)
             && painter->opacity() == 1.0
             && painter->compositionMode() == QPainter::CompositionMode_SourceOver;
@@ -1216,10 +1329,13 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
             } else {
                 const auto dest = deviceTransform.mapRect(drawnSourceRect);
                 const bool sampled = vectorInteractionActive && !nearestSampling
-                        && replaceCoveredPixels && tile.texture
-                        && tile.texture->draw(*painter, dest, tilePixelRect);
+                        && (replaceCoveredPixels
+                            || (tile.compositedImage.isNull() && !tile.isOpaque
+                                && painter->compositionMode()
+                                        == QPainter::CompositionMode_SourceOver))
+                        && tile.texture && tile.texture->draw(*painter, dest, tilePixelRect);
                 if (!sampled
-                    && (!vectorInteractionActive || !isPdf || nearestSampling
+                    && (!vectorInteractionActive || nearestSampling
                         || !drawFilteredTile(*painter, dest, pixels, tilePixelRect, filteredTile,
                                              filterResources)))
                     painter->drawImage(dest, pixels, tilePixelRect);
@@ -1241,6 +1357,7 @@ void QVGraphicsImageItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
                                 cacheHit                   ? QStringLiteral("hit")
                                         : reusedVectorTile ? QStringLiteral("reused")
                                                            : QStringLiteral("miss"))
+                << "prefetch=" << tile.speculative << "texture=" << bool(tile.texture)
                 << "sampling="
                 << (nearestSampling ? QStringLiteral("nearest") : QStringLiteral("smooth"))
                 << "opaque_copy=" << (copyDevicePixels && replaceCoveredPixels)

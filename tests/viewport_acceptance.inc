@@ -518,6 +518,32 @@ void GraphicsViewTests::testLargeSDRSurfaces()
         renderer.render(viewport.size(), corners, 1.);
         QCOMPARE(state().submittedImageBounds, corners.boundingRect());
     };
+    if (!qEnvironmentVariableIsSet("FOVELLE_DISABLE_SDR_OVERVIEW")
+        && !QvImage::underMemoryPressure()) {
+        QImage source(8193, 8192, QImage::Format_RGB32);
+        source.setColorSpace(QColorSpace::SRgb);
+        source.fill(Qt::green);
+        QPainter marks(&source);
+        marks.fillRect(QRect(4080, 16, 64, 8010), Qt::red);
+        marks.end();
+        const auto graph = QVCocoaFunctions::createSDRImage(source, false);
+        QVERIFY(graph);
+        QCOMPARE(QVCocoaFunctions::copySDRImage(graph), source);
+        QVERIFY(renderer.setSDRImage(graph));
+        renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Bilinear);
+        draw(1920, 1920);
+        QVERIFY(state().usesSDROverview);
+        QCOMPARE(state().sdrOverviewSize, QSize(2731, 2730));
+        draw(1920, 2731);
+        QVERIFY(!state().usesSDROverview);
+        draw(2732, 1920);
+        QVERIFY(!state().usesSDROverview);
+        draw(1920, 1920);
+        QVERIFY(state().usesSDROverview);
+        renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Disabled);
+        draw(1920, 1920);
+        QVERIFY(!state().usesSDROverview);
+    }
     // The middle tile includes all 8160 core pixels and both sampling
     // borders. Check partial rows and columns, row padding and colour.
     for (auto format : { QImage::Format_RGB32, QImage::Format_ARGB32_Premultiplied }) {

@@ -1164,6 +1164,8 @@ public:
 
     ~NativeSDRImage() override
     {
+        if (overview)
+            CFRelease(overview);
         for (const Tile &tile : std::as_const(tiles)) {
             [tile.image release];
             if (tile.layerImage)
@@ -1183,6 +1185,7 @@ public:
     bool isHDR() const override { return false; }
     const QVector<Tile> &sourceTiles() const override { return tiles; }
     CIImage *fullSingleCIImage() const override { return fullSingleImage; }
+    IOSurfaceRef overviewSurface() const override { return overview; }
     quint64 materializedBytes() const override { return materializedByteCount; }
     quint64 retainedBytes() const override
     {
@@ -1653,6 +1656,28 @@ private:
                 return;
             }
         }
+        // One immutable, seam-free level for deep minification. Keep the
+        // original providers for close inspection, nearest mode and export.
+        const auto pixels = qint64(source.width()) * source.height();
+        if (pixels >= 64LL * 1024 * 1024 && !sourceHasAlpha && space
+            && backingImage.format() == QImage::Format_RGB32 && !QvImage::underMemoryPressure()
+            && !QvAsync::isCanceled()
+            && !qEnvironmentVariableIsSet("FOVELLE_DISABLE_SDR_OVERVIEW")) {
+            int factor = 3;
+            while (source.width() / factor > 12288 || source.height() / factor > 12288
+                   || pixels / factor / factor > 96LL * 1024 * 1024)
+                ++factor;
+            const QSize size(source.width() / factor, source.height() / factor);
+            if (!size.isEmpty()) {
+                overview = copyBGRASurface(backingImage, source, space, size);
+                if (overview && !canSampleWideSurface(overview)) {
+                    CFRelease(overview);
+                    overview = nullptr;
+                }
+                if (overview)
+                    retainedBytes += IOSurfaceGetAllocSize(overview);
+            }
+        }
         materializedByteCount = retainedBytes;
         backingImage = { };
     }
@@ -1660,6 +1685,7 @@ private:
     CGImageRef materializedImage{ nullptr };
     QImage backingImage;
     QVector<QImage> compactTiles;
+    IOSurfaceRef overview = nullptr;
     quint64 materializedByteCount{ 0 };
     CIImage *fullSingleImage{ nil };
     QVector<Tile> tiles;

@@ -111,6 +111,27 @@ static int texture()
             CHECK(delta <= 6);
         }
     }
+    // Compare partially transparent samples over a non-black destination.
+    QImage alpha(image.size(), QImage::Format_ARGB32_Premultiplied);
+    alpha.fill(Qt::transparent);
+    QPainter ap(&alpha);
+    ap.setOpacity(.5);
+    ap.drawImage(0, 0, image);
+    ap.end();
+    const auto blend = QVCocoaFunctions::VectorTexture::create(alpha);
+    CHECK(blend);
+    gp.fillRect(dest, Qt::yellow);
+    cp.fillRect(dest, Qt::yellow);
+    const QRectF source(40.25, 32.75, 2780, 2048);
+    CHECK(blend->draw(gp, dest, source));
+    cp.drawImage(dest, alpha, source);
+    for (int y = 0; y < gpu.height(); y += 11)
+        for (int x = 0; x < gpu.width(); x += 13) {
+            const QRgb a = gpu.pixel(x, y), b = cpu.pixel(x, y);
+            CHECK(std::max({ abs(qRed(a) - qRed(b)), abs(qGreen(a) - qGreen(b)),
+                             abs(qBlue(a) - qBlue(b)) })
+                  <= 6);
+        }
     for (int i = 0; i < 2; ++i) {
         auto &t = times[i];
         std::sort(t.begin(), t.end());

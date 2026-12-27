@@ -36,6 +36,7 @@ public:
 
     virtual const QVector<Tile> &sourceTiles() const = 0;
     virtual CIImage *fullSingleCIImage() const = 0;
+    virtual IOSurfaceRef overviewSurface() const { return nullptr; }
     virtual quint64 materializedBytes() const = 0;
 };
 

@@ -570,6 +570,51 @@ void ImageLoaderTests::testSvgPanOpaqueTile()
 void ImageLoaderTests::testVectorZoomReuse()
 {
     QTemporaryDir directory;
+    // A real viewport supplies the physical pixel grid. The idle speculative
+    // tile must serve a reversing pinch without replacing the exact pan tile.
+    if (!qEnvironmentVariableIsSet("FOVELLE_DISABLE_VECTOR_PREFETCH")
+        && !QvImage::underMemoryPressure()) {
+        for (bool eps : { false, true }) {
+            QWidget target;
+            const qreal dpr = target.devicePixelRatioF();
+            target.resize(qRound(1536 / dpr), qRound(900 / dpr));
+            QVGraphicsImageItem item;
+            QVERIFY(item.setVectorImage(performanceVectorFixture(directory, eps)));
+            QImage canvas(1536, 900, QImage::Format_RGB32);
+            const auto draw = [&](qreal scale) {
+                QPainter painter(&canvas);
+                painter.translate(768, 450);
+                painter.scale(scale, scale);
+                painter.translate(-1200, -800);
+                QStyleOptionGraphicsItem option;
+                option.exposedRect = painter.transform().inverted().mapRect(QRectF(canvas.rect()));
+                item.paint(&painter, &option, &target);
+            };
+            draw(1.);
+            QTRY_COMPARE_WITH_TIMEOUT(item.vectorTileGenerationCount(), quint64(1), 5000);
+            draw(1.);
+            QCOMPARE(item.vectorRequestDepth(), 1);
+            QTRY_COMPARE_WITH_TIMEOUT(item.vectorRequestDepth(), 0, 5000);
+            QVERIFY(item.vectorRetainedRasterBytes() <= 96 * 1024 * 1024);
+            item.setVectorInteractionActive(true);
+            for (qreal scale : { 1.1, 1.6, 1.25, 1. }) {
+                draw(scale);
+                QCOMPARE(item.vectorRequestDepth(), 0);
+                const auto density =
+                        item.lastVectorRasterSize().width() / item.lastVectorSourceRect().width();
+                QVERIFY(density + 1e-8 >= scale);
+                if (scale == 1.)
+                    QVERIFY(qAbs(density - 1.) < 1e-8);
+            }
+            item.setVectorInteractionActive(false);
+            draw(1.25);
+            QTRY_COMPARE_WITH_TIMEOUT(item.vectorTileGenerationCount(), quint64(2), 5000);
+            draw(1.25);
+            QVERIFY(qAbs(item.lastVectorRasterSize().width() / item.lastVectorSourceRect().width()
+                         - 1.25)
+                    < 1e-8);
+        }
+    }
     // Compare a large, fractionally scaled PDF tile with the serial painter
     // before allowing the event loop to publish a different worker tile.
     {

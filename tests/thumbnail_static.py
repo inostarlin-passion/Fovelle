@@ -16,18 +16,16 @@ class ThumbnailWiring(unittest.TestCase):
         self.assertIn("[navigationOverlayLayer addSublayer:thumbnailLayer]", cocoa)
         self.assertIn("setThumbnailOpacity", cocoa)
 
-    def test_preview_caches_use_separate_64_mib_limits(self):
+    def test_preview_caches_use_separate_128_mib_limits(self):
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
         header = (ROOT / "src/qvthumbnailstrip.h").read_text()
+        self.assertRegex(header, r"PreviewCacheBytes\s*=\s*128\s*\*\s*1024\s*\*\s*1024\s*;")
         with self.subTest(cache="folder"):
-            self.assertRegex(strip, r"PreviewCacheBytes\s*=\s*64\s*\*\s*1024\s*\*\s*1024\s*;")
-            self.assertRegex(strip, r"QCache<QString, Preview> entries\s*\{\s*PreviewCacheBytes\s*\}")
+            self.assertRegex(strip, r"QCache<QString, Preview> entries\s*"
+                                    r"\{\s*QVThumbnailStrip::PreviewCacheBytes\s*\}")
         with self.subTest(cache="frames"):
-            self.assertRegex(
-                header,
-                r"QCache<QPair<int, QSize>, CachedFramePreview> framePreviews\s*"
-                r"\{\s*64\s*\*\s*1024\s*\*\s*1024\s*\}",
-            )
+            self.assertRegex(header, r"QCache<QPair<int, QSize>, CachedFramePreview> framePreviews\s*"
+                                     r"\{\s*PreviewCacheBytes\s*\}")
 
     def test_background_budget_and_versioned_activation(self):
         strip = (ROOT / "src/qvthumbnailstrip.cpp").read_text()
