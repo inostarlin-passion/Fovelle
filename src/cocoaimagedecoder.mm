@@ -1105,6 +1105,8 @@ public:
                                       : 0;
         buildFullSingleImage();
         buildTiles();
+        if (image)
+            buildOverviews(CGImageGetColorSpace(image));
         // `fullSingleImage` and every tile retain exactly the providers they
         // need. Drop this extra whole-image ownership before interaction; the
         // loader still owns its decode long enough to build the bounded Qt
@@ -1164,8 +1166,8 @@ public:
 
     ~NativeSDRImage() override
     {
-        if (overview)
-            CFRelease(overview);
+        for (const auto &level : std::as_const(overviews))
+            CFRelease(level.surface);
         for (const Tile &tile : std::as_const(tiles)) {
             [tile.image release];
             if (tile.layerImage)
@@ -1185,7 +1187,7 @@ public:
     bool isHDR() const override { return false; }
     const QVector<Tile> &sourceTiles() const override { return tiles; }
     CIImage *fullSingleCIImage() const override { return fullSingleImage; }
-    IOSurfaceRef overviewSurface() const override { return overview; }
+    const QVector<Overview> &overviewLevels() const override { return overviews; }
     quint64 materializedBytes() const override { return materializedByteCount; }
     quint64 retainedBytes() const override
     {
@@ -1451,6 +1453,40 @@ private:
             fullSingleImage = [[CIImage imageWithCGImage:materializedImage] retain];
     }
 
+    static constexpr qint64 OverviewMinimumPixels = 24LL * 1024 * 1024;
+
+    bool supportsOpaqueSurfaces(CGColorSpaceRef space) const
+    {
+        return qint64(sourceSize.width()) * sourceSize.height() >= OverviewMinimumPixels
+                && !sourceHasAlpha && imageMetadata.bitsPerComponent == 8 && space
+                && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB
+                && !CGColorSpaceUsesExtendedRange(space) && !CGColorSpaceIsHDR(space);
+    }
+
+    // Give the display and the authoritative CGImage a single, bounded
+    // provider. Keeping a cropped CGImage can pin its entire source stride
+    // and forces Core Animation to prepare the pixels on the UI thread.
+    static CGImageRef copySurfaceProvider(CGImageRef crop, QSize size, IOSurfaceRef &surface)
+    {
+        if (!crop)
+            return nullptr;
+        auto buffer = copyBGRASurface(crop, size);
+        if (!buffer)
+            return nullptr;
+        const QImage pixels(
+                static_cast<const uchar *>(IOSurfaceGetBaseAddress(buffer)), size.width(),
+                size.height(), IOSurfaceGetBytesPerRow(buffer), QImage::Format_RGB32,
+                [](void *p) { CFRelease(p); }, buffer);
+        if (pixels.isNull()) {
+            CFRelease(buffer);
+            return nullptr;
+        }
+        auto provider = createQImageBand(pixels, 0, size.height(), CGImageGetColorSpace(crop));
+        if (provider)
+            surface = buffer;
+        return provider;
+    }
+
     void buildTiles()
     {
         if (!materializedImage || sourceSize.isEmpty())
@@ -1460,6 +1496,10 @@ private:
         constexpr int SamplingBorder = 2;
         const int width = sourceSize.width();
         const int height = sourceSize.height();
+        const bool compact =
+                !fullSingleImage && supportsOpaqueSurfaces(CGImageGetColorSpace(materializedImage));
+        bool allCompact = compact;
+        quint64 surfaceBytes = 0;
         for (int coreY = 0; coreY < height; coreY += tileSize) {
             for (int coreX = 0; coreX < width; coreX += tileSize) {
                 const QRect core(coreX, coreY, std::min(tileSize, width - coreX),
@@ -1474,11 +1514,26 @@ private:
                 CGImageRef tileCGImage = CGImageCreateWithImageInRect(
                         materializedImage,
                         CGRectMake(data.x(), data.y(), data.width(), data.height()));
+                IOSurfaceRef surface = nullptr;
+                if (compact && !QvImage::underMemoryPressure() && !QvAsync::isCanceled()) {
+                    if (auto provider = copySurfaceProvider(tileCGImage, data.size(), surface)) {
+                        CGImageRelease(tileCGImage);
+                        tileCGImage = provider;
+                    }
+                }
+                const auto count = tiles.size();
                 appendTile(tileCGImage, data, core);
+                if (surface && tiles.size() > count) {
+                    tiles.last().surface = surface;
+                    surfaceBytes += IOSurfaceGetAllocSize(surface);
+                } else {
+                    allCompact = false;
+                }
                 if (tileCGImage)
                     CGImageRelease(tileCGImage);
             }
         }
+        materializedByteCount = surfaceBytes + (allCompact ? 0 : materializedByteCount);
     }
 
     void buildQImageTiles()
@@ -1546,6 +1601,12 @@ private:
                     CGImageRelease(tileCGImage);
             }
             CGImageRelease(bandImage);
+        }
+        if (displayable && !sourceHasAlpha && qint64(width) * height >= OverviewMinimumPixels) {
+            if (auto space = colorSpaceForQImage(backingImage)) {
+                buildOverviews(space);
+                CGColorSpaceRelease(space);
+            }
         }
     }
 
@@ -1656,36 +1717,91 @@ private:
                 return;
             }
         }
-        // One immutable, seam-free level for deep minification. Keep the
-        // original providers for close inspection, nearest mode and export.
-        const auto pixels = qint64(source.width()) * source.height();
-        if (pixels >= 64LL * 1024 * 1024 && !sourceHasAlpha && space
-            && backingImage.format() == QImage::Format_RGB32 && !QvImage::underMemoryPressure()
-            && !QvAsync::isCanceled()
-            && !qEnvironmentVariableIsSet("FOVELLE_DISABLE_SDR_OVERVIEW")) {
-            int factor = 3;
-            while (source.width() / factor > 12288 || source.height() / factor > 12288
-                   || pixels / factor / factor > 96LL * 1024 * 1024)
-                ++factor;
-            const QSize size(source.width() / factor, source.height() / factor);
-            if (!size.isEmpty()) {
-                overview = copyBGRASurface(backingImage, source, space, size);
-                if (overview && !canSampleWideSurface(overview)) {
-                    CFRelease(overview);
-                    overview = nullptr;
-                }
-                if (overview)
-                    retainedBytes += IOSurfaceGetAllocSize(overview);
+        materializedByteCount = retainedBytes;
+        buildOverviews(space);
+        backingImage = { };
+    }
+
+    // Construct immutable display resources while the decoder still owns
+    // the contiguous source. Neither panning nor zooming schedules pixel work.
+    void buildOverviews(CGColorSpaceRef space)
+    {
+        const qint64 pixels = qint64(sourceSize.width()) * sourceSize.height();
+        if (tiles.isEmpty() || !supportsOpaqueSurfaces(space)
+            || (!materializedImage && backingImage.format() != QImage::Format_RGB32)
+            || qEnvironmentVariableIsSet("FOVELLE_DISABLE_SDR_OVERVIEW"))
+            return;
+
+        // Keep the former largest-surface limits for very large providers.
+        // Bound the whole chain, including row padding, and stop at desktop
+        // thumbnail sizes. Partial chains remain usable after a failed import.
+        constexpr quint64 budget = 448ULL * 1024 * 1024;
+        quint64 remaining = budget;
+        int factor = 2;
+        while (sourceSize.width() / factor > 12288 || sourceSize.height() / factor > 12288
+               || pixels / factor / factor > 96LL * 1024 * 1024)
+            ++factor;
+        QSize size(sourceSize.width() / factor, sourceSize.height() / factor);
+        // Keep a 4K level when the two adjacent reductions both miss
+        // that display size by at least 20%. Preserve the original grid
+        // below it, so a 1:4 view can still select exactly 1:4.
+        QSize deferred;
+        while (!size.isEmpty() && std::max(size.width(), size.height()) >= 1024
+               && overviews.size() < 4 && !QvImage::underMemoryPressure()
+               && !QvAsync::isCanceled()) {
+            if (quint64(size.width()) * size.height() * 4 > remaining) {
+                size = QSize(size.width() / 2, size.height() / 2);
+                deferred = { };
+                continue;
+            }
+            IOSurfaceRef surface = nullptr;
+            if (overviews.isEmpty()) {
+                surface = materializedImage
+                        ? copyBGRASurface(materializedImage, size)
+                        : copyBGRASurface(backingImage, backingImage.rect(), space, size);
+            } else {
+                const auto &previous = overviews.constLast();
+                if (IOSurfaceLock(previous.surface, kIOSurfaceLockReadOnly, nullptr)
+                    != kIOReturnSuccess)
+                    break;
+                const QImage view(
+                        static_cast<const uchar *>(IOSurfaceGetBaseAddress(previous.surface)),
+                        previous.size.width(), previous.size.height(),
+                        IOSurfaceGetBytesPerRow(previous.surface), QImage::Format_RGB32);
+                surface = copyBGRASurface(view, view.rect(), space, size);
+                IOSurfaceUnlock(previous.surface, kIOSurfaceLockReadOnly, nullptr);
+            }
+            if (!surface)
+                break;
+            const auto bytes = IOSurfaceGetAllocSize(surface);
+            if (bytes > remaining || !canSampleWideSurface(surface)) {
+                CFRelease(surface);
+                break;
+            }
+            overviews.append({ size, surface });
+            remaining -= bytes;
+            materializedByteCount += bytes;
+            if (!deferred.isEmpty()) {
+                size = deferred;
+                deferred = { };
+                continue;
+            }
+            const int edge = std::max(size.width(), size.height());
+            const QSize half(size.width() / 2, size.height() / 2);
+            constexpr int displayEdge = 4096;
+            if (4 * edge >= 5 * displayEdge && 5 * edge <= 8 * displayEdge) {
+                deferred = half;
+                size = size.scaled(displayEdge, displayEdge, Qt::KeepAspectRatio);
+            } else {
+                size = half;
             }
         }
-        materializedByteCount = retainedBytes;
-        backingImage = { };
     }
 
     CGImageRef materializedImage{ nullptr };
     QImage backingImage;
     QVector<QImage> compactTiles;
-    IOSurfaceRef overview = nullptr;
+    QVector<Overview> overviews;
     quint64 materializedByteCount{ 0 };
     CIImage *fullSingleImage{ nil };
     QVector<Tile> tiles;

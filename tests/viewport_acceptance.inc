@@ -533,16 +533,100 @@ void GraphicsViewTests::testLargeSDRSurfaces()
         renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Bilinear);
         draw(1920, 1920);
         QVERIFY(state().usesSDROverview);
-        QCOMPARE(state().sdrOverviewSize, QSize(2731, 2730));
-        draw(1920, 2731);
+        QCOMPARE(state().sdrOverviewSize, QSize(2048, 2048));
+        QCOMPARE(state().sdrActiveTileCount, 0);
+        draw(2048, 2048);
+        QCOMPARE(state().sdrOverviewSize, QSize(2048, 2048));
+        draw(2048, 2049);
+        QCOMPARE(state().sdrOverviewSize, QSize(4096, 4096));
+        draw(2048, 2048); // do not oscillate at the boundary
+        QCOMPARE(state().sdrOverviewSize, QSize(4096, 4096));
+        draw(2007, 2007);
+        QCOMPARE(state().sdrOverviewSize, QSize(2048, 2048));
+        draw(2049, 1920);
+        QCOMPARE(state().sdrOverviewSize, QSize(4096, 4096));
+        draw(4097, 1920);
         QVERIFY(!state().usesSDROverview);
-        draw(2732, 1920);
+        QCOMPARE(state().sdrActiveTileCount, 1);
+        draw(1920, 4097);
         QVERIFY(!state().usesSDROverview);
+        draw(1000, 1000);
+        QCOMPARE(state().sdrOverviewSize, QSize(1024, 1024));
         draw(1920, 1920);
         QVERIFY(state().usesSDROverview);
         renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Disabled);
         draw(1920, 1920);
         QVERIFY(!state().usesSDROverview);
+    }
+    // Exercise the ordinary ImageIO provider as well as both QImage paths.
+    if (!QvImage::underMemoryPressure()) {
+        QTemporaryDir folder;
+        const QString path = folder.filePath("pan.jpg");
+        QImage source(6144, 4096, QImage::Format_RGB32);
+        source.fill(Qt::blue);
+        source.setColorSpace(QColorSpace::SRgb);
+        QVERIFY(source.save(path));
+        const auto native = QVCocoaFunctions::readImageWithImageIO(path, 512);
+        QVERIFY(native.sdrImage);
+        const bool enabled = !qEnvironmentVariableIsSet("FOVELLE_DISABLE_SDR_OVERVIEW");
+        for (const auto &graph :
+             { native.sdrImage, QVCocoaFunctions::createSDRImage(source, false) }) {
+            QVERIFY(renderer.setSDRImage(graph));
+            renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Bilinear);
+            draw(1536, 1024);
+            QCOMPARE(state().usesSDROverview, enabled);
+            const auto level = state().sdrOverviewSize;
+            if (enabled)
+                QCOMPARE(level, QSize(1536, 1024));
+            const double scale = viewport.devicePixelRatioF();
+            for (int i = -32; i <= 32; ++i) {
+                const QPointF origin(i * .25, -i * .5);
+                const QPointF x(0, 1536 / scale), y(-1024 / scale, 0);
+                const QPolygonF rotated{ origin, origin + x, origin + x + y, origin + y };
+                renderer.render(viewport.size(), rotated, 1., true);
+                QCOMPARE(state().submittedImageBounds, rotated.boundingRect());
+                QCOMPARE(state().sdrOverviewSize, level);
+            }
+            renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Disabled);
+            draw(1536, 1024);
+            QVERIFY(!state().usesSDROverview);
+            QCOMPARE(state().sdrActiveTileCount, state().sdrTileCount);
+            draw(source.width(), source.height());
+            QVERIFY(!state().usesSDROverview);
+        }
+        QVERIFY(renderer.setSDRImage(QVCocoaFunctions::createSDRImage(source, true)));
+        renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Expensive);
+        draw(1200, 800);
+        QVERIFY(!state().usesSDROverview);
+    }
+    if (!QvImage::underMemoryPressure()) {
+        // Ordinary ImageIO, independent display surfaces, two internal
+        // boundaries, padding and an odd tail. Compare every export pixel.
+        QTemporaryDir folder;
+        const auto path = folder.filePath("tiles.png");
+        QImage source(10241, 2600, QImage::Format_RGB32);
+        source.setColorSpace(QColorSpace::DisplayP3);
+        for (int y = 0; y < source.height(); ++y) {
+            auto row = reinterpret_cast<QRgb *>(source.scanLine(y));
+            for (int x = 0; x < source.width(); ++x)
+                row[x] = qRgb(x & 255, y & 255, (x ^ y) & 255);
+        }
+        QVERIFY(source.save(path));
+        const auto graph = QVCocoaFunctions::readImageWithImageIO(path, 512).sdrImage;
+        QVERIFY(graph);
+        QCOMPARE(QVCocoaFunctions::copySDRImage(graph).convertToFormat(source.format()), source);
+        QVERIFY(renderer.setSDRImage(graph));
+        draw(source.width(), source.height());
+        QCOMPARE(state().sdrSurfaceTileCount, 3);
+        QCOMPARE(state().sdrActiveTileCount, 1);
+        draw(4000, 1000);
+        const bool enabled = !qEnvironmentVariableIsSet("FOVELLE_DISABLE_SDR_OVERVIEW");
+        QCOMPARE(state().usesSDROverview, enabled);
+        if (enabled) {
+            QCOMPARE(state().sdrOverviewSize, QSize(4096, 1040));
+            draw(2560, 650);
+            QCOMPARE(state().sdrOverviewSize, QSize(2560, 650));
+        }
     }
     // The middle tile includes all 8160 core pixels and both sampling
     // borders. Check partial rows and columns, row padding and colour.
@@ -566,6 +650,22 @@ void GraphicsViewTests::testLargeSDRSurfaces()
         draw(2000, 120);
         QCOMPARE(state().sdrTileCount, 3);
         QCOMPARE(state().sdrSurfaceTileCount, 3);
+        draw(source.width(), source.height());
+        QCOMPARE(state().sdrActiveTileCount, 1);
+        const QSizeF extent = QSizeF(source.size()) / viewport.devicePixelRatioF();
+        for (int offset : { 4000, 9000, 12200, 15000, 0 }) {
+            const QPointF origin =
+                    (source.width() > source.height() ? QPointF(-offset, 0) : QPointF(0, -offset))
+                    / viewport.devicePixelRatioF();
+            const QRectF rect(origin, extent);
+            renderer.render(
+                    viewport.size(),
+                    { rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft() }, 1.,
+                    true);
+            QVERIFY(state().sdrVisibleTileCount > 0);
+            QVERIFY(state().sdrActiveTileCount >= state().sdrVisibleTileCount);
+            QVERIFY(state().sdrActiveTileCount < 3);
+        }
         for (auto mode : { Qv::SmoothScalingMode::Disabled, Qv::SmoothScalingMode::Expensive,
                            Qv::SmoothScalingMode::Bilinear }) {
             renderer.setSmoothScalingMode(mode);

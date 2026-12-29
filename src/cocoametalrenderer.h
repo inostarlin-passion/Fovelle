@@ -153,6 +153,7 @@ struct HDRRendererDiagnostics
     int sdrSurfaceTileCount{ 0 };
     QSize sdrOverviewSize;
     bool usesSDROverview{ false };
+    int sdrActiveTileCount{ 0 };
     int sdrVisibleTileCount{ 0 };
     int framesInFlight{ 0 };
     int nativeWindowNumber{ 0 };

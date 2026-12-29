@@ -36,7 +36,12 @@ public:
 
     virtual const QVector<Tile> &sourceTiles() const = 0;
     virtual CIImage *fullSingleCIImage() const = 0;
-    virtual IOSurfaceRef overviewSurface() const { return nullptr; }
+    struct Overview
+    {
+        QSize size;
+        IOSurfaceRef surface; // Borrowed, in descending resolution order.
+    };
+    virtual const QVector<Overview> &overviewLevels() const = 0;
     virtual quint64 materializedBytes() const = 0;
 };
 

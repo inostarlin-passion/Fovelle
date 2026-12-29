@@ -11555,9 +11555,23 @@ void SDRSampleInteractionTests::testLargeRasterWindowCaptureHasNoBlackTileBlock(
             fittedPresentation
                     .scaled(correlationSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                     .convertToFormat(QImage::Format_Grayscale8);
+    // The capture excludes a four-device-pixel border and can be clipped
+    // by the viewport. Compare the same normalized image area on both sides.
+    // Comparing that inset with the entire proxy shifts high-frequency detail.
+    const QImage proxy = proxyItem->pixmap().toImage();
+    const QRectF bounds = beforeZoom.submittedImageBounds;
+    QVERIFY(!bounds.isEmpty());
+    const QPointF capturedOrigin = QPointF(fittedPixelRect.topLeft()) / fittedDpr
+            - view->viewport()->mapTo(&window, QPoint()) - bounds.topLeft();
+    const QSizeF capturedSize = QSizeF(fittedPixelRect.size()) / fittedDpr;
+    const double sx = proxy.width() / bounds.width(), sy = proxy.height() / bounds.height();
+    const QRect region = QRectF(capturedOrigin.x() * sx, capturedOrigin.y() * sy,
+                                capturedSize.width() * sx, capturedSize.height() * sy)
+                                 .toRect()
+                                 .intersected(proxy.rect());
+    QVERIFY(!region.isEmpty());
     const QImage expectedGray =
-            proxyItem->pixmap()
-                    .toImage()
+            proxy.copy(region)
                     .scaled(correlationSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                     .convertToFormat(QImage::Format_Grayscale8);
     double actualMean = 0.0;

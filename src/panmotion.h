@@ -51,6 +51,9 @@ public:
         Linear linear;
     };
 
+    // The compositor can still display any pose in this discrete hold.
+    const std::vector<Pose> &heldPoses() const { return poses; }
+
     void reset()
     {
         poses.clear();

@@ -116,17 +116,9 @@ QColorSpace qColorSpaceFromCGColorSpace(CGColorSpaceRef colorSpace)
     return result;
 }
 
-IOSurfaceRef copyBGRASurface(const QImage &image, const QRect &data, CGColorSpaceRef space,
-                             QSize reduced)
+template <typename Fill>
+static IOSurfaceRef makeBGRASurface(QSize output, CGColorSpaceRef space, Fill fill)
 {
-    if (!space || data.isEmpty() || !image.rect().contains(data)
-        || (image.format() != QImage::Format_RGB32
-            && image.format() != QImage::Format_ARGB32_Premultiplied))
-        return nullptr;
-
-    const QSize output = reduced.isEmpty() ? data.size() : reduced;
-    if (output.width() > data.width() || output.height() > data.height())
-        return nullptr;
     auto buffer = IOSurfaceCreate((CFDictionaryRef) @{
         (id)kIOSurfaceWidth : @(output.width()),
         (id)kIOSurfaceHeight : @(output.height()),
@@ -149,24 +141,64 @@ IOSurfaceRef copyBGRASurface(const QImage &image, const QRect &data, CGColorSpac
         IOSurfaceUnlock(buffer, 0, nullptr);
         return nullptr;
     }
-    const auto *first = image.constScanLine(data.y()) + qsizetype(data.x()) * 4;
-    vImage_Error status = kvImageNoError;
-    if (output == data.size()) {
-        for (int y = 0; y < data.height(); ++y)
-            std::memcpy(base + y * stride, first + y * image.bytesPerLine(),
-                        size_t(data.width()) * 4);
-    } else {
-        // Each component is filtered independently, so BGRA order is preserved.
-        vImage_Buffer src{ const_cast<uchar *>(first), size_t(data.height()), size_t(data.width()),
-                           size_t(image.bytesPerLine()) };
-        vImage_Buffer dst{ base, size_t(output.height()), size_t(output.width()), stride };
-        status = vImageScale_ARGB8888(&src, &dst, nullptr, kvImageNoFlags);
-    }
-    if (IOSurfaceUnlock(buffer, 0, nullptr) != kIOReturnSuccess || status != kvImageNoError)
+    const bool filled = fill(base, stride);
+    if (IOSurfaceUnlock(buffer, 0, nullptr) != kIOReturnSuccess || !filled)
         return nullptr;
-
     cleanup.dismiss();
     return buffer;
+}
+
+IOSurfaceRef copyBGRASurface(CGImageRef image, QSize output)
+{
+    auto space = CGImageGetColorSpace(image);
+    if (!space || output.isEmpty() || CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB)
+        return nullptr;
+    // Draw either an exact tile or a reduced view of the decoded image
+    // directly into display storage, without a full-frame intermediate.
+    return makeBGRASurface(output, space, [&](uchar *base, size_t stride) {
+        auto context =
+                CGBitmapContextCreate(base, output.width(), output.height(), 8, stride, space,
+                                      kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+        if (!context)
+            return false;
+        CGContextSetBlendMode(context, kCGBlendModeCopy);
+        const bool exact = size_t(output.width()) == CGImageGetWidth(image)
+                && size_t(output.height()) == CGImageGetHeight(image);
+        CGContextSetInterpolationQuality(context,
+                                         exact ? kCGInterpolationNone : kCGInterpolationHigh);
+        CGContextDrawImage(context, CGRectMake(0, 0, output.width(), output.height()), image);
+        CGContextRelease(context);
+        return true;
+    });
+}
+
+IOSurfaceRef copyBGRASurface(const QImage &image, const QRect &data, CGColorSpaceRef space,
+                             QSize reduced)
+{
+    if (!space || data.isEmpty() || !image.rect().contains(data)
+        || (image.format() != QImage::Format_RGB32
+            && image.format() != QImage::Format_ARGB32_Premultiplied))
+        return nullptr;
+
+    const QSize output = reduced.isEmpty() ? data.size() : reduced;
+    if (output.width() > data.width() || output.height() > data.height())
+        return nullptr;
+    return makeBGRASurface(output, space, [&](uchar *base, size_t stride) {
+        const auto *first = image.constScanLine(data.y()) + qsizetype(data.x()) * 4;
+        vImage_Error status = kvImageNoError;
+        if (output == data.size()) {
+            for (int y = 0; y < data.height(); ++y)
+                std::memcpy(base + y * stride, first + y * image.bytesPerLine(),
+                            size_t(data.width()) * 4);
+        } else {
+            // Each component is filtered independently, so BGRA order is preserved.
+            vImage_Buffer src{ const_cast<uchar *>(first), size_t(data.height()),
+                               size_t(data.width()), size_t(image.bytesPerLine()) };
+            vImage_Buffer dst{ base, size_t(output.height()), size_t(output.width()), stride };
+            status = vImageScale_ARGB8888(&src, &dst, nullptr, kvImageNoFlags);
+        }
+        return status == kvImageNoError;
+    });
 }
 
 QImage imageFromCGImage(CGImageRef cgImage, const int largestDimension, const bool interpolate)
