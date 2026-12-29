@@ -66,6 +66,7 @@ fovelle_component(fovelle_core
     src/qvfileenumerator.cpp
     src/qvimagecore.cpp
     src/qvimageloader.cpp
+    src/gifpreview.cpp
     src/qvmovie.cpp
     src/windowsession.cpp
 )

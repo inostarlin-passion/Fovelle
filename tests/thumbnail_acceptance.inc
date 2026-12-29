@@ -1,4 +1,5 @@
 #include "qvthumbnailstrip.h"
+#include "gifpreview.h"
 #include "performance_display_probe.h"
 
 #include <QSaveFile>
@@ -2627,6 +2628,115 @@ void WindowBehaviorTests::testThumbnailTrackpad()
     QVERIFY(send(outside, { }, Qt::ScrollEnd));
     QVERIFY(send(outside, movement(76), Qt::ScrollMomentum));
     QCOMPARE(QPoint(x->value(), y->value()), original + QPoint(12, 9));
+}
+
+void WindowBehaviorTests::testGifPreviewIndex()
+{
+    // Four pixels, 256-color global palette. Frame zero uses the LZW
+    // "next dictionary entry" case. Later partial frames keep prior pixels.
+    QByteArray gif = QByteArray::fromHex("47494638396104000100f70000");
+    for (int i = 0; i < 256; ++i)
+        gif += QByteArray(3, char(i));
+    const int header = gif.size();
+    for (int i = 0; i < 64; ++i) {
+        gif += QByteArray::fromHex(i ? "21f9040501000000" : "21f9040401000000");
+        gif += QByteArray::fromHex(i ? "2c01000000020001000008" : "2c00000000040001000008");
+        const QList<int> codes = i ? QList<int>{ 256, i % 2 ? i : 0, i % 2 ? 0 : i, 257 }
+                                   : QList<int>{ 256, 255, 258, 1, 257 };
+        quint64 bits = 0;
+        for (int k = 0; k < codes.size(); ++k)
+            bits |= quint64(codes.at(k)) << (9 * k);
+        const int bytes = (codes.size() * 9 + 7) / 8;
+        gif.append(char(bytes));
+        for (int k = 0; k < bytes; ++k)
+            gif.append(char(bits >> (8 * k)));
+        gif.append(char(0));
+    }
+    gif += ';';
+    QTemporaryDir dir;
+    const auto path = dir.filePath("sample.gif");
+    const auto open = [&](const QByteArray &input, int count = 64) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(input) != input.size())
+            return std::function<QImage(int)>();
+        file.close();
+        return QvImage::gifPreviewReader(path, { 4, 1 }, count);
+    };
+    const auto before = QvImage::speculativeHeadroom();
+    auto read = open(gif);
+    QVERIFY(read);
+    QImageReader qt(path);
+    QList<QImage> expected;
+    for (int i = 0; i < 64; ++i) {
+        const auto frame = qt.read();
+        QVERIFY(!frame.isNull());
+        expected.append(frame.convertToFormat(QImage::Format_RGB32));
+    }
+    for (int i = 63; i >= 0; --i)
+        QCOMPARE(read(i), expected.at(i));
+    for (int i : { 0, 15, 16, 31, 32, 48, 63, 4, 61 })
+        QCOMPARE(read(i), expected.at(i));
+    QVERIFY(read(-1).isNull() && read(64).isNull());
+
+    // Simulate pressure by reserving accounting space, not image memory.
+    // Find the smallest viable lease without duplicating the planner's formula.
+    const auto normal = before - QvImage::speculativeHeadroom();
+    read = { };
+    QCOMPARE(QvImage::speculativeHeadroom(), before);
+    quint64 low = 0;
+    quint64 high = normal;
+    while (low + 1 < high) {
+        const auto mid = low + (high - low) / 2;
+        auto held = QvImage::reserveResources(before - mid, false);
+        QVERIFY(held);
+        if (open(gif))
+            high = mid;
+        else
+            low = mid;
+    }
+    QVERIFY(high < normal);
+    for (const auto allowance : { low, high, (normal + high) / 2, normal - 1 }) {
+        auto held = QvImage::reserveResources(before - allowance, false);
+        QVERIFY(held);
+        auto limited = open(gif);
+        if (allowance == low) {
+            QVERIFY(!limited);
+        } else {
+            QVERIFY(limited);
+            for (int i : { 63, 62, 0, 1, 16, 15, 32, 61, 3, 47, 48, 63 })
+                QCOMPARE(limited(i), expected.at(i));
+            limited = { };
+        }
+        QCOMPARE(QvImage::speculativeHeadroom(), allowance);
+    }
+    QCOMPARE(QvImage::speculativeHeadroom(), before);
+
+    // Exceed the old frame-count ceiling with a cheap, repeating fixture.
+    const auto longGif = gif.left(header) + gif.mid(header).chopped(1).repeated(65) + ';';
+    auto many = open(longGif, 65 * 64);
+    QVERIFY(many);
+    for (int i : { 4159, 4096, 4095, 17, 0 })
+        QCOMPARE(many(i), expected.at(i % 64));
+
+    QVERIFY(!open(gif.chopped(3)));
+    auto unsupported = gif;
+    unsupported[header + 3] = 8; // Restore background.
+    QVERIFY(!open(unsupported));
+    unsupported[header + 3] = 5; // Transparent first canvas.
+    QVERIFY(!open(unsupported));
+    unsupported = gif;
+    unsupported[header + 8 + 9] = 0x40; // Interlaced.
+    QVERIFY(!open(unsupported));
+    unsupported = gif;
+    unsupported[header + 8 + 5] = 5; // Outside the canvas.
+    QVERIFY(!open(unsupported));
+    auto broken = gif;
+    broken[header + 8 + 12] = char(255);
+    broken[header + 8 + 13] = char(255); // Invalid first LZW code.
+    auto invalid = open(broken);
+    QVERIFY(invalid && invalid(63).isNull());
+    auto occupied = QvImage::reserveResources(2048ULL * 1024 * 1024, true);
+    QVERIFY(occupied && !open(gif));
 }
 
 void WindowBehaviorTests::testFrameThumbnailLoopLayout()

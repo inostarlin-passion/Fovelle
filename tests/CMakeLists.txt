@@ -386,7 +386,7 @@ set_tests_properties(FovelleSettingsShortcuts PROPERTIES RUN_SERIAL TRUE TIMEOUT
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=ShortcutSettingsTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
 add_test(NAME FovelleFrameThumbnails COMMAND fovelle_tests
-    testFrameThumbnailLoopLayout testFrameThumbnailLoopNavigation
+    testGifPreviewIndex testFrameThumbnailLoopLayout testFrameThumbnailLoopNavigation
     testThumbnailOrdinals testFrameThumbnailLoading testFrameThumbnailsPlayback testFrameThumbnailsFormats
     testFrameThumbnailMenus testThumbnailShortcuts testThumbnailToolTipLifetime testThumbnailStripHandoff)
 add_test(NAME FovelleThumbnailTitleCorrections COMMAND fovelle_tests

@@ -5,6 +5,7 @@
 #include "qvmovie.h"
 #include "asyncwork.h"
 #include "fileversion.h"
+#include "gifpreview.h"
 #include <list>
 #include <QThread>
 #include "cocoaimagedecoder.h"
@@ -1477,13 +1478,20 @@ QVMovie::PreviewReader QVMovie::framePreviewBatch(const QList<int> &indices,
 QVMovie::PreviewReader QVMovie::framePreviewReader() const
 {
     Q_D(const QVMovie);
-    auto decoder = std::make_shared<AsyncMovieDecoder>();
+    // Batch closures copy the reader. Keep its lazy index with the shared
+    // decoder so a backward step does not rebuild the same checkpoints.
+    struct PreviewDecoder : AsyncMovieDecoder
+    {
+        bool triedIndex = false;
+        std::function<QImage(int)> indexed;
+    };
+    auto decoder = std::make_shared<PreviewDecoder>();
     decoder->sourceLifetime = d->sourceLifetime;
     decoder->path = d->absoluteFilePath;
     decoder->version = d->sourceVersion;
     decoder->canvas = d->canvas;
     decoder->nativeFrames = d->nativeAnimation && d->nativeAnimation->hasNativeFrames();
-    return [decoder](int index, const QSize &size) {
+    return [decoder, count = frameCount()](int index, const QSize &size) {
         const auto forecast =
                 ImageDecoding::estimate(decoder->canvas, decoder->nativeFrames ? 32 : 16, 64);
         const auto resources = QvImage::reserveResources(
@@ -1492,8 +1500,22 @@ QVMovie::PreviewReader QVMovie::framePreviewReader() const
                 true);
         if (!resources || QvAsync::isCanceled())
             return QImage();
+        if (!decoder->triedIndex) {
+            decoder->triedIndex = true;
+            if (!decoder->nativeFrames && decoder->path.endsWith(".gif", Qt::CaseInsensitive)
+                && !decoder->version.isEmpty()
+                && QvFile::version(decoder->path) == decoder->version)
+                decoder->indexed = QvImage::gifPreviewReader(decoder->path, decoder->canvas, count);
+        }
         decoder->previewBounds = size;
-        const auto frame = decoder->read(index);
+        QFrameInfo frame;
+        if (decoder->indexed) {
+            frame.image = decoder->indexed(index);
+            if (frame.image.isNull())
+                decoder->indexed = { };
+        }
+        if (frame.image.isNull() && !QvAsync::isCanceled())
+            frame = decoder->read(index);
         if (decoder->nativeFrames && !frame.image.isNull()) {
             // Native sequence readers retain their latest decoded frame.
             if (!decoder->decoderResources)

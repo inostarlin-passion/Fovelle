@@ -22,6 +22,7 @@ SOURCES += \
     $$PWD/svgcolor.cpp \
     $$PWD/qvimagecore.cpp \
     $$PWD/qvimageloader.cpp \
+    $$PWD/gifpreview.cpp \
     $$PWD/qvmovie.cpp \
     $$PWD/qvshortcutdialog.cpp \
     $$PWD/actionmanager.cpp \
@@ -72,6 +73,7 @@ HEADERS += \
     $$PWD/svgcolor.h \
     $$PWD/qvimagecore.h \
     $$PWD/qvimageloader.h \
+    $$PWD/gifpreview.h \
     $$PWD/qvmovie.h \
     $$PWD/qvshortcutdialog.h \
     $$PWD/actionmanager.h \

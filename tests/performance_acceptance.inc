@@ -2199,3 +2199,92 @@ void WindowBehaviorTests::testFramePreviewLatency()
     window.shutdownBackgroundWork();
     QVERIFY(QvAsync::drain(5000));
 }
+
+void WindowBehaviorTests::testFramePreviewReverse()
+{
+    const auto path = qEnvironmentVariable("FOVELLE_HOLD_IMAGE");
+    if (path.isEmpty())
+        QSKIP("Opt-in long animation reverse strip measurement");
+    ScopedOptionValues options({ { "thumbnailhoverenabled", false },
+                                 { "framethumbnailhoverenabled", false },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    MainWindow window;
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.resize(1440, 820);
+    QVERIFY(showActiveHDRTestViewport(window));
+    auto *view = window.findChild<QVGraphicsView *>();
+    window.openFile(path);
+    auto *strip = window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+    QVERIFY(view && strip);
+    const auto &movie = view->getLoadedMovie();
+    QTRY_VERIFY(window.getIsMovieLoaded() && movie.currentFrameNumber() >= 0);
+    view->seekFrame(0);
+    QTRY_COMPARE(movie.currentFrameNumber(), 0);
+    QTRY_VERIFY(strip->available());
+    const int count = movie.frameCount();
+    QVERIFY(count >= 64);
+    QSignalSpy changes(&movie, &QVMovie::frameChanged);
+    QMultiMap<int, QImage> samples;
+    QSize bounds;
+    const bool immediate = qEnvironmentVariableIsSet("FOVELLE_STRIP_IMMEDIATE");
+    QElapsedTimer elapsed;
+    elapsed.start();
+    strip->focusStrip();
+    const auto ready = [&] {
+        const auto &cells = strip->cells();
+        return cells.size() == 9 && std::all_of(cells.cbegin(), cells.cend(), [](const auto &cell) {
+                   return cell.index >= 0 && !cell.preview.isNull()
+                           && cell.completedPreviewSize == cell.requestedPreviewSize;
+               });
+    };
+    if (!immediate) {
+        while (!ready() && elapsed.elapsed() < 10000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
+        QVERIFY(ready());
+        qInfo() << "OPEN_US" << elapsed.nsecsElapsed() / 1000;
+    }
+    QTRY_COMPARE(strip->opacity(), 1.0);
+    const auto at = strip->panelRect().center();
+    const auto pitch = strip->cells().at(1).rect.x() - strip->cells().first().rect.x();
+    int center = 0;
+    for (int steps : { 1, 1, 1, 1, 1, 4, 9, 18 }) {
+        elapsed.restart();
+        strip->trackpadScroll(at, { steps * pitch, 0 }, Qt::ScrollBegin);
+        strip->trackpadScroll(at, { }, Qt::ScrollEnd);
+        center = (center - steps + count) % count;
+        QCOMPARE(strip->browseIndex(), qreal(center));
+        while (!ready() && elapsed.elapsed() < 10000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
+        const auto us = elapsed.nsecsElapsed() / 1000;
+        QVERIFY(ready());
+        qInfo() << "LEFT_US" << center << us;
+        int offset = -4;
+        for (const auto &cell : strip->cells()) {
+            QCOMPARE(cell.index, (center + offset++ + count) % count);
+            samples.insert(cell.index, cell.preview);
+            bounds = cell.requestedPreviewSize;
+        }
+    }
+    QVERIFY(changes.isEmpty());
+    QCOMPARE(movie.currentFrameNumber(), 0);
+    QCOMPARE(movie.state(), QVMovie::Paused);
+
+    // Decode the reference just once, outside the measured interval.
+    QImageReader reader(path);
+    for (int i = 0; i < count; ++i) {
+        auto reference = reader.read();
+        QVERIFY(!reference.isNull());
+        if (!samples.contains(i))
+            continue;
+        if (i == 0)
+            reference = QPixmap::fromImage(reference).toImage();
+        if (reference.width() > bounds.width() || reference.height() > bounds.height())
+            reference = reference.scaled(bounds, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        reference.setColorSpace(QColorSpace::SRgb);
+        reference = reference.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        for (const auto &image : samples.values(i))
+            QCOMPARE(image, reference);
+    }
+    window.shutdownBackgroundWork();
+    QVERIFY(QvAsync::drain(5000));
+}

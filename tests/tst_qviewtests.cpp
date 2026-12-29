@@ -627,6 +627,7 @@ private slots:
     void testInteractionCadence();
     void testHeldFrameKey();
     void testFramePreviewLatency();
+    void testFramePreviewReverse();
     void testQtPanLifecycle();
     void testTrackpadPan_data();
     void testTrackpadPan();
@@ -695,6 +696,7 @@ private slots:
     void testThumbnailFocusGeometry();
     void testThumbnailPreviewReuse_data();
     void testThumbnailPreviewReuse();
+    void testGifPreviewIndex();
     void testFrameThumbnailLoopLayout();
     void testFrameThumbnailLoopNavigation();
     void testFrameThumbnailLoading_data();
