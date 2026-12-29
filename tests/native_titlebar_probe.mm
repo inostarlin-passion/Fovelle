@@ -357,6 +357,28 @@ void nativeToggleFullScreen(QWindow *window)
     [reinterpret_cast<NSView *>(window->winId()).window toggleFullScreen:nil];
 }
 
+NativeSDRBindings nativeSDRBindings(QWindow *window)
+{
+    NSView *view = reinterpret_cast<NSView *>(window->winId());
+    for (CALayer *container in view.layer.sublayers) {
+        if (!container.masksToBounds || container.hidden)
+            continue;
+        for (CALayer *image in container.sublayers) {
+            if (image.hidden || image.sublayers.count == 0)
+                continue;
+            NativeSDRBindings result;
+            for (CALayer *tile in image.sublayers) {
+                result.contents.append(reinterpret_cast<quintptr>(tile.contents));
+                if (!tile.hidden && tile.contents)
+                    result.visibleFilters.append(QString::fromNSString(tile.minificationFilter));
+            }
+            if (!result.visibleFilters.isEmpty())
+                return result;
+        }
+    }
+    return { };
+}
+
 NativeSDRLayerGeometry nativeSDRLayerGeometry(QWindow *window)
 {
     NSView *view = reinterpret_cast<NSView *>(window->winId());

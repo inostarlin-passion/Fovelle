@@ -53,6 +53,12 @@ void nativeToggleFullScreen(QWindow *window);
 #include <functional>
 bool nativeTracksContextMenu(QMenu *menu, const std::function<void()> &open);
 
+struct NativeSDRBindings
+{
+    QList<quintptr> contents;
+    QStringList visibleFilters;
+};
+NativeSDRBindings nativeSDRBindings(QWindow *window);
 struct NativeSDRLayerGeometry
 {
     bool active{ false };

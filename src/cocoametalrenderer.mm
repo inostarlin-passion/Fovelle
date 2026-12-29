@@ -579,6 +579,14 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         state.usesDisplayLinkInteractionPacing = displayLink != nil;
         state.usesNativeNavigationOverlay = navigationOverlayLayer != nil;
         state.usesPersistentHDRSurface = persistentImageLayer != nil;
+        sdrRefinement.setSingleShot(true);
+        sdrRefinement.setTimerType(Qt::PreciseTimer);
+        sdrRefinement.setInterval(180);
+        QObject::connect(&sdrRefinement, &QTimer::timeout, [this] {
+            // Change only the sampler. In particular, do not resubmit a stale
+            // transform or cancel the final inertial keyframes.
+            updateImageLayerSampling();
+        });
         headroomMonitor = new QTimer();
         headroomMonitor->setInterval(100);
         QObject::connect(headroomMonitor, &QTimer::timeout, [this]() {
@@ -737,11 +745,11 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     {
         const bool smooth = smoothScalingMode != Qv::SmoothScalingMode::Disabled;
         layer.magnificationFilter = smooth ? kCAFilterLinear : kCAFilterNearest;
-        layer.minificationFilter = smooth
-                        && (deepMinification
-                            || smoothScalingMode == Qv::SmoothScalingMode::Expensive)
-                ? kCAFilterTrilinear
-                : layer.magnificationFilter;
+        const bool deep = layer == overviewLayer ? overviewNeedsPrefilter : deepMinification;
+        const bool moving = layer != persistentImageLayer && sdrRefinement.isActive();
+        const bool prefilter = smooth && !moving
+                && (deep || smoothScalingMode == Qv::SmoothScalingMode::Expensive);
+        layer.minificationFilter = prefilter ? kCAFilterTrilinear : layer.magnificationFilter;
     }
 
     void setSmoothScalingMode(Qv::SmoothScalingMode mode)
@@ -779,7 +787,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         if (deepMinification == minifying)
             return;
         deepMinification = minifying;
-        if (smoothScalingMode == Qv::SmoothScalingMode::Bilinear)
+        if (smoothScalingMode == Qv::SmoothScalingMode::Bilinear && !sdrRefinement.isActive())
             updateImageLayerSampling();
     }
 
@@ -1287,20 +1295,23 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             [persistentSDRTileLayer addSublayer:tileLayer];
         }
         state.sdrActiveTileCount = state.sdrTileCount;
-        if (!nativeImage.overviewLevels().isEmpty()) {
-            overviewLayer = [CALayer layer];
-            overviewLayer.frame = persistentSDRTileLayer.bounds;
-            overviewLayer.contentsGravity = kCAGravityResize;
-            overviewLayer.opaque = YES;
-            overviewLayer.hidden = YES;
-            overviewLayer.allowsEdgeAntialiasing = NO;
-            configureImageLayerSampling(overviewLayer);
-            [persistentSDRTileLayer addSublayer:overviewLayer];
+        // A contents swap can trigger a new import on every crossing. Keep
+        // the immutable surfaces attached and switch only visibility.
+        for (const auto &level : nativeImage.overviewLevels()) {
+            auto *levelLayer = [CALayer layer];
+            levelLayer.contents = (id)level.surface;
+            levelLayer.frame = persistentSDRTileLayer.bounds;
+            levelLayer.contentsGravity = kCAGravityResize;
+            levelLayer.opaque = YES;
+            levelLayer.hidden = YES;
+            levelLayer.allowsEdgeAntialiasing = NO;
+            configureImageLayerSampling(levelLayer);
+            [persistentSDRTileLayer addSublayer:levelLayer];
         }
         [CATransaction commit];
 
-        const auto layerCount =
-                static_cast<NSUInteger>(nativeImage.sourceTiles().size()) + (overviewLayer ? 1 : 0);
+        const auto layerCount = static_cast<NSUInteger>(nativeImage.sourceTiles().size())
+                + nativeImage.overviewLevels().size();
         persistentSDRTileSurfaceReady = persistentSDRTileLayer.sublayers.count == layerCount;
         if (!persistentSDRTileSurfaceReady)
             clearPersistentSDRTileSurface();
@@ -1386,33 +1397,39 @@ struct QVCocoaFunctions::HDRRenderer::Impl
         }
         const bool reduced = selected != nullptr;
         if (reduced != state.usesSDROverview) {
-            overviewLayer.hidden = !reduced;
             if (!canWindowSDRTiles()) {
-                for (CALayer *layer in persistentSDRTileLayer.sublayers)
-                    if (layer != overviewLayer)
-                        layer.hidden = reduced;
+                auto layers = persistentSDRTileLayer.sublayers;
+                for (int i = 0; i < state.sdrTileCount; ++i)
+                    layers[i].hidden = reduced;
                 state.sdrActiveTileCount = reduced ? 0 : state.sdrTileCount;
             }
             state.usesSDROverview = reduced;
         }
         const QSize size = selected ? selected->size : QSize();
-        if (size != state.sdrOverviewSize) {
-            overviewLayer.contents = selected ? (id)selected->surface : nil;
+        const bool changed = size != state.sdrOverviewSize;
+        if (changed) {
+            overviewLayer.hidden = YES;
+            overviewLayer = nil;
+            if (selected) {
+                const auto index = selected - image.overviewLevels().constData();
+                overviewLayer = persistentSDRTileLayer.sublayers[state.sdrTileCount + index];
+                overviewLayer.hidden = NO;
+            }
             state.sdrOverviewSize = size;
         }
         if (selected) {
-            const bool prefilter = smoothScalingMode == Qv::SmoothScalingMode::Expensive
-                    || width < .5 * size.width() || height < .5 * size.height();
-            auto filter = prefilter ? kCAFilterTrilinear : kCAFilterLinear;
-            if (overviewLayer.minificationFilter != filter)
-                overviewLayer.minificationFilter = filter;
+            const bool deep = width < .5 * size.width() || height < .5 * size.height();
+            if (deep != overviewNeedsPrefilter || changed) {
+                overviewNeedsPrefilter = deep;
+                configureImageLayerSampling(overviewLayer);
+            }
         }
     }
 
     bool canWindowSDRTiles() const
     {
-        // Reattaching CGImage providers may synchronously import their pixels.
-        // Only page prevalidated, immutable IOSurfaces in and out of the tree.
+        // Only apply visibility culling to fully materialized IOSurfaces.
+        // CGImage providers may import pixels lazily on first display.
         return state.sdrTileCount >= 3 && state.sdrTileCount == state.sdrSurfaceTileCount;
     }
 
@@ -1460,8 +1477,9 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             rect.origin.y = image.pixelSize().height() - CGRectGetMaxY(rect);
             const bool active = CGRectIntersectsRect(rect, tileCoverage);
             CALayer *layer = layers[i];
-            if (active != (layer.contents != nil))
-                layer.contents = active ? (id)tile.surface : nil;
+            const bool hide = !active;
+            if (layer.hidden != hide)
+                layer.hidden = hide;
             state.sdrActiveTileCount += active;
         }
     }
@@ -1482,7 +1500,7 @@ struct QVCocoaFunctions::HDRRenderer::Impl
                                       qtTransform.m22(), qtTransform.dx(), qtTransform.dy());
         const CGFloat backingScale = nativeView.window.backingScaleFactor ?: 1.0;
         updateImageLayerMinification(transform, backingScale);
-        if (overviewLayer)
+        if (!nativeImage.overviewLevels().isEmpty())
             selectSDROverview(
                     nativeImage,
                     std::hypot(transform.a, transform.b) * backingScale * sourceSize.width(),
@@ -2003,6 +2021,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     bool setImageGraph(const std::shared_ptr<const NativeMetalImageGraph> &nativeImage,
                        bool retainPrevious)
     {
+        sdrRefinement.stop();
+        overviewNeedsPrefilter = false;
         tilePan.reset();
         imagePan.reset();
         recoveryLayerNeedsReveal = false;
@@ -2707,6 +2727,16 @@ struct QVCocoaFunctions::HDRRenderer::Impl
             const quint64 geometryGeneration = ++state.requestedRenderGeneration;
             [CATransaction begin];
             [CATransaction setDisableActions:YES];
+            // Generating a trilinear mip chain on first use of a 16K tile
+            // can stall the render server for many refreshes. Use the existing
+            // prefiltered levels plus linear sampling during motion only.
+            if ((interactive || pan.period > 0) && !nativeSDR->overviewLevels().isEmpty()
+                && smoothScalingMode != Qv::SmoothScalingMode::Disabled) {
+                const bool starting = !sdrRefinement.isActive();
+                sdrRefinement.start();
+                if (starting)
+                    updateImageLayerSampling();
+            }
             updatePersistentSDRTileGeometry(*nativeSDR, viewportSize, corners, pan);
             revealPersistentSDRTileSurface(corners);
             [CATransaction commit];
@@ -3412,6 +3442,8 @@ struct QVCocoaFunctions::HDRRenderer::Impl
     QvImage::ResourceReservation preparedHDRResources;
     CIImage *preparedHDRImage{ nil };
     std::shared_ptr<const NativeMetalImageGraph> image;
+    QTimer sdrRefinement;
+    bool overviewNeedsPrefilter = false;
     QTimer *headroomMonitor{ nullptr };
     bool imageIsHDR{ false };
     bool retryHDRWithoutTexture{ false };

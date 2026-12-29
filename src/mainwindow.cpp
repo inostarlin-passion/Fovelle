@@ -1477,7 +1477,14 @@ void MainWindow::paintEvent(QPaintEvent *event)
             const QColor &backgroundColor = customBackgroundColor.isValid()
                     ? customBackgroundColor
                     : painter.background().color();
-            painter.fillRect(viewportRect, backgroundColor);
+            // Both scrollbars can invalidate an L-shaped region on every
+            // trackpad update. Keep the raster fill local to those strips.
+            if (event->region().rectCount() == 2 && getCurrentFileDetails().isNativeSDRLoaded) {
+                for (const auto &dirty : event->region())
+                    painter.fillRect(viewportRect.intersected(dirty), backgroundColor);
+            } else {
+                painter.fillRect(viewportRect, backgroundColor);
+            }
 
             if (getCurrentFileDetails().errorData.has_value()) {
                 const QVImageCore::ErrorData &errorData = getCurrentFileDetails().errorData.value();

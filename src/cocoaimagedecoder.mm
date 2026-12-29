@@ -1560,9 +1560,16 @@ private:
             constexpr auto coreFor = [](int limit) {
                 return (limit - 2 * SamplingBorder) / alignment * alignment;
             };
-            // Use wider surfaces only on sources beyond a 16K texture.
-            // Keep the portable limit for CGImage providers and for failures.
             constexpr int wide = 16384;
+            // On a two-dimensional poster, a single 16K square can put
+            // nearly 1 GiB behind the first visible tile at a zoom crossing.
+            // Keep the 4K grid for these images, at most ~64 MiB per tile.
+            // Thin strips still benefit from fewer, wider surfaces.
+            if (displayable && !sourceHasAlpha && std::min(width, height) > SafeFullImageDimension
+                && std::max(width, height) > wide) {
+                buildCompactQImageTiles(tileSize, SamplingBorder);
+                return;
+            }
             constexpr int compact = coreFor(SafeFullImageDimension);
             if (displayable && std::max(width, height) > wide
                 && IOSurfaceGetPropertyMaximum(kIOSurfaceWidth) >= wide

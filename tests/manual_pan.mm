@@ -21,6 +21,9 @@
 
 namespace {
 constexpr int maxSessionSeconds = 180;
+// The default 725 MP PNG can take tens of seconds to decode from an external disk.
+// The session timeout still bounds the entire run, including loading.
+constexpr int imageLoadTimeoutMs = 120000;
 constexpr int hdrApproachTurns = 36;
 
 void play(QPointer<MainWindow> window, QPointer<QVGraphicsView> view, const PanReplay &trace,
@@ -185,7 +188,7 @@ public:
             if (this->window)
                 this->window->close();
         });
-        QTimer::singleShot(10000, this, [this] {
+        QTimer::singleShot(imageLoadTimeoutMs, Qt::PreciseTimer, this, [this] {
             if (!ready)
                 stop("load_failed");
         });
@@ -472,7 +475,8 @@ int main(int argc, char **argv)
     parser.addOption({ "output", "Parent of the per-run directory", "directory",
                        QDir::home().filePath("Downloads/Fovelle-Pan-Tests") });
     parser.addOption({ "seconds",
-                       QStringLiteral("Session timeout (1 to %1 seconds)").arg(maxSessionSeconds),
+                       QStringLiteral("Session timeout including image loading (1 to %1 seconds)")
+                               .arg(maxSessionSeconds),
                        "seconds", QString::number(maxSessionSeconds) });
     parser.addOption({ "no-capture", "Disable window frame sampling" });
     parser.addOption({ "self-test", "Smoke test with synthetic input and early close" });
@@ -492,7 +496,8 @@ int main(int argc, char **argv)
     // Recorded positions and zoom levels belong to the original JPEG.
     const QString defaultImage = parser.isSet("replay")
             ? QDir::home().filePath("Downloads/HZuOutKaMAAHTUC.jpeg")
-            : QStringLiteral("/Volumes/CRYSTAL/仓库/Fovelle App/hdr_test/2.DNG");
+            : QStringLiteral(
+                      "/Volumes/CRYSTAL/画作/GALLERY/014 Muse on Pegasus - Odilon Redon 1907.png");
     const QFileInfo image(parser.isSet("image") ? parser.value("image") : defaultImage);
     if (!image.isFile() || !image.isReadable())
         return fail(QStringLiteral("无法读取图片 %1").arg(image.absoluteFilePath()));
@@ -514,12 +519,30 @@ int main(int argc, char **argv)
     if (!folder.mkpath(".") || !folder.mkdir(label) || !folder.cd(label))
         return fail(QStringLiteral("无法创建测试目录 %1").arg(folder.absolutePath()));
     qInfo().noquote() << "FOVELLE_PAN_OUTPUT" << folder.absolutePath();
+    // Match the user's sampling policy in live recordings. Keep all writes
+    // in the temporary settings store and replay fixtures deterministic.
+    if (!synthetic) {
+        const QSettings normal(QSettings::NativeFormat, QSettings::UserScope,
+                               "io.github.inostarlin-passion", "Fovelle");
+        QSettings local;
+        for (const auto key : { "options/smoothscalingmode", "options/smoothscalinglimitenabled",
+                                "options/smoothscalinglimitpercent" })
+            if (normal.contains(key))
+                local.setValue(key, normal.value(key));
+        app.getSettingsManager().loadSettings();
+    }
     auto *window = QVApplication::newWindow();
     auto *view = window->findChild<QVGraphicsView *>("graphicsView");
     if (!view)
         return fail(QStringLiteral("无法初始化图像视口"));
     Session session(window, view, seconds, !parser.isSet("no-capture"), synthetic, trace,
                     parser.isSet("late-start"));
+    const auto &options = app.getSettingsManager();
+    session.recording.metadata["smooth_scaling_mode"] = options.getInteger("smoothscalingmode");
+    session.recording.metadata["smooth_scaling_limit_enabled"] =
+            options.getBoolean("smoothscalinglimitenabled");
+    session.recording.metadata["smooth_scaling_limit_percent"] =
+            options.getInteger("smoothscalinglimitpercent");
     if (!trace.inputs.empty())
         session.recording.metadata["display_sample"] = parser.isSet("display-sample");
     QVApplication::openFile(window, image.absoluteFilePath());

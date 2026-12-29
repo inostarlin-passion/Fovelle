@@ -1675,14 +1675,20 @@ void WindowBehaviorTests::testInteractionCadence()
     const bool strip = mode == "strip", step = mode == "step", eps = mode == "eps";
     const bool pinch = eps || mode == "zoom";
     QVERIFY(step || strip || pinch || mode == "pan" || mode == "lift");
+    const bool quality = qEnvironmentVariableIsSet("FOVELLE_CADENCE_QUALITY");
+    const bool sweep = qEnvironmentVariableIsSet("FOVELLE_CADENCE_SWEEP");
+    const bool largeWindow = qEnvironmentVariableIsSet("FOVELLE_CADENCE_LARGE_WINDOW");
     ScopedOptionValues options(
             { { "windowresizemode", static_cast<int>(Qv::WindowResizeMode::Never) },
+              { "smoothscalingmode",
+                static_cast<int>(quality ? Qv::SmoothScalingMode::Expensive
+                                         : Qv::SmoothScalingMode::Bilinear) },
               { "loopfoldersenabled", true },
               { "navresetszoom", true },
               { "onetoonepixelsizing", false } });
     MainWindow window;
     window.setAttribute(Qt::WA_DeleteOnClose, false);
-    window.resize(1280, 840);
+    window.resize(largeWindow ? QSize(1728, 984) : QSize(1280, 840));
     QVERIFY(showActiveHDRTestViewport(window));
     auto *view = window.findChild<QVGraphicsView *>();
     QVERIFY(view);
@@ -1891,7 +1897,7 @@ void WindowBehaviorTests::testInteractionCadence()
                 const bool lift = i == 10 && mode == "lift";
                 if (lift)
                     sendScrollSample(viewport, { }, Qt::ScrollEnd, false, false, true, pivot);
-                const int distance = imageWidth > 0 ? 2 : 6;
+                const int distance = sweep ? 18 : imageWidth > 0 ? 2 : 6;
                 const bool positive = (pass == 1) != (i / 120 % 2 == 1);
                 sendScrollSample(viewport, QPointF(positive ? distance : -distance, 0),
                                  !i ? Qt::ScrollBegin
@@ -1927,6 +1933,9 @@ void WindowBehaviorTests::testInteractionCadence()
         }
         QJsonObject row{ { "mode", QString::fromLatin1(mode) },
                          { "profileOnly", profileOnly },
+                         { "quality", quality },
+                         { "sweep", sweep },
+                         { "largeWindow", largeWindow },
                          { "backend", backend },
                          { "start", start },
                          { "arrivals", arrivals },

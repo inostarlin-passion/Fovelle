@@ -535,6 +535,11 @@ void GraphicsViewTests::testLargeSDRSurfaces()
         QVERIFY(state().usesSDROverview);
         QCOMPARE(state().sdrOverviewSize, QSize(2048, 2048));
         QCOMPARE(state().sdrActiveTileCount, 0);
+        const auto bindings = [&] { return nativeSDRBindings(viewport.windowHandle()); };
+        const auto surfaces = bindings().contents;
+        QVERIFY(surfaces.size() >= state().sdrTileCount + 3);
+        QVERIFY(!surfaces.contains(0));
+        QCOMPARE(bindings().visibleFilters.size(), 1);
         draw(2048, 2048);
         QCOMPARE(state().sdrOverviewSize, QSize(2048, 2048));
         draw(2048, 2049);
@@ -552,11 +557,30 @@ void GraphicsViewTests::testLargeSDRSurfaces()
         QVERIFY(!state().usesSDROverview);
         draw(1000, 1000);
         QCOMPARE(state().sdrOverviewSize, QSize(1024, 1024));
+        QCOMPARE(bindings().contents, surfaces);
+        renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Expensive);
+        for (const double edge : { 4200., 3900., 4200., 1920. }) {
+            const auto size = edge / viewport.devicePixelRatioF();
+            const QPolygonF corners{ { 0, 0 }, { size, 0 }, { size, size }, { 0, size } };
+            renderer.render(viewport.size(), corners, 1., true);
+            QCOMPARE(bindings().contents, surfaces);
+            const auto active = state().usesSDROverview ? 1 : state().sdrActiveTileCount;
+            QVERIFY(active > 0);
+            QCOMPARE(bindings().visibleFilters, QStringList(active, QStringLiteral("linear")));
+        }
+        const auto writes = state().compositorGeometryUpdateCount;
+        QTRY_COMPARE(bindings().visibleFilters, QStringList{ "trilinear" });
+        QCOMPARE(state().compositorGeometryUpdateCount, writes);
+        QCOMPARE(bindings().contents, surfaces);
         draw(1920, 1920);
         QVERIFY(state().usesSDROverview);
         renderer.setSmoothScalingMode(Qv::SmoothScalingMode::Disabled);
         draw(1920, 1920);
         QVERIFY(!state().usesSDROverview);
+        QVERIFY(state().sdrActiveTileCount > 0);
+        QCOMPARE(bindings().visibleFilters,
+                 QStringList(state().sdrActiveTileCount, QStringLiteral("nearest")));
+        QCOMPARE(bindings().contents, surfaces);
     }
     // Exercise the ordinary ImageIO provider as well as both QImage paths.
     if (!QvImage::underMemoryPressure()) {
