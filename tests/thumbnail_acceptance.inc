@@ -2629,6 +2629,102 @@ void WindowBehaviorTests::testThumbnailTrackpad()
     QCOMPARE(QPoint(x->value(), y->value()), original + QPoint(12, 9));
 }
 
+void WindowBehaviorTests::testFrameThumbnailLoopLayout()
+{
+    for (int width : { 392, 488, 800, 1120, 1440 }) {
+        const QRectF viewport(0, 0, width, 500);
+        for (int count = 0; count <= 14; ++count) {
+            for (int current = 0; current < qMax(1, count); ++current) {
+                const auto cells = QVThumbnailStrip::layout(viewport, count, current, true, true);
+                if (count < 2) {
+                    QVERIFY(cells.isEmpty());
+                    continue;
+                }
+                const int radius = cells.size() / 2;
+                QVERIFY(radius >= 1 && radius <= 4);
+                if (width == 1120 && count == 10)
+                    QCOMPARE(radius, 3);
+                QCOMPARE(cells.at(radius).rect.center().x(), viewport.center().x());
+                QVERIFY(cells.at(radius).rect.center().y() < viewport.center().y());
+                // The nearest copy wins. The diametrically opposite frame goes right.
+                for (int d = -radius; d <= radius; ++d) {
+                    const bool occupied = d >= -(count - 1) / 2 && d <= count / 2;
+                    QCOMPARE(cells.at(radius + d).index,
+                             occupied ? (current + count + d) % count : -1);
+                }
+            }
+        }
+    }
+}
+
+void WindowBehaviorTests::testFrameThumbnailLoopNavigation()
+{
+    ScopedOptionValues options({ { "loopfoldersenabled", false },
+                                 { "framethumbnailhoverenabled", false },
+                                 { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    ThumbnailWindow fixture;
+    fixture.window.resize(760, 485);
+    fixture.window.openFile(createBase64Image(fixture.dir, "movie", "gif", loopedMenuGif));
+    auto *strip = fixture.window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+    QVERIFY(strip);
+    QTRY_VERIFY(strip->available());
+    QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 3000));
+    auto *viewport = fixture.view->viewport();
+    const auto &movie = fixture.view->getLoadedMovie();
+    fixture.view->seekFrame(0);
+    QTRY_COMPARE(movie.currentFrameNumber(), 0);
+    strip->focusStrip();
+    QTRY_COMPARE(strip->opacity(), 1.0);
+    const int last = movie.frameCount() - 1;
+    const QPoint at = strip->panelRect().center();
+    const QPoint start = frameThumbnailCenter(*strip, last);
+    const int pitch = frameThumbnailCenter(*strip, 0).x() - start.x();
+    QVERIFY(start.x() >= 0 && pitch > 0);
+    QSignalSpy changes(&movie, &QVMovie::frameChanged);
+    QVERIFY(sendThumbnailWheel(fixture, at, { }, { 0, 120 * (2 * movie.frameCount() + 1) }));
+    QCOMPARE(strip->browseIndex(), qreal(last));
+    QVERIFY(sendThumbnailWheel(fixture, at, { }, { 0, -120 }));
+    QCOMPARE(strip->browseIndex(), 0.0);
+
+    // Cross zero by one pixel, then keep the same direction through momentum.
+    QVERIFY(sendThumbnailWheel(fixture, at, { }, { }, Qt::ScrollBegin));
+    int distance = 0;
+    for (int dx : { 1, pitch / 2 - 1, 1, pitch / 2 - 1 }) {
+        distance += dx;
+        const auto phase = distance <= pitch / 2 ? Qt::ScrollUpdate : Qt::ScrollMomentum;
+        QVERIFY(sendThumbnailWheel(fixture, at, { dx, 0 }, { }, phase));
+        QCOMPARE(strip->browseIndex(), movie.frameCount() - qreal(distance) / pitch);
+        QCOMPARE(frameThumbnailCenter(*strip, last), start + QPoint(distance, 0));
+        QSet<int> seen;
+        for (const auto &cell : strip->cells()) {
+            if (cell.index < 0)
+                continue;
+            QVERIFY(!seen.contains(cell.index));
+            seen.insert(cell.index);
+        }
+    }
+    QVERIFY(sendThumbnailWheel(fixture, at, { }, { }, Qt::ScrollEnd));
+    QVERIFY(sendThumbnailWheel(fixture, at, { -pitch, 0 }, { }, Qt::ScrollBegin));
+    QVERIFY(sendThumbnailWheel(fixture, at, { }, { }, Qt::ScrollEnd));
+    QCOMPARE(frameThumbnailCenter(*strip, last), start);
+    QCOMPARE(strip->browseIndex(), 0.0);
+    QVERIFY(changes.isEmpty());
+    QCOMPARE(movie.currentFrameNumber(), 0);
+
+    strip->focusStrip();
+    QTest::keyClick(viewport, Qt::Key_Left);
+    QVERIFY(changes.isEmpty());
+    QTest::keyClick(viewport, Qt::Key_Return);
+    QTRY_COMPARE(movie.currentFrameNumber(), last);
+    changes.clear();
+    QTest::keyClick(viewport, Qt::Key_Right);
+    QVERIFY(changes.isEmpty());
+    QTest::keyClick(viewport, Qt::Key_Space);
+    QTRY_COMPARE(movie.currentFrameNumber(), 0);
+    QVERIFY(strip->dismissFocus());
+    QCOMPARE(movie.state(), QVMovie::Paused);
+}
+
 void WindowBehaviorTests::testFrameThumbnailsPlayback_data()
 {
     QTest::addColumn<QString>("scenario");
@@ -2704,6 +2800,15 @@ void WindowBehaviorTests::testFrameThumbnailsPlayback()
             <= 1);
     QVERIFY(strip->panelRect().center().y() < viewport->height() / 2);
     QSignalSpy frameChanges(&movie, &QVMovie::frameChanged);
+    const auto center = strip->panelRect().center();
+    const qreal pitch = strip->cells().at(1).rect.x() - strip->cells().first().rect.x();
+    strip->trackpadScroll(center, { (movie.frameCount() + 1) * pitch, 0 }, Qt::ScrollBegin);
+    QCOMPARE(strip->browseIndex(),
+             qreal((shownFrame + movie.frameCount() - 1) % movie.frameCount()));
+    strip->trackpadScroll(center, { }, Qt::ScrollEnd);
+    strip->trackpadScroll(center, { -pitch, 0 }, Qt::ScrollBegin);
+    strip->trackpadScroll(center, { }, Qt::ScrollEnd);
+    QCOMPARE(strip->browseIndex(), qreal(shownFrame));
     QTest::qWait(780);
     QCOMPARE(movie.currentFrameNumber(), shownFrame);
     QVERIFY(frameChanges.isEmpty());
@@ -2838,8 +2943,8 @@ void WindowBehaviorTests::testFrameThumbnailsFormats()
 
     auto *viewport = view->viewport();
     QWheelEvent wheel(strip->panelRect().center(),
-                      viewport->mapToGlobal(strip->panelRect().center()), QPoint(-3000, 0),
-                      QPoint(), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                      viewport->mapToGlobal(strip->panelRect().center()), QPoint(), QPoint(0, 120),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QCoreApplication::sendEvent(viewport, &wheel);
     QTRY_COMPARE(strip->browseIndex(), qreal(count - 1));
     const auto last = frameThumbnailCenter(*strip, count - 1);
@@ -3275,9 +3380,11 @@ void WindowBehaviorTests::testThumbnailPreviewReuse()
                           Qt::NoModifier, Qt::NoScrollPhase, false);
         QCoreApplication::sendEvent(viewport, &event);
     };
-    scroll(-5000);
+    const auto &cells = strip->cells();
+    const int distance = 4 * qRound(cells.at(1).rect.x() - cells.first().rect.x());
+    scroll(-distance);
     QCOMPARE(key(), 0);
-    scroll(5000);
+    scroll(distance);
     QTRY_VERIFY(key() != 0);
     QCOMPARE(key(), initial);
     if (frames) {
@@ -3295,8 +3402,16 @@ void WindowBehaviorTests::testThumbnailPreviewReuse()
     }
 }
 
+void WindowBehaviorTests::testFrameThumbnailLoading_data()
+{
+    QTest::addColumn<bool>("warm");
+    QTest::newRow("cold") << false;
+    QTest::newRow("paused") << true;
+}
+
 void WindowBehaviorTests::testFrameThumbnailLoading()
 {
+    QFETCH(bool, warm);
     ScopedOptionValues options({ { "thumbnailhoverenabled", false },
                                  { "framethumbnailhoverenabled", false },
                                  { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
@@ -3321,6 +3436,20 @@ void WindowBehaviorTests::testFrameThumbnailLoading()
         return QImage();
     };
 
+    const int last = movie.frameCount() - 1;
+    if (warm) {
+        // Ensure a resident tail, then allow the hidden strip's 180 ms debounce.
+        QTRY_VERIFY(movie.framePreviewBatch({ last }, nullptr));
+        QTest::qWait(350);
+        QVERIFY(strip->isHidden());
+        QCOMPARE(strip->property("framePreviewReaderCreations").toInt(), 0);
+        strip->focusStrip();
+        // No event delivery yet. Only a preheated cache entry can be ready here.
+        QVERIFY(!preview(last).isNull());
+        QCOMPARE(movie.currentFrameNumber(), 0);
+        return;
+    }
+
     {
         ThumbnailWorkerGate gate(QvAsync::Lane::ThumbnailDecode, QvAsync::thumbnailDecodeWorkers());
         QTRY_COMPARE(gate.entered->available(), QvAsync::thumbnailDecodeWorkers());
@@ -3331,20 +3460,22 @@ void WindowBehaviorTests::testFrameThumbnailLoading()
         QCOMPARE(current.pixelColor(current.rect().center()),
                  movie.currentImage().pixelColor(0, 0));
         QVERIFY(preview(1).isNull());
+        QVERIFY(preview(last).isNull());
     }
     QTRY_VERIFY(!preview(1).isNull());
     const int creations = strip->property("framePreviewReaderCreations").toInt();
     QCOMPARE(creations, 1);
 
-    const int last = movie.frameCount() - 1;
-    QVERIFY(preview(last).isNull());
+    QTRY_VERIFY(!preview(last).isNull());
+    const auto lastKey = preview(last).cacheKey();
     auto *viewport = view->viewport();
     const auto pos = strip->panelRect().center();
-    QWheelEvent scroll(pos, viewport->mapToGlobal(pos), QPoint(-3000, 0), QPoint(), Qt::NoButton,
+    QWheelEvent scroll(pos, viewport->mapToGlobal(pos), QPoint(), QPoint(0, 120), Qt::NoButton,
                        Qt::NoModifier, Qt::NoScrollPhase, false);
     QCoreApplication::sendEvent(viewport, &scroll);
     QTRY_COMPARE(strip->browseIndex(), qreal(last));
-    QTRY_VERIFY(!preview(last).isNull());
+    QCOMPARE(preview(last).cacheKey(), lastKey);
+    QTRY_VERIFY(!preview(last - 1).isNull());
     QCOMPARE(strip->property("framePreviewReaderCreations").toInt(), creations);
 }
 

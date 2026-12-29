@@ -695,6 +695,9 @@ private slots:
     void testThumbnailFocusGeometry();
     void testThumbnailPreviewReuse_data();
     void testThumbnailPreviewReuse();
+    void testFrameThumbnailLoopLayout();
+    void testFrameThumbnailLoopNavigation();
+    void testFrameThumbnailLoading_data();
     void testFrameThumbnailLoading();
     void testTitlebarOrdinalSuffix();
     void testFrameThumbnailsPlayback_data();

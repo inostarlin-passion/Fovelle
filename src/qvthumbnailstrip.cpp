@@ -1161,7 +1161,8 @@ bool QVThumbnailStrip::entriesReady() const
 
 bool QVThumbnailStrip::loopEntries() const
 {
-    return !frameStrip;
+    // Browsing wraps independently of folder navigation and movie playback.
+    return true;
 }
 
 bool QVThumbnailStrip::sameEntry(const Cell &a, const Cell &b) const
@@ -1875,7 +1876,7 @@ void QVThumbnailStrip::requestFramePreviews(bool warm)
 {
     QList<Cell> nearby;
     if (warm)
-        nearby = layout(usableViewport(), entryCount(), entryIndex(), false, true);
+        nearby = layout(usableViewport(), entryCount(), entryIndex(), loopEntries(), true);
     auto &cells = warm ? nearby : visibleCells;
     if (cells.isEmpty())
         return;
@@ -1907,6 +1908,17 @@ void QVThumbnailStrip::requestFramePreviews(bool warm)
     }
     if (framePreviewTicket || indices.isEmpty())
         return;
+
+    // A wrapped tail can require decoding the entire movie. Publish local
+    // neighbors first. Completion rechecks demand before starting the rest.
+    if (!warm && entryCount() > cells.size()) {
+        const int anchor = qRound(browsePosition) % entryCount();
+        const auto end = std::partition(indices.begin(), indices.end(), [&](int index) {
+            return qAbs(index - anchor) <= cells.size() / 2;
+        });
+        if (end != indices.begin())
+            indices.erase(end, indices.end());
+    }
 
     // GIF and native timed tracks advance a sequential decoder. Keep its
     // position between visible batches so forward browsing doesn't start over.

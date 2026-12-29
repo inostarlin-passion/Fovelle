@@ -2132,13 +2132,15 @@ void WindowBehaviorTests::testFramePreviewLatency()
         QTRY_COMPARE(movie.currentFrameNumber(), start);
     }
     QTRY_VERIFY(strip->available());
-    QTest::qWait(1100);
+    if (!qEnvironmentVariableIsSet("FOVELLE_STRIP_COLD"))
+        QTest::qWait(1100);
     QCOMPARE(movie.state(), playing ? QVMovie::Running : QVMovie::Paused);
     const int anchor = movie.currentFrameNumber();
     QElapsedTimer elapsed;
     elapsed.start();
     strip->focusStrip();
     qint64 first = -1;
+    qint64 nextReady = -1;
     int total = 0;
     for (;;) {
         int ready = 0;
@@ -2147,8 +2149,11 @@ void WindowBehaviorTests::testFramePreviewLatency()
             if (cell.index < 0)
                 continue;
             ++total;
-            if (!cell.preview.isNull() && cell.completedPreviewSize == cell.requestedPreviewSize)
+            if (!cell.preview.isNull() && cell.completedPreviewSize == cell.requestedPreviewSize) {
                 ++ready;
+                if (cell.index == (anchor + 1) % movie.frameCount() && nextReady < 0)
+                    nextReady = elapsed.nsecsElapsed() / 1000;
+            }
         }
         if (ready && first < 0)
             first = elapsed.nsecsElapsed() / 1000;
@@ -2158,12 +2163,18 @@ void WindowBehaviorTests::testFramePreviewLatency()
         QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
     }
     const auto all = elapsed.nsecsElapsed() / 1000;
-    qInfo() << "STRIP" << anchor << total << first << all;
+    qInfo() << "STRIP" << anchor << total << first << all << "next_us" << nextReady;
+    QCOMPARE(total, qMin(movie.frameCount(), int(strip->cells().size())));
+    QVERIFY(nextReady >= 0);
     QCOMPARE(movie.currentFrameNumber(), anchor);
     QImageReader reference(path);
     const auto native = QVMovie::probePlayback(path, reference).native;
+    // Screen order can cross zero. Read the reference decoder only forwards.
+    auto cells = strip->cells();
+    std::sort(cells.begin(), cells.end(),
+              [](const auto &a, const auto &b) { return a.index < b.index; });
     int index = 0;
-    for (const auto &cell : strip->cells()) {
+    for (const auto &cell : std::as_const(cells)) {
         if (cell.index < 0)
             continue;
         QImage expected;
