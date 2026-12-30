@@ -486,18 +486,18 @@ void WindowBehaviorTests::testConversionEditorFocus()
         QTRY_VERIFY(panel->isActiveWindow());
         QTRY_COMPARE_WITH_TIMEOUT(QApplication::focusWidget(), static_cast<QWidget *>(panel), 1000);
         auto *name = panel->findChild<QLineEdit *>("conversionName");
-        auto *size = panel->findChild<QComboBox *>("conversionSize");
+        auto *unit = panel->findChild<QComboBox *>("conversionUnit");
         auto *saveLabel = panel->findChild<QLabel *>("conversionSaveToLabel");
         auto *width = panel->findChild<QLineEdit *>("conversionWidth");
-        auto *reset = panel->findChild<QPushButton *>("conversionResetSize");
-        QVERIFY(name && size && saveLabel && width && reset);
+        auto *lock = panel->findChild<QToolButton *>("conversionLockAspectRatio");
+        QVERIFY(name && unit && saveLabel && width && lock);
         const auto click = [panel](QWidget *target, const QPoint &position) {
             QTest::mouseClick(panel->windowHandle(), Qt::LeftButton, Qt::NoModifier,
                               target->mapTo(panel, position));
         };
         const QPoint blank(5, panel->height() / 2);
         QVERIFY(!panel->childAt(blank));
-        const QList<QWidget *> fields{ name, size };
+        const QList<QWidget *> fields{ name, unit };
         for (auto *field : fields) {
             field->setFocus();
             QTRY_COMPARE(QApplication::focusWidget(), field);
@@ -513,20 +513,24 @@ void WindowBehaviorTests::testConversionEditorFocus()
 
         QTest::keyClick(panel, Qt::Key_Tab);
         QTRY_VERIFY(QApplication::focusWidget() && panel->isAncestorOf(QApplication::focusWidget()));
-        size->setCurrentIndex(size->findData("original"));
-        size->setFocus();
-        const int original = size->currentIndex();
-        QTest::keyClick(size, Qt::Key_Down);
-        QVERIFY(size->currentIndex() != original);
-        QCOMPARE(QApplication::focusWidget(), size);
-        size->setCurrentIndex(size->findData("custom"));
-        QTRY_VERIFY(width->isVisible() && reset->isVisible());
+        unit->setFocus();
+        const int original = unit->currentIndex();
+        QTest::keyClick(unit, Qt::Key_Down);
+        QVERIFY(unit->currentIndex() != original);
+        QCOMPARE(QApplication::focusWidget(), unit);
+        unit->setCurrentIndex(unit->findData("px"));
+        QTRY_VERIFY(width->isVisible() && lock->isVisible());
         click(width, width->rect().center());
         QTRY_COMPARE(QApplication::focusWidget(), width);
         QTest::keyClicks(width, "42");
         QCOMPARE(width->text(), QString("42"));
-        click(reset, reset->rect().center());
-        QTRY_VERIFY(!width->hasFocus() && width->text().isEmpty());
+        QTest::keyClick(width, Qt::Key_Tab);
+        QTRY_COMPARE(QApplication::focusWidget(), lock);
+        QTest::keyClick(lock, Qt::Key_Space);
+        QVERIFY(!lock->isChecked());
+        click(lock, lock->rect().center());
+        QVERIFY(lock->isChecked());
+        width->clear();
         name->setFocus();
         QTRY_COMPARE(QApplication::focusWidget(), name);
         if (batch) {
@@ -578,12 +582,10 @@ void WindowBehaviorTests::testConversionPanelControls()
     format->setCurrentIndex(format->findData("bmp"));
     QTRY_VERIFY(sources->topLevelItem(0)->text(3).contains(QLocale().formattedDataSize(198, 1)));
 
-    auto *size = panel->findChild<QComboBox *>("conversionSize");
     auto *unit = panel->findChild<QComboBox *>("conversionUnit");
     auto *width = panel->findChild<QLineEdit *>("conversionWidth");
     auto *height = panel->findChild<QLineEdit *>("conversionHeight");
-    QVERIFY(size && unit && width && height);
-    size->setCurrentIndex(size->findData("custom"));
+    QVERIFY(unit && width && height);
     unit->setCurrentIndex(unit->findData("px"));
     width->setText("16");
     QVERIFY(height->text().isEmpty());
@@ -643,15 +645,13 @@ void WindowBehaviorTests::testConversionCustomInteraction()
     ConversionDialog::showSingle(root.filePath("first.png"), { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-    auto *size = panel->findChild<QComboBox *>("conversionSize");
     auto *width = panel->findChild<QLineEdit *>("conversionWidth");
     auto *height = panel->findChild<QLineEdit *>("conversionHeight");
-    auto *lock = panel->findChild<QCheckBox *>("conversionLockAspectRatio");
+    auto *lock = panel->findChild<QToolButton *>("conversionLockAspectRatio");
     auto *sources = panel->findChild<QTreeWidget *>("conversionSources");
     auto *convert = panel->findChild<QPushButton *>("submitConversion");
     auto *results = panel->findChild<QListWidget *>("conversionResults");
-    QVERIFY(size && width && height && lock && sources && convert && results);
-    size->setCurrentIndex(size->findData("custom"));
+    QVERIFY(width && height && lock && sources && convert && results);
     QCOMPARE(width->placeholderText(), QString("Auto"));
     QCOMPARE(height->placeholderText(), QString("Auto"));
     for (const auto *field : { width, height }) {
@@ -688,6 +688,20 @@ void WindowBehaviorTests::testConversionCustomInteraction()
     QCOMPARE(height->placeholderText(), QString("Auto"));
     QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("8 × 6"));
 
+    lock->click();
+    width->setText("7");
+    height->setText("invalid");
+    QVERIFY(!convert->isEnabled());
+    lock->click();
+    QCOMPARE(width->text(), QString("7"));
+    QVERIFY(height->text().isEmpty());
+    QCOMPARE(height->placeholderText(), QString("5"));
+    lock->click();
+    width->clear();
+    height->clear();
+    QVERIFY(!lock->isChecked());
+    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("8 × 6"));
+    lock->click();
     QTest::keyClicks(width, "4");
     QTRY_VERIFY(convert->isEnabled());
     convert->click();
@@ -710,14 +724,12 @@ void WindowBehaviorTests::testConversionLatestAxis()
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 
-    auto *size = panel->findChild<QComboBox *>("conversionSize");
     auto *width = panel->findChild<QLineEdit *>("conversionWidth");
     auto *height = panel->findChild<QLineEdit *>("conversionHeight");
     auto *convert = panel->findChild<QPushButton *>("submitConversion");
     auto *results = panel->findChild<QListWidget *>("conversionResults");
-    QVERIFY(size && width && height && convert && results);
+    QVERIFY(width && height && convert && results);
     QTRY_VERIFY(convert->isEnabled());
-    size->setCurrentIndex(size->findData("custom"));
     QTest::keyClicks(width, "2000");
     QCOMPARE(height->placeholderText(), QString("1808"));
     QTest::keyClicks(height, "3000");
@@ -1092,26 +1104,24 @@ void WindowBehaviorTests::testConversionCustomContext()
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
 
-    auto *size = panel->findChild<QComboBox *>("conversionSize");
     auto *width = panel->findChild<QLineEdit *>("conversionWidth");
     auto *height = panel->findChild<QLineEdit *>("conversionHeight");
-    auto *lock = panel->findChild<QCheckBox *>("conversionLockAspectRatio");
-    auto *reset = panel->findChild<QPushButton *>("conversionResetSize");
+    auto *lock = panel->findChild<QToolButton *>("conversionLockAspectRatio");
     auto *sources = panel->findChild<QTreeWidget *>("conversionSources");
     auto *limit = panel->findChild<QCheckBox *>("conversionLimitEnlargement");
-    QVERIFY(size && width && height && lock && reset && sources && limit);
+    QVERIFY(width && height && lock && sources && limit);
     auto *unit = panel->findChild<QComboBox *>("conversionUnit");
     QVERIFY(unit);
-    size->setCurrentIndex(size->findData("custom"));
     width->setText("12");
     QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("12 × 9"));
     QCOMPARE(height->placeholderText(), QString("9"));
-    size->setCurrentIndex(size->findData("original"));
+    width->clear();
     QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("8 × 6"));
-    size->setCurrentIndex(size->findData("percent"));
-    QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("8 × 6"));
-    size->setCurrentIndex(size->findData("custom"));
+    unit->setCurrentIndex(unit->findData("percent"));
+    width->setText("150");
     QTRY_VERIFY(sources->topLevelItem(0)->text(2).contains("12 × 9"));
+    unit->setCurrentIndex(unit->findData("px"));
+    QCOMPARE(width->text(), QString("12"));
 
     ConversionDialog::showSingle(root.filePath("portrait.png"), { });
     QTRY_VERIFY(sources->topLevelItem(0) && sources->topLevelItem(0)->text(2).contains("12 × 16"));
@@ -1121,7 +1131,6 @@ void WindowBehaviorTests::testConversionCustomContext()
     landscape.fill(Qt::blue);
     QVERIFY(landscape.save(root.filePath("landscape.png")));
     ConversionDialog::showBatch();
-    QCOMPARE(size->currentData().toString(), QString("custom"));
     QCOMPARE(width->text(), QString("12"));
     QVERIFY(lock->isChecked() && !limit->isChecked());
     QVERIFY(dropConversionSources(panel, { root.filePath("first.png"),
@@ -1141,10 +1150,26 @@ void WindowBehaviorTests::testConversionCustomContext()
     QCOMPARE(QLocale().toDouble(width->placeholderText()), 150.0);
     QTRY_VERIFY(sources->topLevelItem(2)->text(2).contains("9 × 12"));
 
-    reset->click();
+    height->clear();
     QVERIFY(width->text().isEmpty() && height->text().isEmpty() && lock->isChecked());
     QCOMPARE(width->placeholderText(), QString("Auto"));
     QTRY_VERIFY(sources->topLevelItem(2)->text(2).contains("6 × 8"));
+
+    auto *submit = panel->findChild<QPushButton *>("submitConversion");
+    auto *format = panel->findChild<QComboBox *>("conversionFormat");
+    QVERIFY(submit && format);
+    format->setCurrentIndex(format->findData("png"));
+    unit->setCurrentIndex(unit->findData("px"));
+    width->setText("8");
+    QTRY_VERIFY(submit->isEnabled());
+    QCOMPARE(sources->topLevelItem(0)->text(2), QString("8 × 6"));
+    QCOMPARE(sources->topLevelItem(1)->text(2), QString("8 × 6"));
+    QCOMPARE(sources->topLevelItem(2)->text(2), QString("8 × 11"));
+    submit->click();
+    QTRY_COMPARE(panel->windowTitle(), QString("Conversion Results"));
+    QCOMPARE(QImage(root.filePath("first-converted.png")).size(), QSize(8, 6));
+    QCOMPARE(QImage(root.filePath("landscape-converted.png")).size(), QSize(8, 6));
+    QCOMPARE(QImage(root.filePath("portrait-converted.png")).size(), QSize(8, 11));
 }
 
 void WindowBehaviorTests::testConversionCustomInvalidInput()
@@ -1157,13 +1182,11 @@ void WindowBehaviorTests::testConversionCustomInvalidInput()
     ConversionDialog::showBatch();
     auto *panel = visibleConversionPanel();
     QVERIFY(panel);
-    auto *size = panel->findChild<QComboBox *>("conversionSize");
     auto *width = panel->findChild<QLineEdit *>("conversionWidth");
     auto *name = panel->findChild<QLineEdit *>("conversionName");
     auto *sources = panel->findChild<QTreeWidget *>("conversionSources");
     auto *convert = panel->findChild<QPushButton *>("submitConversion");
-    QVERIFY(size && width && name && sources && convert);
-    size->setCurrentIndex(size->findData("custom"));
+    QVERIFY(width && name && sources && convert);
     width->setText("4");
     QCOMPARE(sources->topLevelItemCount(), 0);
     QVERIFY(width->isEnabled() && !convert->isEnabled());
@@ -1443,18 +1466,18 @@ void WindowBehaviorTests::testConversionFormatAndBatchOptions()
     auto *panel = visibleConversionPanel();
 
     auto *format = panel->findChild<QComboBox *>("conversionFormat");
-    auto *preset = panel->findChild<QComboBox *>("conversionSize");
+    auto *unit = panel->findChild<QComboBox *>("conversionUnit");
     auto *quality = panel->findChild<QSpinBox *>("conversionQuality");
-    auto *percent = panel->findChild<QSpinBox *>("conversionPercentage");
+    auto *width = panel->findChild<QLineEdit *>("conversionWidth");
     auto *limit = panel->findChild<QCheckBox *>("conversionLimitEnlargement");
     auto *sources = panel->findChild<QTreeWidget *>("conversionSources");
     auto *submit = panel->findChild<QPushButton *>("submitConversion");
-    QVERIFY(format && preset && quality && percent && limit && sources && submit);
+    QVERIFY(format && unit && quality && width && limit && sources && submit);
     auto *outputName = panel->findChild<QLineEdit *>("conversionName");
     QVERIFY(outputName);
     QTRY_VERIFY(submit->isEnabled());
-    for (const auto &mode : { "original", "percent", "custom" }) {
-        preset->setCurrentIndex(preset->findData(mode));
+    for (const auto &id : { "px", "percent", "cm" }) {
+        unit->setCurrentIndex(unit->findData(id));
         format->setCurrentIndex(format->findData("png"));
         QTRY_VERIFY(submit->isEnabled());
         const auto compact = panel->geometry();
@@ -1466,7 +1489,7 @@ void WindowBehaviorTests::testConversionFormatAndBatchOptions()
             QTRY_VERIFY(panel->height() > compact.height());
             QCOMPARE(panel->geometry().topLeft(), compact.topLeft());
             QCOMPARE(panel->width(), compact.width());
-            QCOMPARE(preset->mapTo(panel, QPoint()).x(), format->mapTo(panel, QPoint()).x());
+            QCOMPARE(unit->mapTo(panel, QPoint()).x(), format->mapTo(panel, QPoint()).x());
             QCOMPARE(panel->focusWidget(), format);
             format->setCurrentIndex(format->findData("png"));
             QTRY_VERIFY(submit->isEnabled());
@@ -1474,7 +1497,7 @@ void WindowBehaviorTests::testConversionFormatAndBatchOptions()
             QVERIFY(!quality->isVisible());
         }
     }
-    preset->setCurrentIndex(preset->findData("original"));
+    unit->setCurrentIndex(unit->findData("px"));
     for (const auto &lossless : { "bmp", "tiff", "gif" }) {
         format->setCurrentIndex(format->findData(lossless));
         QTRY_VERIFY(submit->isEnabled());
@@ -1528,23 +1551,19 @@ void WindowBehaviorTests::testConversionFormatAndBatchOptions()
     QCOMPARE(sources->headerItem()->text(2), QString("Output Dimensions"));
     QCOMPARE(sources->headerItem()->text(3), QString("Est. File Size"));
     QVERIFY(!sources->alternatingRowColors());
-    QVERIFY(!limit->isVisible());
-    preset->setCurrentIndex(preset->findData("percent"));
-    percent->setValue(50);
+    QVERIFY(limit->isVisible() && !limit->isChecked());
+    unit->setCurrentIndex(unit->findData("percent"));
+    width->setText("50");
     QTRY_VERIFY(submit->isEnabled());
-    QVERIFY(!limit->isVisible());
     QCOMPARE(sources->topLevelItem(0)->text(2), QString("4 × 3"));
-    percent->setValue(200);
-    QTRY_VERIFY(submit->isEnabled());
-    QVERIFY(limit->isVisible());
-    limit->setChecked(false);
+    width->setText("200");
     QTRY_VERIFY(submit->isEnabled());
     QCOMPARE(sources->topLevelItem(0)->text(2), QString("16 × 12"));
-    preset->setCurrentIndex(preset->findData("custom"));
-    QTRY_VERIFY(limit->isVisible());
-    preset->setCurrentIndex(preset->findData("original"));
+    limit->setChecked(true);
     QTRY_VERIFY(submit->isEnabled());
-    QVERIFY(!limit->isVisible());
+    QCOMPARE(sources->topLevelItem(0)->text(2), QString("8 × 6"));
+    width->clear();
+    QTRY_VERIFY(submit->isEnabled());
     QCOMPARE(sources->topLevelItem(0)->text(2), QString("8 × 6"));
 
     const auto input = root.filePath("second.png");
@@ -1706,11 +1725,11 @@ void WindowBehaviorTests::testConversionSizeMeasurementFeedback()
     QMetaObject::invokeMethod(target, "activated", Q_ARG(int, png));
     QTRY_VERIFY(submit->isEnabled());
     target->setCurrentIndex(target->findData("bmp"));
-    auto *size = panel->findChild<QComboBox *>("conversionSize");
-    auto *percent = panel->findChild<QSpinBox *>("conversionPercentage");
-    QVERIFY(size && percent);
-    size->setCurrentIndex(size->findData("percent"));
-    percent->setValue(50);
+    auto *width = panel->findChild<QLineEdit *>("conversionWidth");
+    auto *unit = panel->findChild<QComboBox *>("conversionUnit");
+    QVERIFY(unit && width);
+    unit->setCurrentIndex(unit->findData("percent"));
+    width->setText("50");
     const qint64 bytes = 54 + 3152 * 600;
     const QString expected = QString("Est. file size: %1").arg(QLocale().formattedDataSize(bytes, 1));
     QTRY_VERIFY(submit->isEnabled());
@@ -1788,38 +1807,65 @@ void WindowBehaviorTests::testConversionStableGeometry()
     auto *panel = visibleConversionPanel();
     QVERIFY(panel && dropConversionSources(panel, { root.filePath("first.png"), root.filePath("second.png") }));
     auto *source = panel->findChild<QTreeWidget *>("conversionSources");
-    auto *size = panel->findChild<QComboBox *>("conversionSize");
     auto *unit = panel->findChild<QComboBox *>("conversionUnit");
     auto *submit = panel->findChild<QPushButton *>("submitConversion");
-    QVERIFY(source && size && unit && submit);
+    auto *lock = panel->findChild<QToolButton *>("conversionLockAspectRatio");
+    auto *format = panel->findChild<QComboBox *>("conversionFormat");
+    QVERIFY(source && unit && submit && lock && format);
     const auto columns = [&] {
-        return qMakePair(source->width(), size->mapTo(panel, QPoint()).x());
+        return qMakePair(source->width(), unit->mapTo(panel, QPoint()).x());
     };
     for (int extra : { 0, 120 }) {
         panel->resize(panel->width() + extra, panel->height());
-        size->setCurrentIndex(size->findData("original"));
         QTRY_VERIFY(submit->isEnabled());
         QCoreApplication::processEvents();
         const auto initial = columns();
         const int panelWidth = panel->width();
-        for (const auto mode : { "percent", "custom", "original" }) {
-            size->setCurrentIndex(size->findData(mode));
+        for (const auto id : { "percent", "in", "cm", "mm", "px" }) {
+            unit->setCurrentIndex(unit->findData(id));
+            QTRY_VERIFY(submit->isEnabled());
+            QCOMPARE(columns(), initial);
+            lock->click();
+            format->setCurrentIndex(format->findData(lock->isChecked() ? "jpg" : "png"));
             QTRY_VERIFY(submit->isEnabled());
             QCoreApplication::processEvents();
             QCOMPARE(columns(), initial);
             QCOMPARE(panel->width(), panelWidth);
-            if (size->currentData() != "custom")
-                continue;
-            unit->setCurrentIndex(unit->findData("in"));
-            QTRY_VERIFY(submit->isEnabled());
-            QCOMPARE(columns(), initial);
-            unit->setCurrentIndex(unit->findData("px"));
         }
     }
 }
 
-void WindowBehaviorTests::testConversionPresetLayout()
+void WindowBehaviorTests::testConversionDimensionLayout_data()
 {
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<QString>("language");
+    QStringList languages{ "en" };
+#ifdef FOVELLE_TRANSLATIONS_DIR
+    languages << "zh_Hans" << "zh_Hant" << "es" << "ja";
+#endif
+    for (const auto &language : languages) {
+        QTest::newRow(qPrintable(language + "-light")) << false << language;
+        QTest::newRow(qPrintable(language + "-dark")) << true << language;
+    }
+}
+
+void WindowBehaviorTests::testConversionDimensionLayout()
+{
+    QFETCH(bool, dark);
+    QFETCH(QString, language);
+#ifdef FOVELLE_TRANSLATIONS_DIR
+    QTranslator catalog;
+    if (language != "en") {
+        QVERIFY(catalog.load(QStringLiteral(FOVELLE_TRANSLATIONS_DIR "/qview_%1.qm").arg(language)));
+        QVERIFY(QCoreApplication::installTranslator(&catalog));
+    }
+    const auto restore = qScopeGuard([&] { QCoreApplication::removeTranslator(&catalog); });
+#endif
+    const auto translate = [](const char *text) {
+        return QCoreApplication::translate("ConversionDialog", text);
+    };
+    ScopedOptionValues options({ { "theme", static_cast<int>(dark ? Qv::Theme::Dark
+                                                                 : Qv::Theme::Light) } });
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
     const QDir root(temporary.path());
@@ -1828,43 +1874,70 @@ void WindowBehaviorTests::testConversionPresetLayout()
     ConversionDialog::showSingle(root.filePath("first.png"), { });
     QTRY_VERIFY(visibleConversionPanel());
     auto *panel = visibleConversionPanel();
-
-    auto *format = panel->findChild<QComboBox *>("conversionFormat");
-    auto *size = panel->findChild<QComboBox *>("conversionSize");
-    auto *submit = panel->findChild<QPushButton *>("submitConversion");
-    QVERIFY(format && size && submit);
-    const auto horizontalBounds = [panel](const QWidget *widget) {
-        return qMakePair(widget->mapTo(panel, QPoint()).x(), widget->width());
-    };
-    const auto select = [size](const char *mode) { size->setCurrentIndex(size->findData(mode)); };
     for (bool batch : { false, true }) {
-        if (batch) {
+        if (batch)
             ConversionDialog::showBatch();
-            QVERIFY(dropConversionSources(panel, { root.filePath("first.png"),
-                                                   root.filePath("second.png") }));
+        for (const char *id : { "conversionSize", "conversionPercentage", "conversionResetSize" })
+            QVERIFY(!panel->findChild<QWidget *>(id));
+        QVERIFY(!panel->findChild<QCheckBox *>("conversionLockAspectRatio"));
+        auto *width = panel->findChild<QLineEdit *>("conversionWidth");
+        auto *height = panel->findChild<QLineEdit *>("conversionHeight");
+        auto *unit = panel->findChild<QComboBox *>("conversionUnit");
+        auto *lock = panel->findChild<QToolButton *>("conversionLockAspectRatio");
+        QVERIFY(width && height && unit && lock);
+        QVERIFY(lock->isCheckable() && lock->isChecked());
+        QCOMPARE(lock->accessibleName(), translate("Lock aspect ratio"));
+        QCOMPARE(lock->toolTip(), translate("Unlock aspect ratio"));
+        QVERIFY(language == "en" || lock->toolTip() != "Unlock aspect ratio");
+        QCOMPARE(width->placeholderText(), translate("Auto"));
+        QCOMPARE(height->placeholderText(), translate("Auto"));
+        QCOMPARE(unit->currentData().toString(), QString("px"));
+        QCOMPARE(unit->count(), 5);
+        QTRY_COMPARE(panel->width(), batch ? 830 : 510);
+        if (batch)
+            QCOMPARE(panel->height(), 500);
+        const auto bounds = [panel](QWidget *widget) {
+            return QRect(widget->mapTo(panel, QPoint()), widget->size());
+        };
+        const auto left = bounds(width), right = bounds(height), middle = bounds(lock);
+        QVERIFY(width->isVisible() && height->isVisible() && lock->isVisible());
+        QVERIFY(left.width() >= 96 && right.width() >= 96);
+        QVERIFY(qAbs(left.width() - right.width()) <= 1);
+        QVERIFY(left.right() < middle.left() && middle.right() < right.left());
+        QVERIFY(qAbs(left.center().y() - middle.center().y()) <= 1);
+        QCOMPARE(left.center().y(), right.center().y());
+        QVERIFY(bounds(unit).top() > middle.bottom());
+        for (auto *label : panel->findChildren<QLabel *>()) {
+            if (label->buddy() == width || label->buddy() == height) {
+                QVERIFY(bounds(label).bottom() < bounds(label->buddy()).top());
+                QVERIFY(label->width() >= label->sizeHint().width());
+            }
         }
-        select("original");
-        panel->resize(panel->width() + 80, panel->height());
-        QTRY_VERIFY(submit->isEnabled());
-        QTest::qWait(120);
-        const int originalHeight = panel->height();
-        const int manualWidth = panel->width();
-        QCOMPARE(horizontalBounds(size), horizontalBounds(format));
-
-        for (int cycle = 0; cycle < 2; ++cycle) {
-            select("percent");
-            QTRY_VERIFY(submit->isEnabled());
-            QCOMPARE(horizontalBounds(size), horizontalBounds(format));
-            select("custom");
-            QTRY_VERIFY(submit->isEnabled());
-            QCOMPARE(horizontalBounds(size), horizontalBounds(format));
-            if (!batch)
-                QVERIFY(panel->height() > originalHeight);
-            select("original");
-            QTRY_VERIFY(submit->isEnabled());
-            QTRY_COMPARE(panel->height(), originalHeight);
-            QCOMPARE(panel->width(), manualWidth);
-        }
+        const auto closed = lock->icon().pixmap(16).toImage();
+        QVERIFY(!closed.isNull());
+        const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
+        const auto capture = [&](const QString &state) {
+            if (evidence.isEmpty())
+                return true;
+            const auto file = QString("dimensions-%1-%2-%3-%4.png")
+                                      .arg(language, batch ? "batch" : "single",
+                                           dark ? "dark" : "light", state);
+            return panel->grab().save(QDir(evidence).filePath(file));
+        };
+        QVERIFY(capture("locked"));
+        lock->click();
+        QCOMPARE(lock->toolTip(), translate("Lock aspect ratio"));
+        QVERIFY(!lock->isChecked() && lock->icon().pixmap(16).toImage() != closed);
+        QCOMPARE(bounds(lock), middle);
+        QVERIFY(capture("unlocked"));
+        lock->click();
+        unit->setCurrentIndex(unit->findData("cm"));
+        panel->layout()->activate();
+        QCOMPARE(bounds(width), left);
+        QCOMPARE(bounds(height), right);
+        QVERIFY(unit->width() >= unit->minimumSizeHint().width());
+        QCOMPARE(panel->width(), batch ? 830 : 510);
+        unit->setCurrentIndex(unit->findData("px"));
     }
 }
 

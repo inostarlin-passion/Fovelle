@@ -567,8 +567,8 @@ No write permission or file is read-only.</source>
         <translation>バージョン未指定</translation>
     </message>
     <message>
-        <source>Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell’s qView fork&lt;/a&gt;.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
-        <translation>Copyright © 2018–2025 jurplel と qView の貢献者&lt;br&gt;Copyright © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; の貢献者（Fovelle による変更部分）&lt;br&gt;&lt;br&gt;&lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; の jdpurcell によるコミットの一部を取り込んでいます。&lt;br&gt;&lt;br&gt;GNU 一般公衆利用許諾書 バージョン 3（GPLv3）に基づいて配布されています。</translation>
+        <source>Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 Fovelle contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from jdpurcell’s qView fork.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
+        <translation>Copyright © 2018–2025 jurplel と qView の貢献者&lt;br&gt;Copyright © 2026 Fovelle の貢献者（Fovelle による変更部分）&lt;br&gt;&lt;br&gt;jdpurcell/qView の jdpurcell によるコミットの一部を取り込んでいます。&lt;br&gt;&lt;br&gt;GNU 一般公衆利用許諾書 バージョン 3（GPLv3）に基づいて配布されています。</translation>
     </message>
 </context>
 <context>
@@ -2542,10 +2542,6 @@ You can reenable it in Preferences.</source>
         <translation>変換…</translation>
     </message>
     <message>
-        <source>Custom</source>
-        <translation>カスタム</translation>
-    </message>
-    <message>
         <source>Excluded files:</source>
         <translation>除外するファイル：</translation>
     </message>
@@ -2594,16 +2590,8 @@ You can reenable it in Preferences.</source>
         <translation>出力を開く</translation>
     </message>
     <message>
-        <source>Original size</source>
-        <translation>元のサイズ</translation>
-    </message>
-    <message>
         <source>Pages are selected or saved as separate files.</source>
         <translation>選択したページを保存するか、各ページを個別のファイルにします。</translation>
-    </message>
-    <message>
-        <source>Percentage</source>
-        <translation>倍率</translation>
     </message>
     <message>
         <source>Quality</source>
@@ -2632,10 +2620,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Saved · Sync pending</source>
         <translation>保存済み · 同期待ち</translation>
-    </message>
-    <message>
-        <source>Scale percentage</source>
-        <translation>拡大縮小率</translation>
     </message>
     <message>
         <source>Show in Finder</source>
@@ -2826,10 +2810,6 @@ You can reenable it in Preferences.</source>
         <translation>自動</translation>
     </message>
     <message>
-        <source>Reset</source>
-        <translation>リセット</translation>
-    </message>
-    <message>
         <source>Enter a positive whole number of pixels, or leave it blank for Auto.</source>
         <translation>正の整数でピクセル数を入力するか、自動にするには空欄にしてください。</translation>
     </message>
@@ -2868,10 +2848,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Output Format</source>
         <translation>出力形式</translation>
-    </message>
-    <message>
-        <source>Image Size</source>
-        <translation>画像サイズ</translation>
     </message>
     <message>
         <source>Do not enlarge smaller images</source>
@@ -3122,8 +3098,8 @@ You can reenable it in Preferences.</source>
         <translation>画像1枚を変換</translation>
     </message>
     <message>
-        <source>The last edited dimension determines the other while locked.</source>
-        <translation>縦横比を固定すると、最後に編集した値からもう一方が決まります。</translation>
+        <source>Unlock aspect ratio</source>
+        <translation>縦横比の固定を解除</translation>
     </message>
 </context>
 <context>

@@ -125,6 +125,8 @@ enum class MaterialIcon : quint16 {
     KeyboardDoubleArrowUp = 0xEACF,
     LastPage = 0xE5DD,
     Launch = 0xE895,
+    Lock = 0xE897,
+    LockOpen = 0xE898,
     Logout = 0xE9BA,
     LooksOne = 0xE400,
     Mouse = 0xE323,

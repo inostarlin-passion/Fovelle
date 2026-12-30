@@ -18,6 +18,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
@@ -52,7 +53,6 @@
 #include <QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <optional>
 
 namespace {
@@ -206,6 +206,43 @@ protected:
     }
 };
 
+class AspectRatioButton final : public QToolButton
+{
+public:
+    explicit AspectRatioButton(QWidget *parent) : QToolButton(parent)
+    {
+        setObjectName("conversionLockAspectRatio");
+        setAccessibleName(localized("Lock aspect ratio"));
+        setCheckable(true);
+        setFocusPolicy(Qt::StrongFocus);
+        setFixedSize(28, 28);
+        setIconSize(QSize(16, 16));
+        setAttribute(Qt::WA_Hover);
+        connect(this, &QToolButton::toggled, this, [this](bool locked) {
+            setIcon(QVApplication::iconFromFont(locked ? Qv::MaterialIcon::Lock
+                                                       : Qv::MaterialIcon::LockOpen));
+            setToolTip(locked ? localized("Unlock aspect ratio") : localized("Lock aspect ratio"));
+        });
+        setChecked(true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QColor accent = palette().color(QPalette::Highlight);
+        QColor fill = isChecked() ? accent : palette().color(QPalette::WindowText);
+        const qreal opacity = (isChecked() ? 0.18 : 0) + (underMouse() ? 0.08 : 0);
+        fill.setAlphaF(isDown() ? 0.32 : opacity);
+        painter.setBrush(fill);
+        painter.setPen(hasFocus() ? QPen(accent, 2) : Qt::NoPen);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 6, 6);
+        icon().paint(&painter,
+                     QStyle::alignedRect(layoutDirection(), Qt::AlignCenter, iconSize(), rect()));
+    }
+};
+
 class Panel : public QDialog
 {
 public:
@@ -302,34 +339,41 @@ public:
         columns->addLayout(settings, 2);
         editorLayout->addLayout(columns, 1);
 
-        auto *form = new QFormLayout;
-        form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        form->setFormAlignment(Qt::AlignTop | Qt::AlignLeft);
-        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        form->setHorizontalSpacing(12);
+        auto *form = new QGridLayout;
+        form->setColumnStretch(1, 1);
+        // Keep the unit picker flush with the format picker when the DPI hint is hidden.
+        form->setHorizontalSpacing(0);
         form->setVerticalSpacing(8);
         target = new QComboBox(editor);
         target->setObjectName("conversionFormat");
         for (const auto &format : ImageConversion::formats())
             target->addItem(format.toUpper(), format);
         target->setCurrentIndex(target->findData("png"));
-        form->addRow(localized("Output Format"), target);
+        auto *formatLabel = new QLabel(localized("Output Format"), editor);
+        formatLabel->setBuddy(target);
+        form->addWidget(formatLabel, 0, 0);
+        form->addWidget(target, 0, 1, 1, 2);
 
-        sizeMode = new QComboBox(editor);
-        sizeMode->setObjectName("conversionSize");
-        sizeMode->addItem(localized("Original size"), "original");
-        sizeMode->addItem(localized("Percentage"), "percent");
-        sizeMode->addItem(localized("Custom"), "custom");
-        percent = spin(1, std::numeric_limits<int>::max(), 100, localized("Scale percentage"),
-                       editor);
-        percent->setObjectName("conversionPercentage");
-        percent->setSuffix("%");
         width = dimension("conversionWidth", localized("Width"));
+        lock = new AspectRatioButton(editor);
         height = dimension("conversionHeight", localized("Height"));
-        widthLabel = new QLabel(width->accessibleName(), editor);
-        widthLabel->setBuddy(width);
-        heightLabel = new QLabel(height->accessibleName(), editor);
-        heightLabel->setBuddy(height);
+
+        auto *dimensions = new QGridLayout;
+        dimensions->setHorizontalSpacing(8);
+        dimensions->setVerticalSpacing(4);
+        const auto addDimension = [&](QLineEdit *field, int column) {
+            auto *label = new QLabel(field->accessibleName(), editor);
+            label->setBuddy(field);
+            field->setMinimumWidth(96);
+            dimensions->setColumnStretch(column, 1);
+            dimensions->addWidget(label, 0, column);
+            dimensions->addWidget(field, 1, column, Qt::AlignVCenter);
+        };
+        addDimension(width, 0);
+        dimensions->addWidget(lock, 1, 1, Qt::AlignCenter);
+        addDimension(height, 2);
+        form->addLayout(dimensions, 1, 0, 1, 3);
+
         unit = new QComboBox(editor);
         unit->setObjectName("conversionUnit");
         unit->setAccessibleName(localized("Size Unit"));
@@ -338,43 +382,17 @@ public:
         unit->addItem(localized("Inches"), "in");
         unit->addItem(localized("Centimeters"), "cm");
         unit->addItem(localized("Millimeters"), "mm");
-        auto *resolution = new QLabel(localized("96 px/in"), editor);
-        resolutionLabel = resolution;
-        form->addRow(localized("Image Size"), sizeMode);
-        percentLabel = new QLabel(localized("Scale percentage"), editor);
-        percentLabel->setBuddy(percent);
-        percent->setMaximumWidth(120);
-        form->addRow(percentLabel, percent);
-        customFields = new QWidget(editor);
-        auto *customLayout = new QHBoxLayout(customFields);
-        customLayout->setContentsMargins(0, 0, 0, 0);
-        customLayout->setSpacing(8);
-        width->setMinimumWidth(48);
-        height->setMinimumWidth(48);
-        customLayout->addWidget(widthLabel);
-        customLayout->addWidget(width);
-        customLayout->addWidget(heightLabel);
-        customLayout->addWidget(height);
-        customLayout->addWidget(unit);
-        customLayout->addWidget(resolution);
-        form->addRow(customFields);
+        resolutionLabel = new QLabel(localized("96 px/in"), editor);
+        resolutionLabel->setContentsMargins(8, 0, 0, 0);
+        auto *unitLabel = new QLabel(unit->accessibleName(), editor);
+        unitLabel->setBuddy(unit);
+        form->addWidget(unitLabel, 2, 0);
+        form->addWidget(unit, 2, 1);
+        form->addWidget(resolutionLabel, 2, 2);
 
-        aspectFields = new QWidget(editor);
-        auto *sizeOptions = new QHBoxLayout(aspectFields);
-        sizeOptions->setContentsMargins(0, 0, 0, 0);
-        lock = new QCheckBox(localized("Lock aspect ratio"), editor);
-        lock->setObjectName("conversionLockAspectRatio");
-        lock->setToolTip(localized("The last edited dimension determines the other while locked."));
-        reset = new QPushButton(localized("Reset"), editor);
-        reset->setObjectName("conversionResetSize");
         noEnlarge = new QCheckBox(localized("Do not enlarge smaller images"), editor);
         noEnlarge->setObjectName("conversionLimitEnlargement");
-        lock->setChecked(true);
-        sizeOptions->addWidget(lock);
-        sizeOptions->addWidget(reset);
-        sizeOptions->addStretch();
-        form->addRow(aspectFields);
-        form->addRow(noEnlarge);
+        form->addWidget(noEnlarge, 3, 0, 1, 3);
         quality = spin(1, 100, 90, localized("Image quality"), editor);
         quality->setObjectName("conversionQuality");
         qualityFields = new QWidget(editor);
@@ -389,7 +407,8 @@ public:
         qualityLabel = new QLabel(localized("Quality"), editor);
         qualityLabel->setBuddy(qualitySlider);
         qualityLabel->setToolTip(localized("Higher quality usually produces larger files."));
-        form->addRow(qualityLabel, qualityFields);
+        form->addWidget(qualityLabel, 4, 0);
+        form->addWidget(qualityFields, 4, 1, 1, 2);
         settings->addLayout(form);
 
         auto *outputTitle = makeLabel(editor, true);
@@ -421,17 +440,14 @@ public:
         nameLabel->setBuddy(name);
         const int nameWidth = nameLabel->sizeHint().width();
         nameLabel->setText(localized("File Name Suffix"));
-        const QList<QWidget *> captions{ form->labelForField(target),
-                                         form->labelForField(sizeMode),
-                                         percentLabel,
-                                         qualityLabel,
-                                         directoryLabel,
+        const QList<QWidget *> captions{ formatLabel, unitLabel, qualityLabel, directoryLabel,
                                          nameLabel };
         int captionWidth = nameWidth;
         for (auto *caption : captions)
             captionWidth = qMax(captionWidth, caption->sizeHint().width());
         for (auto *caption : captions)
             caption->setMinimumWidth(captionWidth);
+        form->setColumnMinimumWidth(0, captionWidth + outputForm->horizontalSpacing());
         auto *nameRow = new QHBoxLayout;
         nameRow->addWidget(name, 1);
         extension = makeLabel(editor);
@@ -573,12 +589,6 @@ public:
             fitWindow();
             chooseDirectory();
         });
-        connect(sizeMode, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
-            changed();
-            fitOnPreview = true;
-            if (isVisible())
-                windowFit.start(0);
-        });
         connect(target, qOverload<int>(&QComboBox::activated), this, [this] { userTarget = true; });
         connect(target, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
             const QString format = target->currentData().toString();
@@ -594,11 +604,12 @@ public:
                 &QSlider::setValue);
         connect(quality, qOverload<int>(&QSpinBox::valueChanged), this,
                 [this](int value) { qualityByFormat[target->currentData().toString()] = value; });
-        connect(lock, &QCheckBox::toggled, this, [this](bool locked) {
+        connect(lock, &QToolButton::toggled, this, [this](bool locked) {
             auto *companion = widthDrives ? height : width;
             if (locked) {
                 const auto *driver = widthDrives ? width : height;
-                if (driver->text().trimmed().isEmpty() && !companion->text().trimmed().isEmpty()) {
+                if (dimensionValue(driver).value_or(0) == 0
+                    && dimensionValue(companion).value_or(0) > 0) {
                     widthDrives = !widthDrives;
                     companion = widthDrives ? height : width;
                 }
@@ -610,22 +621,8 @@ public:
             }
             changed();
         });
-        connect(reset, &QPushButton::clicked, this, [this] {
-            const QSignalBlocker holdWidth(width);
-            const QSignalBlocker holdHeight(height);
-            const QSignalBlocker holdLock(lock);
-            width->clear();
-            height->clear();
-            lock->setChecked(true);
-            widthDrives = true;
-            changed();
-        });
-        connect(noEnlarge, &QCheckBox::toggled, this, [this](bool checked) {
-            limitEnlargement = checked;
-            changed();
-        });
-        for (auto *control : { percent, quality })
-            connect(control, qOverload<int>(&QSpinBox::valueChanged), this, [this] { changed(); });
+        connect(noEnlarge, &QCheckBox::toggled, this, [this] { changed(); });
+        connect(quality, qOverload<int>(&QSpinBox::valueChanged), this, [this] { changed(); });
         for (auto *field : { width, height }) {
             connect(field, &QLineEdit::textChanged, this, [this, field] {
                 widthDrives = field == width;
@@ -1056,8 +1053,7 @@ private:
 
     bool invalidCustomDimensions() const
     {
-        return sizeMode->currentData() == "custom"
-                && (!dimensionValue(width) || !dimensionValue(height));
+        return !dimensionValue(width) || !dimensionValue(height);
     }
 
     QString linkedDimension() const
@@ -1379,7 +1375,6 @@ private:
         QJsonArray sources;
         for (int i = 0; i < sourceList->topLevelItemCount(); ++i)
             sources.append(sourceList->topLevelItem(i)->data(NameColumn, Qt::UserRole).toString());
-        const QString size = sizeMode->currentData().toString();
         const QString format = target->currentData().toString();
         return { { "sources", sources },
                  { "directory", chosenDirectory },
@@ -1388,13 +1383,12 @@ private:
                  { "standardDefaults", true },
                  { "name", single && name->text() != defaultName ? name->text() : QString() },
                  { "suffix", single ? QString("-converted") : batchSuffix() },
-                 { "sizeMode", size },
-                 { "unit", size == "custom" ? unit->currentData().toString() : QString("px") },
-                 { "width", size == "custom" ? dimensionValue(width).value_or(0) : 0 },
-                 { "height", size == "custom" ? dimensionValue(height).value_or(0) : 0 },
-                 { "percent", size == "percent" ? percent->value() : 100 },
-                 { "limitEnlarge", offersEnlargementLimit() && noEnlarge->isChecked() },
-                 { "lock", size != "custom" || lock->isChecked() },
+                 { "sizeMode", "custom" },
+                 { "unit", unit->currentData().toString() },
+                 { "width", dimensionValue(width).value_or(0) },
+                 { "height", dimensionValue(height).value_or(0) },
+                 { "limitEnlarge", !single && noEnlarge->isChecked() },
+                 { "lock", lock->isChecked() },
                  { "quality", quality->value() } };
     }
 
@@ -1673,19 +1667,11 @@ private:
             autoPreview.start();
     }
 
-    bool offersEnlargementLimit() const
-    {
-        const auto mode = sizeMode->currentData();
-        return !single && (mode == "custom" || (mode == "percent" && percent->value() > 100));
-    }
-
     void updateControls()
     {
         const QString format = target->currentData().toString();
-        const auto mode = sizeMode->currentData().toString();
         const bool options = !running && !showingResult;
         const bool webp = format == "webp";
-        const bool custom = mode == "custom";
         const int reserveWidth = single ? 0 : batchSettingsMinimumWidth;
         if (settingsWidthReserve->minimumSize().width() != reserveWidth) {
             settingsWidthReserve->changeSize(reserveWidth, 0, QSizePolicy::Fixed,
@@ -1693,21 +1679,8 @@ private:
             settingsLayout->invalidate();
         }
         const auto unitId = unit->currentData().toString();
-        percentLabel->setVisible(mode == "percent");
-        percent->setVisible(mode == "percent");
-        widthLabel->setVisible(custom);
-        width->setVisible(custom);
-        heightLabel->setVisible(custom);
-        height->setVisible(custom);
-        unit->setVisible(custom);
-        resolutionLabel->setVisible(custom && unitId != "px" && unitId != "percent");
-        lock->setVisible(custom);
-        reset->setVisible(custom);
-        noEnlarge->setVisible(offersEnlargementLimit());
-        {
-            const QSignalBlocker hold(noEnlarge);
-            noEnlarge->setChecked(limitEnlargement.value_or(false));
-        }
+        resolutionLabel->setVisible(unitId != "px" && unitId != "percent");
+        noEnlarge->setVisible(!single);
         const auto label = single ? localized("Output Name") : localized("File Name Suffix");
         nameLabel->setText(label);
         name->setAccessibleName(label);
@@ -1718,8 +1691,6 @@ private:
         qualityFields->setVisible(showQuality);
         quality->setEnabled(showQuality);
         qualitySlider->setEnabled(showQuality);
-        customFields->setVisible(custom);
-        aspectFields->setVisible(custom);
         singleSource->setVisible(single);
         queue->setVisible(!single);
         const int sources = sourceList->topLevelItemCount();
@@ -2077,7 +2048,7 @@ private:
         }
     }
 
-    QWidget *editor, *queue, *singleSource, *customFields, *aspectFields, *qualityFields;
+    QWidget *editor, *queue, *singleSource, *qualityFields;
     QVBoxLayout *settingsLayout;
     QSpacerItem *settingsWidthReserve;
     int batchSettingsMinimumWidth = 0;
@@ -2085,19 +2056,18 @@ private:
     QWidget *progressPage, *resultPage;
     QTreeWidget *sourceList;
     QListWidget *resultList;
-    QComboBox *target, *sizeMode, *unit;
-    QSpinBox *percent, *quality;
+    QComboBox *target, *unit;
+    QSpinBox *quality;
     QSlider *qualitySlider;
-    QCheckBox *lock, *noEnlarge;
+    QCheckBox *noEnlarge;
     QLineEdit *directory, *name, *width, *height;
-    QPushButton *add, *remove, *convert, *cancel, *close, *open, *reveal, *retry, *reset,
+    QPushButton *add, *remove, *convert, *cancel, *close, *open, *reveal, *retry,
             *changeDestination;
-    QLabel *summary, *nameLabel, *resolutionLabel, *widthLabel, *heightLabel, *qualityLabel,
-            *percentLabel;
+    QLabel *summary, *nameLabel, *resolutionLabel, *qualityLabel;
     QLabel *queueTitle, *dropHint, *singleThumbnail, *sourceTitle, *sourceMetadata, *extension;
     QLabel *example, *inlineInformation, *progressTitle, *progressSource, *progressCount;
     QLabel *resultTitle, *resultStats, *resultLocation;
-    QToolButton *details;
+    QToolButton *lock, *details;
     QProgressBar *progress;
     QTimer autoPreview, windowFit;
     struct OpeningPlacement
@@ -2137,7 +2107,6 @@ private:
     QString previousUnit = "px";
     bool widthDrives = true;
     bool mixedRatios = false;
-    std::optional<bool> limitEnlargement;
     bool losslessOnly = false;
     quint64 revision = 0, probeRevision = 0, sizeMeasurementRevision = 0, thumbnailGeneration = 0;
     int savedOutputs = 0;

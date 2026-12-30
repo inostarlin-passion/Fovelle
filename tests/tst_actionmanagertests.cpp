@@ -72,8 +72,8 @@ void ActionManagerTests::testAboutDialogIdentity()
                      "Fovelle changes © 2026 Fovelle contributors\n"
                      "Includes parts of commits from jdpurcell’s qView fork.\n"
                      "GNU General Public License, version 3 (GPLv3)"));
-    QVERIFY(infoLabel->text().contains("https://github.com/inostarlin-passion/Fovelle"));
-    QVERIFY(infoLabel->text().contains("https://github.com/jdpurcell/qView"));
+    QVERIFY(!infoLabel->text().contains("href"));
+    QVERIFY(!infoLabel->text().contains("underline"));
     QVERIFY(!infoLabel->text().contains("interversehq.com"));
 }
 

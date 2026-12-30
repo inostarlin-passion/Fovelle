@@ -569,7 +569,8 @@ private slots:
     void testConversionCustomInteraction();
     void testConversionLatestAxis();
     void testConversionSharedLayout();
-    void testConversionPresetLayout();
+    void testConversionDimensionLayout_data();
+    void testConversionDimensionLayout();
     void testConversionStableGeometry();
     void testConversionResultDisclosureHeight();
     void testConversionSizeMeasurementFeedback();
@@ -12268,9 +12269,10 @@ void ActionManagerTests::testAboutDialogIdentity()
     QVERIFY(infoLabel);
     QVERIFY(infoLabel->wordWrap());
     QCOMPARE(infoLabel->textFormat(), Qt::RichText);
-    QVERIFY(infoLabel->openExternalLinks());
+    QVERIFY(!infoLabel->openExternalLinks());
     QVERIFY(infoLabel->alignment().testFlag(Qt::AlignHCenter));
-    QVERIFY(infoLabel->textInteractionFlags().testFlag(Qt::LinksAccessibleByKeyboard));
+    QCOMPARE(infoLabel->textInteractionFlags(),
+             Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     for (const auto *label : { icon, logoLabel, subtitleLabel, infoLabel })
         QVERIFY(qAbs(label->geometry().center().x() - dialog.rect().center().x()) <= 1);
     const int creditsWidth = infoLabel->width();
@@ -12286,8 +12288,8 @@ void ActionManagerTests::testAboutDialogIdentity()
                                  "Includes parts of commits from jdpurcell’s qView fork.\n"
                                  "GNU General Public License, version 3 (GPLv3)";
     QCOMPARE(visibleText, expectedText);
-    QVERIFY(infoLabel->text().contains("https://github.com/inostarlin-passion/Fovelle"));
-    QVERIFY(infoLabel->text().contains("https://github.com/jdpurcell/qView"));
+    QVERIFY(!infoLabel->text().contains("href"));
+    QVERIFY(!infoLabel->text().contains("underline"));
     QVERIFY(!infoLabel->text().contains("interversehq.com"));
     const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
     if (!evidence.isEmpty())
@@ -12305,6 +12307,7 @@ void ActionManagerTests::testAboutDialogIdentity()
         QCoreApplication::sendEvent(&dialog, &change);
         dialog.layout()->activate();
         QCOMPARE(infoLabel->width(), creditsWidth);
+        QVERIFY(!infoLabel->text().contains("href"));
         QVERIFY(infoLabel->height() >= infoLabel->heightForWidth(creditsWidth));
         QVERIFY(subtitleLabel->text()
                 != QStringLiteral("Version ") + QStringLiteral(VERSION_STRING));
@@ -12323,15 +12326,15 @@ void ActionManagerTests::testAboutDialogLocaleLayout()
     german.credits = QStringLiteral(
             "Urheberrecht © 2018–2025 bei jurplel und allen Mitwirkenden des ursprünglichen "
             "qView-Projekts<br>"
-            R"(Urheberrecht der Änderungen an Fovelle © 2026 bei den Mitwirkenden des <a href="https://github.com/inostarlin-passion/Fovelle">Fovelle</a>-Projekts.<br><br>)"
-            R"(Enthält Teile von Änderungen aus dem von jdpurcell gepflegten <a href="https://github.com/jdpurcell/qView">qView-Fork</a>.<br><br>)"
+            R"(Urheberrecht der Änderungen an Fovelle © 2026 bei den Mitwirkenden des Fovelle-Projekts.<br><br>)"
+            R"(Enthält Teile von Änderungen aus dem von jdpurcell gepflegten qView-Fork.<br><br>)"
             "Veröffentlicht unter der GNU General Public License, Version 3 (GPLv3).");
     AboutSampleTranslator arabic;
     arabic.direction = Qt::RightToLeft;
     arabic.credits = QStringLiteral(
             "حقوق النشر © 2018–2025 لـ jurplel والمساهمين في qView<br>"
-            R"(حقوق نشر تعديلات Fovelle © 2026 للمساهمين في <a href="https://github.com/inostarlin-passion/Fovelle">Fovelle</a><br><br>)"
-            R"(يتضمن أجزاءً من تعديلات <a href="https://github.com/jdpurcell/qView">نسخة qView المتفرعة التي يديرها jdpurcell</a>.<br><br>)"
+            R"(حقوق نشر تعديلات Fovelle © 2026 للمساهمين في Fovelle<br><br>)"
+            R"(يتضمن أجزاءً من تعديلات نسخة qView المتفرعة التي يديرها jdpurcell.<br><br>)"
             "مرخّص بموجب رخصة جنو العمومية، الإصدار الثالث (GPLv3).");
 
     const auto savedDirection = QApplication::layoutDirection();
@@ -12345,8 +12348,6 @@ void ActionManagerTests::testAboutDialogLocaleLayout()
     const int dialogWidth = dialog.width();
     const int fontSize = body->font().pointSize();
     const auto evidence = qEnvironmentVariable("FOVELLE_UI_EVIDENCE_DIR");
-    const QStringList expectedLinks{ "https://github.com/inostarlin-passion/Fovelle",
-                                     "https://github.com/jdpurcell/qView" };
     const QList<QPair<QString, QTranslator *>> samples{
         { "zh-Hans", &chinese }, { "de", &german }, { "ar", &arabic }, { "zh-Hans", &chinese }
     };
@@ -12380,17 +12381,15 @@ void ActionManagerTests::testAboutDialogLocaleLayout()
         for (const auto &credit : { "jurplel", "qView", "Fovelle", "jdpurcell", "GPLv3" })
             QVERIFY(visible.contains(QString::fromLatin1(credit)));
         QCOMPARE(document.blockCount(), 3);
-        QStringList links;
         for (auto block = document.begin(); block.isValid(); block = block.next()) {
             QCOMPARE(block.blockFormat().layoutDirection(), direction);
             QVERIFY(block.blockFormat().alignment().testFlag(Qt::AlignHCenter));
             for (auto fragment = block.begin(); !fragment.atEnd(); ++fragment) {
-                const auto href = fragment.fragment().charFormat().anchorHref();
-                if (!href.isEmpty() && (links.isEmpty() || links.constLast() != href))
-                    links.append(href);
+                const auto format = fragment.fragment().charFormat();
+                QVERIFY(!format.isAnchor() && format.anchorHref().isEmpty());
+                QVERIFY(!format.fontUnderline());
             }
         }
-        QCOMPARE(links, expectedLinks);
 
         if (language == "zh-Hans") {
             if (chineseHeight != 0)

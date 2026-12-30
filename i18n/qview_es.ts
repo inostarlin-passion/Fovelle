@@ -567,8 +567,8 @@ No tienes permiso de escritura o el archivo es de solo lectura.</translation>
         <translation>Versión no especificada</translation>
     </message>
     <message>
-        <source>Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell’s qView fork&lt;/a&gt;.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
-        <translation>Copyright © 2018–2025 jurplel y los colaboradores de qView&lt;br&gt;Copyright © 2026 los colaboradores de &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; (modificaciones de Fovelle)&lt;br&gt;&lt;br&gt;Incorpora partes de cambios aportados por jdpurcell en &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt;.&lt;br&gt;&lt;br&gt;Distribuido bajo la Licencia Pública General de GNU, versión 3 (GPLv3).</translation>
+        <source>Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 Fovelle contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from jdpurcell’s qView fork.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
+        <translation>Copyright © 2018–2025 jurplel y los colaboradores de qView&lt;br&gt;Copyright © 2026 los colaboradores de Fovelle (modificaciones de Fovelle)&lt;br&gt;&lt;br&gt;Incorpora partes de cambios aportados por jdpurcell en jdpurcell/qView.&lt;br&gt;&lt;br&gt;Distribuido bajo la Licencia Pública General de GNU, versión 3 (GPLv3).</translation>
     </message>
 </context>
 <context>
@@ -2542,10 +2542,6 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Convertir…</translation>
     </message>
     <message>
-        <source>Custom</source>
-        <translation>Personalizado</translation>
-    </message>
-    <message>
         <source>Excluded files:</source>
         <translation>Archivos excluidos:</translation>
     </message>
@@ -2594,16 +2590,8 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Abrir archivo generado</translation>
     </message>
     <message>
-        <source>Original size</source>
-        <translation>Tamaño original</translation>
-    </message>
-    <message>
         <source>Pages are selected or saved as separate files.</source>
         <translation>Se guardan las páginas elegidas o se separan en archivos.</translation>
-    </message>
-    <message>
-        <source>Percentage</source>
-        <translation>Porcentaje</translation>
     </message>
     <message>
         <source>Quality</source>
@@ -2632,10 +2620,6 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>Saved · Sync pending</source>
         <translation>Guardado · Sincronización pendiente</translation>
-    </message>
-    <message>
-        <source>Scale percentage</source>
-        <translation>Porcentaje de escala</translation>
     </message>
     <message>
         <source>Show in Finder</source>
@@ -2826,10 +2810,6 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Automático</translation>
     </message>
     <message>
-        <source>Reset</source>
-        <translation>Restablecer</translation>
-    </message>
-    <message>
         <source>Enter a positive whole number of pixels, or leave it blank for Auto.</source>
         <translation>Introduce un número entero positivo de píxeles o deja el campo vacío para usar el tamaño automático.</translation>
     </message>
@@ -2868,10 +2848,6 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>Output Format</source>
         <translation>Formato de salida</translation>
-    </message>
-    <message>
-        <source>Image Size</source>
-        <translation>Dimensiones de imagen</translation>
     </message>
     <message>
         <source>Do not enlarge smaller images</source>
@@ -3122,8 +3098,8 @@ Puedes volver a activarla en Configuración.</translation>
         <translation>Convertir 1 imagen</translation>
     </message>
     <message>
-        <source>The last edited dimension determines the other while locked.</source>
-        <translation>Con la proporción bloqueada, el último valor editado determina el otro.</translation>
+        <source>Unlock aspect ratio</source>
+        <translation>Desbloquear relación de aspecto</translation>
     </message>
 </context>
 <context>

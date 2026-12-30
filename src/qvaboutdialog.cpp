@@ -32,15 +32,12 @@ void QVAboutDialog::retranslateContent()
 {
     ui->subtitleLabel->setText(tr("Version %1").arg(QCoreApplication::applicationVersion()));
 
-    auto information = tr(
-            "Copyright © 2018–2025 jurplel and qView contributors<br>"
-            R"(Fovelle changes © 2026 <a href="https://github.com/inostarlin-passion/Fovelle">Fovelle</a> contributors<br><br>)"
-            R"(Includes parts of commits from <a href="https://github.com/jdpurcell/qView">jdpurcell’s qView fork</a>.<br><br>)"
-            "GNU General Public License, version 3 (GPLv3)");
+    auto information = tr("Copyright © 2018–2025 jurplel and qView contributors<br>"
+                          "Fovelle changes © 2026 Fovelle contributors<br><br>"
+                          "Includes parts of commits from jdpurcell’s qView fork.<br><br>"
+                          "GNU General Public License, version 3 (GPLv3)");
     const auto text = palette().color(QPalette::WindowText);
     const auto background = palette().color(QPalette::Window);
-    const auto linkColor =
-            background.lightnessF() < 0.5 ? QStringLiteral("#8abfff") : QStringLiteral("#0059b3");
     constexpr qreal emphasis = 0.72;
     const auto blend = [](qreal foreground, qreal back) {
         return back + (foreground - back) * emphasis;
@@ -57,9 +54,6 @@ void QVAboutDialog::retranslateContent()
                 .arg(color);
     };
     information.replace(QStringLiteral("<br><br>"), QStringLiteral("</p>") + paragraph(12));
-    information.replace(
-            QStringLiteral("<a href="),
-            QStringLiteral("<a style='color:%1; text-decoration:underline' href=").arg(linkColor));
     ui->infoLabel2->setText(paragraph(0) + information + QStringLiteral("</p>"));
     setFixedHeight(layout()->totalHeightForWidth(width()));
 }

@@ -684,8 +684,8 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <location filename="../src/qvaboutdialog.cpp" line="62"/>
-        <source>Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell’s qView fork&lt;/a&gt;.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
-        <translation>版權所有 © 2018–2025 jurplel 與 qView 貢獻者&lt;br&gt;版權所有 © 2026 &lt;a href=&quot;https://github.com/inostarlin-passion/Fovelle&quot;&gt;Fovelle&lt;/a&gt; 貢獻者（Fovelle 修改部分）&lt;br&gt;&lt;br&gt;包含 jdpurcell 在 &lt;a href=&quot;https://github.com/jdpurcell/qView&quot;&gt;jdpurcell/qView&lt;/a&gt; 中提交的部分內容。&lt;br&gt;&lt;br&gt;依《GNU 通用公共授權條款》第 3 版（GPLv3）授權。</translation>
+        <source>Copyright © 2018–2025 jurplel and qView contributors&lt;br&gt;Fovelle changes © 2026 Fovelle contributors&lt;br&gt;&lt;br&gt;Includes parts of commits from jdpurcell’s qView fork.&lt;br&gt;&lt;br&gt;GNU General Public License, version 3 (GPLv3)</source>
+        <translation>版權所有 © 2018–2025 jurplel 與 qView 貢獻者&lt;br&gt;版權所有 © 2026 Fovelle 貢獻者（Fovelle 修改部分）&lt;br&gt;&lt;br&gt;包含 jdpurcell 在 jdpurcell/qView 中提交的部分內容。&lt;br&gt;&lt;br&gt;依《GNU 通用公共授權條款》第 3 版（GPLv3）授權。</translation>
     </message>
     <message>
         <location filename="../src/qvaboutdialog.cpp" line="93"/>
@@ -2915,10 +2915,6 @@ You can reenable it in Preferences.</source>
         <translation>轉換…</translation>
     </message>
     <message>
-        <source>Custom</source>
-        <translation>自訂</translation>
-    </message>
-    <message>
         <source>Excluded files:</source>
         <translation>排除的檔案：</translation>
     </message>
@@ -2967,16 +2963,8 @@ You can reenable it in Preferences.</source>
         <translation>開啟輸出</translation>
     </message>
     <message>
-        <source>Original size</source>
-        <translation>原始尺寸</translation>
-    </message>
-    <message>
         <source>Pages are selected or saved as separate files.</source>
         <translation>只保留所選頁面，或將各頁儲存成個別檔案。</translation>
-    </message>
-    <message>
-        <source>Percentage</source>
-        <translation>依比例</translation>
     </message>
     <message>
         <source>Quality</source>
@@ -3005,10 +2993,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Saved · Sync pending</source>
         <translation>已儲存 · 等待同步確認</translation>
-    </message>
-    <message>
-        <source>Scale percentage</source>
-        <translation>縮放比例</translation>
     </message>
     <message>
         <source>Show in Finder</source>
@@ -3199,10 +3183,6 @@ You can reenable it in Preferences.</source>
         <translation>自動</translation>
     </message>
     <message>
-        <source>Reset</source>
-        <translation>重設</translation>
-    </message>
-    <message>
         <source>Enter a positive whole number of pixels, or leave it blank for Auto.</source>
         <translation>請輸入正整數像素值，或留空使用自動尺寸。</translation>
     </message>
@@ -3241,10 +3221,6 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Output Format</source>
         <translation>輸出格式</translation>
-    </message>
-    <message>
-        <source>Image Size</source>
-        <translation>影像尺寸</translation>
     </message>
     <message>
         <source>Do not enlarge smaller images</source>
@@ -3495,8 +3471,8 @@ You can reenable it in Preferences.</source>
         <translation>轉換 1 張影像</translation>
     </message>
     <message>
-        <source>The last edited dimension determines the other while locked.</source>
-        <translation>鎖定時，另一邊由最後編輯的尺寸計算。</translation>
+        <source>Unlock aspect ratio</source>
+        <translation>解除鎖定長寬比</translation>
     </message>
 </context>
 <context>

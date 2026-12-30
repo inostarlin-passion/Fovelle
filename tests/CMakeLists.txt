@@ -258,6 +258,12 @@ target_link_libraries(fovelle_legacy_bt709_tests PRIVATE
 
 # Default local smoke checks. CI runs the same registrations before adding
 # native update, HDR, conversion and localization coverage.
+add_test(NAME FovelleConversionDimensions COMMAND fovelle_tests
+    testConversionDimensionLayout testConversionCustomInteraction testConversionCustomContext
+    testConversionCustomInvalidInput testConversionStableGeometry)
+set_tests_properties(FovelleConversionDimensions PROPERTIES RUN_SERIAL TRUE LABELS "conversion"
+    ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests;QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 add_test(NAME FovelleConversionOpening COMMAND fovelle_tests
     testConversionEditorFocus testSingleConversionOpeningFrame testSingleConversionOpeningFallback)
 set_tests_properties(FovelleConversionOpening PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
@@ -1092,10 +1098,8 @@ endif()
 add_test(NAME FovelleConversionLifecycle COMMAND fovelle_tests
     testConversionCancellation testConversionDestinationReplaced testConversionMenu
     testConversionPanelControls testConversionChooserFocus
-    testConversionRecovery testConversionCustomInteraction testConversionCustomContext
-    testConversionCustomInvalidInput testConversionLatestAxis testConversionSharedLayout testConversionReview
-    testConversionPresetLayout testConversionBatchSuffix testConversionFormatAndBatchOptions
-    testConversionStableGeometry testConversionOpeningPlacement
+    testConversionRecovery testConversionLatestAxis testConversionSharedLayout testConversionReview
+    testConversionBatchSuffix testConversionFormatAndBatchOptions testConversionOpeningPlacement
     testConversionQuality testConversionOpenOutput)
 set_tests_properties(FovelleConversionLifecycle PROPERTIES
     ENVIRONMENT "FOVELLE_TEST_SUITE=WindowBehaviorTests" TIMEOUT 0)
