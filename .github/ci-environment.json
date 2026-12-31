@@ -9,28 +9,34 @@
   "deployment_target": "15.0",
   "lanes": {
     "main": {
-      "runner": "macos-26",
+      "runner": [
+        "self-hosted",
+        "macOS",
+        "ARM64",
+        "fovelle-27",
+        "fovelle-build"
+      ],
       "system": "Darwin",
       "architecture": "arm64",
-      "os_major": "26",
-      "xcode": "26.2",
-      "sdk": "26.2",
-      "developer_dir": "/Applications/Xcode_26.2.app/Contents/Developer"
-    },
-    "compatibility": {
-      "runner": "macos-15",
-      "system": "Darwin",
-      "architecture": "arm64",
-      "os_major": "15",
-      "xcode": "16.4",
-      "sdk": "15.5",
-      "developer_dir": "/Applications/Xcode_16.4.app/Contents/Developer"
+      "os_major": "27",
+      "xcode": "27.3",
+      "sdk": "27.3",
+      "developer_dir": "/Applications/Xcode.app/Contents/Developer"
     },
     "format": {
       "runner": "ubuntu-24.04-arm",
       "system": "Linux",
       "architecture": "aarch64",
       "distribution": "24.04"
+    },
+    "pr": {
+      "runner": "xcode-27",
+      "system": "Darwin",
+      "architecture": "arm64",
+      "os_major": "27",
+      "xcode": "27.3",
+      "sdk": "27.3",
+      "developer_dir": "/Applications/Xcode_27.3.app/Contents/Developer"
     }
   }
 }

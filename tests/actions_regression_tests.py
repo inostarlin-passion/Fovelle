@@ -166,7 +166,7 @@ ET.ElementTree(root).write(xml)
             self.assertIn(name,helper)
 
     def test_workflow_gate_contract(self):
-        for name in ('build.yml','release.yml','release-compatibility.yml'):
+        for name in ('build.yml','release.yml'):
             workflow=(ROOT/'.github/workflows'/name).read_text()
             part=workflow
             self.assertIn('FOVELLE_REQUIRE_PORTABLE_HDR=ON',part)

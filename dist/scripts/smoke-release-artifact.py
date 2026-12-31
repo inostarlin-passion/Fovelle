@@ -3,6 +3,8 @@
 import argparse
 import json
 import os
+import re
+import hashlib
 from pathlib import Path
 import struct
 import subprocess
@@ -54,6 +56,18 @@ def smoke(app, output, *, upgrade_baseline=False):
                 raise ValueError(f'{extension}: no successful real application decode was observed')
         del env['FOVELLE_ARTIFACT_IMAGE']
         if not upgrade_baseline:
+            # Open real HDR fixtures in a window with native Cocoa and isolated settings.
+            fixtures = Path(__file__).resolve().parents[2] / 'tests/data/portable-hdr'
+            manifest = json.loads((fixtures / 'manifest.json').read_text())
+            env.update(FOVELLE_SYSTEM_PROBE='1', FOVELLE_SYSTEM_PROBE_DELAY_MS='3500')
+            for name in ('gain-map.jpg', 'bayer.dng'):
+                sample = fixtures / name
+                if hashlib.sha256(sample.read_bytes()).hexdigest() != manifest[name]:
+                    raise ValueError(f'Invalid fixture {name}')
+                log = run('window-' + name, [executable, str(sample)])
+                if not re.search(r'FOVELLE_SYSTEM_PROBE windows=1 maximized=(true|false) loaded=1\b', log):
+                    raise ValueError(f'Window did not load {name}: {log}')
+            del env['FOVELLE_SYSTEM_PROBE'], env['FOVELLE_SYSTEM_PROBE_DELAY_MS']
             converted = root / 'converted'
             converted.mkdir()
             signatures = {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail early on toolchain drift and persist the exact hosted environment."""
+"""Fail early on toolchain drift and persist the exact observed environment."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -53,7 +53,7 @@ def validate(lane, observed, policy):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--lane', choices=['main', 'compatibility', 'format'], required=True)
+    parser.add_argument('--lane', choices=['main', 'pr', 'format'], required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     policy = json.loads((ROOT / '.github/ci-environment.json').read_text())

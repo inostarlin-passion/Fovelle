@@ -173,15 +173,16 @@ class ReleaseTests(unittest.TestCase):
                         identity.validate('v1.3.4', '1.3.4', app, feed, archive)
 
     def test_per_slice_versions_and_sdk_are_fail_closed(self):
-        good = 'cmd LC_BUILD_VERSION\n platform 1\n minos 15.0\n sdk 15.5\n'
-        contract.validate_slice(good, main=True, minimum='15.0', sdk_major='15')
+        good = 'cmd LC_BUILD_VERSION\n platform 1\n minos 15.0\n sdk 27.3\n'
+        contract.validate_slice(good, main=True, minimum='15.0', expected_sdk='27.3')
         contract.validate_slice('cmd LC_VERSION_MIN_MACOSX\n version 10.13\n sdk 14.0',
-                                main=False, minimum='15.0', sdk_major='15')
+                                main=False, minimum='15.0', expected_sdk='27.3')
         for bad in (good.replace('platform 1', 'platform 2'), good.replace('platform 1', ''),
                     good.replace('15.0', '15.0.1'), good.replace('15.0', '26.0'),
-                    good.replace('15.5', '26.2'), 'cmd LC_BUILD_VERSION'):
+                    good.replace('27.3', '26.2'), good.replace('27.3', '15.5'),
+                    good.replace('27.3', '27.2'), good.replace('sdk 27.3', ''), 'cmd LC_BUILD_VERSION'):
             with self.assertRaises(ValueError):
-                contract.validate_slice(bad, main=True, minimum='15.0', sdk_major='15')
+                contract.validate_slice(bad, main=True, minimum='15.0', expected_sdk='27.3')
 
     @unittest.skipUnless(shutil.which('xcrun') and shutil.which('lipo'), 'Apple toolchain required')
     def test_only_thin_arm64_with_compatible_minos_passes(self):
@@ -189,10 +190,11 @@ class ReleaseTests(unittest.TestCase):
             root = Path(directory)
             source = root / 'sample.c'
             source.write_text('int sample(void) { return 0; }\n')
+            sdk_path = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
             objects = []
             for arch, minimum in [('x86_64', '15.0'), ('arm64', '26.0')]:
                 output = root / (arch + '.o')
-                subprocess.run(['xcrun', 'clang', '-arch', arch, '-mmacosx-version-min=' + minimum,
+                subprocess.run(['xcrun', 'clang', '-isysroot', sdk_path, '-arch', arch, '-mmacosx-version-min=' + minimum,
                                 '-c', str(source), '-o', str(output)], check=True, capture_output=True)
                 objects.append(str(output))
             fat = root / 'universal.o'
@@ -200,35 +202,35 @@ class ReleaseTests(unittest.TestCase):
             for arch, compatible in [('x86_64', True), ('arm64', False)]:
                 text = subprocess.check_output(['otool', '-arch', arch, '-l', str(fat)], text=True)
                 if compatible:
-                    contract.validate_slice(text, main=False, minimum='15.0', sdk_major='15')
+                    contract.validate_slice(text, main=False, minimum='15.0', expected_sdk='27.3')
                 else:
                     with self.assertRaises(ValueError):
-                        contract.validate_slice(text, main=False, minimum='15.0', sdk_major='15')
+                        contract.validate_slice(text, main=False, minimum='15.0', expected_sdk='27.3')
 
             # Exercise the complete file iterator, mocking only unrelated Qt deployment checks.
             app = root / 'Fovelle.app'
             (app / 'Contents/MacOS').mkdir(parents=True)
             (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({'LSMinimumSystemVersion': '15.0'}))
             shutil.copy2(fat, app / 'Contents/MacOS/Fovelle')
-            sdk_major = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-version'], text=True).split('.')[0]
+            expected_sdk = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-version'], text=True).strip()
             with mock.patch.object(contract.bundle, 'verify'):
                 with self.assertRaisesRegex(ValueError, 'Expected only arm64'):
-                    contract.verify(app, sdk_major=sdk_major)
+                    contract.verify(app, expected_sdk=expected_sdk)
                 shutil.copy2(root / 'arm64.o', app / 'Contents/MacOS/Fovelle')
                 with self.assertRaisesRegex(ValueError, r'\[arm64\]'):
-                    contract.verify(app, sdk_major=sdk_major)
-                subprocess.run(['xcrun', 'clang', '-arch', 'arm64', '-mmacosx-version-min=15.0',
+                    contract.verify(app, expected_sdk=expected_sdk)
+                subprocess.run(['xcrun', 'clang', '-isysroot', sdk_path, '-arch', 'arm64', '-mmacosx-version-min=15.0',
                                 '-dynamiclib', str(source), '-o', str(root / 'arm64.dylib')], check=True, capture_output=True)
                 shutil.copy2(root / 'arm64.dylib', app / 'Contents/MacOS/Fovelle')
-                records = contract.verify(app, sdk_major=sdk_major)
+                records = contract.verify(app, expected_sdk=expected_sdk)
                 self.assertEqual([r['architecture'] for r in records], ['arm64'])
                 nested = app / 'Contents/helper'
                 shutil.copy2(fat, nested)
                 with self.assertRaisesRegex(ValueError, 'Expected only arm64'):
-                    contract.verify(app, sdk_major=sdk_major)
+                    contract.verify(app, expected_sdk=expected_sdk)
                 shutil.copy2(root / 'x86_64.o', app / 'Contents/MacOS/Fovelle')
                 with self.assertRaisesRegex(ValueError, 'Expected only arm64'):
-                    contract.verify(app, sdk_major=sdk_major)
+                    contract.verify(app, expected_sdk=expected_sdk)
 
     @unittest.skipUnless(shutil.which('xcrun') and shutil.which('lipo'), 'Apple toolchain required')
     def test_ghostscript_stager_ignores_slice_headers_and_keeps_dylibs(self):
@@ -312,7 +314,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn('if', package)  # manual runs must sign and notarize too
         publish_job = release['jobs']['publish']
         self.assertEqual(publish_job['if'], "github.event_name == 'push'")
-        self.assertEqual(publish_job['needs'], 'verify-install')
+        self.assertEqual(publish_job['needs'], ['release', 'verify-install'])
         self.assertEqual(release['jobs']['verify-install']['needs'], 'release')
         publish = next(s for s in publish_job['steps'] if s.get('uses', '').startswith('softprops/'))
         self.assertIn('-macOS-arm64.dmg', publish['with']['files'])
@@ -320,7 +322,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(any('validate-release.py' in s.get('run', '') for s in steps))
         config = next(s for s in steps if s.get('name') == 'Configure')['run']
         self.assertIn('FOVELLE_ENABLE_UPDATE_INSTALL_TESTS=ON', config)
-        compat = workflow('release-compatibility.yml')['jobs']['release-sdk15-compatibility']['steps']
+        self.assertTrue(release['jobs']['verify-install']['with']['signed'])
+        self.assertNotIn('if', release['jobs']['verify-install'])
+        self.assertIn('signed-release-candidate', str(publish_job['steps']))
+        self.assertIn('needs.release.outputs.sha256', str(publish_job['steps']))
+        compat = build['jobs']['build']['steps']
         self.assertTrue(any('package-macos-release.sh' in s.get('run', '') and
                             s.get('env', {}).get('RELEASE_UNSIGNED') == 'true' for s in compat))
         package = (ROOT / 'dist/scripts/package-macos-release.sh').read_text()

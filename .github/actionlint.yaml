@@ -1,0 +1,2 @@
+self-hosted-runner:
+  labels: [fovelle-27, fovelle-build, fovelle-sign]

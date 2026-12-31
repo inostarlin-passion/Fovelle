@@ -45,7 +45,7 @@ python3 "$scripts/verify-macos-bundle.py" "$app" --thin-arm64 --sanitize --sign-
 codesign --verify --deep --strict "$app"
 evidence="$build/test-results/local-package"
 python3 "$scripts/verify-release-artifact.py" "$app" \
-    --minimum "$minimum" --sdk-major "${sdk_version%%.*}" \
+    --minimum "$minimum" --expected-sdk "$sdk_version" \
     --version "$(cat "$repo/VERSION")" \
     --output "$evidence/contract.json"
 python3 "$scripts/smoke-release-artifact.py" "$app" --output "$evidence"

@@ -46,7 +46,7 @@ def main():
     parser.add_argument("--without-translations", action="store_true")
     args = parser.parse_args()
     check_focus()
-    for workflow in ("build.yml", "release.yml", "release-compatibility.yml"):
+    for workflow in ("build.yml", "release.yml"):
         source = (ROOT / ".github" / "workflows" / workflow).read_text()
         assert "-DFOVELLE_REGRESSION_TESTS=ON" in source, workflow
     listing = subprocess.check_output(

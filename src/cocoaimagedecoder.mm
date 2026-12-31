@@ -3715,12 +3715,9 @@ QVCocoaFunctions::readImageWithImageIO(const QString &filePath, const int fallba
                     result.hdrMetadata.contentHeadroom =
                             static_cast<float>(resolvedHDRContentHeadroom(
                                     ciImageContentHeadroom(hdrImage), measuredHeadroom));
-#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 160000
-                    // CIImage content-headroom tagging was introduced after
-                    // SDK15. Keep it when a newer compile SDK is selected,
-                    // while the SDK15 Release build uses the same pixel graph
-                    // and layer-level fallback contract.
-                    if (@available(macOS 16.0, *))
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+                    // Older systems retain the pixel graph and layer-level fallback.
+                    if (@available(macOS 26.0, *))
                         hdrImage = [hdrImage
                                 imageBySettingContentHeadroom:result.hdrMetadata.contentHeadroom];
 #endif

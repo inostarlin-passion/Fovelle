@@ -97,8 +97,8 @@ def validate_app(
         "macho_count": len(records),
         "main_executable": main,
         "main_minimum_system_version_matches": main_min_os == expected,
-        "main_sdk_major_matches_target": bool(main_sdk)
-        and main_sdk.split(".", 1)[0] == expected.split(".", 1)[0],
+        "main_sdk_matches_policy": bool(main_sdk)
+        and main_sdk == "27.3",
         "embedded_dependencies_are_compatible": bool(dependency_checks)
         and all(item["compatible_with_target"] for item in dependency_checks),
         "info_plist_minimum_system_version": plist_minimum_system_version(app),
@@ -111,7 +111,7 @@ def validate_app(
     result["passed"] = (
         result["macho_count"] > 0
         and result["main_minimum_system_version_matches"]
-        and (not require_sdk_family or result["main_sdk_major_matches_target"])
+        and (not require_sdk_family or result["main_sdk_matches_policy"])
         and result["embedded_dependencies_are_compatible"]
         and result["info_plist_minimum_system_version_matches"]
     )
