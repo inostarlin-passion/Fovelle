@@ -157,7 +157,9 @@ ET.ElementTree(root).write(xml)
         case=source.split('void WindowBehaviorTests::testHDRFullScreenVisualContinuity()')[1].split('void WindowBehaviorTests::testFullScreenBottomBackgroundHandoff_data()')[0]
         self.assertLess(case.index('ScopedHDRTestDisplay'),case.index('MainWindow window'))
         self.assertIn('persistentHDRSurfaceReady',case)
-        self.assertIn('bottomPixelErrors <= 2',case)
+        self.assertIn('QCOMPARE(interrupted, 0)',case)
+        visual=source.split('void WindowBehaviorTests::testFullScreenVisualContinuity()')[1].split('void WindowBehaviorTests::testHDRFullScreenVisualContinuity_data()')[0]
+        self.assertIn('bottomError <= 2.0 && bottomPixelErrors <= 2',visual)
         self.assertNotIn('QSKIP("SDR',case)
         color=source.split('void HDRPolicyTests::testHDRBrightnessNativeColorFidelity()')[1].split('// TC-HDR-UNIT-FIRST-VISIBLE-FINAL')[0]
         self.assertLess(color.index('ScopedHDRTestDisplay'),color.index('QWidget viewport'))

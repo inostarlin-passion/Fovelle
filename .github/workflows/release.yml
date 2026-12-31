@@ -90,6 +90,11 @@ jobs:
       - name: Build
         run: cmake --build build --parallel 2
 
+      - name: Verify CTest registration
+        run: |
+          python tests/verify_ci_test_registration.py build
+          python tests/local_test_profile.py ctest build --regression --update-install
+
       - name: Test
         env:
           FOVELLE_DISABLE_AUTO_UPDATE_CHECK: "1"

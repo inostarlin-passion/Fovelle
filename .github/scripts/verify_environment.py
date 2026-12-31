@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import importlib.metadata
 import os
 from pathlib import Path
 import platform
@@ -33,6 +34,8 @@ def collect(lane):
         observed['os_major'] = platform.mac_ver()[0].split('.')[0]
         observed['developer_dir'] = os.environ.get('DEVELOPER_DIR', '')
         observed['deployment_target'] = os.environ.get('MACOSX_DEPLOYMENT_TARGET', '')
+        for package in ('Pillow', 'PyYAML', 'dmgbuild', 'ds_store', 'mac_alias'):
+            observed[package] = importlib.metadata.version(package)
     for key, command in commands.items():
         observed[key] = version(subprocess.check_output(command, text=True, stderr=subprocess.STDOUT))
     return observed
@@ -47,6 +50,11 @@ def validate(lane, observed, policy):
     else:
         expected.update({key: policy[key] for key in ['qt', 'cmake', 'ninja', 'deployment_target']})
         expected['clang_tidy'] = policy['llvm']
+        for source in ('tests/requirements.txt', '.github/requirements-dmg.txt'):
+            for line in (ROOT / source).read_text().splitlines():
+                if '==' in line:
+                    package, pin = line.strip().split('==')
+                    expected[package] = pin
     return [f'{key}: expected {value}, observed {observed.get(key)!r}'
             for key, value in expected.items() if observed.get(key) != value]
 
@@ -63,7 +71,7 @@ def main():
     try:
         record['observed'] = collect(args.lane)
         record['errors'] = validate(args.lane, record['observed'], policy)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, importlib.metadata.PackageNotFoundError, subprocess.SubprocessError) as error:
         record['errors'] = [str(error)]
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(record, indent=2) + '\n')

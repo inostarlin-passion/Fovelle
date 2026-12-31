@@ -8,11 +8,61 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_TESTS = {
-    "fovelle_architecture_core", "FovelleImageLoaderLifecycle",
-    "FovelleConversionOpening", "FovelleComparisonStability",
-    "FovelleSettingsGeneralScrollbar", "FovelleLocalWindows",
-    "FovelleDefaultFitScrollBars", "FovelleAboutPresentation",
+    "FovelleAboutPresentation",
+    "FovelleAcceleration",
+    "FovelleApplicationCliStartup",
+    "FovelleApplicationEvents",
+    "FovelleComparisonStability",
+    "FovelleConversionDimensions",
+    "FovelleConversionDock",
+    "FovelleConversionDockStatic",
+    "FovelleConversionOpening",
+    "FovelleDefaultFitScrollBars",
+    "FovelleFileInfoLocalizationAudit",
+    "FovelleFileOperationRegressions",
+    "FovelleFillWindowScrollBars",
+    "FovelleFrameThumbnails",
+    "FovelleGestureBursts",
+    "FovelleGoToolsRegressions",
+    "FovelleHDRInteractionDynamic",
+    "FovelleHDRInteractionStatic",
+    "FovelleHDRNavigation",
+    "FovelleHdrHeifDecoding",
+    "FovelleHdrHeifPlayback",
+    "FovelleImageLoaderLifecycle",
+    "FovelleLocalWindows",
+    "FovelleMovieSeek",
+    "FovelleNativeZoomUpdateBudget",
+    "FovelleNavigationHintViewport",
+    "FovelleOpenUrlAudit",
+    "FovellePanMotion",
+    "FovellePanTiming",
+    "FovellePerformanceCatalog",
+    "FovellePerformanceContracts",
+    "FovellePerformanceFrameStatistics",
+    "FovellePerformanceVectorReuse",
+    "FovellePreloadScenarios",
+    "FovellePreloadVisible",
+    "FovellePreloadWindow",
+    "FovellePreviewRegressions",
+    "FovelleRawSamples",
+    "FovelleRefresh120Statistics",
+    "FovelleResponsiveUi",
+    "FovelleResponsiveUiStatic",
+    "FovelleScrollBarSeparation",
+    "FovelleScrollHelper",
+    "FovelleSettingsFocus",
+    "FovelleSettingsGeneralScrollbar",
+    "FovelleSettingsShortcuts",
+    "FovelleSvgCssDynamic",
+    "FovelleSvgCssStatic",
+    "FovelleThumbnailCacheBudget",
+    "FovelleThumbnailTitleCorrections",
+    "FovelleViewportInteraction",
+    "FovelleWindowInteractionAudit",
+    "fovelle_architecture_core",
 }
+PILLOW_TESTS = {"FovelleOutputEstimates", "FovelleSvgConversion", "FovelleAvifSequenceConversion"}
 REGRESSION_TESTS = {
     "FovelleArchitectureBoundaries", "FovelleConversionBatchQueue",
     "FovellePortableHDR", "FovelleConversion", "FovelleThumbnailDynamic",
@@ -20,7 +70,7 @@ REGRESSION_TESTS = {
 }
 UPDATE_TESTS = {"FovelleAboutUpdate", "FovelleUpdateInstall"}
 COMPARISON_CASES = {
-    "testCompareFirstLoadKeepsReference",
+    "testCompareFirstLoadKeepsReference", "testCompareWheelOwnershipEnds", "testCompareZoomHeadersCoalesce",
     "testCompareReplacementKeepsReference", "testCompareDividerRefitsReference",
 }
 
@@ -54,6 +104,13 @@ def main():
     registrations = {test["name"]: test for test in json.loads(listing)["tests"]}
     names = set(registrations)
     expected = LOCAL_TESTS.copy()
+    cache = (Path(args.build_directory) / "CMakeCache.txt").read_text()
+    if "CMAKE_GENERATOR:INTERNAL=Ninja" in cache:
+        expected.add("FovelleOffscreenIncrementalBuild")
+    if "FOVELLE_ENABLE_NATIVE_DRAG_REPRODUCTION:BOOL=ON" in cache:
+        expected.add("FovelleNativeDragReproduction")
+    if args.regression or names & PILLOW_TESTS:
+        expected |= PILLOW_TESTS
     if args.regression or args.extended:
         expected |= REGRESSION_TESTS
         if not args.without_translations:

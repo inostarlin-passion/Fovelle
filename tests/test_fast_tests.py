@@ -62,7 +62,7 @@ class FastGateTests(unittest.TestCase):
 
     def test_long_regressions_stay_available_in_extended_gate(self):
         cmake = (runner.ROOT / 'tests/CMakeLists.txt').read_text()
-        _, historical = cmake.split("if(NOT FOVELLE_EXTENDED_TESTS)\n    return()\nendif()", 1)
+        _, historical = cmake.split("if(NOT FOVELLE_EXTENDED_TESTS)\n    fovelle_set_test_timeouts()\n    return()\nendif()", 1)
         for name in ("FovelleLifecycleFixWorker", "FovelleEPSRendererTimeout"):
             with self.subTest(name=name):
                 self.assertIn("add_test(NAME " + name, historical)

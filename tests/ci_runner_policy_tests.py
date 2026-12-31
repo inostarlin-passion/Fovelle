@@ -28,7 +28,8 @@ def validate_labels(workflows, policy):
     hosted = policy['lanes']['pr']['runner']
     route = workflows['build.yml']['jobs']['build']['runs-on']
     if not isinstance(route, str) or json.dumps(local, separators=(',', ':')) not in route or (
-            json.dumps([hosted]) not in route or "github.event_name != 'pull_request'" not in route):
+            json.dumps([hosted]) not in route or "github.event_name == 'push'" not in route or
+            "github.event_name == 'workflow_dispatch'" not in route or "pull_request" in route):
         raise ValueError('Wrong PR or trusted build routing')
     if workflows['release.yml']['jobs']['release']['runs-on'] != local[:-1] + ['fovelle-sign']:
         raise ValueError('Signing requires its own pool')
@@ -62,7 +63,7 @@ class RunnerPolicyTests(unittest.TestCase):
             self.assertIn('xcodebuild -version', text)
             self.assertIn('test "$(sw_vers -productVersion | cut -d. -f1)" = 27', text)
             if name == 'build.yml':
-                self.assertIn(self.policy['lanes']['pr']['developer_dir'], job['env']['DEVELOPER_DIR'])
+                self.assertIn(self.policy['lanes']['pr']['developer_dir'], text)
                 qt = next(s for s in steps if s.get('uses', '').startswith('jurplel/install-qt-action@'))
                 self.assertEqual(qt['if'], "runner.environment == 'github-hosted'")
                 self.assertEqual(qt['with']['version'], self.policy['qt'])
@@ -155,11 +156,10 @@ class RunnerPolicyTests(unittest.TestCase):
         self.assertEqual({u['package-ecosystem'] for u in dependabot['updates']}, {'github-actions', 'pip'})
 
     def test_concurrency_and_unlimited_test_policy_are_preserved(self):
-        for file in ['build.yml']:
-            group = self.workflows[file]['concurrency']
-            self.assertEqual(group['cancel-in-progress'], "${{ github.workflow == 'Build Fovelle' }}" if file == 'build.yml' else 'true')
-            self.assertIn('github.workflow', group['group'])
-            self.assertIn('github.event.pull_request.number || github.ref', group['group'])
+        group = self.workflows['build.yml']['concurrency']
+        self.assertEqual(group['cancel-in-progress'], "${{ github.workflow == 'Build Fovelle' }}")
+        self.assertIn('github.workflow', group['group'])
+        self.assertIn('github.event.pull_request.number || github.ref', group['group'])
         self.assertNotIn('concurrency', self.workflows['test.yml'])  # reusable caller owns its group
         self.assertEqual(self.workflows['release.yml']['concurrency']['cancel-in-progress'], 'false')
         for workflow in self.workflows.values():
@@ -213,6 +213,35 @@ class RunnerPolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rt.verify_digest(path, expected)
 
+    def test_ephemeral_runner_refuses_pr_wrong_sha_or_wrong_role(self):
+        launcher = (ROOT / '.github/scripts/start-runner.sh').read_text()
+        self.assertIn('--ephemeral', launcher)
+        self.assertIn('ACTIONS_RUNNER_HOOK_JOB_STARTED', launcher)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hook = root / 'guard.sh'
+            hook.write_text((ROOT / '.github/scripts/runner-guard.sh').read_text())
+            (root / 'allowed-sha').write_text('a' * 40)
+            (root / 'role').write_text('build')
+            env = dict(os.environ, GITHUB_REPOSITORY='inostarlin-passion/Fovelle',
+                       GITHUB_SHA='a' * 40, GITHUB_REF='refs/heads/main',
+                       GITHUB_EVENT_NAME='push', GITHUB_JOB='build')
+
+            def allowed(**changes):
+                return subprocess.run(['bash', str(hook)], env=dict(env, **changes),
+                                      capture_output=True).returncode == 0
+            self.assertTrue(allowed())
+            self.assertTrue(allowed(GITHUB_EVENT_NAME='workflow_dispatch'))
+            self.assertFalse(allowed(GITHUB_EVENT_NAME='pull_request'))
+            self.assertFalse(allowed(GITHUB_EVENT_NAME='pull_request_target'))
+            self.assertFalse(allowed(GITHUB_REPOSITORY='other/Fovelle'))
+            self.assertFalse(allowed(GITHUB_REF='refs/heads/feature'))
+            self.assertFalse(allowed(GITHUB_SHA='b' * 40))
+            self.assertFalse(allowed(GITHUB_JOB='release'))
+            (root / 'role').write_text('sign')
+            self.assertFalse(allowed())
+            self.assertTrue(allowed(GITHUB_JOB='release', GITHUB_REF='refs/tags/v1.7.0'))
+
     def test_capture_environment_is_restored(self):
         wrapper = (ROOT / '.github/scripts/test-cocoa.sh').read_text()
         self.assertLess(wrapper.index('trap restore EXIT'), wrapper.index('orientation -string left'))
@@ -240,6 +269,8 @@ class RunnerPolicyTests(unittest.TestCase):
             else:
                 observed.update({k: self.policy[k] for k in ['qt', 'cmake', 'ninja', 'deployment_target']})
                 observed['clang_tidy'] = self.policy['llvm']
+                observed.update({'Pillow': '12.3.0', 'PyYAML': '6.0.3', 'dmgbuild': '1.6.7',
+                                 'ds_store': '1.3.4', 'mac_alias': '2.2.4'})
             self.assertEqual(env.validate(lane, observed, self.policy), [])
             for key in observed:
                 changed = dict(observed, **{key: 'unexpected'})

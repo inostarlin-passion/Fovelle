@@ -289,7 +289,7 @@ RESEARCH_TRACE = [
     {
         "hop": 3,
         "source": "https://github.com/inostarlin-passion/Fovelle/blob/119f5fe69cdbb76bb446b533d54ec6d0cf18106a/.github/workflows/test.yml",
-        "finding": "The repository builds with CMake and runs the Qt tests on macos-26 with Qt 6.11.2, Cocoa, and CTest.",
+        "finding": "The repository builds with CMake and runs the Qt tests on macOS 27 with Qt 6.11.2, Cocoa, and CTest.",
         "explicit_premise": "The hosted runner and the local test source are part of the test's stated execution contract.",
         "deduction": "A timing-sensitive wall-clock measurement is exposed to hosted-runner scheduling even when application work is unchanged.",
     },
@@ -614,7 +614,7 @@ def static_stage(repo: Path) -> dict[str, Any]:
     ))
 
     workflow_markers = {
-        "macos_runner": "runs-on: macos-26" in workflow,
+        "macos_runner": "fovelle-27" in workflow,
         "tests_enabled": "-DBUILD_TESTS=ON" in workflow,
         "translations_enabled": "-DFOVELLE_BUILD_TRANSLATIONS=ON" in workflow,
         "ctest": "ctest --test-dir build --output-on-failure" in workflow,
@@ -1019,7 +1019,7 @@ def build_reports(repo: Path, build_dir: Path, binary: Path) -> tuple[dict[str, 
         "explicit_assumptions": [
             "界面移除不等于删除持久化兼容键，因为 qvgraphicsview.cpp 仍读取两个键。",
             "固定策略的有效范围是新安装与 migrateOldSettings() 完成后的启动；没有 UI 路径再写入旧策略。",
-            "GitHub Actions 的 Cocoa 系统测试在 macos-26 runner 上执行，非 macOS 本地环境只能完成静态阶段。",
+            "GitHub Actions 的 Cocoa 系统测试在 macOS 27 上执行，非 macOS 本地环境只能完成静态阶段。",
             "异步 refinement 的完成时刻不属于滚动 Paint 的验收输入；首个可见 Paint 才是面积断言输入，pending 状态只用于 teardown。",
             "120Hz 交互预算定义为 Qt GUI 调用线程的 CPU 执行时间；CLOCK_THREAD_CPUTIME_ID 不包含线程被调度器暂停或等待 WindowServer 的墙钟间隔。",
         ],
