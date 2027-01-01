@@ -348,6 +348,10 @@
         <source>Sync Zoom</source>
         <translation>ズームを同期</translation>
     </message>
+    <message>
+        <source>Show Histogram</source>
+        <translation>ヒストグラムを表示</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -524,6 +528,22 @@ No write permission or file is read-only.</source>
     <message>
         <source>The clipboard does not contain an image or an image URL.</source>
         <translation>クリップボードに画像や画像のURLがありません。</translation>
+    </message>
+    <message>
+        <source>Show Histogram</source>
+        <translation>ヒストグラムを表示</translation>
+    </message>
+    <message>
+        <source>Hide Histogram</source>
+        <translation>ヒストグラムを隠す</translation>
+    </message>
+    <message>
+        <source>Reference</source>
+        <translation>参照画像</translation>
+    </message>
+    <message>
+        <source>Candidate</source>
+        <translation>比較画像</translation>
     </message>
 </context>
 <context>
@@ -2110,6 +2130,10 @@ Check the file name for invalid characters.</source>
         <source>Sync Zoom</source>
         <translation>ズームを同期</translation>
     </message>
+    <message>
+        <source>Show or Hide Histogram</source>
+        <translation>ヒストグラムの表示切替</translation>
+    </message>
 </context>
 <context>
     <name>UpdateChecker</name>
@@ -3318,6 +3342,141 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Select All</source>
         <translation>すべて選択</translation>
+    </message>
+</context>
+<context>
+    <name>HistogramPanel</name>
+    <message>
+        <source>Histogram</source>
+        <translation>ヒストグラム</translation>
+    </message>
+    <message>
+        <source>Luminance</source>
+        <translation>輝度</translation>
+    </message>
+    <message>
+        <source>R · Red</source>
+        <translation>R · 赤</translation>
+    </message>
+    <message>
+        <source>G · Green</source>
+        <translation>G · 緑</translation>
+    </message>
+    <message>
+        <source>B · Blue</source>
+        <translation>B · 青</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>チャンネル</translation>
+    </message>
+    <message>
+        <source>Linear</source>
+        <translation>線形</translation>
+    </message>
+    <message>
+        <source>Logarithmic</source>
+        <translation>対数</translation>
+    </message>
+    <message>
+        <source>Scale</source>
+        <translation>縦軸</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>再試行</translation>
+    </message>
+    <message>
+        <source>Endpoints count the darkest and brightest converted levels. They may include intentional solid colors.</source>
+        <translation>両端は変換後の最暗部と最明部の画素数です。意図的な単色領域も含まれます。</translation>
+    </message>
+    <message>
+        <source>Level %1</source>
+        <translation>階調 %1</translation>
+    </message>
+    <message>
+        <source>No image open</source>
+        <translation>画像が開かれていません</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>読み込み中…</translation>
+    </message>
+    <message>
+        <source>Cannot read image</source>
+        <translation>画像を読み込めません</translation>
+    </message>
+    <message>
+        <source>Pause to inspect the current frame</source>
+        <translation>一時停止すると現在のフレームを確認できます</translation>
+    </message>
+    <message>
+        <source>Vector images have no fixed pixel size</source>
+        <translation>ベクター画像のピクセル数は固定されていません</translation>
+    </message>
+    <message>
+        <source>No visible pixels</source>
+        <translation>表示できる画素がありません</translation>
+    </message>
+    <message>
+        <source>Cannot determine pixel colors</source>
+        <translation>画素の色を判定できません</translation>
+    </message>
+    <message>
+        <source>Insufficient memory. Try again later.</source>
+        <translation>メモリ不足です。後でもう一度お試しください。</translation>
+    </message>
+    <message>
+        <source>%1 valid pixels</source>
+        <translation>有効画素数 %1</translation>
+    </message>
+    <message>
+        <source>Histogram unavailable</source>
+        <translation>ヒストグラムを計算できません</translation>
+    </message>
+    <message>
+        <source>Clipboard</source>
+        <translation>クリップボード</translation>
+    </message>
+    <message>
+        <source>Frame %1</source>
+        <translation>フレーム %1</translation>
+    </message>
+    <message>
+        <source>Page %1</source>
+        <translation>ページ %1</translation>
+    </message>
+    <message>
+        <source>RAW preview</source>
+        <translation>RAW プレビュー</translation>
+    </message>
+    <message>
+        <source>Developed RAW</source>
+        <translation>現像済み RAW</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>プレビュー</translation>
+    </message>
+    <message>
+        <source>Full image</source>
+        <translation>画像全体</translation>
+    </message>
+    <message>
+        <source>HDR to SDR</source>
+        <translation>HDR から SDR へ変換</translation>
+    </message>
+    <message>
+        <source>Assumed sRGB</source>
+        <translation>sRGB と仮定</translation>
+    </message>
+    <message>
+        <source>Preview only. Original endpoints may differ.</source>
+        <translation>プレビューのみ。元画像の両端の値は異なる場合があります。</translation>
+    </message>
+    <message>
+        <source>Luminance · sRGB gray</source>
+        <translation>輝度 · sRGB グレー</translation>
     </message>
 </context>
 </TS>

@@ -189,6 +189,8 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
 
     connect(&imageCore, &QVImageCore::animatedFrameChanged, this,
             &QVGraphicsView::animatedFrameChanged);
+    connect(&imageCore, &QVImageCore::histogramChanged, this, &QVGraphicsView::histogramChanged);
+    connect(&imageCore, &QVImageCore::viewportMoving, this, &QVGraphicsView::histogramMotion);
     connect(&imageCore, &QVImageCore::fileChanging, this, &QVGraphicsView::beforeLoad);
     connect(&imageCore, &QVImageCore::fileChanged, this, &QVGraphicsView::postLoad);
     connect(&imageCore, &QVImageCore::folderInfoChanged, this, &QVGraphicsView::folderInfoChanged);

@@ -51,6 +51,21 @@ void ShortcutManager::updateShortcuts()
             settings.setValue(shortcut.name, shortcut.shortcuts);
     }
 
+    // An existing binding (including a multi-key sequence) takes precedence.
+    if (!settings.contains("togglehistogram")) {
+        for (auto &histogram : shortcutsList) {
+            if (histogram.name != "togglehistogram")
+                continue;
+            for (const auto &other : std::as_const(shortcutsList)) {
+                if (other.name == histogram.name)
+                    continue;
+                for (const auto &sequence : stringListToKeySequenceList(other.shortcuts))
+                    if (QKeySequence(Qt::Key_H).matches(sequence) != QKeySequence::NoMatch)
+                        histogram.shortcuts.clear();
+            }
+        }
+    }
+
     // Set all action shortcuts now that the shortcuts have changed
     const auto &actionManager = qvApp->getActionManager();
     for (const auto &shortcut : getShortcutsList()) {
@@ -179,6 +194,7 @@ void ShortcutManager::initializeShortcutsList()
                            "fullscreen",
                            QStringList(QKeySequence(Qt::Key_Return).toString()),
                            { } });
+    shortcutsList.append({ tr("Show or Hide Histogram"), "togglehistogram", { "H" }, { } });
     shortcutsList.append({ tr("Save Frame As"),
                            "saveframeas",
                            keyBindingsToStringList(QKeySequence::Save),

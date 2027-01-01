@@ -348,6 +348,10 @@
         <source>Sync Zoom</source>
         <translation>Sincronizar zoom</translation>
     </message>
+    <message>
+        <source>Show Histogram</source>
+        <translation>Mostrar histograma</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -524,6 +528,22 @@ No tienes permiso de escritura o el archivo es de solo lectura.</translation>
     <message>
         <source>The clipboard does not contain an image or an image URL.</source>
         <translation>El portapapeles no contiene una imagen ni una URL de imagen.</translation>
+    </message>
+    <message>
+        <source>Show Histogram</source>
+        <translation>Mostrar histograma</translation>
+    </message>
+    <message>
+        <source>Hide Histogram</source>
+        <translation>Ocultar histograma</translation>
+    </message>
+    <message>
+        <source>Reference</source>
+        <translation>Referencia</translation>
+    </message>
+    <message>
+        <source>Candidate</source>
+        <translation>Candidata</translation>
     </message>
 </context>
 <context>
@@ -2110,6 +2130,10 @@ Comprueba si el nombre del archivo contiene caracteres no válidos.</translation
         <source>Sync Zoom</source>
         <translation>Sincronizar zoom</translation>
     </message>
+    <message>
+        <source>Show or Hide Histogram</source>
+        <translation>Mostrar u ocultar histograma</translation>
+    </message>
 </context>
 <context>
     <name>UpdateChecker</name>
@@ -3318,6 +3342,141 @@ Puedes volver a activarla en Configuración.</translation>
     <message>
         <source>Select All</source>
         <translation>Seleccionar todo</translation>
+    </message>
+</context>
+<context>
+    <name>HistogramPanel</name>
+    <message>
+        <source>Histogram</source>
+        <translation>Histograma</translation>
+    </message>
+    <message>
+        <source>Luminance</source>
+        <translation>Luminancia</translation>
+    </message>
+    <message>
+        <source>R · Red</source>
+        <translation>R · Rojo</translation>
+    </message>
+    <message>
+        <source>G · Green</source>
+        <translation>G · Verde</translation>
+    </message>
+    <message>
+        <source>B · Blue</source>
+        <translation>B · Azul</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>Canal</translation>
+    </message>
+    <message>
+        <source>Linear</source>
+        <translation>Lineal</translation>
+    </message>
+    <message>
+        <source>Logarithmic</source>
+        <translation>Logarítmica</translation>
+    </message>
+    <message>
+        <source>Scale</source>
+        <translation>Escala</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Reintentar</translation>
+    </message>
+    <message>
+        <source>Endpoints count the darkest and brightest converted levels. They may include intentional solid colors.</source>
+        <translation>Los extremos cuentan los niveles más oscuros y claros tras la conversión. Pueden incluir zonas de color uniforme intencionadas.</translation>
+    </message>
+    <message>
+        <source>Level %1</source>
+        <translation>Nivel %1</translation>
+    </message>
+    <message>
+        <source>No image open</source>
+        <translation>No hay ninguna imagen abierta</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Cargando…</translation>
+    </message>
+    <message>
+        <source>Cannot read image</source>
+        <translation>No se puede leer la imagen</translation>
+    </message>
+    <message>
+        <source>Pause to inspect the current frame</source>
+        <translation>Pausa para examinar el fotograma actual</translation>
+    </message>
+    <message>
+        <source>Vector images have no fixed pixel size</source>
+        <translation>Las imágenes vectoriales no tienen tamaño fijo en píxeles</translation>
+    </message>
+    <message>
+        <source>No visible pixels</source>
+        <translation>No hay píxeles visibles</translation>
+    </message>
+    <message>
+        <source>Cannot determine pixel colors</source>
+        <translation>No se puede determinar el color de los píxeles</translation>
+    </message>
+    <message>
+        <source>Insufficient memory. Try again later.</source>
+        <translation>Memoria insuficiente. Inténtalo más tarde.</translation>
+    </message>
+    <message>
+        <source>%1 valid pixels</source>
+        <translation>%1 píxeles válidos</translation>
+    </message>
+    <message>
+        <source>Histogram unavailable</source>
+        <translation>Histograma no disponible</translation>
+    </message>
+    <message>
+        <source>Clipboard</source>
+        <translation>Portapapeles</translation>
+    </message>
+    <message>
+        <source>Frame %1</source>
+        <translation>Fotograma %1</translation>
+    </message>
+    <message>
+        <source>Page %1</source>
+        <translation>Página %1</translation>
+    </message>
+    <message>
+        <source>RAW preview</source>
+        <translation>Vista previa RAW</translation>
+    </message>
+    <message>
+        <source>Developed RAW</source>
+        <translation>RAW revelado</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Vista previa</translation>
+    </message>
+    <message>
+        <source>Full image</source>
+        <translation>Imagen completa</translation>
+    </message>
+    <message>
+        <source>HDR to SDR</source>
+        <translation>HDR a SDR</translation>
+    </message>
+    <message>
+        <source>Assumed sRGB</source>
+        <translation>Se asume sRGB</translation>
+    </message>
+    <message>
+        <source>Preview only. Original endpoints may differ.</source>
+        <translation>Solo vista previa. Los extremos del original pueden diferir.</translation>
+    </message>
+    <message>
+        <source>Luminance · sRGB gray</source>
+        <translation>Luminancia · Gris sRGB</translation>
     </message>
 </context>
 </TS>

@@ -348,6 +348,10 @@
         <source>Swap Sides</source>
         <translation>交换左右位置</translation>
     </message>
+    <message>
+        <source>Show Histogram</source>
+        <translation>显示直方图</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -523,6 +527,22 @@ No write permission or file is read-only.</source>
     <message>
         <source>The clipboard does not contain an image or an image URL.</source>
         <translation>剪贴板中没有图像或图像网址。</translation>
+    </message>
+    <message>
+        <source>Show Histogram</source>
+        <translation>显示直方图</translation>
+    </message>
+    <message>
+        <source>Hide Histogram</source>
+        <translation>隐藏直方图</translation>
+    </message>
+    <message>
+        <source>Reference</source>
+        <translation>参考图</translation>
+    </message>
+    <message>
+        <source>Candidate</source>
+        <translation>候选图</translation>
     </message>
 </context>
 <context>
@@ -2109,6 +2129,10 @@ Check the file name for invalid characters.</source>
         <source>Swap Sides</source>
         <translation>交换左右位置</translation>
     </message>
+    <message>
+        <source>Show or Hide Histogram</source>
+        <translation>显示或隐藏直方图</translation>
+    </message>
 </context>
 <context>
     <name>UpdateChecker</name>
@@ -3337,6 +3361,141 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Select All</source>
         <translation>全选</translation>
+    </message>
+</context>
+<context>
+    <name>HistogramPanel</name>
+    <message>
+        <source>Histogram</source>
+        <translation>直方图</translation>
+    </message>
+    <message>
+        <source>Luminance</source>
+        <translation>亮度</translation>
+    </message>
+    <message>
+        <source>R · Red</source>
+        <translation>R · 红</translation>
+    </message>
+    <message>
+        <source>G · Green</source>
+        <translation>G · 绿</translation>
+    </message>
+    <message>
+        <source>B · Blue</source>
+        <translation>B · 蓝</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>通道</translation>
+    </message>
+    <message>
+        <source>Linear</source>
+        <translation>线性</translation>
+    </message>
+    <message>
+        <source>Logarithmic</source>
+        <translation>对数</translation>
+    </message>
+    <message>
+        <source>Scale</source>
+        <translation>纵轴</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重试</translation>
+    </message>
+    <message>
+        <source>Endpoints count the darkest and brightest converted levels. They may include intentional solid colors.</source>
+        <translation>端点表示转换后落在最暗或最亮一档的像素，可能包含正常的纯色区域。</translation>
+    </message>
+    <message>
+        <source>Level %1</source>
+        <translation>色阶 %1</translation>
+    </message>
+    <message>
+        <source>No image open</source>
+        <translation>未打开图片</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>正在加载…</translation>
+    </message>
+    <message>
+        <source>Cannot read image</source>
+        <translation>无法读取图片</translation>
+    </message>
+    <message>
+        <source>Pause to inspect the current frame</source>
+        <translation>暂停后查看当前帧</translation>
+    </message>
+    <message>
+        <source>Vector images have no fixed pixel size</source>
+        <translation>矢量图暂无固定像素尺寸</translation>
+    </message>
+    <message>
+        <source>No visible pixels</source>
+        <translation>无可统计像素</translation>
+    </message>
+    <message>
+        <source>Cannot determine pixel colors</source>
+        <translation>无法确定像素颜色</translation>
+    </message>
+    <message>
+        <source>Insufficient memory. Try again later.</source>
+        <translation>内存不足，请稍后重试。</translation>
+    </message>
+    <message>
+        <source>%1 valid pixels</source>
+        <translation>%1 个有效像素</translation>
+    </message>
+    <message>
+        <source>Histogram unavailable</source>
+        <translation>无法统计直方图</translation>
+    </message>
+    <message>
+        <source>Clipboard</source>
+        <translation>剪贴板</translation>
+    </message>
+    <message>
+        <source>Frame %1</source>
+        <translation>第 %1 帧</translation>
+    </message>
+    <message>
+        <source>Page %1</source>
+        <translation>第 %1 页</translation>
+    </message>
+    <message>
+        <source>RAW preview</source>
+        <translation>RAW 预览</translation>
+    </message>
+    <message>
+        <source>Developed RAW</source>
+        <translation>RAW 已显影</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>预览</translation>
+    </message>
+    <message>
+        <source>Full image</source>
+        <translation>全图</translation>
+    </message>
+    <message>
+        <source>HDR to SDR</source>
+        <translation>HDR 映射到 SDR</translation>
+    </message>
+    <message>
+        <source>Assumed sRGB</source>
+        <translation>假定 sRGB</translation>
+    </message>
+    <message>
+        <source>Preview only. Original endpoints may differ.</source>
+        <translation>仅统计预览，原图端点可能不同。</translation>
+    </message>
+    <message>
+        <source>Luminance · sRGB gray</source>
+        <translation>亮度 · sRGB 灰阶</translation>
     </message>
 </context>
 </TS>

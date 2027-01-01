@@ -344,6 +344,10 @@
         <source>Sync Zoom</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Show Histogram</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -514,6 +518,22 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>The clipboard does not contain an image or an image URL.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show Histogram</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Hide Histogram</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Reference</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Candidate</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -2094,6 +2114,10 @@ Check the file name for invalid characters.</source>
         <source>Sync Zoom</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Show or Hide Histogram</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>UpdateChecker</name>
@@ -3293,6 +3317,141 @@ You can reenable them in the options dialog.</source>
     </message>
     <message>
         <source>Invalid download URL or policy</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>HistogramPanel</name>
+    <message>
+        <source>Histogram</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Luminance</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>R · Red</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>G · Green</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>B · Blue</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Linear</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Logarithmic</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Scale</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Endpoints count the darkest and brightest converted levels. They may include intentional solid colors.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Level %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No image open</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot read image</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pause to inspect the current frame</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vector images have no fixed pixel size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No visible pixels</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot determine pixel colors</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insufficient memory. Try again later.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 valid pixels</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Histogram unavailable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Clipboard</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Frame %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Page %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>RAW preview</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Developed RAW</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Full image</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>HDR to SDR</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Assumed sRGB</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Preview only. Original endpoints may differ.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Luminance · sRGB gray</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

@@ -34,6 +34,7 @@ bool getTitlebarHidden(const QWidget *window);
 void setTitlebarHidden(QWidget *window, const bool hide);
 
 void setWindowCollectionBehaviorManaged(QWidget *window);
+void setFullScreenAuxiliary(QWidget *window);
 
 // Resolve the user-facing System option to a deterministic color theme.
 // FOVELLE_SYSTEM_THEME is intentionally supported for repeatable tests;

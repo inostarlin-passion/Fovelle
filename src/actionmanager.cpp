@@ -332,6 +332,7 @@ QMenu *ActionManager::buildViewMenu(QWidget *parent)
     addCloneOfAction(viewMenu, "windowontop");
     addCloneOfAction(viewMenu, "toggletitlebar");
     addCloneOfAction(viewMenu, "fullscreen");
+    addCloneOfAction(viewMenu, "togglehistogram");
     viewMenu->addSeparator();
     auto *hover = addCloneOfAction(viewMenu, "thumbnailhover");
     hover->setChecked(qvApp->getSettingsManager().getBoolean("thumbnailhoverenabled"));
@@ -776,6 +777,8 @@ void ActionManager::actionTriggered(QAction *triggeredAction, MainWindow *releva
         relevantWindow->toggleWindowOnTop();
     } else if (key == "toggletitlebar") {
         relevantWindow->toggleTitlebarHidden();
+    } else if (key == "togglehistogram") {
+        relevantWindow->toggleHistogram();
     } else if (key == "fullscreen") {
         relevantWindow->toggleFullScreen();
     } else if (key == "firstfile") {
@@ -985,6 +988,10 @@ void ActionManager::initializeActionLibrary()
     fullScreenAction->setMenuRole(QAction::NoRole);
     fullScreenAction->setData({ "windowdisable" });
     actionLibrary.insert("fullscreen", fullScreenAction);
+
+    auto *histogramAction = new QAction(tr("Show Histogram"));
+    histogramAction->setData({ "windowdisable" });
+    actionLibrary.insert("togglehistogram", histogramAction);
 
     auto *firstFileAction =
             new QAction(qvApp->iconFromFont(Qv::MaterialIcon::FirstPage), tr("&First File"));

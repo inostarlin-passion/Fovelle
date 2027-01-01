@@ -1,3 +1,4 @@
+#include "histogramcontroller.h"
 #include "mainwindow.h"
 #include "nativeimagepresentation.h"
 #include "filenavigation.h"
@@ -286,6 +287,10 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
     graphicsView->setObjectName(QStringLiteral("graphicsView"));
     comparison = new QVComparison(graphicsView, centralWidget());
     centralWidget()->layout()->addWidget(comparison);
+    histogram = new HistogramController(this);
+    connect(histogram, &HistogramController::visibilityChanged, this, &MainWindow::syncHistogram);
+    connect(comparison, &QVComparison::stateChanged, this, &MainWindow::syncHistogram);
+    histogram->bind(graphicsView, {});
     connect(comparison, &QVComparison::exitRequested, this, &MainWindow::leaveComparison);
     connect(comparison, &QVComparison::stateChanged, this, [this] {
         disableActions();
@@ -530,6 +535,7 @@ void MainWindow::shutdownBackgroundWork()
         return;
 
     backgroundWorkShutDown = true;
+    histogram->shutdown();
     openWithPopulationPending = false;
 
     // Work owns values only. Cancel delivery now; the application drains the
@@ -651,6 +657,7 @@ void MainWindow::syncMenuState()
     syncCalculatedZoomMode();
     syncSortParameters();
     syncTitlebarAction();
+    syncHistogram();
     syncFullscreenAction();
     pauseChanged();
     syncSlideshowAction();
@@ -1390,6 +1397,7 @@ void MainWindow::showEvent(QShowEvent *event)
 void MainWindow::closeEvent(QCloseEvent *event)
 {
     isClosing = true;
+    histogram->shutdown();
     if (comparison) {
         comparison->cancelPending();
         comparison->cancelDividerDrag();
@@ -3063,4 +3071,20 @@ MainWindow::ViewportPosition MainWindow::getViewportPosition(const QVGraphicsVie
     // titlebar due to full size content view.
     result.obscuredHeight = qMax(getTitlebarOverlap() - result.widgetY, 0);
     return result;
+}
+
+void MainWindow::toggleHistogram()
+{
+    histogram->toggle();
+}
+
+void MainWindow::syncHistogram()
+{
+    auto *view = activeImageView();
+    const auto role = !isComparing() ? QString()
+            : view == graphicsView ? tr("Reference") : tr("Candidate");
+    histogram->bind(view, role);
+    const auto actions = qvApp->getActionManager().getAllClonesOfAction("togglehistogram", this);
+    for (auto *action : actions)
+        action->setText(histogram->wanted() ? tr("Hide Histogram") : tr("Show Histogram"));
 }

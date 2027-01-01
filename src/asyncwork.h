@@ -17,6 +17,7 @@ enum class Lane {
     ThumbnailActivation,
     FileMetadata,
     FrameExport,
+    Histogram,
     ConversionPreview,
     ConversionEstimate,
     ConversionThumbnail

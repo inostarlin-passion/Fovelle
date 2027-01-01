@@ -12,6 +12,21 @@ add_executable(fovelle_acceleration_tests acceleration_tests.cpp)
 target_link_libraries(fovelle_acceleration_tests PRIVATE fovelle_core fovelle_platform)
 add_test(NAME FovelleAcceleration COMMAND fovelle_acceleration_tests)
 
+add_executable(fovelle_histogram_tests histogram_tests.cpp histogram_tiles.mm
+    $<TARGET_OBJECTS:fovelle_resources>)
+target_link_libraries(fovelle_histogram_tests PRIVATE fovelle_ui Qt${QT_VERSION_MAJOR}::Test
+    "-framework CoreImage" "-framework Cocoa")
+target_compile_definitions(fovelle_histogram_tests PRIVATE
+    FOVELLE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/")
+set_property(TARGET fovelle_histogram_tests APPEND PROPERTY BUILD_RPATH "${FOVELLE_SPARKLE_ROOT}")
+add_test(NAME FovelleHistogram COMMAND fovelle_histogram_tests)
+set_tests_properties(FovelleHistogram PROPERTIES LABELS histogram
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+if(FOVELLE_BUILD_TRANSLATIONS)
+    target_compile_definitions(fovelle_histogram_tests PRIVATE FOVELLE_CATALOGS="${PROJECT_BINARY_DIR}/")
+    add_dependencies(fovelle_histogram_tests Fovelle_lrelease)
+endif()
+
 add_executable(fovelle_tests
     tst_qviewtests.cpp
     about_update_tests.mm

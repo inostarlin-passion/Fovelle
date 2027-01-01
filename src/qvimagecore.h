@@ -2,6 +2,7 @@
 #define QVIMAGECORE_H
 
 #include "imageresources.h"
+#include "histogram.h"
 #include "filenavigation.h"
 #include "qvnamespace.h"
 #include "qvfileenumerator.h"
@@ -107,6 +108,8 @@ public:
 
     QPixmap scaleExpensively(const QSizeF desiredSize);
     QImage clipboardImage() const;
+    Histogram::Key histogramKey() const;
+    Histogram::Source histogramSource() const;
     const std::shared_ptr<void> &getSourceLifetime() const { return loadedSourceLifetime; }
 
     const QPixmap &getLoadedPixmap() const;
@@ -121,6 +124,7 @@ public:
     bool hasNextFile();
 
 signals:
+    void histogramChanged();
     void animatedFrameChanged(QRect rect);
     void viewportMoving();
 
@@ -160,6 +164,9 @@ private:
     QVImageLoader imageLoader{ this };
     QTimer preloadDebounceTimer{ this };
 
+    quint64 histogramView = 0, histogramRevision = 0;
+    bool committing = false;
+    QImage histogramPixels;
     mutable QPixmap loadedPixmap;
     mutable QImage pendingMovieProxy;
     ThumbnailSource loadedThumbnailSource;

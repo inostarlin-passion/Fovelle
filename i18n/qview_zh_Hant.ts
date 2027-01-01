@@ -405,6 +405,10 @@
         <source>Swap Sides</source>
         <translation>交換左右位置</translation>
     </message>
+    <message>
+        <source>Show Histogram</source>
+        <translation>顯示色階分佈圖</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -638,6 +642,22 @@ No write permission or file is read-only.</source>
     <message>
         <source>The clipboard does not contain an image or an image URL.</source>
         <translation>剪貼簿中沒有影像或影像網址。</translation>
+    </message>
+    <message>
+        <source>Show Histogram</source>
+        <translation>顯示色階分佈圖</translation>
+    </message>
+    <message>
+        <source>Hide Histogram</source>
+        <translation>隱藏色階分佈圖</translation>
+    </message>
+    <message>
+        <source>Reference</source>
+        <translation>參考圖</translation>
+    </message>
+    <message>
+        <source>Candidate</source>
+        <translation>候選圖</translation>
     </message>
 </context>
 <context>
@@ -2319,6 +2339,10 @@ Check the file name for invalid characters.</source>
         <source>Swap Sides</source>
         <translation>交換左右位置</translation>
     </message>
+    <message>
+        <source>Show or Hide Histogram</source>
+        <translation>顯示或隱藏色階分佈圖</translation>
+    </message>
 </context>
 <context>
     <name>UpdateChecker</name>
@@ -3557,6 +3581,141 @@ You can reenable it in Preferences.</source>
     <message>
         <source>Select All</source>
         <translation>全選</translation>
+    </message>
+</context>
+<context>
+    <name>HistogramPanel</name>
+    <message>
+        <source>Histogram</source>
+        <translation>色階分佈圖</translation>
+    </message>
+    <message>
+        <source>Luminance</source>
+        <translation>亮度</translation>
+    </message>
+    <message>
+        <source>R · Red</source>
+        <translation>R · 紅</translation>
+    </message>
+    <message>
+        <source>G · Green</source>
+        <translation>G · 綠</translation>
+    </message>
+    <message>
+        <source>B · Blue</source>
+        <translation>B · 藍</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>色版</translation>
+    </message>
+    <message>
+        <source>Linear</source>
+        <translation>線性</translation>
+    </message>
+    <message>
+        <source>Logarithmic</source>
+        <translation>對數</translation>
+    </message>
+    <message>
+        <source>Scale</source>
+        <translation>縱軸</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重試</translation>
+    </message>
+    <message>
+        <source>Endpoints count the darkest and brightest converted levels. They may include intentional solid colors.</source>
+        <translation>端點表示轉換後落在最暗或最亮一階的像素，可能包含正常的純色區域。</translation>
+    </message>
+    <message>
+        <source>Level %1</source>
+        <translation>色階 %1</translation>
+    </message>
+    <message>
+        <source>No image open</source>
+        <translation>未開啟圖片</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>正在載入…</translation>
+    </message>
+    <message>
+        <source>Cannot read image</source>
+        <translation>無法讀取圖片</translation>
+    </message>
+    <message>
+        <source>Pause to inspect the current frame</source>
+        <translation>暫停後查看目前影格</translation>
+    </message>
+    <message>
+        <source>Vector images have no fixed pixel size</source>
+        <translation>向量圖沒有固定的像素尺寸</translation>
+    </message>
+    <message>
+        <source>No visible pixels</source>
+        <translation>無可統計像素</translation>
+    </message>
+    <message>
+        <source>Cannot determine pixel colors</source>
+        <translation>無法判定像素顏色</translation>
+    </message>
+    <message>
+        <source>Insufficient memory. Try again later.</source>
+        <translation>記憶體不足，請稍後重試。</translation>
+    </message>
+    <message>
+        <source>%1 valid pixels</source>
+        <translation>%1 個有效像素</translation>
+    </message>
+    <message>
+        <source>Histogram unavailable</source>
+        <translation>無法統計色階分佈圖</translation>
+    </message>
+    <message>
+        <source>Clipboard</source>
+        <translation>剪貼簿</translation>
+    </message>
+    <message>
+        <source>Frame %1</source>
+        <translation>第 %1 個影格</translation>
+    </message>
+    <message>
+        <source>Page %1</source>
+        <translation>第 %1 頁</translation>
+    </message>
+    <message>
+        <source>RAW preview</source>
+        <translation>RAW 預覽</translation>
+    </message>
+    <message>
+        <source>Developed RAW</source>
+        <translation>RAW 已顯影</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>預覽</translation>
+    </message>
+    <message>
+        <source>Full image</source>
+        <translation>全圖</translation>
+    </message>
+    <message>
+        <source>HDR to SDR</source>
+        <translation>HDR 映射至 SDR</translation>
+    </message>
+    <message>
+        <source>Assumed sRGB</source>
+        <translation>假定 sRGB</translation>
+    </message>
+    <message>
+        <source>Preview only. Original endpoints may differ.</source>
+        <translation>僅統計預覽，原圖端點可能不同。</translation>
+    </message>
+    <message>
+        <source>Luminance · sRGB gray</source>
+        <translation>亮度 · sRGB 灰階</translation>
     </message>
 </context>
 </TS>

@@ -14,6 +14,7 @@ fovelle_component(fovelle_async
 target_link_libraries(fovelle_async PUBLIC ${FOVELLE_QT}::Core)
 
 fovelle_component(fovelle_image_data
+    src/histogram.cpp
     src/colorinformation.cpp
     src/imagedecoding.cpp
     src/svgcolor.cpp
@@ -21,6 +22,7 @@ fovelle_component(fovelle_image_data
 target_link_libraries(fovelle_image_data PUBLIC ${FOVELLE_QT}::Gui PRIVATE ZLIB::ZLIB)
 
 fovelle_component(fovelle_platform_imaging
+    src/cocoahistogram.mm
     src/cocoahdr.mm
     src/cocoaimagedecoder.mm
     src/heifsequence.mm
@@ -108,6 +110,8 @@ target_link_libraries(fovelle_thumbnail PUBLIC fovelle_core ${FOVELLE_QT}::Widge
 fovelle_component(fovelle_ui
     src/actionmanager.cpp
     src/conversiondialog.cpp
+    src/histogramcontroller.cpp
+    src/histogrampanel.cpp
     src/mainwindow.cpp
     src/mainwindow.ui
     src/nativeimagepresentation.cpp

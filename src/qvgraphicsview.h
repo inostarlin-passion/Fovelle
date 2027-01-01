@@ -47,6 +47,8 @@ public:
                   std::shared_ptr<void> sourceLifetime = { });
     const std::shared_ptr<void> &getSourceLifetime() const { return imageCore.getSourceLifetime(); }
 
+    Histogram::Key histogramKey() const { return imageCore.histogramKey(); }
+    Histogram::Source histogramSource() const { return imageCore.histogramSource(); }
     QVImageCore &thumbnailImageCore() { return imageCore; }
     void holdThumbnailCursor(bool hold);
     void setComparison(QVComparison *owner);
@@ -215,6 +217,8 @@ public:
 signals:
     void cancelSlideshow();
 
+    void histogramChanged();
+    void histogramMotion();
     void fileChanged(const bool isRestoringState);
 
     void zoomLevelChanged();

@@ -521,6 +521,15 @@ void QVCocoaFunctions::setTitlebarHidden(QWidget *window, const bool hide)
     view.window.titleVisibility = hide ? NSWindowTitleHidden : NSWindowTitleVisible;
 }
 
+void QVCocoaFunctions::setFullScreenAuxiliary(QWidget *window)
+{
+    auto *view = reinterpret_cast<NSView *>(window->winId());
+    view.window.collectionBehavior =
+            (view.window.collectionBehavior & ~(NSWindowCollectionBehaviorFullScreenPrimary
+                                               | NSWindowCollectionBehaviorFullScreenNone))
+            | NSWindowCollectionBehaviorFullScreenAuxiliary;
+}
+
 void QVCocoaFunctions::setWindowCollectionBehaviorManaged(QWidget *window)
 {
     auto *view = reinterpret_cast<NSView *>(window->winId());

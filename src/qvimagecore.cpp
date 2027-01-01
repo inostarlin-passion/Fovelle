@@ -30,6 +30,20 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
       displayColorSpace(std::move(readDisplayColorSpace)),
       colorSpaceConversion(settings.colorSpaceConversion)
 {
+    static std::atomic<quint64> nextView{ 0 };
+    histogramView = ++nextView;
+    connect(this, &QVImageCore::fileChanging, this, [this] {
+        committing = true;
+        emit histogramChanged();
+    });
+    connect(this, &QVImageCore::fileChanged, this, [this] {
+        committing = false;
+        ++histogramRevision;
+        emit histogramChanged();
+    });
+    connect(this, &QVImageCore::imageRequestStarted, this, &QVImageCore::histogramChanged);
+    connect(this, &QVImageCore::fileNavigationStateChanged, this, &QVImageCore::histogramChanged);
+    connect(&loadedMovie, &QVMovie::stateChanged, this, &QVImageCore::histogramChanged);
     QImageReader::setAllocationLimit(8192); // 8 GiB
 
     connect(&loadedMovie, &QVMovie::updated, this, [this](QRect rect) {
@@ -57,11 +71,16 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
             currentFileDetails.actualColorSpace = movieImage.colorSpace();
             loadedPixmap = QPixmap::fromImage(std::move(movieImage));
         }
+        ++histogramRevision;
+        emit histogramChanged();
         emit animatedFrameChanged(rect);
     });
     connect(&loadedMovie, &QVMovie::error, this, [this](QImageReader::ImageReaderError) {
-        if (loadedMovie.hasNativeFrames())
+        if (loadedMovie.hasNativeFrames()) {
             currentFileDetails.hdrMetadata.sequencePreview = true;
+            ++histogramRevision;
+            emit histogramChanged();
+        }
     });
 
     connect(&imageLoader, &QVImageLoader::versionedImageVerified, this, [this](quint64 requestId) {
@@ -219,6 +238,7 @@ void QVImageCore::loadClipboardImage(const QImage &image)
     currentFileDetails.loadedIndexInFolder = -1;
     ReadData data;
     data.image = image;
+    data.resources = QvImage::reserveResources(quint64(image.sizeInBytes()) * 2, true);
     data.image.setDevicePixelRatio(1.0);
     data.dimensions.source = image.size();
     data.dimensions.oriented = image.size();
@@ -436,6 +456,12 @@ void QVImageCore::loadPixmap(const ReadData &readData, bool comparisonImage)
     }
 
     pendingMovieProxy = { };
+    // The loader lease covers the decoded raster and the display derivatives.
+    // A native SDR graph already owns its pixels. Movies own their current frame.
+    histogramPixels = readData.sdrImage || (!comparisonImage && readData.playback.animated)
+                    || readData.vectorImage.isValid()
+            ? QImage()
+            : readData.image;
     QImage readImage = readData.image;
     loadedThumbnailSource = !readData.fileVersionStamp.isEmpty() && !readData.sourceLifetime
                     && readData.imageIndex == 0 && !readData.playback.animated
@@ -569,6 +595,7 @@ void QVImageCore::loadEmptyPixmap()
 {
     pendingMovieProxy = { };
     loadedPixmap = QPixmap();
+    histogramPixels = {};
     loadedThumbnailSource = { };
     loadedVectorImage = { };
     loadedSDRImage.reset();
@@ -1008,4 +1035,64 @@ void QVImageCore::applySettings(const ImageCoreSettings &settings)
 void QVImageCore::FileDetails::updateLoadedIndexInFolder()
 {
     loadedIndexInFolder = folderFileInfoList.indexOfPath(fileInfo);
+}
+
+Histogram::Key QVImageCore::histogramKey() const
+{
+    using Histogram::Status;
+    const auto &file = currentFileDetails;
+    auto status = Status::Ready;
+    if (committing || loadInProgress || openDirectoryAfterScan)
+        status = Status::Loading;
+    else if (file.errorData)
+        status = Status::Unreadable;
+    else if (!file.isPixmapLoaded)
+        status = Status::Empty;
+    else if (file.isVectorLoaded)
+        status = Status::Vector;
+    else if (file.isMovieLoaded && loadedMovie.isTimed() && loadedMovie.state() == QVMovie::Running)
+        status = Status::Playing;
+    return { histogramView, histogramRevision, file.fileVersion,
+             file.isMovieLoaded ? qMax(0, loadedMovie.currentFrameNumber()) : file.imageIndex,
+             status };
+}
+
+Histogram::Source QVImageCore::histogramSource() const
+{
+    Histogram::Source source;
+    auto &info = source.description;
+    const auto &file = currentFileDetails;
+    info.key = histogramKey();
+    info.name = file.fileInfo.fileName();
+    info.movie = file.isMovieLoaded && info.key.status != Histogram::Status::Playing;
+    info.pages = file.imageCount > 1;
+    if (info.key.status != Histogram::Status::Ready)
+        return source;
+    source.lifetime = loadedSourceLifetime;
+    source.resources = displayedResources;
+    source.pixels = info.movie ? loadedMovie.currentImage() : histogramPixels;
+    source.hdr = info.movie ? loadedMovie.currentNativeFrame() : loadedHDRImage;
+    if (!info.movie && !source.hdr)
+        source.sdr = loadedSDRImage;
+    const auto &metadata = source.hdr ? source.hdr->metadata() : file.hdrMetadata;
+    info.size = source.hdr ? metadata.pixelSize
+            : source.sdr   ? source.sdr->pixelSize()
+                           : source.pixels.size();
+    info.raw = metadata.isRaw || file.sourceColor.isRaw;
+    info.mapped = metadata.decodedToHDR;
+    info.preview = file.hdrMetadata.sequencePreview || metadata.usedRawPreview
+            || metadata.usedRawJpegPreview || metadata.usesProcessedRawPreview
+            || metadata.sequencePreview
+            || (!info.movie
+                && (file.dimensions.oriented.isEmpty() || info.size != file.dimensions.oriented));
+    const auto &color = file.sourceColor;
+    if (!source.hdr && !source.sdr && !source.pixels.colorSpace().isValid()
+        && (color.iccState == QvColor::ICCState::Invalid
+            || color.iccState == QvColor::ICCState::Unsupported
+            || color.properties.colorModel.compare("CMYK", Qt::CaseInsensitive) == 0))
+        source.invalidColor = true;
+    info.assumed = source.sdr && color.iccState == QvColor::ICCState::Absent
+            && color.origin == QvColor::Origin::Unspecified && !info.raw
+            && (color.decoderSpace.isEmpty() || color.decoderSpace == "sRGB");
+    return source;
 }

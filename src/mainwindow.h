@@ -28,6 +28,7 @@ class QMenuBar;
 class QMenu;
 class QVThumbnailStrip;
 class QVComparison;
+class HistogramController;
 
 class MainWindow : public QMainWindow
 {
@@ -100,6 +101,7 @@ public:
     void openWith(const OpenWith::OpenWithItem &exec);
 
     void showFileInfo();
+    void toggleHistogram();
 
     void askDeleteFile(bool permanent = false);
 
@@ -322,6 +324,8 @@ private:
 
     Ui::MainWindow *ui;
     QVGraphicsView *graphicsView = nullptr;
+    void syncHistogram();
+    HistogramController *histogram = nullptr;
     QVComparison *comparison = nullptr;
     QVThumbnailStrip *thumbnailStrip = nullptr;
     QVThumbnailStrip *frameThumbnailStrip = nullptr;

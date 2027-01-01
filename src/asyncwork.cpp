@@ -74,6 +74,16 @@ QThreadPool &fileMetadataPool()
     return instance;
 }
 
+QThreadPool &histogramPool()
+{
+    struct Pool : QThreadPool
+    {
+        Pool() { setMaxThreadCount(1); }
+    };
+    static Pool instance;
+    return instance;
+}
+
 QThreadPool &frameExportPool()
 {
     struct Pool : QThreadPool
@@ -114,6 +124,8 @@ QThreadPool &threadPool(QvAsync::Lane lane)
         return thumbnailPool(lane);
     case QvAsync::Lane::FileMetadata:
         return fileMetadataPool();
+    case QvAsync::Lane::Histogram:
+        return histogramPool();
     case QvAsync::Lane::FrameExport:
         return frameExportPool();
     case QvAsync::Lane::ConversionPreview:
@@ -226,6 +238,7 @@ bool drainPools(int timeoutMs, bool reopen)
                                    &thumbnailPool(Lane::ThumbnailActivation),
                                    &fileMetadataPool(),
                                    &frameExportPool(),
+                                   &histogramPool(),
                                    &conversionPool(Lane::ConversionPreview),
                                    &conversionPool(Lane::ConversionEstimate),
                                    &conversionPool(Lane::ConversionThumbnail) };
