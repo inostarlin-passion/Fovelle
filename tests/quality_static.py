@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from ci_tool_contract import local_tool_checks
 from cocoa_sources import IMPLEMENTATIONS, INTERFACES, read_sources
 
 from project_version import read_project_version
@@ -815,7 +816,7 @@ def main() -> int:
     )
 
     tidy_config = source[".clang-tidy"]
-    tidy_workflow = source[".github/workflows/build.yml"]
+    pinned_tidy = local_tool_checks(repo)["clang_tidy"]
     tidy_script = source["build.sh"]
     tidy_contract = contains_all(
         tidy_config,
@@ -825,14 +826,14 @@ def main() -> int:
             "performance-move-const-arg",
             "clang-diagnostic-*",
         ),
-    ) and "-DCMAKE_CXX_CLANG_TIDY=clang-tidy" in tidy_workflow and "requirements-ci.txt" in tidy_workflow
+    ) and pinned_tidy
     add_check(
         checks,
         "ST-18",
         tidy_contract,
         {
             "config_has_enabled_checks": tidy_contract,
-            "workflow_installs_pinned_tools": "requirements-ci.txt" in tidy_workflow,
+            "workflow_verifies_pinned_tools": pinned_tidy,
             "build_script_wires_clang_tidy": "CMAKE_CXX_CLANG_TIDY=clang-tidy" in tidy_script,
         },
         "the CI clang-tidy job has an explicit non-empty check configuration and a reproducible tool invocation",

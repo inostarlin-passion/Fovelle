@@ -13,6 +13,8 @@ from unittest import mock
 
 import yaml
 
+from ci_tool_contract import local_tool_checks
+
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ['build.yml', 'test.yml', 'release.yml']
 MAC_JOBS = {'build.yml': ('build', 'main'), 'release.yml': ('release', 'main')}
@@ -120,6 +122,14 @@ class RunnerPolicyTests(unittest.TestCase):
         self.assertFalse(any('install-qt' in s.get('uses', '') for s in fmt))
         self.assertTrue(any('check_format.py' in s.get('run', '') for s in fmt))
         self.assertTrue(any('ci_runner_policy_tests.py' in s.get('run', '') for s in fmt))
+
+    def test_local_tidy_and_ghostscript_are_required(self):
+        self.assertEqual(local_tool_checks(ROOT), {'clang_tidy': True, 'ghostscript': True})
+        original = Path.read_text
+        for name, marker in [('ghostscript', 'test -x /opt/homebrew/bin/gs'),
+                             ('clang_tidy', '-DCMAKE_OBJCXX_CLANG_TIDY=clang-tidy')]:
+            with mock.patch.object(Path, 'read_text', lambda p: original(p).replace(marker, '')):
+                self.assertFalse(local_tool_checks(ROOT)[name])
 
     def test_packages_actions_permissions_and_diagnostics_are_pinned(self):
         for file, workflow in self.workflows.items():

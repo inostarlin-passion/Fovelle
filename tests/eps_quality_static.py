@@ -10,6 +10,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from ci_tool_contract import local_tool_checks
 
 
 EXTERNAL_RESEARCH = [
@@ -94,14 +95,7 @@ def main() -> int:
     options = (repo / "src" / "qvoptionsdialog.cpp").read_text(encoding="utf-8")
     plist = (repo / "dist" / "mac" / "Info.plist.in").read_text(encoding="utf-8")
     tests = (repo / "tests" / "tst_qviewtests.cpp").read_text(encoding="utf-8")
-    workflows = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in (
-            repo / ".github" / "workflows" / "build.yml",
-            repo / ".github" / "workflows" / "test.yml",
-            repo / ".github" / "workflows" / "release.yml",
-        )
-    )
+    ghostscript = local_tool_checks(repo)["ghostscript"]
 
     checks: list[dict] = []
     aliases = ["eps", "epsf", "epsi"]
@@ -239,7 +233,7 @@ def main() -> int:
     bundle_and_ci = (
         all(f"<string>{alias}</string>" in plist for alias in aliases)
         and "com.adobe.encapsulated-postscript" in plist
-        and workflows.count("brew install ghostscript") >= 4
+        and ghostscript
     )
     check(
         checks,
@@ -250,7 +244,7 @@ def main() -> int:
             "settings_table_uses_application_extension_set": settings_wiring,
             "bundle_contains_eps_aliases": all(f"<string>{alias}</string>" in plist for alias in aliases),
             "bundle_contains_eps_uti": "com.adobe.encapsulated-postscript" in plist,
-            "ci_installs_ghostscript": workflows.count("brew install ghostscript") >= 4,
+            "ci_checks_and_packages_ghostscript": ghostscript,
         },
         ["src/qvoptionsdialog.cpp", "src/qvapplication.cpp", "dist/mac/Info.plist.in", ".github/workflows/*.yml"],
     )

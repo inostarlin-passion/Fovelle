@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from ci_tool_contract import local_tool_checks
 from cocoa_sources import IMPLEMENTATIONS, INTERFACES, read_sources
 
 from project_version import read_project_version
@@ -578,7 +579,7 @@ def main() -> int:
     )
 
     tidy_config = text(".clang-tidy")
-    tidy_workflow = text(".github/workflows/build.yml")
+    pinned_tidy = local_tool_checks(repo)["clang_tidy"]
     tidy_script = text("build.sh")
     tidy_path = shutil.which("clang-tidy")
     tidy_verify: subprocess.CompletedProcess[str] | None = None
@@ -587,7 +588,7 @@ def main() -> int:
     tidy_contract = all_present(
         tidy_config,
         ("Checks:", "bugprone-use-after-move", "performance-move-const-arg", "clang-diagnostic-*"),
-    ) and "-DCMAKE_CXX_CLANG_TIDY=clang-tidy" in tidy_workflow and "requirements-ci.txt" in tidy_workflow
+    ) and pinned_tidy
     add_check(
         checks,
         "I-15",
