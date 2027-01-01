@@ -29,7 +29,6 @@ std::atomic_bool Permit::busy{ false };
 HistogramController::HistogramController(MainWindow *window) : QObject(window), owner(window)
 {
     QSettings settings;
-    requested = awaitingFirst = settings.value("histogram/visible", false).toBool();
     initialMode = settings.value("histogram/mode", 0).toInt();
     initialScale = settings.value("histogram/scale", 0).toInt();
     pending.setObjectName("histogramDispatch");
@@ -61,9 +60,7 @@ void HistogramController::toggle()
 {
     if (stopped)
         return;
-    awaitingFirst = false;
     requested = !requested;
-    QSettings().setValue("histogram/visible", requested);
     emit visibilityChanged();
     reconcile();
     if (!requested && view) {
@@ -140,6 +137,12 @@ bool HistogramController::eventFilter(QObject *watched, QEvent *event)
             break;
         }
     } else if (panel) {
+        // At Show, Qt has created the tool's native peer but has not mapped it yet.
+        // Forcing winId() earlier also gives the main canvas a native backing
+        // store above the image layers hosted on the main window.
+        if (watched == panel && event->type() == QEvent::Show
+            && QGuiApplication::platformName() == "cocoa")
+            QVCocoaFunctions::setFullScreenAuxiliary(panel);
         if (watched == panel && event->type() == QEvent::Move && !moving && panel->isVisible())
             offset = panel->pos() - owner->pos();
         if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
@@ -192,9 +195,6 @@ void HistogramController::reconcile()
         return;
     }
     const auto current = view->histogramKey();
-    if (awaitingFirst && (current.status == Status::Empty || current.status == Status::Loading))
-        return;
-    awaitingFirst = false;
     if (!panel) {
         panel = new HistogramPanel(owner, initialMode, initialScale);
         panel->installEventFilter(this);
@@ -209,8 +209,6 @@ void HistogramController::reconcile()
     const bool opening = !panel->isVisible();
     if (opening) {
         position();
-        if (QGuiApplication::platformName() == "cocoa")
-            QVCocoaFunctions::setFullScreenAuxiliary(panel);
         panel->show();
         position();
     }

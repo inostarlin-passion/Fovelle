@@ -38,7 +38,7 @@ private:
     HistogramPanel *panel = nullptr;
     QPointer<QVGraphicsView> view;
     QString role;
-    bool requested, awaitingFirst, stopped = false, moving = false;
+    bool requested = false, stopped = false, moving = false;
     int initialMode, initialScale;
     std::optional<QPoint> offset;
     QTimer pending;

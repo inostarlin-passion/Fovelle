@@ -1,4 +1,5 @@
 #include "histogrampanel.h"
+#include "nativeimagepresentation.h"
 #include "cocoaimagedecoder.h"
 #include "cocoawindow.h"
 #include <QScrollBar>
@@ -18,6 +19,8 @@
 #include <QBuffer>
 #include <QtTest>
 #include <cmath>
+#include <limits>
+#include <new>
 
 using namespace Histogram;
 Result tileHistogram(int scenario);
@@ -232,9 +235,38 @@ private slots:
         QCOMPARE(calculate(source, [&] { return ++calls > 12; }).status, Status::Canceled);
         const auto headroom = QvImage::speculativeHeadroom();
         auto reservation = QvImage::reserveResources(headroom, true);
-        QCOMPARE(calculate(source).status, Status::Memory);
+        QVERIFY(reservation);
+        QCOMPARE(QvImage::speculativeHeadroom(), 0);
+        QVERIFY(!QvImage::reserveResources(1, false));
+        const auto foreground = calculate(source);
+        QCOMPARE(foreground.status, Status::Ready);
+        QVERIFY(foreground.complete());
+        QCOMPARE(foreground.bins[Blue][255], 1025 * 513);
+        QVERIFY(!QvImage::reserveResources(1, false));
         reservation.reset();
-        QVERIFY(calculate(source).complete());
+        QCOMPARE(QvImage::speculativeHeadroom(), headroom);
+
+        // Inject an allocation failure during accumulation, after some rows
+        // have already contributed to the result.
+        calls = 0;
+        const auto retried = calculate(source, [&] {
+            if (++calls == 4)
+                throw std::bad_alloc();
+            return false;
+        });
+        QCOMPARE(retried.status, Status::Ready);
+        QVERIFY(retried.bins == foreground.bins);
+        QCOMPARE(retried.count, foreground.count);
+        QCOMPARE(QvImage::speculativeHeadroom(), headroom);
+
+        // Saturate accounting only. No pixel buffers of this size are allocated.
+        auto full = QvImage::reserveResources(0, true);
+        full->resize(std::numeric_limits<quint64>::max());
+        const auto refused = calculate(source);
+        QCOMPARE(refused.status, Status::Memory);
+        QCOMPARE(refused.count, 0);
+        full.reset();
+        QCOMPARE(QvImage::speculativeHeadroom(), headroom);
     }
 
     void panel()
@@ -296,6 +328,110 @@ private slots:
         }
     }
 
+    void picture_data()
+    {
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<bool>("openFirst");
+        QTest::newRow("png") << QString() << false;
+        QTest::newRow("hdr") << QString(FOVELLE_FIXTURES "portable-hdr/gain-map.jpg") << false;
+        QTest::newRow("hdr-open") << QString(FOVELLE_FIXTURES "portable-hdr/gain-map.jpg") << true;
+        if (qEnvironmentVariableIsSet("FOVELLE_HISTOGRAM_SAMPLE")) {
+            const auto file = qEnvironmentVariable("FOVELLE_HISTOGRAM_SAMPLE");
+            QTest::newRow("sample") << file << false;
+            QTest::newRow("sample-open") << file << true;
+        }
+    }
+
+    void picture()
+    {
+        QFETCH(QString, file);
+        QFETCH(bool, openFirst);
+        QTemporaryDir dir;
+        if (file.isEmpty()) {
+            file = dir.filePath("test.png");
+            QVERIFY(solid(Qt::red, { 1000, 700 }).save(file));
+        }
+        MainWindow window;
+        window.show();
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        QvImage::ResourceReservation occupied;
+        if (openFirst) {
+            window.toggleHistogram();
+            occupied = QvImage::reserveResources(QvImage::speculativeHeadroom(), true);
+            QCOMPARE(QvImage::speculativeHeadroom(), 0);
+        }
+        window.openFile(file);
+        QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 30000);
+        auto *view = window.findChild<QVGraphicsView *>("graphicsView");
+        QVERIFY(view);
+        const auto frame = [&] {
+            return view->nativePresentation().nativeMetalRendererDiagnostics();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(frame().firstFramePresented, 30000);
+        const auto key = view->histogramKey();
+        const auto source = view->histogramSource();
+        const auto size = source.description.size;
+        if (source.hdr)
+            qInfo() << "source" << source.hdr->metadata().sourceKind;
+        if (qstrcmp(QTest::currentDataTag(), "sample") == 0)
+            QTest::qWait(4500); // Include lazy HDR surfaces and neighboring file preloads.
+        qInfo() << "input" << size << "headroom" << QvImage::speculativeHeadroom() << "pressure"
+                << QvImage::underMemoryPressure();
+
+        // A covered CALayer can still report a successful first frame. Check
+        // the native widget hierarchy and optionally the composited pixels.
+        const auto visible = [&] {
+            if (!view->isVisible() || window.centralWidget()->internalWinId()
+                || !frame().firstFramePresented || frame().layerOpacity != 1.f)
+                return false;
+            if (!qEnvironmentVariableIsSet("FOVELLE_HISTOGRAM_PIXELS"))
+                return true;
+            const auto grab = window.screen()->grabWindow(window.winId()).toImage();
+            if (grab.isNull())
+                return false;
+            const auto center = grab.pixelColor(grab.rect().center());
+            qInfo() << "window center" << center;
+            if (qstrcmp(QTest::currentDataTag(), "png") == 0)
+                return center.red() > 190 && center.green() < 90 && center.blue() < 90;
+            // HDR brightness can change when focus moves to the panel. Look
+            // for contrast across the image instead of comparing exact values.
+            int low = 255, high = 0;
+            for (int i = 1; i < 16; ++i) {
+                const int y = qGray(grab.pixel(i * grab.width() / 16, grab.height() / 2));
+                low = qMin(low, y);
+                high = qMax(high, y);
+            }
+            return high - low > 15;
+        };
+        QTRY_VERIFY(visible());
+        if (!openFirst)
+            window.toggleHistogram();
+        auto *panel = window.findChild<HistogramPanel *>();
+        QVERIFY(panel);
+        QTRY_VERIFY_WITH_TIMEOUT(panel->result().status != Status::Loading, 60000);
+        const auto &result = panel->result();
+        qInfo() << "output" << result.description.size << "count" << result.count << "skipped"
+                << result.skipped << "preview" << result.description.preview << "headroom"
+                << QvImage::speculativeHeadroom();
+        QCOMPARE(result.status, Status::Ready);
+        QVERIFY(result.complete());
+        QCOMPARE(result.description.size, size);
+        QVERIFY(result.description.key == key);
+        QVERIFY(panel->isVisible());
+        QTest::qWait(250);
+        QVERIFY(visible());
+        panel->activateWindow();
+        panel->findChild<QComboBox *>("histogramMode")->setCurrentIndex(1);
+        QTRY_VERIFY(panel->isActiveWindow());
+        QTest::qWait(300);
+        QVERIFY(visible());
+        panel->close();
+        QTRY_VERIFY(!panel->isVisible());
+        QVERIFY(visible());
+        QVERIFY(view->histogramKey() == key);
+    }
+
     void window()
     {
         MainWindow window;
@@ -338,7 +474,7 @@ private slots:
         QTRY_VERIFY(panel->isVisible());
         QTRY_COMPARE(panel->result().status, Status::Ready);
         panel->close();
-        QVERIFY(!QSettings().value("histogram/visible").toBool());
+        QVERIFY(!QSettings().contains("histogram/visible"));
         window.toggleHistogram();
         QTRY_COMPARE(panel->result().status, Status::Ready);
         {
@@ -351,6 +487,8 @@ private slots:
             second.findChild<QVGraphicsView *>("graphicsView")
                     ->thumbnailImageCore()
                     .loadClipboardImage(solid(Qt::blue));
+            QVERIFY(!second.findChild<HistogramPanel *>());
+            second.toggleHistogram();
             auto *other = second.findChild<HistogramPanel *>();
             QVERIFY(other);
             QTRY_COMPARE(other->result().status, Status::Ready);
@@ -700,6 +838,9 @@ private slots:
         next.activateWindow();
         auto *view = next.findChild<QVGraphicsView *>("graphicsView");
         view->thumbnailImageCore().loadClipboardImage(solid(Qt::green));
+        QTRY_VERIFY(next.isActiveWindow());
+        QVERIFY(!next.findChild<HistogramPanel *>());
+        next.toggleHistogram();
         QTRY_VERIFY(next.findChild<HistogramPanel *>());
         auto *panel = next.findChild<HistogramPanel *>();
         QTRY_COMPARE(panel->result().bins[Green][255], 12);
@@ -842,8 +983,9 @@ private slots:
             QVERIFY(!window.findChild<HistogramPanel *>());
             auto *view = window.findChild<QVGraphicsView *>("graphicsView");
             view->thumbnailImageCore().loadClipboardImage(solid(Qt::red));
-            if (!reading)
-                window.toggleHistogram();
+            QTRY_VERIFY(window.isActiveWindow());
+            QVERIFY(!window.findChild<HistogramPanel *>());
+            window.toggleHistogram();
             QTRY_VERIFY(window.findChild<HistogramPanel *>());
             auto *panel = window.findChild<HistogramPanel *>();
             QTRY_COMPARE(panel->result().status, Status::Ready);
@@ -858,6 +1000,9 @@ private slots:
             scale->setCurrentIndex(1);
         }
         QSettings settings;
+        QVERIFY(!settings.contains("histogram/visible"));
+        // Simulate a previous installation that last quit with the panel open.
+        settings.setValue("histogram/visible", true);
         settings.sync();
         QProcess child;
         auto environment = QProcessEnvironment::systemEnvironment();

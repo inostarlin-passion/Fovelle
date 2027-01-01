@@ -68,6 +68,60 @@ def constraints():
     prove("nonblack endpoint", z.And(0 < u, u <= 10, 2126*u < 5000), z.sat)
 
 
+def window_and_memory():
+    # A new owner has no open request. A change of focus only gates display.
+    saved, wanted, eligible, toggle, fresh = z.Bools("saved wanted eligible toggle fresh")
+
+    def next_request(initial):
+        return z.If(fresh, initial, z.Xor(wanted, toggle))
+
+    prove("legacy reopen", z.And(fresh, eligible, next_request(saved)), z.sat)
+    request = next_request(False)
+    prove("window-local request", z.Or(z.And(fresh, eligible, request),
+          z.And(z.Not(fresh), z.Not(toggle), request != wanted),
+          z.And(z.Not(fresh), toggle, request == wanted)))
+
+    # Qt 6.11.2 QWidget::winId forces native siblings when the peer is missing.
+    # Model only the new obstruction caused by the panel, with an intact canvas.
+    peer, force, siblings, above, frame = z.Bools("peer force siblings above frame")
+    promoted = z.And(force, z.Not(peer), siblings)
+    covered = z.And(promoted, above)
+    intact = z.And(frame, z.Not(covered))
+    prove("early winId obstruction", z.And(frame, force, z.Not(peer), z.Not(intact)), z.sat)
+    prove("existing peer lookup", z.And(frame, z.Not(force), z.Not(intact)))
+
+    used, limit, edge = z.Ints("used limit edge")
+    pressure = z.Bool("pressure")
+    maximum = 2**64 - 1
+    room = z.If(z.Or(pressure, used >= limit), 0, limit - used)
+    sizes = (512, 256, 128, 64, 32)
+    domain = z.And(used >= 0, used <= maximum, limit >= 0, limit <= maximum,
+                   z.Or(*[edge == e for e in sizes]), z.Implies(pressure, edge <= 128))
+    scratch = 2**20 + 48 * edge * edge
+    fits = scratch <= maximum - used
+    speculative = z.And(fits, scratch <= room)
+    prove("legacy false refusal", z.And(domain, used == limit, z.Not(pressure),
+          fits, z.Not(speculative)), z.sat)
+    prove("foreground budget", z.And(domain, used + scratch <= maximum,
+          z.Or(z.Not(fits), scratch > 13 * 2**20, scratch <= 0,
+               z.And(pressure, scratch > 7 * 2**18))))
+    prove("overflow or lease imbalance", z.And(domain, fits,
+          z.Or(used + scratch > maximum, used + scratch - scratch != used)))
+    prove("prefetch at zero", z.And(domain, room == 0, speculative))
+
+    # One-dimensional half-open blocks. Cartesian products cover the image.
+    width, start, point, block = z.Ints("width start point block")
+    step = z.If(edge < width - start, edge, width - start)
+    end = start + step
+    prove("scan progress", z.And(domain, start >= 0, start < width, width < 2**31,
+          z.Or(end <= start, end > width, step > edge, z.And(end < width, step != edge))))
+    for e in sizes:
+        index = point / e  # Integer division in Z3.
+        contains = z.And(block >= 0, block*e <= point, point < block*e + e, point < width)
+        prove(f"unique block {e}", z.And(0 <= point, point < width, width < 2**31,
+              z.Xor(contains, block == index)))
+
+
 def numeric():
     def decode(s):
         return np.where(s <= .04045, s/12.92, ((s+.055)/1.055)**2.4)
@@ -118,6 +172,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     print("z3", z.get_version_string(), "numpy", np.__version__)
     constraints()
+    window_and_memory()
     numeric()
     if args.reports:
         coverage(args.reports)

@@ -4,6 +4,7 @@
 #include <QRegion>
 #include <QScopeGuard>
 #include <cmath>
+#include <new>
 
 namespace Histogram {
 namespace {
@@ -121,26 +122,38 @@ Result calculate(const Source &source, const Stop &stop)
     result.description = source.description;
     auto status = source.invalidColor ? Status::ColorError : result.description.key.status;
     if (status == Status::Ready) {
-        status = Status::Memory;
-        for (int edge = 512; edge >= 32; edge /= 2) {
+        const int initialEdge = QvImage::underMemoryPressure() ? 128 : 512;
+        for (int edge = initialEdge; edge >= 32; edge /= 2) {
             if (stop()) {
                 status = Status::Canceled;
                 break;
             }
-            // Room for source, straight output, conversion scratch and tables.
-            auto lease = QvImage::reserveResources(1024 * 1024 + 48 * edge * edge, false);
-            if (!lease)
-                continue;
-            Scanner scanner(result, stop, edge);
-            if (source.hdr || source.sdr)
-                status = scanner.scanNative(source);
-            else {
-                result.description.size = source.pixels.size();
-                status = scanner.scanImage(source.pixels);
+            // A visible histogram shares the displayed image. Only charge its
+            // bounded scratch space, even when prefetch headroom is exhausted.
+            try {
+                auto lease = QvImage::reserveResources(1024 * 1024 + 48 * edge * edge, true);
+                if (!lease) {
+                    status = Status::Memory;
+                    continue;
+                }
+                Scanner scanner(result, stop, edge);
+                if (source.hdr || source.sdr)
+                    status = scanner.scanNative(source);
+                else {
+                    result.description.size = source.pixels.size();
+                    status = scanner.scanImage(source.pixels);
+                }
+            } catch (const std::bad_alloc &) {
+                status = Status::Memory;
             }
             if (stop())
                 status = Status::Canceled;
-            break;
+            if (status != Status::Memory)
+                break;
+            // Allocation can fail mid-scan. Restart with smaller blocks and
+            // discard all partial counts and fallback metadata.
+            result = { };
+            result.description = source.description;
         }
         if (status == Status::Ready) {
             if (!result.complete())
