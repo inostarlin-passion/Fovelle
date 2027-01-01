@@ -31,6 +31,20 @@ void ImageLoaderLifecycleTests::testPreloadAdmissionFallback()
     QCOMPARE(native.pixelSize, QSize(80, 40));
     QCOMPARE(native.estimatedDecodedBytes, quint64(80 * 40 * 4));
 
+    // There is enough room for one decode but not twice its peak.
+    const auto headroom = QvImage::speculativeHeadroom();
+    const auto room = native.peakBytes * 3 / 2;
+    QVERIFY(headroom > room);
+    {
+        auto occupied = QvImage::reserveResources(headroom - room, true);
+        QVImageLoader loader;
+        QSignalSpy cached(&loader, &QVImageLoader::preloadReady);
+        loader.setDesiredImages({ { png, 1 } });
+        QTRY_COMPARE(cached.size(), 1);
+        QCOMPARE(cached.first().first().toString(), png);
+    }
+    QTRY_COMPARE(QvImage::speculativeHeadroom(), headroom);
+
     QImage qtImage(84, 42, QImage::Format_RGB32);
     qtImage.fill(Qt::red);
     const auto xpm = directory.filePath("fallback.xpm");

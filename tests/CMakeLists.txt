@@ -192,7 +192,7 @@ set_tests_properties(FovellePreloadScenarios PROPERTIES RUN_SERIAL TRUE
 add_test(NAME FovellePreloadWindow COMMAND fovelle_tests testNavigationPreloadWindow -v1)
 set_tests_properties(FovellePreloadWindow PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
-add_test(NAME FovellePreloadVisible COMMAND fovelle_tests testPreloadVisibleLatency -v1)
+add_test(NAME FovellePreloadVisible COMMAND fovelle_tests testAdjacentPreloadThroughput testPreloadVisibleLatency -v1)
 set_tests_properties(FovellePreloadVisible PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_executable(fovelle_pan_timing_tests panframetiming.cpp)

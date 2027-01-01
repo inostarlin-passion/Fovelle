@@ -122,6 +122,53 @@ def window_and_memory():
               z.Xor(contains, block == index)))
 
 
+def interaction_and_preload():
+    # Stable focus and UI events. An explicit value action supplies a bin.
+    focus, pinned, ready = z.Bools("focus pinned ready")
+    transient, value, event = z.Ints("transient value event")
+    valid = z.And(ready, -1 <= transient, transient < 256, 0 <= value, value < 256)
+    legacy = z.If(z.Or(focus, pinned), value, -1)
+    prove("legacy unwanted line", z.And(valid, focus, z.Not(pinned), transient == -1,
+          value == 128, legacy >= 0), z.sat)
+    # 0 focus-in, 1 leave, 2 focus-out, 3 option change, 4 new data.
+    next_bin = z.If(event == 0, transient, -1)
+    selected = z.If(z.And(pinned, event != 4), value, next_bin)
+    prove("passive cursor transition", z.And(valid, 0 <= event, event <= 4,
+          z.Or(z.And(z.Not(pinned), z.Or(event != 0, transient < 0), selected >= 0),
+               z.And(pinned, event != 4, selected != value), z.And(event == 4, selected >= 0))))
+
+    app, owner, tool, same, shown = z.Bools("app owner tool same shown")
+    owned_tool = z.And(tool, same, shown)
+    # 'tool' is the window obtained after following any popup parents.
+    hdr = z.And(app, z.Or(owner, owned_tool))
+    prove("legacy tool dims", z.And(app, owned_tool, z.Not(owner)), z.sat)
+    prove("HDR focus boundary", z.Or(z.And(app, owned_tool, z.Not(hdr)),
+          z.And(z.Not(app), hdr), z.And(z.Not(owner), z.Not(same), hdr)))
+
+    physical, used, peak = z.Ints("physical used peak")
+    pressure = z.Bool("memory_pressure")
+    mib = 2**20
+
+    def budget(divisor, cap):
+        raw = physical / divisor
+        return z.If(raw < 256*mib, 256*mib, z.If(raw > cap*mib, cap*mib, raw))
+
+    old, new = budget(8, 2048), budget(5, 4096)
+    domain = z.And(physical > 0, used >= 0, peak > 0)
+    admitted = z.And(z.Not(pressure), peak <= new - used)
+    previous = z.And(z.Not(pressure), 2*peak <= old - used)
+    prove("newly admissible neighbor", z.And(domain, physical == 36*1024*mib,
+          used == 0, peak == 1536*mib, admitted, z.Not(previous)), z.sat)
+    prove("preload safety and inclusion", z.And(domain,
+          z.Or(new < old, new > 4096*mib, z.And(previous, z.Not(admitted)),
+               z.And(admitted, z.Or(pressure, used + peak > new)))))
+    # Idealized delay-only speedup. Actual wall time is checked separately.
+    cost = z.Real("other_cost_ms")
+    for old_ms, new_ms in [(1000, 80), (500, 100)]:
+        prove(f"delay threshold {new_ms}", z.And(cost >= 0, cost < old_ms - 2*new_ms,
+              cost + old_ms <= 2*(cost + new_ms)))
+
+
 def numeric():
     def decode(s):
         return np.where(s <= .04045, s/12.92, ((s+.055)/1.055)**2.4)
@@ -173,6 +220,7 @@ if __name__ == "__main__":
     print("z3", z.get_version_string(), "numpy", np.__version__)
     constraints()
     window_and_memory()
+    interaction_and_preload()
     numeric()
     if args.reports:
         coverage(args.reports)

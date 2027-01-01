@@ -104,6 +104,7 @@ public:
 signals:
     void imageReady(quint64 requestId, const QVImageLoader::Result &result);
     void versionedImageVerified(quint64 requestId);
+    void preloadReady(const QString &absoluteFilePath);
     void loadStarted(const QString &absoluteFilePath, int priority);
 
 private:

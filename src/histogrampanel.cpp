@@ -45,9 +45,10 @@ HistogramChart::HistogramChart(QWidget *parent) : QSlider(Qt::Horizontal, parent
     setValue(128);
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
+    setAttribute(Qt::WA_MacShowFocusRect, false);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    connect(this, &QSlider::valueChanged, this, [this] {
-        hover = -1;
+    connect(this, &QSlider::valueChanged, this, [this](int bin) {
+        transientBin = fixed ? -1 : bin;
         emit selectionChanged(true);
         update();
     });
@@ -57,10 +58,12 @@ void HistogramChart::display(const Result *value, int selectedMode, bool logarit
 {
     if (!value || result != value) {
         fixed = false;
-        hover = -1;
+        transientBin = -1;
         const QSignalBlocker blocker(this);
         setValue(128);
     }
+    if (mode != selectedMode || logScale != logarithmic)
+        transientBin = -1;
     result = value;
     mode = selectedMode;
     logScale = logarithmic;
@@ -72,9 +75,7 @@ int HistogramChart::selection() const
 {
     if (!result)
         return -1;
-    if (!fixed && hover >= 0)
-        return hover;
-    return fixed || hasFocus() ? value() : -1;
+    return fixed ? value() : transientBin;
 }
 
 int HistogramChart::binAt(qreal x) const
@@ -155,15 +156,14 @@ void HistogramChart::paintEvent(QPaintEvent *)
         }
     }
     painter.restore();
-    painter.setPen(
-            QPen(hasFocus() ? QColor(115, 199, 255) : QColor(111, 120, 132), hasFocus() ? 3 : 1));
+    painter.setPen(QPen(QColor(111, 120, 132), 1));
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
 }
 
 void HistogramChart::pin(int bin)
 {
     fixed = true;
-    hover = -1;
+    transientBin = -1;
     if (value() != bin)
         setValue(bin);
     else
@@ -175,7 +175,7 @@ void HistogramChart::mouseMoveEvent(QMouseEvent *event)
 {
     if (fixed)
         return;
-    hover = binAt(event->position().x());
+    transientBin = binAt(event->position().x());
     emit selectionChanged(false);
     update();
 }
@@ -194,36 +194,48 @@ void HistogramChart::mousePressEvent(QMouseEvent *event)
 
 void HistogramChart::leaveEvent(QEvent *)
 {
-    hover = -1;
+    transientBin = -1;
     emit selectionChanged(false);
     update();
 }
 
 void HistogramChart::keyPressEvent(QKeyEvent *event)
 {
-    hover = -1;
+    int bin = value();
     switch (event->key()) {
     case Qt::Key_Space:
-        fixed = !fixed;
+        if (!fixed) {
+            pin(transientBin >= 0 ? transientBin : value());
+            return;
+        }
+        fixed = false;
+        transientBin = -1;
         emit selectionChanged(true);
-        break;
+        update();
+        return;
     case Qt::Key_Left:
-        setValue(value() - 1);
+        bin = qMax(0, bin - 1);
         break;
     case Qt::Key_Right:
-        setValue(value() + 1);
+        bin = qMin(255, bin + 1);
         break;
     case Qt::Key_Home:
-        setValue(0);
+        bin = 0;
         break;
     case Qt::Key_End:
-        setValue(255);
+        bin = 255;
         break;
     default:
         QSlider::keyPressEvent(event);
         return;
     }
-    update();
+    if (bin != value())
+        setValue(bin);
+    else if (!fixed) {
+        transientBin = bin;
+        emit selectionChanged(true);
+        update();
+    }
 }
 
 void HistogramChart::wheelEvent(QWheelEvent *event)
@@ -231,17 +243,12 @@ void HistogramChart::wheelEvent(QWheelEvent *event)
     event->ignore();
 }
 
-void HistogramChart::focusInEvent(QFocusEvent *event)
-{
-    QSlider::focusInEvent(event);
-    hover = -1;
-    emit selectionChanged(false);
-}
-
 void HistogramChart::focusOutEvent(QFocusEvent *event)
 {
     QSlider::focusOutEvent(event);
+    transientBin = -1;
     emit selectionChanged(false);
+    update();
 }
 
 HistogramPanel::HistogramPanel(QWidget *parent, int selectedMode, int selectedScale)

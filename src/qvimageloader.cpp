@@ -364,9 +364,12 @@ QVImageLoader::Result QVImageLoader::readFile(const QString &absoluteFilePath, i
         return result;
     }
 
-    const auto headroom = QvImage::speculativeHeadroom();
+    // Adjacent decodes already compete for an atomic reservation. Requiring
+    // twice the peak here stranded usable space after the first neighbor.
+    // Keep the stricter allowance for thumbnail fallback work.
     const bool speculative = priority.load() > 0;
-    auto resources = speculative && admission.peakBytes > headroom / 2
+    auto resources =
+            thumbnailOnly && speculative && admission.peakBytes > QvImage::speculativeHeadroom() / 2
             ? QvImage::ResourceReservation()
             : QvImage::reserveResources(admission.peakBytes, !speculative);
     // SVG skips the strip's bounded raster decoder. A large resident RAW can
@@ -850,6 +853,9 @@ void QVImageLoader::jobFinished(const QString &key, quint64 generation, Result r
             queueCachedDelivery(pendingRequest->id, key);
         else
             deliverResult(pendingRequest->id, key);
+    } else if (entry->priority > 0 && !entry->result->deferredByBudget
+               && !entry->result->errorData) {
+        emit preloadReady(entry->path);
     }
     startReadyJobs();
 }

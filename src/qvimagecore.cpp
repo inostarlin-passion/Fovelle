@@ -15,7 +15,9 @@
 #include <QPainter>
 
 namespace {
-constexpr int preloadQuietMs = 500;
+constexpr int rasterPreloadDelayMs = 80;
+constexpr int jumpPreloadDelayMs = 100;
+constexpr int motionQuietMs = 500;
 }
 
 QVImageCore::QVImageCore(QObject *parent)
@@ -132,18 +134,19 @@ QVImageCore::QVImageCore(const ImageCoreSettings &settings, QObject *parent,
                     return;
                 }
 
-                // Protect the first pan across a large native image from
-                // competing neighbor decodes, just as for movie and vector
-                // work. Explicit navigation still takes priority.
+                // Let the first raster frame reach the compositor. Motion
+                // extends this short grace period. Movies and vectors still
+                // have substantial startup work after their first frame.
                 const auto size = currentFileDetails.baseImageSize;
                 const bool oversizedNative = (currentFileDetails.isNativeSDRLoaded
                                               || currentFileDetails.isNativeHDRLoaded)
                         && qMax(size.width(), size.height()) > largestDimension;
-                const bool cold = !navigationDirection && !debouncePreloading
-                        && (oversizedNative || currentFileDetails.isMovieLoaded
-                            || currentFileDetails.isVectorLoaded);
-                if (cold || debouncePreloading)
-                    preloadDebounceTimer.start(cold ? 1000 : preloadQuietMs);
+                const bool slowStartup =
+                        currentFileDetails.isMovieLoaded || currentFileDetails.isVectorLoaded;
+                if (debouncePreloading)
+                    preloadDebounceTimer.start(jumpPreloadDelayMs);
+                else if (!navigationDirection && (oversizedNative || slowStartup))
+                    preloadDebounceTimer.start(slowStartup ? 1000 : rasterPreloadDelayMs);
                 refreshDesiredImages(!preloadDebounceTimer.isActive());
             });
 
@@ -405,8 +408,8 @@ void QVImageCore::noteViewportMotion()
 {
     emit viewportMoving();
     // Never evict a ready neighbor or interrupt an in-flight foreground load.
-    if (preloadDebounceTimer.isActive() && preloadDebounceTimer.remainingTime() < preloadQuietMs)
-        preloadDebounceTimer.start(preloadQuietMs);
+    if (preloadDebounceTimer.isActive() && preloadDebounceTimer.remainingTime() < motionQuietMs)
+        preloadDebounceTimer.start(motionQuietMs);
 }
 
 void QVImageCore::commitComparisonImage(const ReadData &data)
@@ -805,8 +808,7 @@ QList<QVImageLoader::DesiredImage> QVImageCore::getDesiredImages(const bool incl
 
     const int preloadDistance = Qv::AdjacentPreloadDistance;
     const bool canLookAhead = consecutiveNavigationSteps >= 2
-            && currentFileDetails.decodeMilliseconds < 250
-            && QvImage::speculativeHeadroom() > 512ULL * 1024 * 1024;
+            && QvImage::speculativeHeadroom() > 256ULL * 1024 * 1024;
     QSet<QString> seenPaths{ absoluteTargetPath };
     const int firstDirection = browsingDirection == 0 ? -1 : browsingDirection;
     for (int distance = 1; distance <= preloadDistance + int(canLookAhead); ++distance) {

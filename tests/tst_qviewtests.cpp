@@ -646,6 +646,7 @@ private slots:
     void testInteractionPerformance();
     void testNavigationPreloadWindow();
     void testThumbnailPreloadWindow();
+    void testAdjacentPreloadThroughput();
     void testPreloadVisibleLatency();
     void testCompareFormatCoverage_data();
     void testLargeNefxLoadsAsNativeTiles();

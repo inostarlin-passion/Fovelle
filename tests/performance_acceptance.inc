@@ -1463,6 +1463,59 @@ void WindowBehaviorTests::testNavigationPreloadWindow()
     QCOMPARE(starts.size(), 2);
 }
 
+void WindowBehaviorTests::testAdjacentPreloadThroughput()
+{
+    // Keep file creation outside the measurement. Each trial has a fresh
+    // loader and the same two distinct, non-overlapping pairs of neighbors.
+    QTemporaryDir folder;
+    QImage pattern(4096, 2304, QImage::Format_RGB32);
+    for (int y = 0; y < pattern.height(); ++y) {
+        auto *row = reinterpret_cast<QRgb *>(pattern.scanLine(y));
+        for (int x = 0; x < pattern.width(); ++x)
+            row[x] = qRgb((19 * x + y) % 256, (x + y * 11) % 256, (x ^ y) % 256);
+    }
+    QStringList paths;
+    for (int i = 0; i < 6; ++i) {
+        pattern.setPixel(0, 0, qRgb(32 * i, 0, 0));
+        paths << folder.filePath(QString::number(i) + ".jpg");
+        QVERIFY(pattern.save(paths.last(), "JPEG", 90));
+    }
+    for (int trial = -1; trial < 7; ++trial) {
+        QVImageCore core;
+        auto *loader = core.findChild<QVImageLoader *>();
+        QVERIFY(loader);
+        QSet<QString> cached;
+        QElapsedTimer clock;
+        double foreground = -1;
+        connect(&core, &QVImageCore::fileChanged, &core, [&] {
+            if (core.getCurrentFileDetails().isPixmapLoaded)
+                foreground = clock.nsecsElapsed() / 1.e6;
+        });
+        connect(loader, &QVImageLoader::preloadReady, &core,
+                [&](const QString &path) { cached.insert(path); });
+        for (int index : { 0, 3 }) {
+            cached.clear();
+            foreground = -1;
+            clock.start();
+            if (!index)
+                core.loadFile(paths.first());
+            else
+                QVERIFY(core.openThumbnail(index, paths.at(index), core.thumbnailListVersion(),
+                                           QVImageLoader::fileVersion(paths.at(index))));
+            while (cached.size() < 2 && clock.elapsed() < 6000) {
+                QCoreApplication::processEvents();
+                QThread::usleep(250);
+            }
+            const double elapsed = clock.nsecsElapsed() / 1.e6;
+            QVERIFY(foreground > 0 && foreground < elapsed);
+            QCOMPARE(core.getCurrentFileDetails().loadedIndexInFolder, index);
+            QVERIFY(cached.contains(paths.at((index + 5) % 6)));
+            QVERIFY(cached.contains(paths.at(index + 1)));
+            qInfo() << "PRELOAD_PAIR" << trial << index << foreground << elapsed;
+        }
+    }
+}
+
 void WindowBehaviorTests::testPreloadVisibleLatency()
 {
     const auto mode = qEnvironmentVariable("FOVELLE_PRELOAD_VISIBILITY_PROBE");

@@ -4,6 +4,7 @@
 #include "qvgraphicsview.h"
 #include "cocoawindow.h"
 
+#include <QApplication>
 #include <QDateTime>
 #include <QDebug>
 #include <QJsonArray>
@@ -40,6 +41,19 @@ NativeImagePresentation::nativeMetalRendererDiagnostics() const
 bool NativeImagePresentation::usesNativeHDRNavigationOverlay() const
 {
     return hdrRendererActive && renderer && renderer->isAvailable();
+}
+
+bool NativeImagePresentation::hasActiveTool() const
+{
+    if (QApplication::applicationState() != Qt::ApplicationActive)
+        return false;
+    // A document tool (and its combo popup) can be key while its image
+    // remains the active presentation. Exclude dialogs and other documents.
+    auto *active = QApplication::activeWindow();
+    while (active && active->windowType() == Qt::Popup)
+        active = active->parentWidget() ? active->parentWidget()->window() : nullptr;
+    return active && active->windowType() == Qt::Tool && active->isVisible()
+            && active->parentWidget() == view.window();
 }
 
 void NativeImagePresentation::setHDRPresentationActive(const bool active)
@@ -702,7 +716,7 @@ void NativeImagePresentation::updateSequenceFrame()
 
 void NativeImagePresentation::updateActivationForImage()
 {
-    activeRequested = view.window()->isActiveWindow();
+    activeRequested = view.window()->isActiveWindow() || hasActiveTool();
     if (hdrRendererActive) {
         renderer->setPresentationActive(activeRequested);
         hdrPresentationTimer->start();

@@ -675,6 +675,8 @@ bool MainWindow::event(QEvent *event)
             || (event->type() == QEvent::ActivationChange && isActiveWindow());
     const bool deactivated = event->type() == QEvent::WindowDeactivate
             || (event->type() == QEvent::ActivationChange && !isActiveWindow());
+    const bool activeTool =
+            deactivated && graphicsView && graphicsView->nativePresentation().hasActiveTool();
     if (activated && !qvApp->getIsApplicationQuitting()) {
         lastActivated.start();
         if (graphicsView)
@@ -686,10 +688,12 @@ bool MainWindow::event(QEvent *event)
             pressedNavigationButton = -1;
             syncNavigationButtonOverlays();
         }
-        graphicsView->nativePresentation().setHDRPresentationActive(false);
+        if (!activeTool)
+            graphicsView->nativePresentation().setHDRPresentationActive(false);
     }
     if (isComparing() && (activated || deactivated)) {
-        comparison->candidateView()->nativePresentation().setHDRPresentationActive(activated);
+        comparison->candidateView()->nativePresentation().setHDRPresentationActive(activated
+                                                                                   || activeTool);
         if (deactivated) {
             comparison->cancelInput();
             comparison->cancelDividerDrag();

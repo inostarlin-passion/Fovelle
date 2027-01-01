@@ -20,6 +20,7 @@ public:
     bool usesNativeSDRMetalRenderer() const;
     QVCocoaFunctions::HDRRendererDiagnostics nativeMetalRendererDiagnostics() const;
     bool usesNativeHDRNavigationOverlay() const override;
+    bool hasActiveTool() const;
     void setHDRPresentationActive(bool active);
     void setHDRNavigationOverlay(int index, const QRectF &viewportRect, qreal opacity,
                                  bool previous, bool hovered, bool pressed, bool enabled);

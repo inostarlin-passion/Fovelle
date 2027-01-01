@@ -279,13 +279,18 @@ QVGraphicsView::QVGraphicsView(QWidget *parent)
     }
     connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, viewportScrollChanged);
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, viewportScrollChanged);
-    connect(qvApp, &QGuiApplication::applicationStateChanged, this,
-            [this](const Qt::ApplicationState state) {
-                const bool active =
-                        state == Qt::ApplicationActive && window() && window()->isActiveWindow();
-                if (active != presentation->activeRequested)
-                    presentation->setHDRPresentationActive(active);
-            });
+    const auto syncActivation = [this](Qt::ApplicationState state) {
+        const bool active = state == Qt::ApplicationActive
+                && (window()->isActiveWindow() || presentation->hasActiveTool());
+        presentation->setHDRPresentationActive(active);
+    };
+    connect(qvApp, &QGuiApplication::applicationStateChanged, this, syncActivation);
+    // Moving directly from a tool to another document does not deactivate
+    // its owner a second time. Recheck after Qt has settled the focus change.
+    connect(
+            qvApp, &QGuiApplication::focusWindowChanged, this,
+            [syncActivation] { syncActivation(QGuiApplication::applicationState()); },
+            Qt::QueuedConnection);
 
     // Connect to settings signal
     connect(&qvApp->getSettingsManager(), &SettingsManager::settingsUpdated, &imageCore,

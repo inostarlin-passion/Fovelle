@@ -286,8 +286,29 @@ private slots:
         const auto access = QAccessible::queryAccessibleInterface(chart);
         QVERIFY(access && access->valueInterface());
         QCOMPARE(access->valueInterface()->maximumValue().toInt(), 255);
-        QCOMPARE(chart->selection(), 128);
-        QVERIFY(labels(&panel).contains("<0.01%"));
+        qInfo() << "focus selection" << chart->selection() << "ring"
+                << chart->testAttribute(Qt::WA_MacShowFocusRect);
+        QCOMPARE(chart->selection(), -1);
+        QVERIFY(!chart->testAttribute(Qt::WA_MacShowFocusRect));
+        const auto focused = chart->grab().toImage();
+        mode->setFocus();
+        QCOMPARE(chart->grab().toImage(), focused);
+        chart->setFocus();
+        const auto move = [chart](QPoint point) {
+            QMouseEvent event(QEvent::MouseMove, point, chart->mapToGlobal(point), Qt::NoButton,
+                              Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(chart, &event);
+        };
+        move({ 75, 40 });
+        QCOMPARE(chart->selection(), chart->binAt(75));
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(chart, &leave);
+        QCOMPARE(chart->selection(), -1);
+        move({ 90, 40 });
+        QCOMPARE(chart->selection(), chart->binAt(90));
+        mode->setCurrentIndex(1);
+        QCOMPARE(chart->selection(), -1);
+        mode->setCurrentIndex(0);
         QTest::keyClick(chart, Qt::Key_Home);
         const auto before = chart->grab().toImage();
         scale->setCurrentIndex(1);
@@ -303,6 +324,8 @@ private slots:
         QCOMPARE(chart->selection(), 1);
         QTest::keyClick(chart, Qt::Key_Space);
         mode->setFocus();
+        scale->setCurrentIndex(0);
+        QApplication::sendEvent(chart, &leave);
         QCOMPARE(chart->selection(), 1);
         for (int i = 0; i < 256; ++i)
             QCOMPARE(chart->binAt(3 + (i + .5) * (chart->width() - 6) / 256), i);
@@ -326,6 +349,62 @@ private slots:
             panel.display(scan(QImage(FOVELLE_FIXTURES "focus_transparency.png")), { });
             panel.grab().save(qEnvironmentVariable("FOVELLE_HISTOGRAM_CAPTURE"));
         }
+    }
+
+    void inspectorFocus()
+    {
+        MainWindow window;
+        window.show();
+        window.activateWindow();
+        window.openFile(FOVELLE_FIXTURES "portable-hdr/gain-map.jpg");
+        auto *view = window.findChild<QVGraphicsView *>("graphicsView");
+        const auto frame = [&] {
+            return view->nativePresentation().nativeMetalRendererDiagnostics();
+        };
+        QTRY_VERIFY(window.isActiveWindow() && frame().firstFramePresented);
+        window.toggleHistogram();
+        auto *panel = window.findChild<HistogramPanel *>();
+        QVERIFY(panel);
+        QTRY_COMPARE(panel->result().status, Status::Ready);
+        QTest::qWait(900);
+        const auto initial = frame();
+        QVERIFY(initial.presentationActiveRequested);
+        qInfo() << "initial HDR" << initial.presentedHDRBlend << initial.presentedHeadroom;
+        panel->activateWindow();
+        QTRY_VERIFY(panel->isActiveWindow());
+        const auto controls = panel->findChildren<QComboBox *>();
+        QCOMPARE(controls.size(), 2);
+        for (auto *combo : controls) {
+            combo->setFocus();
+            combo->showPopup();
+            QTest::qWait(450);
+            const auto during = frame();
+            const bool opened = QApplication::activePopupWidget() != nullptr;
+            qInfo() << combo->objectName() << "popup" << QApplication::activePopupWidget() << "HDR"
+                    << during.presentationActiveRequested << during.presentedHDRBlend
+                    << during.presentedHeadroom;
+            combo->setCurrentIndex(1);
+            combo->hidePopup();
+            QTest::qWait(350);
+            QVERIFY(opened);
+            QVERIFY(during.presentationActiveRequested);
+            QVERIFY(frame().presentationActiveRequested);
+            QVERIFY(during.presentedHDRBlend + .01f >= initial.presentedHDRBlend);
+            QVERIFY(frame().presentedHDRBlend + .01f >= initial.presentedHDRBlend);
+            QCOMPARE(panel->findChild<HistogramChart *>()->selection(), -1);
+        }
+        // Committing a new image while the inspector is key must use the same
+        // activation rule as the original transfer of keyboard focus.
+        window.openFile(FOVELLE_FIXTURES "portable-hdr/bayer.dng");
+        QTRY_VERIFY(view->histogramSource().description.raw && frame().firstFramePresented);
+        QTRY_VERIFY(frame().presentationActiveRequested);
+        MainWindow other;
+        other.show();
+        other.activateWindow();
+        QTRY_VERIFY(other.isActiveWindow());
+        QTRY_VERIFY(!frame().presentationActiveRequested);
+        window.activateWindow();
+        QTRY_VERIFY(frame().presentationActiveRequested);
     }
 
     void picture_data()
@@ -925,10 +1004,26 @@ private slots:
         QVERIFY(comparison->isActive());
         comparison->selectFile(FOVELLE_FIXTURES "portable-hdr/gain-map.jpg");
         QTRY_VERIFY(comparison->canSwap());
-        comparison->activate(comparison->candidateView());
+        // Give Qt and the comparison model the same focus owner, as a
+        // mouse press in the candidate pane does.
+        auto *candidateView = comparison->candidateView();
+        QTest::mouseClick(candidateView->viewport(), Qt::LeftButton);
+        QTRY_VERIFY(candidateView->hasFocus());
         QTRY_COMPARE(panel->result().status, Status::Ready);
         const auto candidate = panel->result().description.key;
         QVERIFY(candidate.view != ref.view);
+        const auto candidateFrame = [candidateView] {
+            return candidateView->nativePresentation().nativeMetalRendererDiagnostics();
+        };
+        QTRY_VERIFY(candidateFrame().firstFramePresented);
+        panel->activateWindow();
+        QTRY_VERIFY(panel->isActiveWindow());
+        QTest::qWait(300);
+        QVERIFY(candidateFrame().presentationActiveRequested);
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        QTRY_VERIFY(candidateView->hasFocus());
+        QTRY_VERIFY(candidate == panel->result().description.key);
         comparison->swap();
         QVERIFY(candidate == panel->result().description.key);
         comparison->removeCandidate();

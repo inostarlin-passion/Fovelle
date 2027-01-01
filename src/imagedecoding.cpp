@@ -75,7 +75,7 @@ struct ImageBudget
         quint64 physical = 0;
         size_t length = sizeof(physical);
         if (sysctlbyname("hw.memsize", &physical, &length, nullptr, 0) == 0)
-            limit = qBound(256 * MiB, physical / 8, 2048 * MiB);
+            limit = qBound(256 * MiB, physical / 5, 4096 * MiB);
         const auto source =
                 dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
                                        DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN

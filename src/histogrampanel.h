@@ -31,13 +31,12 @@ protected:
     void leaveEvent(QEvent *) override;
     void keyPressEvent(QKeyEvent *) override;
     void wheelEvent(QWheelEvent *event) override;
-    void focusInEvent(QFocusEvent *) override;
     void focusOutEvent(QFocusEvent *) override;
 
 private:
     const Histogram::Result *result = nullptr;
     bool fixed = false, logScale = false;
-    int hover = -1, mode = 0;
+    int transientBin = -1, mode = 0;
 };
 
 class HistogramPanel final : public QDialog
