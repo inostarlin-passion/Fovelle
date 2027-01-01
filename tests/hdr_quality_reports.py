@@ -489,7 +489,7 @@ def main() -> int:
             {
                 "id": "CI-F-003",
                 "statement": (
-                    "The local target environment is macOS 15.7.7 with Xcode 26.3 "
+                    "The historical test environment was macOS 15.7.7 with Xcode 26.3 "
                     "and macOS SDK 26.2; the configured build and all four test "
                     "phases pass with that toolchain family."
                 ),
@@ -574,9 +574,8 @@ def main() -> int:
             {
                 "id": "CI-F-012",
                 "statement": (
-                    "The Release workflow selects macos-15, rejects an SDK major other than 15, "
-                    "and the packaging script checks the main Mach-O SDK/minOS plus "
-                    "LSMinimumSystemVersion before and after zip extraction."
+                    "Release compiles on macOS 27 with SDK 27.3. Both runtime jobs verify the same DMG, "
+                    "including main Mach-O SDK/minOS and LSMinimumSystemVersion after DMG installation."
                 ),
                 "evidence": ".github/workflows/release.yml and dist/scripts/package-macos-release.sh",
             },
@@ -632,8 +631,7 @@ def main() -> int:
             {
                 "id": "CI-I-006",
                 "statement": (
-                    "Keeping HDR build/test jobs on macos-26 supplies the headers used by the full HDR test matrix, "
-                    "while SDK15 compile-time guards make the Release target buildable on macos-15 without removing "
+                    "Compiling both builds with SDK 27.3 retains the new HDR declarations and "
                     "runtime availability checks for newer displays."
                 ),
                 "basis": [
@@ -647,11 +645,9 @@ def main() -> int:
             {
                 "id": "CI-U-001",
                 "statement": (
-                    "The hosted macos-26 image can advance from Xcode 26.6 to a "
-                    "newer 26.x image; the workflow asserts the major version and "
-                    "SDK family, not a patch-level pin."
+                    "The local Xcode or SDK version may change after an upgrade."
                 ),
-                "mitigation": "The verify step prints both versions and fails below major version 26.",
+                "mitigation": "Check exact Xcode 27.3 and SDK 27.3 before CMake configuration.",
             },
             {
                 "id": "CI-U-002",
@@ -673,20 +669,17 @@ def main() -> int:
             {
                 "id": "CI-U-004",
                 "statement": (
-                    "This macOS 15.7.7 host has Xcode 26.3/SDK 26.2 and no locally installed SDK15 image, "
-                    "so the local Release smoke proves installation and launch on macOS15 but cannot replace "
-                    "the hosted macos-15 exact-SDK compile evidence."
+                    "Build-time metadata does not establish compatibility with either older system."
                 ),
-                "mitigation": "The Release workflow fail-fast check and package script enforce SDK15 in the remote signed job; local reports record the observed SDK separately.",
+                "mitigation": "Check minimum OS metadata and API guards and report the lack of legacy runtime coverage.",
             },
         ],
         "remediation": [
-            "Use macos-26 for build, test, clang-tidy, and format jobs; use macos-15 for the Release SDK15 build.",
-            "Verify Xcode/SDK major versions before installing Qt: build/test >=26, Release Xcode >=16 and SDK exactly 15.",
-            "Pin Qt 6.11.2 in every workflow to avoid the Qt 6.8.3 AGL link dependency on macOS 26.",
+            "Use macOS 27 with Xcode and SDK 27.3 for build and Release, keeping the deployment target at 15.0.",
+            "Test the same DMG on macOS 27, without recompilation.",
             "Keep ST-CI-APPLE-SDK as a static guard against runner/SDK drift, deployment-target drift, or Qt 6.8.",
-            "Check the signed Release bundle's main Mach-O SDK/minOS, embedded dependency minOS, and LSMinimumSystemVersion before publishing and after extracting the final zip.",
-            "Use cmake --build build --parallel 2 in test, build, and release workflows; keep ST-CI-BUILD-PARALLELISM as a timeout-regression guard.",
+            "Check the signed Release bundle's main Mach-O SDK/minOS, embedded dependency minOS, and LSMinimumSystemVersion before publishing and after mounting the final DMG.",
+            "Use cmake --build build --parallel 2 in build and release workflows; keep ST-CI-BUILD-PARALLELISM as a timeout-regression guard.",
             "Make the scrollbar-threshold unit fixture viewport-relative, use the production usable-center contract, and stop safely after failed asynchronous preconditions.",
         ],
     }

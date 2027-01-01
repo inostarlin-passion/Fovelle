@@ -305,23 +305,14 @@ def static_cpu_budget_contract(repo: Path) -> dict[str, Any]:
 
 
 def static_runner_contract(repo: Path) -> dict[str, Any]:
-    workflow_paths = (".github/workflows/test.yml", ".github/workflows/build.yml")
-    workflows = {path: read(repo, path) for path in workflow_paths}
-    passed = all(
-        "runs-on: macos-26" in source
-        and "test \"${XCODE_VERSION%%.*}\" -ge 26" in source
-        and "test \"${SDK_VERSION%%.*}\" -ge 26" in source
-        for source in workflows.values()
-    )
-    return static_result(
-        "tests/ci_quality_pipeline.py::static_runner_contract",
-        passed,
-        {
-            "workflow_runner_labels": {path: re.findall(r"runs-on:\s*(\S+)", source) for path, source in workflows.items()},
-            "xcode_and_sdk_guards_present": passed,
-            "runner_label_reference": "GitHub-hosted runner documentation confirms macos-26 is supported.",
-        },
-    )
+    compilers = [read(repo, ".github/workflows/" + f + ".yml") for f in ("build", "release")]
+    checks = {
+        "sdk": all('test "$(xcrun --sdk macosx --show-sdk-version)" = 27.3' in w
+                   and "fovelle-27" in w and "xcodebuild -version" in w for w in compilers),
+        "local_runtime": all("runtime.py" in w and "matrix" not in w for w in compilers),
+        "linux": "ubuntu-24.04-arm" in read(repo, ".github/workflows/test.yml"),
+    }
+    return static_result("tests/ci_quality_pipeline.py::static_runner_contract", all(checks.values()), checks)
 
 
 def static_release_packaging_contract(repo: Path) -> dict[str, Any]:
@@ -330,7 +321,7 @@ def static_release_packaging_contract(repo: Path) -> dict[str, Any]:
     ghostscript_script = read(repo, "dist/scripts/prepare-ghostscript.sh")
     passed = all(
         (
-            'runs-on: macos-15' in workflow,
+            'fovelle-sign' in workflow,
             '-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0' in workflow,
             'version_is_at_most()' in package_script,
             'RELEASE_VALIDATE_VERSION_ONLY' in package_script,
@@ -919,14 +910,14 @@ CASES = [
     case(
         "CI-STATIC-003",
         "static",
-        "CI 使用已验证的 macos-26 runner，并在 job 内校验 Xcode 与 SDK 主版本。",
+        "CI 固定 macOS 27、Xcode 27.3 和 SDK 27.3。",
         "功能正确性",
         "tests/ci_quality_pipeline.py::static_runner_contract",
         "排除错误 runner 标签作为当前失败根因。",
         ["GitHub Actions workflow 文件存在。"],
         {"workflow_files": [".github/workflows/test.yml", ".github/workflows/build.yml"]},
         ["读取两个 workflow。", "检查 runs-on 标签。", "检查 Xcode/SDK 版本守卫。"],
-        "两个核心 workflow 均使用 macos-26 且包含版本前置检查。",
+        "主构建与发布在 macOS 27 编译，在同一台 Mac 上验证安装。",
         ["保留当前 runner 选择和显式环境约束。"],
     ),
     case(

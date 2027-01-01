@@ -120,7 +120,8 @@ def main() -> int:
         check(
             checks,
             f"CI-{Path(workflow_name).stem.upper()}-001",
-            "version: '6.11.2'" in workflow
+            '"qt": "6.11.2"' in (repo / ".github/ci-environment.json").read_text()
+            and "verify_environment.py --lane main" in workflow
             and "ctest --test-dir build --output-on-failure" in workflow
             and "--timeout" not in workflow,
             f"{workflow_name} pins Qt 6.11.2 and runs CTest without a custom execution timeout",
@@ -133,12 +134,12 @@ def main() -> int:
         )
 
     format_workflow = source[".github/workflows/test.yml"]
-    check(checks, "CI-FORMAT-001", "workflow_call:" in format_workflow
+    check(checks, "CI-FORMAT-001", "pull_request:" in format_workflow
           and "ubuntu-24.04" in format_workflow and "Install Qt" not in format_workflow,
-          "reusable formatting avoids an extra macOS/Qt build")
-    check(checks, "CI-FORMAT-002", "./.github/workflows/test.yml" in source[".github/workflows/build.yml"]
-          and "needs: format" in source[".github/workflows/build.yml"],
-          "the single build waits for the reusable formatting gate")
+          "PR formatting avoids running untrusted code on this Mac")
+    build = source[".github/workflows/build.yml"]
+    check(checks, "CI-FORMAT-002", 0 <= build.find("check_format.py") < build.find("cmake -S"),
+          "the local build checks formatting before compilation")
 
     failed = [identifier for identifier, passed, _ in checks if not passed]
     for identifier, passed, detail in checks:

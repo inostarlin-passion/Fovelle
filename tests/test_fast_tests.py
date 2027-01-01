@@ -49,7 +49,7 @@ class FastGateTests(unittest.TestCase):
         self.assertNotRegex(cmake, r'\bTIMEOUT\s+[1-9][0-9]*')
         self.assertNotIn('QTEST_FUNCTION_TIMEOUT', cmake)
         self.assertNotIn('budget_seconds', self.manifest())
-        for name in ('build.yml', 'release.yml', 'release-compatibility.yml'):
+        for name in ('build.yml', 'release.yml'):
             workflow = (runner.ROOT / '.github/workflows' / name).read_text()
             self.assertFalse(re.search(r'^    timeout-minutes:', workflow, re.M), name)
             step = re.search(r'      - name: (?:Test|Run tests)\n(.*?)(?=\n      -|\Z)', workflow, re.S)
@@ -62,7 +62,7 @@ class FastGateTests(unittest.TestCase):
 
     def test_long_regressions_stay_available_in_extended_gate(self):
         cmake = (runner.ROOT / 'tests/CMakeLists.txt').read_text()
-        _, historical = cmake.split("if(NOT FOVELLE_EXTENDED_TESTS)\n    return()\nendif()", 1)
+        _, historical = cmake.split("if(NOT FOVELLE_EXTENDED_TESTS)\n    fovelle_set_test_timeouts()\n    return()\nendif()", 1)
         for name in ("FovelleLifecycleFixWorker", "FovelleEPSRendererTimeout"):
             with self.subTest(name=name):
                 self.assertIn("add_test(NAME " + name, historical)

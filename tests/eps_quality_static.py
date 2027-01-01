@@ -100,7 +100,6 @@ def main() -> int:
             repo / ".github" / "workflows" / "build.yml",
             repo / ".github" / "workflows" / "test.yml",
             repo / ".github" / "workflows" / "release.yml",
-            repo / ".github" / "workflows" / "release-compatibility.yml",
         )
     )
 

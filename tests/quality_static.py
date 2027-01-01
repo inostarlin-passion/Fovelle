@@ -62,7 +62,6 @@ def main() -> int:
         ".github/workflows/test.yml",
         ".github/workflows/build.yml",
         ".github/workflows/release.yml",
-        ".github/workflows/release-compatibility.yml",
         "dist/scripts/package-macos-release.sh",
     )
     source = {relative: (repo / relative).read_text(encoding="utf-8") for relative in relative_sources}
@@ -485,68 +484,31 @@ def main() -> int:
         source[".github/workflows/test.yml"],
         source[".github/workflows/build.yml"],
         source[".github/workflows/release.yml"],
-        source[".github/workflows/release-compatibility.yml"],
     )
     build_workflow = source[".github/workflows/build.yml"]
     checks_workflow = source[".github/workflows/test.yml"]
     release_workflow = source[".github/workflows/release.yml"]
-    compatibility_workflow = source[".github/workflows/release-compatibility.yml"]
-    runner_sdk_contract = (
-        all(
-            "runs-on: macos-26" in workflow
-            and "runs-on: macos-14" not in workflow
-            and "xcodebuild -version" in workflow
-            and "xcrun --sdk macosx --show-sdk-version" in workflow
-            and 'test "${XCODE_VERSION%%.*}" -ge 26' in workflow
-            and 'test "${SDK_VERSION%%.*}" -ge 26' in workflow
-            and "version: '6.11.2'" in workflow
-            and "version: '6.8" not in workflow
-            and "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0" in workflow
-            for workflow in (build_workflow,)
-        )
-        and "runs-on: macos-15" in release_workflow
-        and "runs-on: macos-14" not in release_workflow
-        and "xcodebuild -version" in release_workflow
-        and "xcrun --sdk macosx --show-sdk-version" in release_workflow
-        and 'test "${XCODE_VERSION%%.*}" -ge 16' in release_workflow
-        and 'test "${SDK_VERSION%%.*}" -eq 15' in release_workflow
-        and "version: '6.11.2'" in release_workflow
-        and "version: '6.8" not in release_workflow
-        and "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0" in release_workflow
-        and "runs-on: macos-15" in compatibility_workflow
-        and 'test "${XCODE_VERSION%%.*}" -ge 16' in compatibility_workflow
-        and 'test "${SDK_VERSION%%.*}" -eq 15' in compatibility_workflow
-        and "version: '6.11.2'" in compatibility_workflow
-        and "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0" in compatibility_workflow
-    )
-    add_check(
-        checks,
-        "ST-27-CI-APPLE-SDK",
-        runner_sdk_contract,
-        {
-            "build_uses_arm_sdk26_and_format_uses_linux": "runs-on: macos-26" in build_workflow and "runs-on: ubuntu-24.04-arm" in checks_workflow,
-            "release_uses_macos_15": "runs-on: macos-15" in release_workflow,
-            "release_compatibility_uses_macos_15": "runs-on: macos-15" in compatibility_workflow,
-            "legacy_macos_14_runner_absent": all("runs-on: macos-14" not in workflow for workflow in (build_workflow, release_workflow, compatibility_workflow)),
-            "xcode_version_is_verified": all("xcodebuild -version" in workflow for workflow in (build_workflow, release_workflow, compatibility_workflow)),
-            "sdk_version_is_verified": all("xcrun --sdk macosx --show-sdk-version" in workflow for workflow in (build_workflow, release_workflow, compatibility_workflow)),
-            "build_xcode_26_minimum": 'test "${XCODE_VERSION%%.*}" -ge 26' in build_workflow,
-            "build_sdk_26_minimum": 'test "${SDK_VERSION%%.*}" -ge 26' in build_workflow,
-            "release_xcode_16_minimum": 'test "${XCODE_VERSION%%.*}" -ge 16' in release_workflow,
-            "release_sdk_15_exact": 'test "${SDK_VERSION%%.*}" -eq 15' in release_workflow,
-            "release_compatibility_sdk_15_exact": 'test "${SDK_VERSION%%.*}" -eq 15' in compatibility_workflow,
-            "qt_6_11_2_is_pinned": all("version: '6.11.2'" in workflow for workflow in (build_workflow, release_workflow, compatibility_workflow)),
-            "legacy_qt_6_8_is_absent": all("version: '6.8" not in workflow for workflow in (build_workflow, release_workflow, compatibility_workflow)),
-            "deployment_target_15_is_explicit": all("-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0" in workflow for workflow in (build_workflow, release_workflow, compatibility_workflow)),
-        },
-        "the main ARM job uses SDK 26 for HDR headers while Release uses the macOS 15 SDK and all jobs pin Qt 6.11.2 and deployment target 15.0",
-    )
+    compilers = (build_workflow, release_workflow)
+    sdk_checks = {
+        "local_build_and_sign": "fovelle-build" in build_workflow and "fovelle-sign" in release_workflow,
+        "format_on_linux": "ubuntu-24.04-arm" in checks_workflow,
+        "toolchain": all("xcodebuild -version" in w and
+                         'test "$(xcrun --sdk macosx --show-sdk-version)" = 27.3' in w and
+                         'CMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"' in w and
+                         "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0" in w and "verify_environment.py" in w
+                         for w in compilers),
+        "qt": "verify_environment.py --lane main" in build_workflow and
+              '"qt": "6.11.2"' in (repo / ".github/ci-environment.json").read_text(),
+        "local_runtime": all("runtime.py" in w and "matrix" not in w for w in compilers),
+        "local_format": "check_format.py" in build_workflow,
+    }
+    add_check(checks, "ST-27-CI-APPLE-SDK", all(sdk_checks.values()), sdk_checks,
+              "Compile on SDK 27.3 for macOS 15.0 and run the candidate on macOS 27")
 
     bounded_build_contract = (
         all("run: cmake --build build --parallel 2" in source[path] for path in (
             ".github/workflows/build.yml",
             ".github/workflows/release.yml",
-            ".github/workflows/release-compatibility.yml",
         ))
         and "run: cmake --build build --parallel\n" not in source[".github/workflows/test.yml"]
     )

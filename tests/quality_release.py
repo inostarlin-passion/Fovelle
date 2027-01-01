@@ -47,39 +47,19 @@ def main() -> int:
         "Release builds and verifies only arm64 in the app and publishes an arm64 DMG",
     )
 
-    sdk15_contract = all(
-        marker in workflow
-        for marker in (
-            "runs-on: macos-15",
-            'test "${XCODE_VERSION%%.*}" -ge 16',
-            'test "${SDK_VERSION%%.*}" -eq 15',
-            "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0",
-            'CMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"',
-        )
-    ) and all(
-        marker in script
-        for marker in (
-            "EXPECTED_MACOS_DEPLOYMENT_TARGET",
-            "assert_macos_deployment_target",
-            "verify-release-artifact.py",
-        )
-    )
-    sdk15_contract = sdk15_contract and all(marker in artifact_validator for marker in (
-        "LSMinimumSystemVersion", "for arch in architectures:", "'otool', '-arch', arch, '-l'",
-        "actual > target", "sdk[1].split('.')[0] != sdk_major"))
-    add_check(
-        checks,
-        "R-10",
-        sdk15_contract,
-        {
-            "release_runner_is_macos15": "runs-on: macos-15" in workflow,
-            "release_sdk_is_exactly_15": 'test "${SDK_VERSION%%.*}" -eq 15' in workflow,
-            "deployment_target_is_15": "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0" in workflow,
-            "artifact_min_os_is_verified": "LSMinimumSystemVersion" in artifact_validator,
-            "artifact_sdk_is_verified": "sdk_major" in artifact_validator,
-        },
-        "Release compiles against the macOS 15 SDK and fails closed unless the final bundle targets macOS 15",
-    )
+    sdk_checks = {
+        "local_release": "fovelle-sign" in workflow,
+        "exact_sdk": 'test "$(xcrun --sdk macosx --show-sdk-version)" = 27.3' in workflow,
+        "explicit_sdk": 'CMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"' in workflow,
+        "deployment_target_is_15": "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0" in workflow,
+        "artifact_min_os_is_verified": all(t in artifact_validator for t in (
+            "LSMinimumSystemVersion", "for arch in architectures:", "'otool', '-arch', arch, '-l'",
+            "actual > target", "sdk[1] != expected_sdk")),
+        "separate_sdk_pin": '--expected-sdk "27.3"' in script and '--minimum "$EXPECTED_MACOS_DEPLOYMENT_TARGET"' in script,
+        "runtime_gate": "runtime.py" in workflow and "--signed-tag" in workflow,
+    }
+    add_check(checks, "R-10", all(sdk_checks.values()), sdk_checks,
+              "Verify SDK 27.3 independently of macOS 15.0 before signing and after installation")
 
     ghostscript_script_path = repo / "dist/scripts/prepare-ghostscript.sh"
     ghostscript_script = ghostscript_script_path.read_text(encoding="utf-8")

@@ -22,7 +22,7 @@ def version_tuple(value):
     return tuple((list(map(int, value.split('.'))) + [0])[:3])
 
 
-def validate_slice(load, *, main, minimum, sdk_major):
+def validate_slice(load, *, main, minimum, expected_sdk):
     # LC_BUILD_VERSION platform 1 is macOS. An iOS arm64 slice is not usable.
     if 'LC_BUILD_VERSION' in load:
         platforms = re.findall(r'^\s*platform\s+(\S+)', load, re.M)
@@ -41,12 +41,12 @@ def validate_slice(load, *, main, minimum, sdk_major):
     if actual > target or (main and actual != target):
         raise ValueError(f'Mach-O minimum {match[1]} is incompatible with {minimum}')
     sdk = re.search(r'^\s*sdk\s+(\S+)', load, re.M)
-    if main and (sdk is None or sdk[1].split('.')[0] != sdk_major):
-        raise ValueError(f'Main executable must use SDK family {sdk_major}')
+    if main and (sdk is None or sdk[1] != expected_sdk):
+        raise ValueError(f'Main executable must use SDK {expected_sdk}')
     return {'minos': match[1], 'sdk': sdk[1] if sdk else None}
 
 
-def verify(app, minimum='15.0', sdk_major='15', version=None):
+def verify(app, minimum='15.0', expected_sdk='27.3', version=None):
     app = Path(app).resolve()
     if (app / 'Contents/Resources/ghostscript/lib/gs').exists():
         raise ValueError('Duplicate Ghostscript executable under ghostscript/lib')
@@ -73,7 +73,7 @@ def verify(app, minimum='15.0', sdk_major='15', version=None):
         for arch in architectures:
             load = subprocess.check_output(['otool', '-arch', arch, '-l', str(path)], text=True)
             try:
-                record = validate_slice(load, main=path == main, minimum=minimum, sdk_major=sdk_major)
+                record = validate_slice(load, main=path == main, minimum=minimum, expected_sdk=expected_sdk)
             except ValueError as error:
                 raise ValueError(f'{path} [{arch}]: {error}') from error
             records.append({'path': str(path.relative_to(app)), 'architecture': arch, **record})
@@ -86,13 +86,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('app', type=Path)
     parser.add_argument('--minimum', default='15.0')
-    parser.add_argument('--sdk-major', default='15')
+    parser.add_argument('--expected-sdk', default='27.3')
     parser.add_argument('--version')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     report = {'passed': False}
     try:
-        report['slices'] = verify(args.app, args.minimum, args.sdk_major, args.version)
+        report['slices'] = verify(args.app, args.minimum, args.expected_sdk, args.version)
         report['passed'] = True
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         report['error'] = str(error)

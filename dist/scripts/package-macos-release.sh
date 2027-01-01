@@ -126,7 +126,7 @@ assert_macos_deployment_target() {
     # arm64-only dependencies, bundle versions and deployed dependency resolution.
     python3 "$RELEASE_ROOT/dist/scripts/verify-release-artifact.py" "$1" \
         --minimum "$EXPECTED_MACOS_DEPLOYMENT_TARGET" \
-        --sdk-major "${EXPECTED_MACOS_DEPLOYMENT_TARGET%%.*}" \
+        --expected-sdk "27.3" \
         --version "$(cat "$RELEASE_ROOT/VERSION")" \
         --output "${FOVELLE_RELEASE_EVIDENCE_DIR:-$RELEASE_ROOT/build/test-results/release-artifact}/contract.json"
 }
@@ -135,7 +135,7 @@ assert_macos_deployment_target() {
 python3 "$RELEASE_ROOT/dist/scripts/verify-macos-bundle.py" "$APP_PATH" --thin-arm64 --sanitize
 assert_macos_deployment_target "$APP_PATH"
 
-# PRs exercise the same deployment, DMG, copied-app and smoke path without secrets.
+# CI exercises the same deployment, DMG, copied-app and smoke path without secrets.
 if [[ "$RELEASE_UNSIGNED" == "true" ]]; then
     python3 "$RELEASE_ROOT/dist/scripts/verify-macos-bundle.py" "$APP_PATH" --sign-adhoc
     VERIFY_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/fovelle-compatibility.XXXXXX")"
@@ -157,11 +157,20 @@ VERIFY_ROOT="$TEMP_ROOT/verified-release"
 
 cleanup() {
     security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
+    if [[ -s "$TEMP_ROOT/keychains" ]]; then
+        python3 - "$TEMP_ROOT/keychains" <<'PYTHON'
+import shlex, subprocess, sys
+from pathlib import Path
+paths = shlex.split(Path(sys.argv[1]).read_text())
+subprocess.run(['security', 'list-keychains', '-d', 'user', '-s', *paths], check=True)
+PYTHON
+    fi
     rm -rf "$TEMP_ROOT"
 }
 
-mkdir -p "$TEMP_ROOT"
+mkdir -m 700 "$TEMP_ROOT"
 trap cleanup EXIT
+security list-keychains -d user > "$TEMP_ROOT/keychains"
 
 echo "Importing the Developer ID certificate into an ephemeral keychain"
 printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"

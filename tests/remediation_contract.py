@@ -42,7 +42,7 @@ class Contracts(unittest.TestCase):
         source=(ROOT/'tests/CMakeLists.txt').read_text()
         self.assertIn('FovellePortableHDR',source)
         self.assertIn('run_portable_hdr.py',source)
-        for name in ('build.yml','release.yml','release-compatibility.yml'):
+        for name in ('build.yml','release.yml'):
             self.assertIn('FOVELLE_REQUIRE_PORTABLE_HDR=ON',(ROOT/'.github/workflows'/name).read_text())
 
 if __name__=='__main__': unittest.main()

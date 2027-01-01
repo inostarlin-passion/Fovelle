@@ -14,9 +14,8 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ['build.yml', 'test.yml', 'release.yml', 'release-compatibility.yml']
-MAC_JOBS = {'build.yml': ('build', 'main'), 'release.yml': ('release', 'compatibility'),
-            'release-compatibility.yml': ('release-sdk15-compatibility', 'compatibility')}
+FILES = ['build.yml', 'test.yml', 'release.yml']
+MAC_JOBS = {'build.yml': ('build', 'main'), 'release.yml': ('release', 'main')}
 
 
 def load_workflows():
@@ -25,9 +24,12 @@ def load_workflows():
 
 
 def validate_labels(workflows, policy):
-    for name, (job, lane) in MAC_JOBS.items():
-        if workflows[name]['jobs'][job].get('runs-on') != policy['lanes'][lane]['runner']:
-            raise ValueError(f'{name}: unexpected hosted runner pool')
+    local = policy['lanes']['main']['runner']
+    for file, job, role in [('build.yml', 'build', 'build'), ('release.yml', 'release', 'sign'),
+                            ('release.yml', 'publish', 'publish')]:
+        route = workflows[file]['jobs'][job]['runs-on']
+        if route != local[:-1] + ['fovelle-' + role, 'fovelle-${{ github.run_id }}']:
+            raise ValueError('Unexpected runner for ' + job)
     if workflows['test.yml']['jobs']['format'].get('runs-on') != policy['lanes']['format']['runner']:
         raise ValueError('Formatting must use the pinned Linux runner')
 
@@ -48,18 +50,17 @@ class RunnerPolicyTests(unittest.TestCase):
         validate_labels(self.workflows, self.policy)
         for name, (job_name, lane) in MAC_JOBS.items():
             job = self.workflows[name]['jobs'][job_name]
-            self.assertEqual(job['env']['DEVELOPER_DIR'], self.policy['lanes'][lane]['developer_dir'])
+            self.assertIn(self.policy['lanes'][lane]['developer_dir'], job['env']['DEVELOPER_DIR'])
             self.assertEqual(job['env']['MACOSX_DEPLOYMENT_TARGET'], self.policy['deployment_target'])
             steps = job['steps']
-            python = next(s for s in steps if s.get('uses', '').startswith('actions/setup-python@'))
-            qt = next(s for s in steps if s.get('uses', '').startswith('jurplel/install-qt-action@'))
-            self.assertEqual(python['with']['python-version'], self.policy['python'])
-            self.assertEqual(qt['with']['version'], self.policy['qt'])
-            self.assertEqual(qt['with']['setup-python'], 'false')
-            self.assertEqual(qt['with']['aqtversion'], '==' + self.policy['aqtinstall'])
-            self.assertEqual(qt['with']['py7zrversion'], '==' + self.policy['py7zr'])
             text = '\n'.join(s.get('run', '') for s in steps)
-            self.assertIn('verify_environment.py --lane ' + lane, text)
+            self.assertIn('local-tools.sh', text)
+            self.assertIn('verify_environment.py --lane', text)
+            self.assertIn('test "$(xcrun --sdk macosx --show-sdk-version)" = 27.3', text)
+            self.assertIn('xcodebuild -version', text)
+            self.assertIn('test "$(sw_vers -productVersion | cut -d. -f1)" = 27', text)
+            self.assertIn('verify_environment.py --lane main', text)
+            self.assertIn('-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0', text)
             self.assertIn('Python3_EXECUTABLE="$(command -v python)"', text)
             self.assertNotIn('.venv/bin/python', text)
             self.assertIn('-DCMAKE_BUILD_TYPE=Release', text)
@@ -67,9 +68,12 @@ class RunnerPolicyTests(unittest.TestCase):
             self.assertIn('-DCMAKE_OSX_SYSROOT=', text)
 
     def test_all_ci_hosts_are_explicitly_arm_and_main_binary_is_arm64(self):
-        expected = {'main': ('macos-26', 'arm64'),
-                    'compatibility': ('macos-15', 'arm64'),
+        expected = {'main': (['self-hosted', 'macOS', 'ARM64', 'fovelle-27', 'fovelle-build'], 'arm64'),
                     'format': ('ubuntu-24.04-arm', 'aarch64')}
+        for lane in ('main',):
+            pin = self.policy['lanes'][lane]
+            self.assertEqual((pin['os_major'], pin['xcode'], pin['sdk']), ('27', '27.3', '27.3'))
+        self.assertEqual(self.policy['deployment_target'], '15.0')
         for lane, (label, architecture) in expected.items():
             self.assertEqual(self.policy['lanes'][lane]['runner'], label)
             self.assertEqual(self.policy['lanes'][lane]['architecture'], architecture)
@@ -94,19 +98,23 @@ class RunnerPolicyTests(unittest.TestCase):
                     result = subprocess.run(['bash', '-c', guard], env=env, capture_output=True)
                     self.assertEqual(result.returncode, code)
 
-    def test_one_mac_build_and_reusable_linux_preflight_per_push(self):
+    def test_one_local_job_per_push_and_isolated_pr_checks(self):
         build, checks = self.workflows['build.yml'], self.workflows['test.yml']
-        self.assertEqual(set(build['jobs']), {'format', 'build'})
-        self.assertEqual(build['jobs']['format']['uses'], './.github/workflows/test.yml')
-        self.assertEqual(build['jobs']['build']['needs'], 'format')
-        self.assertEqual(set(checks['on']), {'workflow_call', 'workflow_dispatch'})
+        self.assertEqual(set(build['jobs']), {'build'})
+        self.assertEqual(set(checks['on']), {'pull_request'})
         self.assertEqual(set(checks['jobs']), {'format'})
-        self.assertEqual(set(build['on']), {'push', 'pull_request', 'workflow_dispatch', 'workflow_call'})
+        self.assertEqual(set(build['on']), {'push', 'workflow_dispatch', 'workflow_call'})
+        self.assertEqual(build['on']['push']['branches'], ['main'])
+        self.assertNotIn('secrets.', str(build))
+        self.assertNotIn('self-hosted', str(checks))
+        self.assertEqual(set(self.workflows['release.yml']['on']), {'push', 'workflow_dispatch'})
         mac = build['jobs']['build']['steps']
         self.assertEqual(sum('cmake --build build' in s.get('run', '') for s in mac), 1)
         self.assertEqual(sum('ctest --test-dir build' in s.get('run', '') for s in mac), 1)
         commands = '\n'.join(s.get('run', '') for s in mac)
         self.assertIn('-DCMAKE_CXX_CLANG_TIDY=clang-tidy', commands)
+        self.assertLess(commands.index('check_format.py'), commands.index('cmake -S'))
+        self.assertIn('ci_runner_policy_tests.py', commands)
         self.assertNotIn('build.sh --tidy', commands)
         fmt = checks['jobs']['format']['steps']
         self.assertFalse(any('install-qt' in s.get('uses', '') for s in fmt))
@@ -142,12 +150,11 @@ class RunnerPolicyTests(unittest.TestCase):
         self.assertEqual({u['package-ecosystem'] for u in dependabot['updates']}, {'github-actions', 'pip'})
 
     def test_concurrency_and_unlimited_test_policy_are_preserved(self):
-        for file in ['build.yml', 'release-compatibility.yml']:
-            group = self.workflows[file]['concurrency']
-            self.assertEqual(group['cancel-in-progress'], "${{ github.workflow == 'Build Fovelle' }}" if file == 'build.yml' else 'true')
-            self.assertIn('github.workflow', group['group'])
-            self.assertIn('github.event.pull_request.number || github.ref', group['group'])
-        self.assertNotIn('concurrency', self.workflows['test.yml'])  # reusable caller owns its group
+        group = self.workflows['build.yml']['concurrency']
+        self.assertEqual(group['cancel-in-progress'], "${{ github.workflow == 'Build Fovelle' }}")
+        self.assertIn('github.workflow', group['group'])
+        self.assertIn('github.ref', group['group'])
+        self.assertNotIn('concurrency', self.workflows['test.yml'])
         self.assertEqual(self.workflows['release.yml']['concurrency']['cancel-in-progress'], 'false')
         for workflow in self.workflows.values():
             for job in workflow['jobs'].values():
@@ -160,26 +167,79 @@ class RunnerPolicyTests(unittest.TestCase):
         self.assertEqual(sum(e['script'] == Path(__file__).name for e in manifest['static']), 1)
         self.assertNotIn('budget_seconds', manifest)
 
-    def test_release_arm64_and_compatibility_contracts_remain(self):
-        for file in ['release.yml', 'release-compatibility.yml']:
-            text = (ROOT / '.github/workflows' / file).read_text()
-            self.assertIn('-DCMAKE_OSX_ARCHITECTURES=arm64', text)
-            self.assertIn('-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0', text)
-            self.assertIn('test "${SDK_VERSION%%.*}" -eq 15', text)
-        release = self.workflows['release.yml']['jobs']['release']['steps']
-        for step in release:
-            if step.get('uses', '').startswith('softprops/'):
-                self.assertEqual(step.get('if'), "github.event_name == 'push'")
+    def test_runtime_is_local_and_mandatory(self):
+        self.assertFalse((ROOT / '.github/workflows/release-compatibility.yml').exists())
+        for name, (job, _) in MAC_JOBS.items():
+            steps = self.workflows[name]['jobs'][job]['steps']
+            runtime, = [step for step in steps if 'runtime.py' in step.get('run', '')]
+            self.assertNotIn('if', runtime)
+            self.assertNotIn('continue-on-error', runtime)
+            self.assertIn('--sha256', runtime['run'])
+            self.assertEqual('--signed-tag' in runtime['run'], job == 'release')
+            self.assertNotIn('matrix', str(self.workflows[name]))
+            self.assertNotIn('ubuntu-', str(self.workflows[name]))
 
-    def test_macos15_capture_environment_is_prepared_before_tests(self):
+    def test_runtime_rejects_wrong_system_architecture_and_bytes(self):
+        rt = load_script('runtime')
+        with mock.patch.object(rt.platform, 'system', return_value='Darwin'), \
+             mock.patch.object(rt.platform, 'machine', return_value='arm64'), \
+             mock.patch.object(rt.platform, 'mac_ver', return_value=('15.7.7',)):
+            self.assertEqual(rt.check_host('15')['arch'], 'arm64')
+            with self.assertRaises(ValueError):
+                rt.check_host('26')
+            with mock.patch.object(rt.platform, 'machine', return_value='x86_64'):
+                with self.assertRaises(ValueError):
+                    rt.check_host('15')
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'sample'
+            path.write_bytes(b'candidate')
+            expected = rt.hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertEqual(rt.verify_digest(path, expected), expected)
+            path.write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                rt.verify_digest(path, expected)
+
+    def test_ephemeral_runner_refuses_pr_wrong_sha_or_wrong_role(self):
+        launcher = (ROOT / '.github/scripts/start-runner.sh').read_text()
+        self.assertIn('generate-jitconfig', launcher)
+        self.assertIn('--jitconfig', launcher)
+        self.assertIn('ACTIONS_RUNNER_HOOK_JOB_STARTED', launcher)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hook = root / 'guard.sh'
+            hook.write_text((ROOT / '.github/scripts/runner-guard.sh').read_text())
+            (root / 'run-id').write_text('123')
+            (root / 'allowed-sha').write_text('a' * 40)
+            (root / 'role').write_text('build')
+            env = dict(os.environ, GITHUB_REPOSITORY='inostarlin-passion/Fovelle',
+                       GITHUB_SHA='a' * 40, GITHUB_REF='refs/heads/main',
+                       GITHUB_EVENT_NAME='push', GITHUB_JOB='build', GITHUB_RUN_ID='123')
+
+            def allowed(**changes):
+                return subprocess.run(['bash', str(hook)], env=dict(env, **changes),
+                                      capture_output=True).returncode == 0
+            self.assertTrue(allowed())
+            self.assertFalse(allowed(GITHUB_RUN_ID="124"))
+            self.assertTrue(allowed(GITHUB_EVENT_NAME='workflow_dispatch'))
+            self.assertFalse(allowed(GITHUB_EVENT_NAME='pull_request'))
+            self.assertFalse(allowed(GITHUB_EVENT_NAME='pull_request_target'))
+            self.assertFalse(allowed(GITHUB_REPOSITORY='other/Fovelle'))
+            self.assertFalse(allowed(GITHUB_REF='refs/heads/feature'))
+            self.assertFalse(allowed(GITHUB_SHA='b' * 40))
+            self.assertFalse(allowed(GITHUB_JOB='release'))
+            (root / 'role').write_text('sign')
+            self.assertFalse(allowed())
+            self.assertTrue(allowed(GITHUB_JOB='release', GITHUB_REF='refs/tags/v1.7.0'))
+
+            (root / 'role').write_text('publish')
+            self.assertFalse(allowed(GITHUB_JOB='publish'))
+            self.assertTrue(allowed(GITHUB_JOB='publish', GITHUB_REF='refs/tags/v1.7.0'))
+
+    def test_native_cocoa_session(self):
         for file, (job_name, _) in MAC_JOBS.items():
-            job = self.workflows[file]['jobs'][job_name]
-            if job['runs-on'] != 'macos-15':
-                continue
-            commands = '\n'.join(s.get('run', '') for s in job['steps'])
-            self.assertIn('defaults write com.apple.dock autohide -bool true', commands)
-            self.assertLess(commands.index('defaults write com.apple.dock orientation -string left'),
-                            commands.index('ctest --test-dir build'))
+            steps = self.workflows[file]['jobs'][job_name]['steps']
+            self.assertIn('QT_QPA_PLATFORM=cocoa ctest --test-dir build', next(
+                s['run'] for s in steps if s.get('name') == 'Test'))
 
     def test_wrong_runner_labels_are_rejected(self):
         for file, (job, _) in MAC_JOBS.items():
@@ -194,11 +254,12 @@ class RunnerPolicyTests(unittest.TestCase):
         for lane, target in self.policy['lanes'].items():
             observed = {k: v for k, v in target.items() if k != 'runner'}
             observed['python'] = self.policy['python']
-            if lane == 'format':
-                observed['clang_format'] = self.policy['llvm']
-            else:
+            observed['clang_format'] = self.policy['llvm']
+            if lane != 'format':
                 observed.update({k: self.policy[k] for k in ['qt', 'cmake', 'ninja', 'deployment_target']})
                 observed['clang_tidy'] = self.policy['llvm']
+                observed.update({'Pillow': '12.3.0', 'PyYAML': '6.0.3', 'dmgbuild': '1.6.7',
+                                 'ds_store': '1.3.4', 'mac_alias': '2.2.4'})
             self.assertEqual(env.validate(lane, observed, self.policy), [])
             for key in observed:
                 changed = dict(observed, **{key: 'unexpected'})
