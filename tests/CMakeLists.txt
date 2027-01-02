@@ -209,7 +209,7 @@ add_test(NAME FovellePanMotion COMMAND fovelle_pan_motion_tests
 
 add_test(NAME FovelleGestureBursts COMMAND fovelle_tests testGestureBursts
     testInteractionFrames testDualHDRInteraction testTrackpadStart testTrackpadTrajectory testTrackpadEvidence testTrackpadPan testQtPanLifecycle testCompareTrackpadPan
-    testThumbnailTrackpad -v1)
+    testThumbnailTrackpad testThumbnailPan -v1)
 set_tests_properties(FovelleGestureBursts PROPERTIES RUN_SERIAL TRUE LABELS "viewport;performance"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 

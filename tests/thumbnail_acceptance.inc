@@ -2541,6 +2541,192 @@ void WindowBehaviorTests::testThumbnailOrdinals()
     QCOMPARE(lastPainted()->tileOrdinal, QStringLiteral("6/6"));
 }
 
+void WindowBehaviorTests::testThumbnailPan_data()
+{
+    QTest::addColumn<bool>("frames");
+    QTest::addColumn<QByteArray>("input");
+    for (bool frames : { false, true }) {
+        for (const auto *input : { "horizontal", "vertical", "diagonal", "sign", "native", "clean",
+                                   "noisy", "priority", "unphased", "cancel", "tie", "hidden" })
+            QTest::addRow(frames ? "frames-%s" : "files-%s", input) << frames << QByteArray(input);
+    }
+}
+
+void WindowBehaviorTests::testThumbnailPan()
+{
+    QFETCH(bool, frames);
+    QFETCH(QByteArray, input);
+    ScopedOptionValues options({ { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    ThumbnailWindow fixture(12);
+    auto *view = fixture.view;
+    auto *viewport = view->viewport();
+    auto *strip = fixture.strip;
+    const auto &movie = view->getLoadedMovie();
+    if (frames) {
+        fixture.window.openFile(createBase64Image(fixture.dir, "00", "gif", loopedMenuGif));
+        strip = fixture.window.findChild<QVThumbnailStrip *>("frameThumbnailStrip");
+        QVERIFY(strip);
+        QTRY_VERIFY(strip->available());
+        view->seekFrame(2);
+        QTRY_COMPARE(movie.currentFrameNumber(), 2);
+    }
+    QTRY_VERIFY(strip->available());
+    QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 3000));
+    strip->focusStrip();
+    QTRY_COMPARE(strip->opacity(), 1.0);
+    const auto panel = strip->panelRect();
+    const auto pos = panel.center();
+    const auto start = strip->browseIndex();
+    const qreal pitch = strip->cells().at(1).rect.x() - strip->cells().first().rect.x();
+    const auto send = [&](QPointF delta, Qt::ScrollPhase phase) {
+        return sendScrollSample(viewport, delta, phase, false, false, true, pos);
+    };
+    if (input == "priority") {
+        // A burst should publish its latest geometry before queued background
+        // callbacks. Do not rely on the timing of timers relative to those callbacks.
+        QTest::qWait(150);
+        QVERIFY(strip->canBrowseAt(pos));
+        int submits = 0;
+        int beforeWork = -1;
+        qreal committed = start;
+        QElapsedTimer elapsed;
+        qint64 latency = 0;
+        strip->onStripSubmit = [&](bool) {
+            committed = strip->browseIndex();
+            if (++submits == 1)
+                latency = elapsed.nsecsElapsed();
+        };
+        QObject context;
+        QMetaObject::invokeMethod(
+                &context,
+                [&] {
+                    beforeWork = submits;
+                    QThread::msleep(9);
+                },
+                Qt::QueuedConnection);
+        elapsed.start();
+        strip->trackpadScroll(pos, { -1, 0 }, Qt::ScrollBegin);
+        strip->trackpadScroll(pos, { -2, 0 }, Qt::ScrollUpdate);
+        strip->trackpadScroll(pos, { -3, 0 }, Qt::ScrollEnd);
+        const auto synchronous = submits;
+        QCoreApplication::processEvents();
+        strip->onStripSubmit = { };
+        qInfo() << "Strip submit ms" << latency / 1e6;
+        QCOMPARE(synchronous, 0);
+        QCOMPARE(beforeWork, 1);
+        QCOMPARE(committed, start + 6 / pitch);
+    } else if (input == "unphased") {
+        const QPointingDevice pad(QStringLiteral("pad"), 5, QInputDevice::DeviceType::TouchPad,
+                                  QPointingDevice::PointerType::Finger,
+                                  QInputDevice::Capability::PixelScroll, 5, 0);
+        QVERIFY(sendThumbnailWheel(fixture, pos, { 1, 0 }, { }, Qt::NoScrollPhase, &pad));
+        QVERIFY(sendThumbnailWheel(fixture, pos, { 0, -19 }, { }, Qt::NoScrollPhase, &pad));
+        QCOMPARE(strip->browseIndex(), start + 19 / pitch);
+    } else if (input == "cancel") {
+        QVERIFY(send({ 2, -2 }, Qt::ScrollBegin));
+        QCOMPARE(strip->browseIndex(), start);
+        QVERIFY(sendScrollSample(viewport, { -50, 0 }, Qt::ScrollEnd, false, true, true, pos));
+        QCOMPARE(strip->browseIndex(), start);
+        QVERIFY(send({ 0, -19 }, Qt::ScrollBegin));
+        QCOMPARE(strip->browseIndex(), start + 19 / pitch);
+    } else if (input == "tie") {
+        for (int i = 0; i < 8; ++i)
+            QVERIFY(send({ -2, 2 }, i ? Qt::ScrollUpdate : Qt::ScrollBegin));
+        QCOMPARE(strip->browseIndex(), start + 16 / pitch);
+        QVERIFY(send({ 0, 30 }, Qt::ScrollMomentum));
+        QCOMPARE(strip->browseIndex(), start + 16 / pitch);
+    } else if (input == "hidden") {
+        strip->trackpadScroll(pos, { -19, 0 }, Qt::ScrollBegin);
+        QCOMPARE(strip->browseIndex(), start + 19 / pitch);
+        strip->suppress(true);
+        QCoreApplication::processEvents();
+        QVERIFY(strip->isHidden());
+        QCOMPARE(strip->browseIndex(), -1.0);
+    } else if (input == "native") {
+        QVERIFY(sendNativeGesture(view, Qt::BeginNativeGesture, pos));
+        QVERIFY(sendNativeGesture(view, Qt::PanNativeGesture, pos, 0, { 0, -38 }));
+        QVERIFY(sendNativeGesture(view, Qt::EndNativeGesture, pos));
+        QCOMPARE(strip->browseIndex(), start + 38 / pitch);
+    } else if (input == "diagonal") {
+        QVERIFY(sendThumbnailWheel(fixture, pos, { 2, -2 }, { }, Qt::ScrollBegin));
+        QVERIFY(sendThumbnailWheel(fixture, pos, { 1, -36 }, { }, Qt::ScrollUpdate));
+        QVERIFY(sendThumbnailWheel(fixture, pos, { }, { }, Qt::ScrollEnd));
+        QCOMPARE(strip->browseIndex(), start + 38 / pitch);
+    } else if (input == "clean" || input == "noisy") {
+        // Each display callback delivers one finger or momentum sample. Count
+        // distinct submitted positions independently of preview completions.
+        QTest::qWait(150);
+        std::unique_ptr<PerformanceDisplayProbe> probe;
+        if (qEnvironmentVariableIsSet("FOVELLE_THUMBNAIL_SCROLL_DISPLAY_PROBE")) {
+            probe = std::make_unique<PerformanceDisplayProbe>(
+                    QRect(viewport->mapToGlobal(panel.topLeft()), panel.size()));
+            QTRY_VERIFY_WITH_TIMEOUT(probe->available(), 3000);
+            QTest::qWait(150);
+        }
+        QVERIFY(strip->canBrowseAt(pos));
+        const auto initial = probe ? probe->changedFrameTimes().size() : 0;
+        constexpr int count = 120;
+        constexpr int step = 3;
+        int moved = 0, submitted = 0;
+        qreal last = start;
+        strip->onStripSubmit = [&](bool) {
+            if (last != strip->browseIndex()) {
+                last = strip->browseIndex();
+                ++submitted;
+            }
+        };
+        const auto drive = [&](int i, double) {
+            if (i == 0)
+                send(input == "noisy" ? QPointF(0, .25) : QPointF(), Qt::ScrollBegin);
+            if (i == count / 2)
+                send({ }, Qt::ScrollEnd);
+            send({ -step, 0 }, i < count / 2 ? Qt::ScrollUpdate : Qt::ScrollMomentum);
+            moved += qFuzzyCompare(strip->browseIndex(), start + (i + 1) * step / pitch);
+        };
+        QList<PerformanceDisplayProbe::Tick> ticks;
+        const bool driven = PerformanceDisplayProbe::driveFrames(
+                fixture.window.windowHandle()->winId(), count, drive, &ticks);
+        send({ }, Qt::ScrollEnd);
+        QTest::qWait(100);
+        strip->onStripSubmit = { };
+        QVERIFY(driven);
+        qInfo() << "Strip pan" << "native"
+                << view->nativePresentation().usesNativeHDRNavigationOverlay() << "inputs"
+                << ticks.size() << "moved" << moved << "submitted" << submitted << "elapsed ms"
+                << (ticks.last().input - ticks.first().input) * 1000;
+        if (probe) {
+            const auto changes = probe->changedFrameTimes().mid(initial);
+            double maxGap = 0;
+            for (int i = 1; i < changes.size(); ++i)
+                maxGap = qMax(maxGap, changes.at(i) - changes.at(i - 1));
+            qInfo() << "Changed samples" << changes.size() << "maximum Hz"
+                    << probe->maximumFramesPerSecond() << "max gap ms" << maxGap * 1000;
+            QVERIFY(changes.size() >= count * .95);
+        }
+        QCOMPARE(moved, count);
+        QVERIFY(submitted >= count * .95);
+        QCOMPARE(strip->browseIndex(), start + count * step / pitch);
+        QCOMPARE(last, strip->browseIndex());
+    } else {
+        const bool vertical = input == "vertical";
+        const QPointF noise = vertical || input == "sign" ? QPointF(.25, 0) : QPointF(0, .25);
+        const QPointF movement = vertical ? QPointF(0, -19) : QPointF(-19, 0);
+        QVERIFY(send(noise, Qt::ScrollBegin));
+        QVERIFY(send(movement, Qt::ScrollUpdate));
+        const auto expected = start + (input == "sign" ? 18.75 : 19) / pitch;
+        QCOMPARE(strip->browseIndex(), expected);
+        QVERIFY(send({ }, Qt::ScrollEnd));
+        QVERIFY(send(movement, Qt::ScrollMomentum));
+        QCOMPARE(strip->browseIndex(), expected + 19 / pitch);
+    }
+    if (frames) {
+        QCOMPARE(movie.currentFrameNumber(), 2);
+        QCOMPARE(movie.state(), QVMovie::Paused);
+    } else {
+        QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), fixture.first);
+    }
+}
+
 void WindowBehaviorTests::testThumbnailTrackpad_data()
 {
     QTest::addColumn<QByteArray>("scenario");

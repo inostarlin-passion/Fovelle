@@ -673,6 +673,8 @@ private slots:
     void testCompareExitRestoresDragging();
     void testCompareExitRestoresZ();
     void testThumbnailTransition();
+    void testThumbnailPan_data();
+    void testThumbnailPan();
     void testThumbnailTrackpad_data();
     void testThumbnailTrackpad();
     void testThumbnailWheelBrowse();

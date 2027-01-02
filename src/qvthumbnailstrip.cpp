@@ -40,6 +40,7 @@
 #include <dispatch/dispatch.h>
 
 namespace {
+const auto ScrollRenderEvent = QEvent::Type(QEvent::registerEventType());
 constexpr int PreviewRenderIntervalMs = 8;
 constexpr int MaxImmediateFramePreviewSide = 512;
 constexpr quint64 MiB = 1024 * 1024;
@@ -57,6 +58,7 @@ QRectF itemRect(const QVThumbnailStrip::Cell &cell)
 constexpr int UnphasedWheelInterval = 150;
 constexpr int InputSequenceIdleMs = 1000;
 constexpr int WheelMomentumIdleMs = 350;
+constexpr qreal WheelAxisDistance = 0.03;
 constexpr qreal WheelReversalDistance = 0.08;
 
 using PreviewStatus = QVThumbnailStrip::PreviewStatus;
@@ -1507,6 +1509,7 @@ void QVThumbnailStrip::hideImmediately(bool releaseContent)
     previewRenderTimer.stop();
     pendingPreviewDamage = { };
     scrollPreviewsPending = false;
+    unphasedWheelTime.invalidate();
     selectionProgress = 1;
     browsePosition = -1;
     ++previewGeneration;
@@ -2106,6 +2109,37 @@ bool QVThumbnailStrip::canBrowseAt(const QPointF &position) const
             && QRectF(panel).contains(position) && entriesReady();
 }
 
+qreal QVThumbnailStrip::WheelMotion::project(const QPointF &delta, bool direct)
+{
+    if (!axis) {
+        // A fractional first packet can be entirely on the wrong axis. Keep
+        // the signed onset in slot units, across both pixel and angle events.
+        const bool tail = !direct && !onset.isNull();
+        if (!tail)
+            onset += delta;
+        const qreal x = qAbs(onset.x());
+        const qreal y = qAbs(onset.y());
+        const qreal major = qMax(x, y);
+        if (!major)
+            return -std::exchange(applied, 0);
+        // Wait for a clear winner near a diagonal, with a distance limit
+        // so a sustained diagonal still scrolls. Break exact ties horizontally.
+        if (direct && major < WheelReversalDistance && major < 1.5 * qMin(x, y))
+            return 0;
+        const qreal projection = x >= y ? onset.x() : onset.y();
+        if (!direct || major >= WheelAxisDistance) {
+            axis = x >= y ? Qt::Horizontal : Qt::Vertical;
+            direction = projection > 0 ? 1 : -1;
+        }
+        // Show even subpixel motion immediately. On a change of provisional
+        // axis subtract exactly what we already showed. A tail sample can
+        // only continue the finger direction, never replay a pending offset.
+        if (!tail)
+            return projection - std::exchange(applied, projection);
+    }
+    return filterDirection(*axis == Qt::Horizontal ? delta.x() : delta.y(), direct);
+}
+
 qreal QVThumbnailStrip::WheelMotion::filterDirection(qreal slotDelta, bool allowReversal)
 {
     if (!allowReversal)
@@ -2153,6 +2187,7 @@ bool QVThumbnailStrip::handleWheel(const QPointF &position, const QPointF &delta
         if (phase == Qt::ScrollBegin || wheelOwner == ScrollOwner::None) {
             wheelOwner = inside ? ScrollOwner::Strip : ScrollOwner::Viewport;
             phasedWheelMotion = { };
+            unphasedWheelTime.invalidate();
         }
         if (phase == Qt::ScrollEnd || phase == Qt::ScrollMomentum)
             wheelSequenceTimer.start(WheelMomentumIdleMs);
@@ -2180,16 +2215,17 @@ bool QVThumbnailStrip::handleWheel(const QPointF &position, const QPointF &delta
             unphasedWheelTime.start();
         }
 
-        // Discrete wheels can start a new axis on any single-axis tick.
-        if (!precise && (!delta.x() || !delta.y()))
-            motion.axis.reset();
-        if (!motion.axis && !delta.isNull())
-            motion.axis = qAbs(delta.x()) >= qAbs(delta.y()) ? Qt::Horizontal : Qt::Vertical;
-        const qreal amount = motion.axis == Qt::Horizontal ? delta.x() : delta.y();
         const qreal divisor = pixel ? visibleCells.first().rect.width() + Gap : 120.0;
-        const qreal slotDelta = -amount / divisor;
-        const bool allowReversal = phase != Qt::ScrollMomentum && phase != Qt::ScrollEnd;
-        scrollBy(precise ? motion.filterDirection(slotDelta, allowReversal) : slotDelta);
+        if (precise) {
+            const bool direct = phase != Qt::ScrollMomentum && phase != Qt::ScrollEnd;
+            scrollBy(motion.project(-delta / divisor, direct));
+        } else {
+            // Discrete wheels can start a new axis on any single-axis tick.
+            if (!motion.axis || !delta.x() || !delta.y())
+                motion.axis = qAbs(delta.x()) >= qAbs(delta.y()) ? Qt::Horizontal : Qt::Vertical;
+            const qreal amount = motion.axis == Qt::Horizontal ? delta.x() : delta.y();
+            scrollBy(-amount / divisor);
+        }
     }
     return true;
 }
@@ -2199,6 +2235,7 @@ bool QVThumbnailStrip::handleNativeBrowse(QNativeGestureEvent *event)
     const auto type = event->gestureType();
     const bool inside = canBrowseAt(event->position());
     if (type == Qt::BeginNativeGesture) {
+        nativePanMotion = { };
         nativeGestureOwner = inside ? ScrollOwner::Strip : ScrollOwner::Viewport;
         if (inside && peer)
             nativeSequenceTimer.start(InputSequenceIdleMs);
@@ -2232,9 +2269,12 @@ bool QVThumbnailStrip::handleNativeBrowse(QNativeGestureEvent *event)
     if (targetOpacity > 0 && !blocked() && entriesReady() && !visibleCells.isEmpty()) {
         if (inside)
             leaveTimer.stop();
-        if (type == Qt::PanNativeGesture)
-            scrollBy(-event->delta().x() / (visibleCells.first().rect.width() + Gap));
-        else if (type == Qt::SwipeNativeGesture) {
+        if (type == Qt::PanNativeGesture) {
+            if (nativeGestureOwner == ScrollOwner::None)
+                nativePanMotion = { };
+            const auto pitch = visibleCells.first().rect.width() + Gap;
+            scrollBy(nativePanMotion.project(-event->delta() / pitch, true));
+        } else if (type == Qt::SwipeNativeGesture) {
             // Cocoa reports a left swipe at 180 degrees and a right swipe at 0.
             if (event->value() == 180)
                 scrollBy(1);
@@ -2270,9 +2310,23 @@ void QVThumbnailStrip::scrollBy(const qreal slotDelta)
     if (shiftVisibleCells(previous, next))
         scrollPreviewsPending = true;
     hoverSlot = slotAt(lastPointer);
-    // Apply input to the hit-test geometry immediately, then publish the latest
-    // frame once per timer tick. Preview completions share the same render pass.
-    queuePreviewRendering(cellClip().toAlignedRect(), true);
+    // Keep hit testing synchronous. Publish the latest pose once, ahead of
+    // ordinary queued work (including decoder completions) in this turn.
+    pendingPreviewDamage |= cellClip().toAlignedRect();
+    if (!scrollRenderQueued) {
+        scrollRenderQueued = true;
+        previewRenderTimer.stop();
+        QCoreApplication::postEvent(this, new QEvent(ScrollRenderEvent), Qt::HighEventPriority);
+    }
+}
+
+void QVThumbnailStrip::customEvent(QEvent *event)
+{
+    if (event->type() != ScrollRenderEvent)
+        return QWidget::customEvent(event);
+    scrollRenderQueued = false;
+    if (targetOpacity > 0 && !pendingPreviewDamage.isNull())
+        updateRendering(true, pendingPreviewDamage);
 }
 
 bool QVThumbnailStrip::shiftVisibleCells(qreal previous, qreal next)
@@ -2420,9 +2474,10 @@ void QVThumbnailStrip::drawContent(QPainter &painter) const
 void QVThumbnailStrip::queuePreviewRendering(const QRect &changedCell, const bool immediate)
 {
     pendingPreviewDamage |= changedCell;
+    if (scrollRenderQueued)
+        return;
     if (immediate) {
-        // Scroll input already carries the display cadence. A completed
-        // batch also needs only event-loop coalescing, not a second gate.
+        // A completed batch only needs event-loop coalescing.
         if (!previewRenderTimer.isActive() || previewRenderTimer.interval() != 0)
             previewRenderTimer.start(0);
     } else if (!previewRenderTimer.isActive()) {

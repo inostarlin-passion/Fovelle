@@ -1,0 +1,92 @@
+; z3 tests/thumbnail_pan.smt2
+; WheelMotion::project, direct samples in signed slot units.
+; SAT is the old first-packet counterexample. All subsequent checks seek
+; counterexamples to the new invariants and should be UNSAT.
+(set-logic QF_LRA)
+(define-fun mag ((v Real)) Real (ite (< v 0) (- v) v))
+(define-fun horiz ((x Real) (y Real)) Bool (>= (mag x) (mag y)))
+(define-fun proj ((x Real) (y Real)) Real (ite (horiz x y) x y))
+(define-fun major ((x Real) (y Real)) Real (mag (proj x y)))
+(define-fun minor ((x Real) (y Real)) Real (ite (horiz x y) (mag y) (mag x)))
+(define-fun hold ((x Real) (y Real)) Bool
+  (and (< (major x y) 0.08) (< (major x y) (* 1.5 (minor x y)))))
+(define-fun lock ((x Real) (y Real)) Bool
+  (and (not (hold x y)) (>= (major x y) 0.03)))
+(define-fun step ((x Real) (y Real) (a Real)) Real
+  (ite (hold x y) 0.0 (- (proj x y) a)))
+(declare-const x Real)
+(declare-const y Real)
+(declare-const a Real)
+(declare-const d Real)
+(push)
+; 0.25 points of vertical noise, then a 19 point horizontal drag, pitch 152.
+(assert (= y (/ (- 0.25) 152.0)))
+(assert (= x (/ 19.0 152.0)))
+(assert (= (ite (horiz 0.0 y) x 0.0) 0.0))
+(assert (= (+ y (step x y y)) 0.125))
+(check-sat)
+(get-value (x y))
+(pop)
+(push)
+; Signed projection is conserved, including an axis change or net cancellation.
+(assert (not (hold x y)))
+(assert (not (= (+ a (step x y a)) (proj x y))))
+(check-sat)
+(pop)
+(push)
+; Induction step: uncommitted motion is bounded. Initially a = 0.
+(assert (< (mag a) 0.03))
+(assert (not (lock x y)))
+(assert (>= (mag (+ a (step x y a))) 0.03))
+(check-sat)
+(pop)
+(push)
+; For any subthreshold perpendicular noise and clearly dominant drag, the
+; first resolved position equals the requested drag in either orientation.
+(assert (< (mag y) 0.03))
+(assert (>= (mag x) 0.045))
+(assert (or (not (lock x y)) (not (lock y x))
+            (not (= (+ y (step x y y)) x)) (not (= (+ y (step y x y)) x))))
+(check-sat)
+(pop)
+(push)
+; No indefinite hold on a sustained diagonal, including exact ties.
+(assert (>= (major x y) 0.08))
+(assert (or (not (lock x y)) (and (= (mag x) (mag y)) (not (= (proj x y) x)))))
+(check-sat)
+(pop)
+; filterDirection. d is oriented so that positive means the last accepted sign.
+(declare-const direct Bool)
+(declare-const reverseDistance Real)
+(assert (>= reverseDistance 0.0))
+(define-fun accepted () Real
+  (ite (or (>= d 0) (and direct (> reverseDistance 0.0)
+                          (>= (+ reverseDistance (mag d)) 0.08))) d 0.0))
+(push)
+(assert (< d 0))
+(assert (or (not direct) (= reverseDistance 0.0) (< (+ reverseDistance (mag d)) 0.08)))
+(assert (not (= accepted 0.0)))
+(check-sat)
+(pop)
+(push)
+(assert (or (> d 0) (and direct (< d 0) (> reverseDistance 0)
+                          (>= (+ reverseDistance (mag d)) 0.08))))
+(assert (not (= accepted d)))
+(check-sat)
+(pop)
+; Three changes before a queue drain. Only the first posts, every change
+; replaces the pose. The old pose must not be presented after hide/flush.
+(declare-const hidden Bool)
+(declare-const flushed Bool)
+(define-fun posted ((q Bool)) Real (ite q 0.0 1.0))
+(define-fun queued ((q Bool)) Bool (or q (> (posted q) 0.0)))
+(define-fun q1 () Bool (queued false))
+(define-fun q2 () Bool (queued q1))
+(define-fun damage () Bool (not (or hidden flushed)))
+(define-fun submit () Bool (and (queued q2) (not hidden) damage))
+(push)
+(assert (or (not (= (+ (posted false) (posted q1) (posted q2)) 1.0))
+            (and submit (or hidden flushed))
+            (and (not hidden) (not flushed) (not submit))))
+(check-sat)
+(pop)

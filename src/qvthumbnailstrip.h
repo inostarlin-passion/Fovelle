@@ -112,6 +112,7 @@ signals:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void customEvent(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void hideEvent(QHideEvent *event) override;
 
@@ -124,9 +125,12 @@ private:
 
     struct WheelMotion
     {
+        qreal project(const QPointF &delta, bool direct);
         qreal filterDirection(qreal slotDelta, bool allowReversal);
 
         std::optional<Qt::Orientation> axis;
+        QPointF onset;
+        qreal applied = 0;
         qreal reverseDistance = 0;
         int direction = 0;
     };
@@ -271,11 +275,13 @@ private:
     enum class ScrollOwner { None, Strip, Viewport, ExpiredStrip };
     WheelMotion phasedWheelMotion;
     WheelMotion unphasedWheelMotion;
+    WheelMotion nativePanMotion;
     QElapsedTimer unphasedWheelTime;
     bool unphasedWheelIsPrecise = false;
     ScrollOwner wheelOwner = ScrollOwner::None;
     ScrollOwner nativeGestureOwner = ScrollOwner::None;
     bool nativeSurface = false;
+    bool scrollRenderQueued = false;
     bool scrollPreviewsPending = false;
     bool accessibilityActive = false;
     bool currentSourceChanged = false;
