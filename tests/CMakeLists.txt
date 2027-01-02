@@ -158,6 +158,9 @@ add_test(NAME FovelleWindowInteractionAudit COMMAND fovelle_tests
     testThumbnailHideAcrossWindowBoundary
     testHelpMenuContract testWebsiteHelpActionAndContextMenuContract testLanguageRestartAlertCentersOnSettings
     testThemeAppliesNativeAppearanceAndViewportBackground)
+add_test(NAME FovelleIccDescription COMMAND fovelle_tests testIccDescription)
+set_tests_properties(FovelleIccDescription PROPERTIES LABELS "color;regression"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FOVELLE_TEST_SUITE=ImageCoreAndMovieTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 add_test(NAME FovelleFileInfoLocalizationAudit COMMAND fovelle_tests
     testFileInfoFixedSize testFileInfoUnbrokenValue testFileInfoModifiedUsesUiLanguageFormats)
 add_test(NAME FovelleOpenUrlAudit COMMAND fovelle_tests

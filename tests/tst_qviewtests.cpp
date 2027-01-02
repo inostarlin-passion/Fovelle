@@ -537,6 +537,7 @@ class ImageCoreAndMovieTests : public QObject
 
 private slots:
     void testSourceColorMetadata();
+    void testIccDescription();
     void testColorContainerBoundaries();
     void testFileInfoColorFallback();
     void testHDRPersistentSurfaceMetadata_data();

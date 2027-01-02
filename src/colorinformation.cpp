@@ -80,6 +80,23 @@ void describeColor(SourceInfo &info, const QColorSpace &space)
         break;
     }
 }
+QString displayDescription(const QColorSpace &space)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
+    // Some length-counted ICC mluc records include NUL padding that Qt preserves.
+    auto text = space.description().left(256);
+    const auto nul = text.indexOf(QChar::Null);
+    if (nul >= 0)
+        text.truncate(nul);
+    // The UTF-16 length limit can split a surrogate pair.
+    if (!text.isEmpty() && text.back().isHighSurrogate())
+        text.chop(1);
+    return text;
+#else
+    Q_UNUSED(space)
+    return { };
+#endif
+}
 void profile(SourceInfo &info, QByteArray data)
 {
     info.iccData = std::move(data);
@@ -111,9 +128,7 @@ void profile(SourceInfo &info, QByteArray data)
         info.origin = Origin::ICC;
         info.spaceName = QvColor::spaceName(space);
         describeColor(info, space);
-#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
-        info.profileDescription = space.description().left(256);
-#endif
+        info.profileDescription = displayDescription(space);
     }
 }
 
@@ -432,12 +447,8 @@ QString spaceName(const QColorSpace &space)
         return QStringLiteral("Linear sRGB");
     if (space == QColorSpace(QColorSpace::ProPhotoRgb))
         return QStringLiteral("ProPhoto RGB");
-#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
-    const auto description = space.description().left(256);
+    const auto description = displayDescription(space);
     return description.isEmpty() ? QStringLiteral("ICC") : description;
-#else
-    return QStringLiteral("ICC");
-#endif
 }
 bool isStandardNetpbm(const QByteArray &header)
 {

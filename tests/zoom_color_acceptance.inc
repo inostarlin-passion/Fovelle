@@ -488,6 +488,50 @@ void ImageCoreAndMovieTests::testSourceColorMetadata()
     QCOMPARE(QvColor::readSource(corrupt).iccState, QvColor::ICCState::Unknown);
 }
 
+void ImageCoreAndMovieTests::testIccDescription()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
+    // Reproduce a length-counted mluc record padded with 40 UTF-16 NULs.
+    QColorSpace srgb(QColorSpace::SRgb);
+    srgb.setDescription(QStringLiteral("sRGB") + QString(40, QChar::Null));
+    QImage image(8, 8, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    image.setColorSpace(srgb);
+    QTemporaryDir dir;
+    const auto path = dir.filePath("padded.jpg");
+    QVERIFY(image.save(path));
+    QvColor::Information info;
+    info.source = QvColor::readSource(path);
+    QCOMPARE(info.source.iccData, srgb.iccProfile());
+    QCOMPARE(info.source.iccState, QvColor::ICCState::Embedded);
+    QCOMPARE(info.source.origin, QvColor::Origin::ICC);
+    QCOMPARE(info.source.spaceName, QStringLiteral("sRGB"));
+    QCOMPARE(info.source.profileDescription, QStringLiteral("sRGB"));
+    QVInfoDialog dialog;
+    dialog.setColorInfoProvider([info] { return info; });
+    const auto *label = dialog.findChild<QLabel *>("iccProfileLabel");
+    QVERIFY(label);
+    QCOMPARE(label->text(),
+             QStringLiteral("Embedded ICC (%1 bytes) — sRGB").arg(info.source.iccData.size()));
+
+    QColorSpace custom(QColorSpace::Primaries::SRgb, 2.1f);
+    const auto name = QStringLiteral("色彩  P3 🌈");
+    custom.setDescription(name);
+    QCOMPARE(QvColor::spaceName(custom), name);
+    custom.setDescription(name + QStringLiteral("\0ignored"));
+    QCOMPARE(QvColor::spaceName(custom), name);
+    custom.setDescription(QString(3, QChar::Null));
+    QCOMPARE(QvColor::spaceName(custom), QStringLiteral("ICC"));
+    const QString prefix(255, u'a');
+    custom.setDescription(prefix + QStringLiteral("🌈"));
+    QCOMPARE(QvColor::spaceName(custom), prefix);
+    custom.setDescription(prefix + QStringLiteral("ab"));
+    QCOMPARE(QvColor::spaceName(custom), prefix + u'a');
+#else
+    QSKIP("QColorSpace descriptions require Qt 6.2");
+#endif
+}
+
 void ImageCoreAndMovieTests::testColorContainerBoundaries()
 {
     QTemporaryDir dir;
