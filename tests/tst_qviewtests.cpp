@@ -1046,10 +1046,8 @@ private:
 static QString createQtRasterTestImage(const QTemporaryDir &dir, const QString &name,
                                        const QColor color, const QSize size)
 {
-    // XPM is intentionally outside the macOS Image I/O native-SDR path.  It
-    // keeps this trajectory on QGraphicsView/QPixmap so the production
-    // expensive-scaling timer remains observable instead of being bypassed
-    // by the independent Metal presentation path.
+    // XPM exercises the Qt decoder. Static files can still be presented by Metal.
+    // For Qt-only presentation, use loadMimeData with an image and no file URL.
     const QString path = dir.filePath(name + ".xpm");
     QImage image(size, QImage::Format_RGB32);
     image.fill(color);

@@ -1055,34 +1055,69 @@ void ImageCoreAndMovieTests::testColorInformationFollowsPresentation()
         qvApp->setQuitOnLastWindowClosed(quitPolicy);
     });
     window.show();
-    auto *view = window.findChild<QVGraphicsView *>();
+    auto *view = window.findChild<QVGraphicsView *>("graphicsView");
+    QVERIFY(view);
+    const auto presentedSDR = [view] {
+        const auto state = view->nativePresentation().nativeMetalRendererDiagnostics();
+        return state.sdrImageActive && state.firstFramePresented && !state.holdingPreviousFrame;
+    };
+    const auto metalSpace = QStringLiteral("Extended Linear Display P3");
     window.openFile(path);
-    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
-    const auto source = view->colorInformation().source;
-    QCOMPARE(source.iccState, QvColor::ICCState::Embedded);
-    QCOMPARE(QColorSpace::fromIccProfile(source.iccData), QColorSpace(QColorSpace::DisplayP3));
-    QTRY_VERIFY_WITH_TIMEOUT(view->nativePresentation().nativeMetalRendererDiagnostics().firstFramePresented, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 5000);
-    QCOMPARE(view->colorInformation().outputSpace, QString("Extended Linear Display P3"));
-    QVInfoDialog info;
-    info.setColorInfoProvider([view]() { return view->colorInformation(); });
-    info.setInfo(QFileInfo(path), QSize(80, 60), 0);
-    info.show();
-    QTRY_VERIFY_WITH_TIMEOUT(info.findChild<QLabel *>("iccProfileLabel")
-                                     ->text()
-                                     .contains(source.profileDescription.isEmpty()
-                                                       ? source.spaceName
-                                                       : source.profileDescription),
-                             2000);
-    QCOMPARE(info.findChild<QLabel *>("outputColorSpaceLabel")->text(),
-             view->colorInformation().outputSpace);
-    window.openFile(createQtRasterTestImage(dir, "qt", Qt::blue, QSize(20, 20)));
-    QTRY_VERIFY_WITH_TIMEOUT(!view->colorInformation().nativeOutput, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(
-            info.findChild<QLabel *>("outputColorSpaceLabel")->text().contains("sRGB"), 2000);
-    QVERIFY(view->colorInformation().source.iccData.isEmpty());
+    QTRY_COMPARE_WITH_TIMEOUT(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), path,
+                              5000);
+    QTRY_VERIFY_WITH_TIMEOUT(presentedSDR(), 5000);
+    const auto p3 = view->colorInformation();
+    QCOMPARE(p3.source.iccState, QvColor::ICCState::Embedded);
+    QCOMPARE(QColorSpace::fromIccProfile(p3.source.iccData), QColorSpace(QColorSpace::DisplayP3));
+    QVERIFY(p3.nativeOutput && !p3.preview);
+    QCOMPARE(p3.outputSpace, metalSpace);
+
+    window.showFileInfo();
+    const auto *info = window.findChild<QVInfoDialog *>();
+    QVERIFY(info && info->isVisible());
+    const auto *icc = info->findChild<QLabel *>("iccProfileLabel");
+    const auto *output = info->findChild<QLabel *>("outputColorSpaceLabel");
+    QVERIFY(icc && output);
+    const auto &description = p3.source.profileDescription.isEmpty() ? p3.source.spaceName
+                                                                     : p3.source.profileDescription;
+    QVERIFY(!description.isEmpty() && icc->text().contains(description));
+    QCOMPARE(output->text(), metalSpace);
+
+    // Qt decodes XPM, but the file loader promotes a static raster to native SDR.
+    // Check the path and frame to exclude both the old P3 image and the Qt preview.
+    const auto xpm = createQtRasterTestImage(dir, "qt", Qt::blue, QSize(20, 20));
+    QVERIFY(!xpm.isEmpty());
+    window.openFile(xpm);
+    QTRY_COMPARE_WITH_TIMEOUT(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), xpm, 5000);
+    QVERIFY(view->getCurrentFileDetails().isNativeSDRLoaded);
+    QTRY_VERIFY_WITH_TIMEOUT(presentedSDR(), 5000);
+    const auto xpmInfo = view->colorInformation();
+    QVERIFY(xpmInfo.nativeOutput && !xpmInfo.preview);
+    QCOMPARE(xpmInfo.outputSpace, metalSpace);
+    QCOMPARE(xpmInfo.source.iccState, QvColor::ICCState::Unknown);
+    QVERIFY(xpmInfo.source.iccData.isEmpty());
+    QTRY_COMPARE_WITH_TIMEOUT(icc->text(), QVInfoDialog::tr("Unknown"), 2000);
+    QTRY_COMPARE_WITH_TIMEOUT(output->text(), metalSpace, 2000);
+
+    // The same pixels without a file URL bypass native promotion and exercise Qt output.
+    QMimeData data;
+    data.setImageData(QImage(xpm));
+    QVERIFY(view->loadMimeData(&data));
+    const auto &details = view->getCurrentFileDetails();
+    QVERIFY(details.isPixmapLoaded && details.fileInfo.filePath().isEmpty());
+    QVERIFY(!details.isNativeSDRLoaded && !details.isNativeHDRLoaded);
+    QCOMPARE(details.actualColorSpace, QColorSpace(QColorSpace::SRgb));
+    const auto raster = view->colorInformation();
+    QVERIFY(raster.hasOutput && !raster.nativeOutput && !raster.preview);
+    QCOMPARE(raster.outputSpace, QStringLiteral("sRGB"));
+    QVERIFY(raster.source.iccData.isEmpty());
+    QTRY_COMPARE_WITH_TIMEOUT(output->text(), QStringLiteral("sRGB"), 2000);
+    QVERIFY(output->isVisible());
+
     view->closeImage();
-    QTRY_VERIFY_WITH_TIMEOUT(info.findChild<QLabel *>("outputColorSpaceLabel")->isHidden(), 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(output->isHidden(), 2000);
+    QVERIFY(output->text().isEmpty());
+    QVERIFY(!view->colorInformation().hasOutput);
     QCOMPARE(view->colorInformation().source.iccState, QvColor::ICCState::Unknown);
 }
 

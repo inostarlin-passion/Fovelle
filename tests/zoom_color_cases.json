@@ -66,9 +66,9 @@
     "type": "动态/集成",
     "purpose": "证伪以Qt目标设置冒充原生Metal输出",
     "preconditions": "macOS Metal可用，Qt目标sRGB",
-    "input": "P3 PNG→Qt XPM",
-    "steps": "加载P3等待实际呈现，读取输出；打开信息区再切Qt图",
-    "expected": "源仍为P3；Metal为Extended Linear Display P3；Qt为实际sRGB，源ICC不串图",
+    "input": "P3 PNG 文件 → XPM 文件 → 同一 XPM 的无 URL 图像数据",
+    "steps": "依次确认两个文件路径和原生 SDR 首帧，再用 QMimeData 直接加载 XPM 像素",
+    "expected": "两个文件的 Metal 输出均为 Extended Linear Display P3，切换到 XPM 后不再携带 P3 的 ICC；内存图由 Qt 输出 sRGB，且不处于预览态",
     "postconditions": "选项与窗口清理"
   },
   {
@@ -78,9 +78,9 @@
     "type": "动态/UI",
     "purpose": "检查可见信息区与当前快照一致",
     "preconditions": "信息区可见且接入实时值提供器",
-    "input": "原生图、Qt图、关闭图片",
-    "steps": "跨分支切图并关闭",
-    "expected": "各行从同一快照更新，关闭后隐藏渲染组与旧 ICC",
+    "input": "带 ICC 的 PNG、XPM 文件、内存图、关闭图片",
+    "steps": "打开主窗口的文件信息面板，保持面板可见，依次切换文件和内存图后关闭图片",
+    "expected": "XPM 的 ICC 标签变为 Unknown，内存图输出精确显示 sRGB，关闭图片后清空并隐藏输出行",
     "postconditions": "对话框关闭，定时器随对象销毁"
   },
   {
