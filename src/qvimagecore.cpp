@@ -224,6 +224,8 @@ void QVImageCore::loadFile(const QString &fileName, const bool isReloading, cons
                 // Preserve the base directory of a recursive listing.
                 if (!baseDir.isEmpty() || (!inCurrentListing && listing.getBaseDir() != directory))
                     updateFolderInfo(directory);
+                else
+                    refreshThumbnailListing();
 
                 beginImageLoad(path, isReloading, debouncePreloading);
             },
@@ -237,6 +239,7 @@ void QVImageCore::loadClipboardImage(const QImage &image)
         return;
 
     resetImageWork();
+    folderInfoDirty = false;
     currentFileDetails.folderFileInfoList = { };
     currentFileDetails.loadedIndexInFolder = -1;
     ReadData data;
@@ -885,15 +888,20 @@ void QVImageCore::seekFrame(int index)
         if (index < 0 || index >= count || (loadInProgress && pendingPage < 0)
             || index == (pendingPage >= 0 ? pendingPage : currentFileDetails.imageIndex))
             return;
-        pendingPage = index;
-        loadInProgress = true;
-        pendingLoadRequestId =
-                imageLoader.requestImage(currentFileDetails.fileInfo.absoluteFilePath(), false,
-                                         loadedSourceLifetime, pendingPage == 0 ? -1 : pendingPage);
-        emit fileNavigationStateChanged();
+        requestPage(index);
     } else if (currentFileDetails.isMovieLoaded && !loadInProgress) {
         loadedMovie.jumpToFrame(index, true);
     }
+}
+
+void QVImageCore::requestPage(int index)
+{
+    pendingPage = index;
+    loadInProgress = true;
+    pendingLoadRequestId =
+            imageLoader.requestImage(currentFileDetails.fileInfo.absoluteFilePath(), false,
+                                     loadedSourceLifetime, pendingPage == 0 ? -1 : pendingPage);
+    emit fileNavigationStateChanged();
 }
 
 void QVImageCore::stepPage(int direction)
@@ -1028,10 +1036,23 @@ void QVImageCore::applySettings(const ImageCoreSettings &settings)
     colorSpaceConversion = settings.colorSpaceConversion;
 
     if (colorSpaceConversion != oldColorSpaceConversion && currentFileDetails.isPixmapLoaded
-        && !loadInProgress)
-        loadFile(currentFileDetails.fileInfo.absoluteFilePath());
-    else
+        && !thumbnailNavigationBusy()) {
+        if (currentFileDetails.fileInfo.filePath().isEmpty()) {
+            // A clipboard document has no file to reload. Convert the original
+            // pixels again, keeping their existing resource reservation.
+            ReadData data;
+            data.image = histogramPixels;
+            data.resources = displayedResources;
+            data.dimensions = currentFileDetails.dimensions;
+            loadPixmap(data);
+        } else if (currentFileDetails.imageCount > 1) {
+            requestPage(currentFileDetails.imageIndex);
+        } else {
+            loadFile(currentFileDetails.fileInfo.absoluteFilePath());
+        }
+    } else {
         refreshDesiredImages(!preloadDebounceTimer.isActive());
+    }
 }
 
 void QVImageCore::FileDetails::updateLoadedIndexInFolder()

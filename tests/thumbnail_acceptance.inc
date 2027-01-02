@@ -1151,6 +1151,11 @@ void WindowBehaviorTests::testSampleRawThumbnails()
         QCOMPARE(fixture.window.getCurrentFileDetails().baseImageSize, openedSize);
         QVERIFY(fixture.window.getCurrentFileDetails().sourceColor.isRaw);
     }
+
+    // A thumbnail can be ready while the adjacent RAW is still being preloaded.
+    // Retain the fixture's symlink until the decoder has finished with it.
+    fixture.window.close();
+    QVERIFY(QvAsync::drain(10000));
 }
 
 void WindowBehaviorTests::testThumbnailReportedSample_data()
@@ -2099,7 +2104,7 @@ void WindowBehaviorTests::testThumbnailUnderSpeculativeBudgetExhaustion()
             > 0);
     svg.close();
     // A lease reserves accounting space without allocating image pixels.
-    auto occupied = QvImage::reserveResources(2048 * MiB, true);
+    auto occupied = QvImage::reserveResources(QvImage::speculativeHeadroom(), true);
     QVERIFY(occupied);
     revealNewThumbnail(fixture);
     QTRY_COMPARE(thumbnailCell(fixture, path).status, Status::Ready);
@@ -2735,8 +2740,10 @@ void WindowBehaviorTests::testGifPreviewIndex()
     broken[header + 8 + 13] = char(255); // Invalid first LZW code.
     auto invalid = open(broken);
     QVERIFY(invalid && invalid(63).isNull());
-    auto occupied = QvImage::reserveResources(2048ULL * 1024 * 1024, true);
-    QVERIFY(occupied && !open(gif));
+    auto occupied = QvImage::reserveResources(QvImage::speculativeHeadroom(), true);
+    QVERIFY(occupied);
+    QCOMPARE(QvImage::speculativeHeadroom(), quint64(0));
+    QVERIFY(!open(gif));
 }
 
 void WindowBehaviorTests::testFrameThumbnailLoopLayout()

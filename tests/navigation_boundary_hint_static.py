@@ -108,7 +108,9 @@ def main() -> int:
     )[2].partition("\n}\n")[0]
     focus = (
         "renderer->setPresentationActive(active);" in presentation
-        and "if (active != presentation->activeRequested)" in qv_view
+        and "if (activeRequested == active)" in presentation
+        and "presentation->setHDRPresentationActive(active)" in qv_view
+        and "window()->isActiveWindow() || presentation->hasActiveTool()" in qv_view
         and "QEvent::WindowDeactivate" in mainwindow
         and "setHDRPresentationActive(false)" in mainwindow
         and "screen->grabWindow" in focus_test

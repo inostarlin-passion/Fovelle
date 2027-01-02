@@ -131,8 +131,11 @@ def main() -> int:
 
     # QAction routes menu and shortcut activation to MainWindow.  This source
     # check records that those routes still converge on the view API.
+    custom = mainwindow_cpp.split("void MainWindow::zoomCustom()", 1)[1].split("\n}", 1)[0]
     action_routing = {
-        "zoom_absolute_route": "graphicsView->zoomAbsolute" in mainwindow_cpp,
+        "zoom_absolute_route": all(token in custom for token in (
+            "view = activeImageView()", "view != activeImageView()",
+            "comparison->absoluteZoom(view,", "view->zoomAbsolute(")),
         "zoom_in_route": "graphicsView->zoomIn" in mainwindow_cpp,
         "zoom_out_route": "graphicsView->zoomOut" in mainwindow_cpp,
     }

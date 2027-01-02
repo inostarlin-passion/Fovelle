@@ -1,5 +1,6 @@
 """Contracts for asynchronous CI preparation and movie scheduling checks."""
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -9,10 +10,17 @@ class ActionsFollowupContracts(unittest.TestCase):
         source = (ROOT / 'tests/zoom_color_acceptance.inc').read_text()
         case = source.split('void ImageCoreAndMovieTests::testHDRPersistentSurfaceMetadata()')[1].split('\nvoid ')[0]
         self.assertIn('window.getIsPixmapLoaded(), 15000', case)
+        workers = (ROOT / 'src/asyncwork.cpp').read_text().split('QThreadPool &foregroundPool()', 1)[1].split('\n}', 1)[0]
+        count = int(re.search(r'setMaxThreadCount\((\d+)\)', workers).group(1))
+        self.assertGreater(count, 0)
+        self.assertIn(f'constexpr int foregroundWorkers = {count};', case)
+        self.assertIn('QvAsync::Lane::Foreground', case)
         for token in ('"raw-delayed"', '<< 5500', 'HDR_FIXTURE_READY', 'loadTimer.elapsed() >= loadDelayMs',
-                      'entered->tryAcquire(4, 10000)', 'release->release(4)',
-                      'QCOMPARE(restored.pixels, baseline.pixels)', 'QCOMPARE(restored.identity, baseline.identity)',
-                      'restored.contentHeadroom - content'):
+                      'entered->tryAcquire(foregroundWorkers, 10000)', 'release->release(foregroundWorkers)',
+                      'QCOMPARE(core.clipboardImage(), pixels)',
+                      'QCOMPARE(core.getLoadedHDRImage().get(), original.get())',
+                      'QCOMPARE(state().contentHeadroom, content)',
+                      'QCOMPARE(state().geometryGeneration, baseline.geometryGeneration)'):
             self.assertIn(token, source)
 
     def test_speed_observes_source_and_timer(self):

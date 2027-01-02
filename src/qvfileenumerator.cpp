@@ -141,6 +141,10 @@ struct FileOrder
                 : options.collator.compare(left.stringSortKey, right.stringSortKey);
         if (result == 0)
             result = options.collator.compare(left.absoluteFilePath, right.absoluteFilePath);
+        // Numeric collation can equate distinct paths such as 1.png and 01.png.
+        // Full scans and incremental insertion need the same total order.
+        if (result == 0)
+            result = left.absoluteFilePath.compare(right.absoluteFilePath, Qt::CaseSensitive);
         return options.sortDescending ? result > 0 : result < 0;
     }
 };
@@ -148,6 +152,26 @@ struct FileOrder
 QString normalizedPath(const QString &path)
 {
     return path.normalized(QString::NormalizationForm_D);
+}
+
+bool hiddenInListing(const QFileInfo &entry, const QVFileEnumerator::CompatibleFileList &listing)
+{
+    if (entry.isHidden())
+        return true;
+    if (!listing.getIsRecursive())
+        return false;
+
+    // FSEvents reports descendants even if the full scan skips their hidden
+    // parent. The explicitly opened root itself is exempt.
+    const auto root = normalizedPath(QDir(listing.getBaseDir()).absolutePath());
+    auto parent = entry.absolutePath();
+    while (normalizedPath(parent) != root) {
+        const QFileInfo folder(parent);
+        if (folder.isHidden() || folder.absolutePath() == parent)
+            return true;
+        parent = folder.absolutePath();
+    }
+    return false;
 }
 } // namespace
 
@@ -246,7 +270,7 @@ QVFileEnumerator::scanChanges(CompatibleFileList current, const ScanOptions &set
             || (index >= 0 && normalizedPath(current.at(index).absoluteFilePath) != identity))
             return scan(current.getBaseDir(), options);
         folded.insert(key);
-        auto file = entry.isFile() && (!options.skipHiddenFiles || !entry.isHidden())
+        auto file = entry.isFile() && (!options.skipHiddenFiles || !hiddenInListing(entry, current))
                 ? compatibleFile(entry, options, mimeDb)
                 : std::nullopt;
         if (index >= 0) {

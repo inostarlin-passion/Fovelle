@@ -648,6 +648,11 @@ void ImageCoreAndMovieTests::testHDRPersistentSurfaceMetadata()
     QVERIFY(content > 1.0F && content < 15.0F);
     QTRY_COMPARE_WITH_TIMEOUT(state().presentedHeadroom, content, 3000);
     const auto baseline = state();
+    const auto &core = view->thumbnailImageCore();
+    const auto original = core.getLoadedHDRImage();
+    QVERIFY(original);
+    const auto pixels = core.clipboardImage();
+    QVERIFY(!pixels.isNull());
 
     window.showFileInfo();
     auto *dialog = window.findChild<QVInfoDialog *>();
@@ -668,6 +673,9 @@ void ImageCoreAndMovieTests::testHDRPersistentSurfaceMetadata()
     qputenv("FOVELLE_TEST_DISPLAY_CURRENT_HEADROOM", "16");
     QTRY_COMPARE_WITH_TIMEOUT(state().presentedHeadroom, content, 3000);
     QCOMPARE(state().geometryGeneration, baseline.geometryGeneration);
+    QCOMPARE(state().contentHeadroom, content);
+    QCOMPARE(core.getLoadedHDRImage().get(), original.get());
+    QCOMPARE(core.clipboardImage(), pixels);
 }
 
 void ImageCoreAndMovieTests::testHDRHeadroomSurfaceRestores_data()

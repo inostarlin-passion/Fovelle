@@ -384,6 +384,13 @@ set_tests_properties(FovelleNavigationHintViewport PROPERTIES RUN_SERIAL TRUE
     LABELS "navigation;hint;viewport"
     ENVIRONMENT "QT_QPA_PLATFORM=cocoa;QT_FATAL_WARNINGS=1;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
 
+add_test(NAME FovelleDocumentState COMMAND fovelle_tests
+    testComparisonInfoTracksPane testComparisonOpenWithTracksPane
+    testRecentExitsComparison testDownloadDocumentState testImageDropAcceptance
+    testDropNeverMovesSource testPageColorSettings)
+set_tests_properties(FovelleDocumentState PROPERTIES RUN_SERIAL TRUE
+    ENVIRONMENT "QT_QPA_PLATFORM=cocoa;FOVELLE_TEST_SUITE=WindowBehaviorTests;FOVELLE_DISABLE_AUTO_UPDATE_CHECK=1")
+
 add_test(NAME FovelleFileOperationRegressions COMMAND fovelle_tests
     testClipboardImageWithoutFile testRenameRejectsDirectoryChange testTrashAcceptsReadOnlyFile
     testReloadAfterMissingFile testComparisonFileActionsFollowActivePane

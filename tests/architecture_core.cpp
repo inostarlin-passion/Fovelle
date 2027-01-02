@@ -4,6 +4,8 @@
 #include "windowsession.h"
 
 #include <QFile>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -31,6 +33,133 @@ private slots:
         QVERIFY(file.exists());
         QVERIFY(FileOperations::remove(*FileOperations::captureDeleteTarget(path), true).success);
         QVERIFY(!file.exists());
+    }
+
+    void directoryIsNotADeleteTarget()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(!FileOperations::captureDeleteTarget(dir.path()));
+    }
+
+    void sameLengthEditInvalidatesDeletion()
+    {
+        QTemporaryDir dir;
+        QFile file(dir.filePath("image.png"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("abc"), 3);
+        file.close();
+        const auto target = FileOperations::captureDeleteTarget(file.fileName());
+        QVERIFY(target);
+        struct stat info;
+        const auto path = QFile::encodeName(file.fileName());
+        QCOMPARE(::stat(path.constData(), &info), 0);
+        const timespec times[]{ info.st_atimespec, info.st_mtimespec };
+        QTest::qWait(10);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("xyz"), 3);
+        file.close();
+        QCOMPARE(::utimensat(AT_FDCWD, path.constData(), times, 0), 0);
+        QVERIFY(!FileOperations::matches(*target));
+        QVERIFY(file.exists());
+        const auto link = dir.filePath("link.png");
+        QVERIFY(file.link(link));
+        const auto entry = FileOperations::captureDeleteTarget(link);
+        QVERIFY(entry && FileOperations::remove(*entry, true).success);
+        QVERIFY(file.exists());
+    }
+
+    void clipboardColorSettings()
+    {
+        ImageCoreSettings settings;
+        settings.colorSpaceConversion = Qv::ColorSpaceConversion::SRgb;
+        QVImageCore core(settings);
+        QImage image(20, 15, QImage::Format_RGB32);
+        image.setColorSpace(QColorSpace::DisplayP3);
+        image.fill(Qt::green);
+        core.loadClipboardImage(image);
+        QSignalSpy requests(&core, &QVImageCore::imageRequestStarted);
+        settings.colorSpaceConversion = Qv::ColorSpaceConversion::DisplayP3;
+        core.applySettings(settings);
+        QCOMPARE(requests.size(), 0);
+        const auto &details = core.getCurrentFileDetails();
+        QVERIFY(details.isPixmapLoaded && details.fileInfo.filePath().isEmpty());
+        QCOMPARE(details.actualColorSpace, image.colorSpace());
+        QCOMPARE(core.clipboardImage().pixelColor(0, 0), image.pixelColor(0, 0));
+        QVERIFY(!core.thumbnailNavigationBusy());
+    }
+
+    void numericTiesMatchFullScan()
+    {
+        QTemporaryDir dir;
+        QVFileEnumerator::ScanOptions options;
+        options.extensions = { ".png" };
+        options.collator = QCollator(QLocale::English);
+        options.collator.setNumericMode(true);
+        const auto a = dir.filePath("1.png");
+        const auto b = dir.filePath("01.png");
+        // The native backend can break numeric ties in case-sensitive mode.
+        // Exercise production settings and also require a genuine tie.
+        for (auto mode : { Qt::CaseSensitive, Qt::CaseInsensitive }) {
+            options.collator.setCaseSensitivity(mode);
+            if (mode == Qt::CaseInsensitive)
+                QCOMPARE(options.collator.compare(a, b), 0);
+            for (bool descending : { false, true }) {
+                options.sortDescending = descending;
+                for (const auto &first : { a, b }) {
+                    const auto second = first == a ? b : a;
+                    QVERIFY(QFile(first).open(QIODevice::WriteOnly));
+                    const auto initial = QVFileEnumerator::scan(dir.path(), options);
+                    QVERIFY(QFile(second).open(QIODevice::WriteOnly));
+                    const auto delta = QVFileEnumerator::scanChanges(initial, options, { second });
+                    QVERIFY(delta && delta->size() == 2);
+                    const auto full = QVFileEnumerator::scan(dir.path(), options);
+                    QCOMPARE(full.size(), 2);
+                    QCOMPARE(delta->first().absoluteFilePath, full.first().absoluteFilePath);
+                    QCOMPARE(full.first().absoluteFilePath, descending ? a : b);
+                    QVERIFY(QFile::remove(a) && QFile::remove(b));
+                }
+            }
+        }
+    }
+
+    void hiddenAncestorMatchesFullScan()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QFile(dir.filePath("qv-recurse.txt")).open(QIODevice::WriteOnly));
+        QVERIFY(QDir(dir.path()).mkpath(".hidden/photos"));
+        const auto path = dir.filePath(".hidden/photos/b.png");
+        QVFileEnumerator::ScanOptions options;
+        options.extensions = { ".png" };
+        options.skipHiddenFiles = true;
+        const auto initial = QVFileEnumerator::scan(dir.path(), options);
+        QVERIFY(initial.getIsRecursive());
+        QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+        const auto delta = QVFileEnumerator::scanChanges(initial, options, { path });
+        QVERIFY(QVFileEnumerator::scan(dir.path(), options).isEmpty());
+        QVERIFY(!delta || delta->isEmpty());
+        options.skipHiddenFiles = false;
+        const auto visible = QVFileEnumerator::scanChanges(initial, options, { path });
+        QVERIFY(visible && visible->size() == 1);
+    }
+
+    void reloadRefreshesDirtyListing()
+    {
+        QTemporaryDir dir;
+        QImage image(10, 10, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        const auto path = dir.filePath("a.png");
+        QVERIFY(image.save(path));
+        QVImageCore core;
+        const auto &details = core.getCurrentFileDetails();
+        core.loadFile(path);
+        QTRY_COMPARE(details.loadedIndexInFolder, 0);
+        QVERIFY(image.save(dir.filePath("b.png")));
+        core.markFolderInfoDirty();
+        core.loadFile(path, true);
+        QTRY_VERIFY(!core.thumbnailNavigationBusy());
+        QTRY_VERIFY_WITH_TIMEOUT(core.thumbnailListingReady(), 1000);
+        QCOMPARE(details.folderFileInfoList.size(), 2);
     }
 
     void sessionCompatibility()

@@ -154,6 +154,7 @@ private:
                         int navigationDirection = 0);
     void cancelFileResolution();
     void resetImageWork();
+    void requestPage(int index);
     void stepPage(int direction);
 
     QvAsync::Ticket fileResolutionTicket;

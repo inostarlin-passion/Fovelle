@@ -2,6 +2,7 @@
 #define OPENWITH_H
 
 #include <QIcon>
+#include <memory>
 #include <QObject>
 #include <QMetaType>
 
@@ -23,7 +24,8 @@ public:
 
     static QList<OpenWithItem> getOpenWithItems(const QString &filePath);
 
-    static void showOpenWithDialog(QWidget *parent);
+    static void showOpenWithDialog(QWidget *parent, const QString &filePath,
+                                   std::shared_ptr<void> sourceLifetime);
 
     static void openWithExecutable(const QString &executablePath, const QString &filePath);
 

@@ -43,10 +43,20 @@ class FileIoContracts(unittest.TestCase):
     def test_IO09_redirect_and_file_publication_are_ordered(self):
         download = source("urldownload.cpp")
         self.assertIn("download.part", download)
-        self.assertRegex(download, r"(?s)reply->url\(\).*?output\.close\(\).*?QFile::rename.*?finish\(State::Succeeded\)")
+        request = function(download, "void UrlDownload::request(", "bool UrlDownload::checkHeaders")
+        headers = function(download, "bool UrlDownload::checkHeaders", "void UrlDownload::consume")
+        validate = function(download, "void UrlDownload::validateFile", "void UrlDownload::releaseReply")
+        self.assertRegex(request, r"(?s)if \(!checkHeaders\(\)\).*?output\.close\(\).*?validateFile\(\)")
+        self.assertRegex(headers, r"(?s)reply->url\(\).*?source != requestedUrl.*?request\(destination\)")
+        self.assertRegex(validate, r"(?s)admittedRemoteRasterSuffix\(path\).*?admittedRemoteSvg\(path\)"
+                                   r".*?if \(suffix.isEmpty\(\)\).*?return;.*?QFile::rename.*?finish\(State::Succeeded\)")
         self.assertRegex(download, r"(?s)artifact = \{ \};.*?emit succeeded\(delivered\)")
-        self.assertIn("mimeTypeForData(content.read(4096))", download)
-        self.assertIn('type.name() != "image/x-eps"', download)
+        # ImageIO admits known container identifiers, independent of URL and Content-Type.
+        native = source("cocoaimagedecoder.mm").split("::admittedRemoteRasterSuffix(", 1)[1]
+        types = function(native, "const auto matchingSuffix", "if (matchingSuffix.isEmpty())")
+        self.assertIn('CFSTR("public.png")', types)
+        self.assertNotRegex(types.lower(), "postscript|eps")
+        self.assertIn('name != u"svg"', download)
 
     def test_IO13_metadata_is_worker_owned(self):
         core = source("qvimagecore.cpp")

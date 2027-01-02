@@ -295,6 +295,8 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState,
     connect(comparison, &QVComparison::stateChanged, this, [this] {
         disableActions();
         syncCalculatedZoomMode();
+        if (info && info->isVisible())
+            refreshProperties();
     });
     markConstruction("graphics-view-ready");
 
@@ -1316,12 +1318,12 @@ void MainWindow::ensureInfoDialog()
         const auto &movie = graphicsView->getLoadedMovie();
         connect(&movie, &QVMovie::frameChanged, info, [this](int index) {
             const auto &loaded = graphicsView->getLoadedMovie();
-            if (info->isVisible() && !loaded.isTimed())
+            if (info->isVisible() && !isComparing() && !loaded.isTimed())
                 info->setSequencePosition(index, loaded.frameCount());
         });
-        const QPointer<QVGraphicsView> view(graphicsView);
-        info->setColorInfoProvider([view]() {
-            return view ? view->fileInfoColorInformation() : QvColor::Information{ };
+        info->setColorInfoProvider([this]() {
+            const auto *view = activeImageView();
+            return view->fileInfoColorInformation();
         });
         info->setZoomLevelProvider([this]() -> QString {
             const auto *activeView = activeImageView();
@@ -1598,10 +1600,11 @@ void MainWindow::pauseChanged()
                        canPlay ? Qv::MaterialIcon::PlayArrow : Qv::MaterialIcon::Pause);
 }
 
-void MainWindow::openFile(const QString &fileName, const QString &baseDir)
+void MainWindow::openFile(const QString &fileName, const QString &baseDir,
+                          std::shared_ptr<void> sourceLifetime)
 {
     leaveComparison();
-    graphicsView->loadFile(fileName, baseDir);
+    graphicsView->loadFile(fileName, baseDir, std::move(sourceLifetime));
     cancelSlideshow();
 }
 
@@ -1668,6 +1671,7 @@ void MainWindow::openRecent(int i)
     const QString filePath = actions.getRecentsList().value(i).filePath;
     if (filePath.isEmpty())
         return;
+    leaveComparison();
     graphicsView->loadFile(filePath);
     actions.auditMissingRecents(filePath);
     cancelSlideshow();
@@ -1678,7 +1682,6 @@ void MainWindow::fileChanged(const bool isRestoringState)
     if (getIsPixmapLoaded())
         ensureImageNavigation();
     hideNavigationBoundaryHint();
-    openWithPopulatedFilePath.clear();
     disableActions();
 
     if (info && info->isVisible())
@@ -1853,16 +1856,22 @@ void MainWindow::disableActions()
                 clone->setEnabled(activeDetails.isPixmapLoaded);
     }
 
+    if (!openWithPopulatedFilePath.isEmpty()
+        && openWithPopulatedFilePath != activeDetails.fileInfo.absoluteFilePath()) {
+        openWithPopulatedFilePath.clear();
+        populateOpenWithMenu({ });
+    }
+    const bool canOpenWith = activeDetails.isPixmapLoaded && activeDetails.sourceIsFile;
     const auto &openWithMenus = actions.getAllClonesOfMenu("openwith", this);
     for (const auto &menu : openWithMenus) {
-        menu->setEnabled(hasFile);
-        menu->menuAction()->setVisible(hasFile);
+        menu->setEnabled(canOpenWith);
+        menu->menuAction()->setVisible(canOpenWith);
     }
 
     const auto &openWithPlaceholderActions =
             qvApp->getActionManager().getAllClonesOfAction("openwithplaceholder", this);
     for (const auto &action : openWithPlaceholderActions) {
-        action->setVisible(!hasFile);
+        action->setVisible(!canOpenWith);
     }
 }
 
@@ -1876,12 +1885,13 @@ void MainWindow::requestPopulateOpenWithMenu()
         return;
     }
 
-    const QString filePath = getCurrentFileDetails().fileInfo.absoluteFilePath();
+    const auto *view = activeImageView();
+    const QString filePath = view->getCurrentFileDetails().fileInfo.absoluteFilePath();
     if (filePath.isEmpty() || filePath == openWithPopulatedFilePath)
         return;
 
     const QPointer<MainWindow> owner(this);
-    const auto sourceLifetime = graphicsView->getSourceLifetime();
+    const auto sourceLifetime = view->getSourceLifetime();
     openWithTicket = QvAsync::run(
             *this, // The worker must never dereference a window, including during shutdown.
             [filePath, sourceLifetime,
@@ -1895,8 +1905,8 @@ void MainWindow::requestPopulateOpenWithMenu()
                 if (!owner || owner->backgroundWorkShutDown)
                     return;
                 owner->openWithTicket.reset();
-                if (!owner->isClosing
-                    && filePath == owner->getCurrentFileDetails().fileInfo.absoluteFilePath()) {
+                const auto &active = owner->activeImageView()->getCurrentFileDetails();
+                if (!owner->isClosing && filePath == active.fileInfo.absoluteFilePath()) {
                     owner->populateOpenWithMenu(items);
                     owner->openWithPopulatedFilePath = filePath;
                 }
@@ -1942,8 +1952,9 @@ void MainWindow::populateOpenWithMenu(const QList<OpenWith::OpenWithItem> &openW
 void MainWindow::refreshProperties()
 {
     ensureInfoDialog();
-    const QVImageCore::FileDetails &fileDetails = getCurrentFileDetails();
-    const auto &movie = graphicsView->getLoadedMovie();
+    const auto *view = activeImageView();
+    const auto &fileDetails = view->getCurrentFileDetails();
+    const auto &movie = view->getLoadedMovie();
     const int frames = fileDetails.isMovieLoaded ? movie.frameCount() : 0;
     const int count = fileDetails.imageCount > 1 ? fileDetails.imageCount
             : movie.isTimed()                    ? 0
@@ -2294,7 +2305,7 @@ const QJsonObject MainWindow::getSessionState() const
     state.geometry = saveGeometry();
     state.windowOnTop = getWindowOnTop();
     state.titlebarHidden = getTitlebarHidden();
-    if (getIsPixmapLoaded()) {
+    if (getIsPixmapLoaded() && !graphicsView->getSourceLifetime()) {
         const auto &details = getCurrentFileDetails();
         state.path = details.fileInfo.absoluteFilePath();
         if (details.folderFileInfoList.getIsRecursive())
@@ -2371,11 +2382,8 @@ void MainWindow::openUrl(const QUrl &url)
             });
     connect(download, &UrlDownload::succeeded, this,
             [this, cleanup](const UrlDownload::Artifact &artifact) {
-                if (!backgroundWorkShutDown) {
-                    leaveComparison();
-                    graphicsView->loadFile(artifact.path, { }, artifact.directory);
-                    cancelSlideshow();
-                }
+                if (!backgroundWorkShutDown)
+                    openFile(artifact.path, { }, artifact.directory);
                 cleanup();
             });
     connect(download, &UrlDownload::failed, this, [this, cleanup](const QString &message) {
@@ -2419,7 +2427,15 @@ void MainWindow::reloadFile()
 
 void MainWindow::openWith(const OpenWith::OpenWithItem &openWithItem)
 {
-    OpenWith::openWith(getCurrentFileDetails().fileInfo.absoluteFilePath(), openWithItem);
+    OpenWith::openWith(activeImageView()->getCurrentFileDetails().fileInfo.absoluteFilePath(),
+                       openWithItem);
+}
+
+void MainWindow::openWithOther()
+{
+    const auto *view = activeImageView();
+    OpenWith::showOpenWithDialog(this, view->getCurrentFileDetails().fileInfo.absoluteFilePath(),
+                                 view->getSourceLifetime());
 }
 
 void MainWindow::openContainingFolder()
@@ -2505,11 +2521,8 @@ void MainWindow::askDeleteFile(bool permanent)
     const auto sourceLifetime = graphicsView->getSourceLifetime();
     connect(msgBox, &QMessageBox::finished, this,
             [this, target, permanent, sourceLifetime](int result) {
-                Q_UNUSED(sourceLifetime);
-                if (result != QMessageBox::Yes)
-                    return;
-
-                deleteTarget(*target, permanent);
+                if (result == QMessageBox::Yes)
+                    deleteTarget(*target, permanent, sourceLifetime);
             });
 
     msgBox->show();
@@ -2523,7 +2536,8 @@ void MainWindow::deleteFile(bool permanent)
         deleteTarget(*target, permanent);
 }
 
-void MainWindow::deleteTarget(const DeleteTarget &target, bool permanent)
+void MainWindow::deleteTarget(const DeleteTarget &target, bool permanent,
+                              std::shared_ptr<void> sourceLifetime)
 {
     const QString filePath = target.path;
     const QString fileName = QFileInfo(filePath).fileName();
@@ -2535,9 +2549,10 @@ void MainWindow::deleteTarget(const DeleteTarget &target, bool permanent)
 
     const bool wasCurrent = getCurrentFileDetails().fileInfo.absoluteFilePath() == filePath;
     // Keep a downloaded source alive across closeImage and the filesystem operation.
-    const auto sourceLifetime = graphicsView->getSourceLifetime();
-    if (wasCurrent)
+    if (wasCurrent) {
+        sourceLifetime = graphicsView->getSourceLifetime();
         graphicsView->closeImage(true);
+    }
 
     const auto deleted = FileOperations::remove(target, permanent);
     if (!deleted.success) {
@@ -2560,7 +2575,7 @@ void MainWindow::deleteTarget(const DeleteTarget &target, bool permanent)
         graphicsView->goToFile(Qv::GoToFileMode::Previous, 0, FileNavigation::Origin::AfterDelete);
 
     if (!deleted.trashPath.isEmpty())
-        lastDeletedFiles.push({ deleted.trashPath, filePath });
+        lastDeletedFiles.push({ deleted.trashPath, filePath, sourceLifetime });
 
     disableActions();
 }
@@ -2588,7 +2603,7 @@ void MainWindow::undoDelete()
     lastDeletedFiles.pop();
     disableActions();
     qvApp->invalidateFolderListings();
-    openFile(lastDeletedFile.previousPath);
+    openFile(lastDeletedFile.previousPath, { }, lastDeletedFile.sourceLifetime);
 }
 
 void MainWindow::copy()
@@ -2625,10 +2640,11 @@ void MainWindow::rename()
         return;
 
     auto *renameDialog = new QVRenameDialog(this, getCurrentFileDetails().fileInfo);
-    connect(renameDialog, &QVRenameDialog::newFileToOpen, this, [this](const QString &filePath) {
-        qvApp->invalidateFolderListings();
-        openFile(filePath);
-    });
+    connect(renameDialog, &QVRenameDialog::newFileToOpen, this,
+            [this, sourceLifetime = graphicsView->getSourceLifetime()](const QString &filePath) {
+                qvApp->invalidateFolderListings();
+                openFile(filePath, { }, sourceLifetime);
+            });
     connect(renameDialog, &QVRenameDialog::readyToRenameFile, this, [this]() {
         if (auto device = graphicsView->getLoadedMovie().device()) {
             device->close();

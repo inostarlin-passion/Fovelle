@@ -598,50 +598,54 @@ void QVGraphicsView::setVectorInteractionPresentation(const bool active)
         qInfo().noquote() << "FOVELLE_VECTOR_PRESENTATION active=false update_mode=minimal";
 }
 
+namespace {
+bool isLocalImagePath(const QUrl &url)
+{
+    return url.isLocalFile() && !url.toLocalFile().isEmpty();
+}
+
+bool canLoadDrop(const QMimeData *mime, const QVGraphicsView *view, QVComparison *comparison)
+{
+    const auto urls = mime->urls();
+    if (comparison)
+        return comparison->candidateView() == view && urls.size() == 1
+                && isLocalImagePath(urls.first());
+    return mime->hasImage() || std::any_of(urls.cbegin(), urls.cend(), isLocalImagePath);
+}
+
+void prepareImageDrop(QDropEvent *event, const QVGraphicsView *view, QVComparison *comparison)
+{
+    // A viewer never takes ownership of the original. Returning MoveAction
+    // would authorize a cooperating drag source to remove it.
+    event->ignore();
+    const auto actions = event->possibleActions();
+    if (!(actions & (Qt::CopyAction | Qt::LinkAction))
+        || !canLoadDrop(event->mimeData(), view, comparison))
+        return;
+    event->setDropAction(actions.testFlag(Qt::CopyAction) ? Qt::CopyAction : Qt::LinkAction);
+    event->accept();
+}
+} // namespace
+
 void QVGraphicsView::dropEvent(QDropEvent *event)
 {
-    if (comparison) {
-        const auto urls = event->mimeData()->urls();
-        if (comparison->candidateView() == this && urls.size() == 1 && urls.first().isLocalFile()) {
-            comparison->selectFile(urls.first().toLocalFile());
-            event->acceptProposedAction();
-        } else {
-            event->ignore();
-        }
+    prepareImageDrop(event, this, comparison);
+    if (!event->isAccepted())
         return;
-    }
-    QGraphicsView::dropEvent(event);
-    loadMimeData(event->mimeData());
+    if (comparison)
+        comparison->selectFile(event->mimeData()->urls().first().toLocalFile());
+    else if (!loadMimeData(event->mimeData()))
+        event->ignore();
 }
 
 void QVGraphicsView::dragEnterEvent(QDragEnterEvent *event)
 {
-    if (comparison) {
-        const auto urls = event->mimeData()->urls();
-        if (comparison->candidateView() == this && urls.size() == 1 && urls.first().isLocalFile())
-            event->acceptProposedAction();
-        else
-            event->ignore();
-        return;
-    }
-    QGraphicsView::dragEnterEvent(event);
-    if (event->mimeData()->hasUrls()) {
-        event->acceptProposedAction();
-    }
+    prepareImageDrop(event, this, comparison);
 }
 
 void QVGraphicsView::dragMoveEvent(QDragMoveEvent *event)
 {
-    if (comparison) {
-        const auto urls = event->mimeData()->urls();
-        if (comparison->candidateView() == this && urls.size() == 1 && urls.first().isLocalFile())
-            event->acceptProposedAction();
-        else
-            event->ignore();
-        return;
-    }
-    QGraphicsView::dragMoveEvent(event);
-    event->acceptProposedAction();
+    prepareImageDrop(event, this, comparison);
 }
 
 void QVGraphicsView::dragLeaveEvent(QDragLeaveEvent *event)
@@ -1318,16 +1322,17 @@ void QVGraphicsView::executeScrollAction(const Qv::ViewportScrollAction action, 
     }
 }
 
+namespace {
+class SourceMimeData final : public QMimeData
+{
+public:
+    explicit SourceMimeData(std::shared_ptr<void> source) : sourceLifetime(std::move(source)) { }
+    const std::shared_ptr<void> sourceLifetime;
+};
+} // namespace
+
 QMimeData *QVGraphicsView::getMimeData() const
 {
-    class SourceMimeData final : public QMimeData
-    {
-        std::shared_ptr<void> sourceLifetime;
-
-    public:
-        explicit SourceMimeData(std::shared_ptr<void> source)
-            : sourceLifetime(std::move(source)) { }
-    };
     auto *mimeData = new SourceMimeData(imageCore.getSourceLifetime());
     if (!getCurrentFileDetails().isPixmapLoaded)
         return mimeData;
@@ -1347,9 +1352,10 @@ bool QVGraphicsView::loadMimeData(const QMimeData *mimeData)
         return false;
 
     QList<QUrl> urls = mimeData->urls();
-    urls.removeIf([](const QUrl &url) { return !url.isLocalFile(); });
+    urls.removeIf([](const QUrl &url) { return !isLocalImagePath(url); });
     if (!urls.isEmpty()) {
-        loadFile(urls.takeFirst().toString());
+        const auto *source = dynamic_cast<const SourceMimeData *>(mimeData);
+        loadFile(urls.takeFirst().toLocalFile(), { }, source ? source->sourceLifetime : nullptr);
         for (const auto &url : std::as_const(urls))
             QVApplication::openFile(url.toString());
     } else {
@@ -1493,7 +1499,7 @@ void QVGraphicsView::postLoad()
         matchContentCenter(lastImageContentRect);
 
     const auto &fileDetails = getCurrentFileDetails();
-    if ((!comparison || comparison->candidateView() != this)
+    if ((!comparison || comparison->candidateView() != this) && !getSourceLifetime()
         && !fileDetails.fileInfo.filePath().isEmpty() && !fileDetails.errorData.has_value())
         qvApp->getActionManager().addFileToRecentsList(fileDetails.fileInfo);
 

@@ -1,4 +1,3 @@
-#include "mainwindow.h"
 #include "openwith.h"
 #include "qvapplication.h"
 #include "qvcocoafunctions.h"
@@ -40,18 +39,20 @@ QList<OpenWith::OpenWithItem> OpenWith::getOpenWithItems(const QString &filePath
     return listOfOpenWithItems;
 }
 
-void OpenWith::showOpenWithDialog(QWidget *parent)
+void OpenWith::showOpenWithDialog(QWidget *parent, const QString &filePath,
+                                  std::shared_ptr<void> sourceLifetime)
 {
-    auto mainWindow = reinterpret_cast<MainWindow *>(parent);
-    QString filePath = mainWindow->getCurrentFileDetails().fileInfo.absoluteFilePath();
     auto openWithDialog = new QFileDialog(parent);
+    openWithDialog->setAttribute(Qt::WA_DeleteOnClose);
     openWithDialog->setNameFilters({ tr("All Applications (*.app)") });
     openWithDialog->setDirectory("/Applications");
     NativeDialogs::applyTheme(openWithDialog);
+    connect(openWithDialog, &QFileDialog::fileSelected, openWithDialog,
+            [filePath, sourceLifetime](const QString &executablePath) {
+                Q_UNUSED(sourceLifetime);
+                openWithExecutable("open", { "-a", executablePath }, filePath);
+            });
     openWithDialog->open();
-    connect(openWithDialog, &QFileDialog::fileSelected, [filePath](const QString &executablePath) {
-        openWithExecutable("open", { "-a", executablePath }, filePath);
-    });
 }
 
 void OpenWith::openWithExecutable(const QString &executablePath, const QString &filePath)

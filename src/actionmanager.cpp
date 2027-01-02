@@ -712,7 +712,7 @@ void ActionManager::actionTriggered(QAction *triggeredAction, MainWindow *releva
         QChar finalChar = key.at(key.length() - 1);
         relevantWindow->openRecent(finalChar.digitValue());
     } else if (key == "openwithother") {
-        OpenWith::showOpenWithDialog(relevantWindow);
+        relevantWindow->openWithOther();
     } else if (key.startsWith("openwith")) {
         const auto &openWithItem =
                 triggeredAction->data().toList().at(1).value<OpenWith::OpenWithItem>();

@@ -799,6 +799,14 @@ private slots:
     void testClipboardFullResolution();
     void testClipboardRepresentations();
     void testClipboardImageWithoutFile();
+    void testPageColorSettings();
+    void testImageDropAcceptance();
+    void testDropNeverMovesSource();
+    void testComparisonInfoTracksPane();
+    void testComparisonOpenWithTracksPane();
+    void testRecentExitsComparison();
+    void testDownloadDocumentState_data();
+    void testDownloadDocumentState();
     void testRenameKeepsConfirmedIdentity_data();
     void testRenameKeepsConfirmedIdentity();
     void testRenameRejectsDirectoryChange();
@@ -18239,5 +18247,6 @@ int main(int argc, char *argv[])
 #include "conversion_acceptance.inc"
 
 #include "responsive_ui_acceptance.inc"
+#include "document_state_acceptance.inc"
 
 #include "hdr_navigation_acceptance.inc"

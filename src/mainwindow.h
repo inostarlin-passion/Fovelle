@@ -40,6 +40,7 @@ public:
     {
         QString pathInTrash;
         QString previousPath;
+        std::shared_ptr<void> sourceLifetime;
     };
 
     struct ViewportPosition
@@ -99,6 +100,7 @@ public:
     void openContainingFolder();
 
     void openWith(const OpenWith::OpenWithItem &exec);
+    void openWithOther();
 
     void showFileInfo();
     void toggleHistogram();
@@ -211,7 +213,8 @@ public:
                                        int edgeWidth = NavigationButtonActivationMinimumWidth);
 
 public slots:
-    void openFile(const QString &fileName, const QString &baseDir = "");
+    void openFile(const QString &fileName, const QString &baseDir = "",
+                  std::shared_ptr<void> sourceLifetime = { });
 
     void beginNativeFullScreenTransition();
 
@@ -265,7 +268,8 @@ private:
     friend class WindowBehaviorTests;
 
     using DeleteTarget = FileOperations::DeleteTarget;
-    void deleteTarget(const DeleteTarget &target, bool permanent);
+    void deleteTarget(const DeleteTarget &target, bool permanent,
+                      std::shared_ptr<void> sourceLifetime = { });
 
     static QStringList frameExportNameFilters();
 
