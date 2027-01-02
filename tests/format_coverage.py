@@ -236,9 +236,13 @@ def fixtures(folder, image, size=(40, 24)):
     solid.convert("L").save(fixture("Portable Graymap", "sample.pgm"), "PPM")
     solid.save(fixture("Portable Pixmap", "sample.ppm"), "PPM")
     solid.convert("1").save(fixture("X11 Bitmap", "sample.xbm"), "XBM")
+    # The comparison pane must be able to pan at the 64x zoom limit.
+    rows = ['"' + "".join("ab"[(x + y) % 2] for x in range(width)) + '"'
+            for y in range(height)]
     fixture("X11 Pixmap", "sample.xpm").write_text(
-        '/* XPM */\nstatic char *sample[] = {\n"4 2 2 1",\n"a c #cc4020",\n"b c #20cc40",\n'
-        '"aaba",\n"abaa"\n};\n')
+        '/* XPM */\nstatic char *sample[] = {\n'
+        f'"{width} {height} 2 1",\n"a c #cc4020",\n"b c #20cc40",\n'
+        + ",\n".join(rows) + '\n};\n')
     fixture("Portable FloatMap", "sample.pfm").write_bytes(
         b"PF\n# linear test pattern\n4 2\n-2.0\n" + struct.pack("<24f", *([0.2, 0.4, 0.8] * 8)))
     svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="24"><rect width="40" height="24" fill="#be501e"/></svg>'

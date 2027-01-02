@@ -1043,11 +1043,29 @@ private:
     int postExitGeometryEvents{ 0 };
 };
 
-static QString createQtRasterTestImage(const QTemporaryDir &dir, const QString &name,
-                                       const QColor color, const QSize size)
+// Image-only MIME input bypasses the file loader's native SDR promotion.
+static QVGraphicsImageItem *loadQtRaster(QVGraphicsView *view, QSize size, QColor color)
 {
-    // XPM exercises the Qt decoder. Static files can still be presented by Metal.
-    // For Qt-only presentation, use loadMimeData with an image and no file URL.
+    QImage image(size, QImage::Format_RGB32);
+    image.fill(color);
+    QMimeData data;
+    data.setImageData(image);
+    if (!view->loadMimeData(&data))
+        return nullptr;
+    const auto &details = view->getCurrentFileDetails();
+    if (!details.isPixmapLoaded || details.loadedPixmapSize != size || details.isNativeSDRLoaded
+        || details.isNativeHDRLoaded || details.isMovieLoaded || details.isVectorLoaded)
+        return nullptr;
+    for (auto *candidate : view->scene()->items())
+        if (auto *item = dynamic_cast<QVGraphicsImageItem *>(candidate))
+            return item;
+    return nullptr;
+}
+
+static QString createXpmTestFile(const QTemporaryDir &dir, const QString &name, const QColor color,
+                                 const QSize size)
+{
+    // XPM exercises the Qt decoder, but the file loader can still use Metal.
     const QString path = dir.filePath(name + ".xpm");
     QImage image(size, QImage::Format_RGB32);
     image.fill(color);
@@ -1560,12 +1578,24 @@ private:
 class ScopedWindowGeometry
 {
 public:
-    ScopedWindowGeometry()
+    explicit ScopedWindowGeometry(QSize initialSize = { })
     {
         QSettings settings;
         existed = settings.contains(QStringLiteral("geometry"));
         savedValue = settings.value(QStringLiteral("geometry"));
-        settings.remove(QStringLiteral("geometry"));
+        if (initialSize.isValid()) {
+            // On a scaled Cocoa screen, creating the native menu with the
+            // default 640x480 frame can place the title bar above the screen.
+            // Restore an on-screen frame before MainWindow builds its menus.
+            QWidget frame;
+            const auto available = QGuiApplication::primaryScreen()->availableGeometry();
+            frame.setGeometry(QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter,
+                                                  initialSize.boundedTo(available.size() / 2),
+                                                  available));
+            settings.setValue(QStringLiteral("geometry"), frame.saveGeometry());
+        } else {
+            settings.remove(QStringLiteral("geometry"));
+        }
         settings.sync();
     }
 
@@ -2347,17 +2377,6 @@ static bool zoomTraceIsQuiet(ZoomTraceProbe &probe, const int maxTurns = 10)
             return true;
     }
     return false;
-}
-
-static void stopZoomTraceTimers(QVGraphicsView *view)
-{
-    for (QTimer *timer : { view->findChild<QTimer *>(QStringLiteral("zoomAnchorSettleTimer")),
-                           view->findChild<QTimer *>(QStringLiteral("zoomAnchorPostLayoutTimer")),
-                           view->findChild<QTimer *>(QStringLiteral("constrainBoundsTimer")),
-                           view->findChild<QTimer *>(QStringLiteral("expensiveScaleTimer")) }) {
-        if (timer)
-            timer->stop();
-    }
 }
 
 static bool zoomTraceTimersAreInactive(QVGraphicsView *view)
@@ -6204,8 +6223,8 @@ void GraphicsViewTests::testWheelZoomCrossesHorizontalScrollbarWithoutPositionJu
             QFileInfo(providedSample).isFile() && QFileInfo(providedSample).isReadable();
     const QString imagePath = usesProvidedSample
             ? providedSample
-            : createQtRasterTestImage(dir, QStringLiteral("hbar-four-in-one-out"), Qt::darkCyan,
-                                      QSize(3840, 4407));
+            : createXpmTestFile(dir, QStringLiteral("hbar-four-in-one-out"), Qt::darkCyan,
+                                QSize(3840, 4407));
     QVERIFY(!imagePath.isEmpty());
     qInfo().noquote() << "FOVELLE_SCROLLBAR_ZOOM_SAMPLE"
                       << (usesProvidedSample ? "provided" : "synthetic") << imagePath;
@@ -7112,8 +7131,8 @@ void GraphicsViewTests::testToggleFitAnd100CenterTrajectoryIsLinear()
             QFileInfo(providedSample).isFile() && QFileInfo(providedSample).isReadable();
     const QString imagePath = usesProvidedSample
             ? providedSample
-            : createQtRasterTestImage(dir, QStringLiteral("toggle-linear-center-trajectory"),
-                                      Qt::darkYellow, QSize(3840, 4407));
+            : createXpmTestFile(dir, QStringLiteral("toggle-linear-center-trajectory"),
+                                Qt::darkYellow, QSize(3840, 4407));
     QVERIFY(!imagePath.isEmpty());
     qInfo().noquote() << "FOVELLE_TOGGLE_LINEAR_SAMPLE"
                       << (usesProvidedSample ? "provided" : "synthetic") << imagePath;
@@ -7309,8 +7328,8 @@ void GraphicsViewTests::testToggleFitReturnHasMonotonicStableTerminalSize()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString imagePath = providedImagePath.isEmpty()
-            ? createQtRasterTestImage(dir, QStringLiteral("toggle-fit-terminal-stability"),
-                                      Qt::darkYellow, QSize(2560, 2938))
+            ? createXpmTestFile(dir, QStringLiteral("toggle-fit-terminal-stability"),
+                                Qt::darkYellow, QSize(2560, 2938))
             : providedImagePath;
     QVERIFY(!imagePath.isEmpty());
 
@@ -7453,21 +7472,15 @@ void GraphicsViewTests::testZoomTerminalStateDoesNotRewriteViewport()
         qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
     });
 
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString imagePath = createQtRasterTestImage(dir, QStringLiteral("zoom-terminal-quiet"),
-                                                      Qt::darkYellow, QSize(1200, 900));
-    QVERIFY(!imagePath.isEmpty());
-
     MainWindow window;
     window.setAttribute(Qt::WA_DeleteOnClose, false);
     window.resize(640, 480);
     window.show();
     QTRY_VERIFY_WITH_TIMEOUT(window.isVisible(), 1000);
-    window.openFile(imagePath);
-    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
     auto *view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
     QVERIFY(view);
+    const auto *item = loadQtRaster(view, QSize(1200, 900), Qt::darkYellow);
+    QVERIFY(item);
     view->setCalculatedZoomMode(Qv::CalculatedZoomMode::ZoomToFit);
     QVERIFY(waitForZoomTerminal(view));
     QTRY_VERIFY_WITH_TIMEOUT(view->isImageAtFit(), 2500);
@@ -7475,8 +7488,12 @@ void GraphicsViewTests::testZoomTerminalStateDoesNotRewriteViewport()
     const QPoint target(image.right() - 5, image.bottom() - 5);
     QCursor::setPos(view->viewport()->mapToGlobal(target));
     QTest::mouseMove(view->viewport(), target);
+    const auto originalKey = item->pixmap().cacheKey();
     QVERIFY(sendDiscreteZoomWheel(view, target, 120));
     QVERIFY(waitForZoomTerminal(view));
+    QVERIFY(item->pixmap().cacheKey() != originalKey);
+    QCOMPARE(item->pixmap().size(),
+             (QSizeF(1200, 900) * view->getZoomLevel() * view->devicePixelRatioF()).toSize());
 
     const auto state = [&]() {
         return QJsonObject{
@@ -7540,8 +7557,8 @@ void GraphicsViewTests::testZoomOutHasNoTransientVerticalScrollBar()
 
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const QString imagePath = createQtRasterTestImage(
-            dir, QStringLiteral("zoomout-no-transient-vbar"), Qt::darkGreen, QSize(1600, 900));
+    const QString imagePath = createXpmTestFile(dir, QStringLiteral("zoomout-no-transient-vbar"),
+                                                Qt::darkGreen, QSize(1600, 900));
     QVERIFY(!imagePath.isEmpty());
 
     MainWindow window;
@@ -7636,8 +7653,8 @@ void GraphicsViewTests::testRightOutsideWheelZoomHasNoTransientHorizontalScrollB
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString imagePath =
-            createQtRasterTestImage(dir, QStringLiteral("right-outside-no-transient-hbar"),
-                                    Qt::darkBlue, QSize(1280, 1469));
+            createXpmTestFile(dir, QStringLiteral("right-outside-no-transient-hbar"), Qt::darkBlue,
+                              QSize(1280, 1469));
     QVERIFY(!imagePath.isEmpty());
 
     MainWindow window;
@@ -7702,12 +7719,12 @@ void GraphicsViewTests::testRightOutsideWheelZoomHasNoTransientHorizontalScrollB
 // V is always overflowing and H crosses its AsNeeded threshold.
 // Input data: input source, direction, anchor policy, scaling mode, and the
 // current process DPR.  The data function supplies 3 x 2 x 2 rows.
-// Steps: send real QTest key or QWheelEvent input, inspect the committed state,
-// then drain only queued layout events and inspect the final paint geometry.
+// Steps: dispatch key, wheel, or pinch input and check the immediate commit.
+// Wait for settling, then check timer delivery, pixmap size, and paint geometry.
 // Expected result: every committed/paint sample has the expected vertical
 // value, image anchor, and QStyle thumb geometry; H toggles only in the target
 // direction; terminal state remains unchanged after delayed pixel refinement.
-// Postcondition: both windows, probes, timers, fixtures, and scoped settings
+// Postcondition: the window, probes, timers, fixtures, and scoped settings
 // are released, and any failure writes a JSON trace plus three frame captures.
 void GraphicsViewTests::testZoomKeepsVerticalScrollbarTrajectoryStable_data()
 {
@@ -7777,13 +7794,6 @@ void GraphicsViewTests::testZoomKeepsVerticalScrollbarTrajectoryStable()
         qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
     });
 
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString probePath = createQtRasterTestImage(
-            dir, QStringLiteral("zoom-vbar-geometry-probe"), Qt::darkGreen, QSize(1, 4096));
-    QVERIFY(!probePath.isEmpty());
-    QString scenarioPath;
-
     const auto usableViewportRect = [](const MainWindow &window, const QVGraphicsView &view) {
         QRect rect = view.viewport()->rect();
         rect.setTop(window.getViewportPosition().obscuredHeight);
@@ -7798,10 +7808,9 @@ void GraphicsViewTests::testZoomKeepsVerticalScrollbarTrajectoryStable()
         return waitForTestCondition([&window]() { return window.isVisible(); }, 1500);
     };
 
-    const auto stopDelayedTimers = [](QVGraphicsView *view) { stopZoomTraceTimers(view); };
-
     const auto runStage = [&](const QString &stage) -> QString {
-        MainWindow window;
+        ScopedWindowGeometry geometry(QSize(640, 480));
+        MainWindow window(nullptr, { }, /*deferMenus=*/true);
         const auto closeWindow = qScopeGuard([&window]() {
             if (window.isVisible())
                 window.close();
@@ -7815,64 +7824,37 @@ void GraphicsViewTests::testZoomKeepsVerticalScrollbarTrajectoryStable()
         if (!waitForLiveWindow(window))
             return QStringLiteral("window did not become active");
 
-        QVGraphicsView *view = nullptr;
-        if (scenarioPath.isEmpty()) {
-            window.openFile(probePath);
-            if (!waitForTestCondition([&window]() { return window.getIsPixmapLoaded(); }, 5000))
-                return QStringLiteral("geometry probe did not load");
-            view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
-            if (!view)
-                return QStringLiteral("graphics view is missing");
-            if (!waitForTestCondition(
-                        [view]() {
-                            return view->verticalScrollBar()->maximum()
-                                    > view->verticalScrollBar()->minimum()
-                                    && view->horizontalScrollBar()->maximum()
-                                    <= view->horizontalScrollBar()->minimum();
-                        },
-                        2000))
-                return QStringLiteral("geometry probe did not establish V-only layout");
-
-            const QSize measuredViewport = view->viewport()->size();
-            const QSize scenarioSize(
-                    qMax(64, static_cast<int>(std::floor(measuredViewport.width() * 0.90))),
-                    qMax(256, static_cast<int>(std::ceil(measuredViewport.height() * 2.20))));
-            scenarioPath = createQtRasterTestImage(dir, QStringLiteral("zoom-vbar-dynamic-fixture"),
-                                                   Qt::darkMagenta, scenarioSize);
-            if (scenarioPath.isEmpty())
-                return QStringLiteral("dynamic fixture could not be created");
-        }
-
-        const QString expectedScenarioPath = QFileInfo(scenarioPath).absoluteFilePath();
-        window.openFile(scenarioPath);
-        if (!waitForTestCondition([&window]() { return window.getIsPixmapLoaded(); }, 5000))
-            return QStringLiteral("dynamic fixture did not load");
+        auto *view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
         if (!view)
-            view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
-        if (!view)
-            return QStringLiteral("graphics view is missing after fixture load");
+            return QStringLiteral("graphics view is missing");
+        if (!loadQtRaster(view, QSize(1, 4096), Qt::darkGreen))
+            return QStringLiteral("geometry probe did not load");
         if (!waitForTestCondition(
-                    [&window, &expectedScenarioPath]() {
-                        return window.getIsPixmapLoaded()
-                                && window.getCurrentFileDetails().fileInfo.absoluteFilePath()
-                                == expectedScenarioPath;
+                    [view]() {
+                        return view->verticalScrollBar()->maximum()
+                                > view->verticalScrollBar()->minimum()
+                                && view->horizontalScrollBar()->maximum()
+                                <= view->horizontalScrollBar()->minimum();
                     },
-                    5000))
-            return QStringLiteral("dynamic fixture path was not committed");
+                    2000))
+            return QStringLiteral("geometry probe did not establish V-only layout");
+
+        // At 1.25x keep the height below the three-viewport refinement limit
+        // even after the horizontal scrollbar reduces the usable height.
+        const QSize measuredViewport = usableViewportRect(window, *view).size();
+        const QSize scenarioSize(qRound(measuredViewport.width() * 0.90),
+                                 measuredViewport.height() * 2);
+        const auto *item = loadQtRaster(view, scenarioSize, Qt::darkMagenta);
+        if (!item)
+            return QStringLiteral("dynamic Qt raster did not load");
 
         const qreal startLevel = zoomIn ? 1.0 : 1.25;
         const bool expectedInitialHorizontalVisibility = !zoomIn;
         view->zoomAbsolute(startLevel);
         view->fitOrConstrainImage();
         view->centerImage();
-        stopDelayedTimers(view);
-        if (scalingMode == static_cast<int>(Qv::SmoothScalingMode::Expensive)) {
-            // Re-arm the production 50 ms backing-pixmap path immediately
-            // before the probe is installed.  No event loop turn occurs here,
-            // so the timer is guaranteed to belong to this scenario.
-            view->settingsUpdated(false);
-            view->centerImage();
-        }
+        if (!waitForZoomTerminal(view))
+            return QStringLiteral("initial zoom did not settle");
 
         if (!waitForTestCondition(
                     [&]() {
@@ -7990,6 +7972,10 @@ void GraphicsViewTests::testZoomKeepsVerticalScrollbarTrajectoryStable()
             return failure(preInputError);
         probe->capturePendingFrames();
 
+        auto *timer = view->findChild<QTimer *>("expensiveScaleTimer");
+        if (!timer)
+            return failure(QStringLiteral("missing refinement timer"));
+        QSignalSpy refinementSpy(timer, &QTimer::timeout);
         QSignalSpy zoomChangedSpy(view, &QVGraphicsView::zoomLevelChanged);
         if (!zoomChangedSpy.isValid())
             return failure(QStringLiteral("zoomLevelChanged spy is invalid"));
@@ -8038,12 +8024,8 @@ void GraphicsViewTests::testZoomKeepsVerticalScrollbarTrajectoryStable()
             return failure(QStringLiteral("immediate and logical zoom values differ"));
         probe->record(QStringLiteral("input-dispatched"), false, -1);
 
-        stopDelayedTimers(view);
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
         QCoreApplication::sendPostedEvents();
-        stopDelayedTimers(view);
-        if (!zoomTraceTimersAreInactive(view))
-            return failure(QStringLiteral("a delayed zoom writer remained active"));
         // Cocoa may finish laying out the private scrollbar container in the
         // same event turn as the immediate commit.  Establish the observable
         // terminal baseline after that layout turn; the assertions above have
@@ -8064,6 +8046,22 @@ void GraphicsViewTests::testZoomKeepsVerticalScrollbarTrajectoryStable()
         const QString immediateTraceError = validateZoomTrace(probe->getSamples(), zoomIn, false);
         if (!immediateTraceError.isEmpty())
             return failure(immediateTraceError);
+
+        // An idle timer alone would also pass on the Metal path.
+        if (!waitForZoomTerminal(view) || !zoomTraceTimersAreInactive(view))
+            return failure(QStringLiteral("a delayed zoom writer remained active"));
+        const bool expensive = scalingMode == static_cast<int>(Qv::SmoothScalingMode::Expensive);
+        if ((refinementSpy.count() > 0) != expensive)
+            return failure(QStringLiteral("unexpected refinement timer activity"));
+        const auto expectedSize = expensive
+                ? (QSizeF(scenarioSize) * expectedTarget * view->devicePixelRatioF()).toSize()
+                : scenarioSize;
+        if (item->pixmap().size() != expectedSize)
+            return failure(QStringLiteral("unexpected backing pixmap size"));
+        probe->record(QStringLiteral("refined-terminal"), true, -1);
+        const auto refinedError = validateZoomTrace(probe->getSamples(), zoomIn, false);
+        if (!refinedError.isEmpty())
+            return failure(refinedError);
         window.close();
         return { };
     };
@@ -8108,24 +8106,16 @@ void GraphicsViewTests::testZoomKeepsVerticalScrollbarPositionDuringExpensiveRef
         qvApp->setQuitOnLastWindowClosed(originalQuitOnLastWindowClosed);
     });
 
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString imagePath =
-            createQtRasterTestImage(dir, QStringLiteral("zoom-expensive-refinement-vbar"),
-                                    Qt::darkMagenta, QSize(1201, 899));
-    QVERIFY(!imagePath.isEmpty());
-
     MainWindow window;
     window.setAttribute(Qt::WA_DeleteOnClose, false);
     window.setWindowState(Qt::WindowNoState);
     window.resize(640, 480);
     window.show();
     QTRY_VERIFY_WITH_TIMEOUT(window.isVisible(), 1000);
-    window.openFile(imagePath);
-    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
-
     auto *view = window.findChild<QVGraphicsView *>(QStringLiteral("graphicsView"));
     QVERIFY(view);
+    const auto *item = loadQtRaster(view, QSize(1201, 899), Qt::darkMagenta);
+    QVERIFY(item);
     const auto cleanup = qScopeGuard([&window, view]() {
         stopZoomIssueWriters(view);
         window.close();
@@ -8191,12 +8181,16 @@ void GraphicsViewTests::testZoomKeepsVerticalScrollbarPositionDuringExpensiveRef
     const int vValueBefore = view->verticalScrollBar()->value();
     const QRect hThumbBefore = thumbGlobalRect(view->horizontalScrollBar());
     const QRect vThumbBefore = thumbGlobalRect(view->verticalScrollBar());
+    const auto originalKey = item->pixmap().cacheKey();
     QSignalSpy refinementSpy(refinementTimer, &QTimer::timeout);
     QVERIFY(refinementSpy.isValid());
     refinementTimer->start();
     QVERIFY2(refinementSpy.wait(2000), "the real expensiveScaleTimer callback did not run");
     QCoreApplication::processEvents(QEventLoop::AllEvents);
     QCOMPARE(refinementSpy.count(), 1);
+    QVERIFY(item->pixmap().cacheKey() != originalKey);
+    QCOMPARE(item->pixmap().size(),
+             (QSizeF(1201, 899) * 1.25 * view->devicePixelRatioF()).toSize());
 
     const QPointF anchorAfter = semanticAnchorViewport();
     const QRectF imageAfter = view->scene()->itemsBoundingRect();
@@ -8263,8 +8257,8 @@ void GraphicsViewTests::testZoomKeepsVerticalScrollbarPositionWhenVerticalRangeA
 
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const QString imagePath = createQtRasterTestImage(dir, QStringLiteral("zoom-vertical-topology"),
-                                                      Qt::darkGreen, QSize(900, 400));
+    const QString imagePath = createXpmTestFile(dir, QStringLiteral("zoom-vertical-topology"),
+                                                Qt::darkGreen, QSize(900, 400));
     QVERIFY(!imagePath.isEmpty());
 
     MainWindow window;
@@ -9744,11 +9738,6 @@ void GraphicsViewTests::testDefaultFitScrollBarsAfterRefinement()
               { "smoothscalingmode", static_cast<int>(Qv::SmoothScalingMode::Expensive) },
               { "smoothscalinglimitenabled", false } });
 
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path =
-            createQtRasterTestImage(dir, "fit-refinement", Qt::darkCyan, QSize(3456, 1968));
-    QVERIFY(!path.isEmpty());
     MainWindow window;
     window.setAttribute(Qt::WA_DeleteOnClose, false);
     window.setWindowState(Qt::WindowNoState);
@@ -9761,9 +9750,7 @@ void GraphicsViewTests::testDefaultFitScrollBarsAfterRefinement()
     window.resize(window.size() + fitViewport - view->maximumViewportSize());
     QTRY_COMPARE(view->maximumViewportSize(), fitViewport);
 
-    window.openFile(path);
-    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
-    auto *item = dynamic_cast<QVGraphicsImageItem *>(view->scene()->items().constFirst());
+    const auto *item = loadQtRaster(view, QSize(3456, 1968), Qt::darkCyan);
     QVERIFY(item);
     view->removeExpensiveScaling();
     const QRectF originalBounds = view->transform().mapRect(view->sceneRect());
@@ -15457,8 +15444,7 @@ void WindowBehaviorTests::testTitlebarPresentationDuringFullScreen()
     }
 }
 
-// TC-FS-REFINEMENT: use XPM to reach the Qt raster branch excluded by PNG's
-// native SDR renderer. Observe actual pixmap replacement, not elapsed time.
+// TC-FS-REFINEMENT: observe Qt pixmap replacement across the full-screen transaction.
 void WindowBehaviorTests::testFullScreenDefersExpensiveRefinement_data()
 {
     QTest::addColumn<bool>("entering");
@@ -15485,27 +15471,15 @@ void WindowBehaviorTests::testFullScreenDefersExpensiveRefinement()
         window.close();
         qvApp->setQuitOnLastWindowClosed(originalQuit);
     });
-    QTemporaryDir directory;
-    const QString path = createQtRasterTestImage(directory, "fullscreen-refinement", Qt::darkCyan,
-                                                 QSize(2401, 1799));
-    QVERIFY(!path.isEmpty());
     window.resize(640, 480);
     window.show();
-    window.openFile(path);
-    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
     auto *view = window.findChild<QVGraphicsView *>("graphicsView");
     QVERIFY(view);
-    QVERIFY(!view->getCurrentFileDetails().isNativeSDRLoaded);
-    QVERIFY(!view->getCurrentFileDetails().isNativeHDRLoaded);
-    QVERIFY(!view->getCurrentFileDetails().isVectorLoaded);
+    const auto *item = loadQtRaster(view, QSize(2401, 1799), Qt::darkCyan);
+    QVERIFY(item);
     auto *timer = view->findChild<QTimer *>("expensiveScaleTimer");
     QVERIFY(timer);
-    QVGraphicsImageItem *item = nullptr;
-    for (auto *candidate : view->scene()->items())
-        if (auto *image = dynamic_cast<QVGraphicsImageItem *>(candidate))
-            item = image;
-    QVERIFY(item);
-    QTest::qWait(250);
+    QVERIFY(waitForZoomTerminal(view));
     QStringList failures;
     for (int cycle = 0; cycle < 3; ++cycle) {
         view->removeExpensiveScaling();

@@ -35,12 +35,13 @@ void GraphicsViewTests::testKeepZoomAcrossNavigation()
             return path;
         }
         return format == "png" ? createTestImage(dir, name, Qt::red, size)
-                               : createQtRasterTestImage(dir, name, Qt::red, size);
+                               : createXpmTestFile(dir, name, Qt::red, size);
     };
     const auto a = make("a", QSize(640, 400));
     const auto b = make("b", QSize(220, 700));
     QVERIFY(!a.isEmpty() && !b.isEmpty());
-    MainWindow window;
+    ScopedWindowGeometry geometry(QSize(640, 480));
+    MainWindow window(nullptr, { }, /*deferMenus=*/true);
     window.setAttribute(Qt::WA_DeleteOnClose, false);
     const bool quitPolicy = qvApp->quitOnLastWindowClosed();
     qvApp->setQuitOnLastWindowClosed(false);
@@ -253,7 +254,8 @@ void GraphicsViewTests::testKeepCalculatedZoomAndFailedNavigation()
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write("broken");
     }
-    MainWindow window;
+    ScopedWindowGeometry geometry(QSize(640, 480));
+    MainWindow window(nullptr, { }, /*deferMenus=*/true);
     window.setAttribute(Qt::WA_DeleteOnClose, false);
     const bool quitPolicy = qvApp->quitOnLastWindowClosed();
     qvApp->setQuitOnLastWindowClosed(false);
@@ -301,7 +303,9 @@ void GraphicsViewTests::testKeepZoomWindowIsolationAndSession()
     QTemporaryDir dir;
     const auto a = createTestImage(dir, "a", Qt::red, QSize(1600, 1000));
     const auto b = createTestImage(dir, "b", Qt::blue, QSize(100, 200));
-    MainWindow first, second;
+    ScopedWindowGeometry geometry(QSize(640, 480));
+    MainWindow first(nullptr, { }, /*deferMenus=*/true);
+    MainWindow second(nullptr, { }, /*deferMenus=*/true);
     first.setAttribute(Qt::WA_DeleteOnClose, false);
     second.setAttribute(Qt::WA_DeleteOnClose, false);
     const bool quitPolicy = qvApp->quitOnLastWindowClosed();
@@ -768,8 +772,14 @@ void ImageCoreAndMovieTests::testHDRHeadroomSurfaceRestores()
     QCOMPARE(state().geometryGeneration, generation);
     QVERIFY(state().wantsExtendedDynamicRangeContent);
     QTemporaryDir dir;
-    window.openFile(createQtRasterTestImage(dir, "replacement", Qt::red, QSize(20, 20)));
-    QTRY_VERIFY_WITH_TIMEOUT(!window.getCurrentFileDetails().isNativeHDRLoaded, 5000);
+    const auto replacement = createXpmTestFile(dir, "replacement", Qt::red, QSize(20, 20));
+    QVERIFY(!replacement.isEmpty());
+    window.openFile(replacement);
+    QTRY_COMPARE_WITH_TIMEOUT(window.getCurrentFileDetails().fileInfo.absoluteFilePath(),
+                              replacement, 5000);
+    QVERIFY(!window.getCurrentFileDetails().isNativeHDRLoaded);
+    QVERIFY(window.getCurrentFileDetails().isNativeSDRLoaded);
+    QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 5000);
     QTRY_VERIFY(!state().wantsExtendedDynamicRangeContent);
 }
 
@@ -943,10 +953,9 @@ void ImageCoreAndMovieTests::testFileInfoColorFallback()
     QVERIFY(!view->fileInfoColorInformation().hasOutput);
     window.show();
     QTemporaryDir dir;
-    const auto path = createQtRasterTestImage(dir, "fallback", Qt::red, QSize(20, 20));
-    window.openFile(path);
-    QTRY_VERIFY_WITH_TIMEOUT(window.getIsPixmapLoaded(), 5000);
-    QVERIFY(!window.getCurrentFileDetails().isNativeHDRLoaded);
+    QVERIFY(loadQtRaster(view, QSize(20, 20), Qt::red));
+    const auto qt = view->colorInformation();
+    QVERIFY(qt.hasOutput && !qt.nativeOutput && !qt.preview);
     QVERIFY(matchesLive());
     // Native SDR also uses the real current presentation, not HDR policy.
     QImage p3(30, 20, QImage::Format_RGB32);
@@ -957,6 +966,7 @@ void ImageCoreAndMovieTests::testFileInfoColorFallback()
     window.openFile(p3Path);
     QTRY_COMPARE_WITH_TIMEOUT(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), p3Path, 5000);
     QVERIFY(window.getCurrentFileDetails().isNativeSDRLoaded);
+    QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 5000);
     QVERIFY(matchesLive());
     view->nativePresentation().setHDRPresentationActive(false);
     QTest::qWait(150);
@@ -1024,10 +1034,14 @@ void ImageCoreAndMovieTests::testHDRInfoUsesNormalOutput()
     }
     // Do not freeze the dialog at the original HDR image.
     QTemporaryDir dir;
-    const auto qtPath = createQtRasterTestImage(dir, "replacement", Qt::blue, QSize(20, 20));
-    window.openFile(qtPath);
-    QTRY_COMPARE_WITH_TIMEOUT(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), qtPath, 5000);
+    const auto xpmPath = createXpmTestFile(dir, "replacement", Qt::blue, QSize(20, 20));
+    QVERIFY(!xpmPath.isEmpty());
+    window.openFile(xpmPath);
+    QTRY_COMPARE_WITH_TIMEOUT(window.getCurrentFileDetails().fileInfo.absoluteFilePath(), xpmPath,
+                              5000);
     QVERIFY(!window.getCurrentFileDetails().isNativeHDRLoaded);
+    QVERIFY(window.getCurrentFileDetails().isNativeSDRLoaded);
+    QTRY_VERIFY_WITH_TIMEOUT(view->colorInformation().nativeOutput, 5000);
     QTRY_COMPARE_WITH_TIMEOUT(output->text(), view->colorInformation().outputSpace, 2000);
     QVERIFY(!view->colorInformation().preview);
     QVERIFY(view->colorInformation().source.iccData.isEmpty());
@@ -1085,7 +1099,7 @@ void ImageCoreAndMovieTests::testColorInformationFollowsPresentation()
 
     // Qt decodes XPM, but the file loader promotes a static raster to native SDR.
     // Check the path and frame to exclude both the old P3 image and the Qt preview.
-    const auto xpm = createQtRasterTestImage(dir, "qt", Qt::blue, QSize(20, 20));
+    const auto xpm = createXpmTestFile(dir, "qt", Qt::blue, QSize(20, 20));
     QVERIFY(!xpm.isEmpty());
     window.openFile(xpm);
     QTRY_COMPARE_WITH_TIMEOUT(view->getCurrentFileDetails().fileInfo.absoluteFilePath(), xpm, 5000);

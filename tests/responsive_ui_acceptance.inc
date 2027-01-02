@@ -4,7 +4,7 @@ void WindowBehaviorTests::testThumbnailPreviewKeepsGuiResponsive()
     ScopedOptionValues options({ { "thumbnailhoverenabled", false } });
     ThumbnailWindow fixture(4);
     const auto current =
-            createQtRasterTestImage(fixture.dir, "00-current", Qt::magenta, QSize(1900, 1600));
+            createXpmTestFile(fixture.dir, "00-current", Qt::magenta, QSize(1900, 1600));
     QVERIFY(!current.isEmpty());
     fixture.window.openFile(current);
     QTRY_COMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), current);
