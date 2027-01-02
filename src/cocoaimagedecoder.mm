@@ -2204,8 +2204,10 @@ QImage photoshopThumbnail(const QString &path, CGImageSourceRef container, const
 
 QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdge,
                                        const qint64 fileBytes, bool &allowQtFallback, bool &limited,
-                                       quint64 workingBudget)
+                                       quint64 workingBudget, bool *rawDeferred)
 {
+    if (rawDeferred)
+        *rawDeferred = false;
     constexpr qint64 MaxThumbnailFileBytes = 256 * 1024 * 1024;
     constexpr qint64 MaxTiffThumbnailFileBytes = 512 * 1024 * 1024;
     constexpr qint64 MaxThumbnailEPSBytes = 16 * 1024 * 1024;
@@ -2294,10 +2296,16 @@ QImage QVCocoaFunctions::readThumbnail(const QString &path, const int longestEdg
             allowQtFallback = false;
             const QSize pixels = sourcePixelSize(source);
             const auto rawCost = ImageDecoding::estimate(pixels, 16, 64);
-            if (largeFile || rawCost.bytes > workingBudget
-                || qint64(pixels.width()) * pixels.height() > MaxRawThumbnailPixels) {
+            const bool embeddedOnly = largeFile || rawCost.bytes > workingBudget
+                    || qint64(pixels.width()) * pixels.height() > MaxRawThumbnailPixels;
+            if (embeddedOnly || rawDeferred) {
+                // Even thumbnail-scale development can stall the compositor.
+                // Under a hard limit the embedded image is already final.
+                // A miss can still need a heavy fallback, so defer that too.
                 const auto embedded = embeddedPreview();
-                limited = embedded.isNull();
+                limited = embeddedOnly && embedded.isNull();
+                if (rawDeferred)
+                    *rawDeferred = !embeddedOnly || limited;
                 return embedded;
             }
             CIRAWFilter *filter = pixels.isEmpty() ? nil : [CIRAWFilter filterWithImageURL:url];

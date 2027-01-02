@@ -42,6 +42,7 @@
 namespace {
 const auto ScrollRenderEvent = QEvent::Type(QEvent::registerEventType());
 constexpr int PreviewRenderIntervalMs = 8;
+constexpr int RawScrollIdleMs = 180;
 constexpr int MaxImmediateFramePreviewSide = 512;
 constexpr quint64 MiB = 1024 * 1024;
 constexpr quint64 QuickPreviewBytes = 64 * MiB;
@@ -69,6 +70,7 @@ struct Preview
     QImage image;
     PreviewStatus status = PreviewStatus::Failed;
     bool needsSlowDecode = false;
+    bool rawDeferred = false;
     bool currentProxy = false;
     bool speculative = false;
     QvImage::ResourceReservation resources;
@@ -149,13 +151,13 @@ bool hasProxyFormat(const QString &path)
             || suffix == "tiff" || suffix == "psd";
 }
 
-enum class PreviewMode { Normal, Burst, Warm };
+enum class PreviewMode { Normal, Scrolling, Burst, Warm };
 
 Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache, bool slow,
                     const PreviewSource &source, PreviewMode mode = PreviewMode::Normal)
 {
     const bool warm = mode == PreviewMode::Warm;
-    const bool proxyOnly = mode != PreviewMode::Normal;
+    const bool proxyOnly = warm || mode == PreviewMode::Burst;
     if (QvAsync::isCanceled())
         return { };
     if (proxyOnly && QFileInfo(path).isSymLink())
@@ -253,9 +255,11 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
                 result.needsSlowDecode = true;
                 return result;
             }
-            if (result.image.isNull() && !QvAsync::isCanceled())
-                result.image = QVCocoaFunctions::readThumbnail(path, edge, file.bytes,
-                                                               allowQtFallback, limited, budget);
+            if (result.image.isNull() && !QvAsync::isCanceled()) {
+                auto *deferred = mode == PreviewMode::Scrolling ? &result.rawDeferred : nullptr;
+                result.image = QVCocoaFunctions::readThumbnail(
+                        path, edge, file.bytes, allowQtFallback, limited, budget, deferred);
+            }
             if (result.image.isNull() && allowQtFallback && !QvAsync::isCanceled())
                 result.image = readQtPreview(path, size, budget);
         }
@@ -263,7 +267,7 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
 
     if (proxyOnly && result.image.isNull())
         return { };
-    if (result.image.isNull() && file.bytes > 0 && !QvAsync::isCanceled()) {
+    if (!result.rawDeferred && result.image.isNull() && file.bytes > 0 && !QvAsync::isCanceled()) {
         if (!slow && !svg) {
             result.needsSlowDecode = true;
             return result;
@@ -296,6 +300,12 @@ Preview readPreview(const QString &path, const QSize &size, PreviewCache &cache,
     }
     if (result.resources)
         result.resources->resize(quint64(image.sizeInBytes()) * 2);
+    // Never cache a camera preview as a developed result, or a missing
+    // embedded preview as a permanent failure.
+    if (result.rawDeferred) {
+        result.status = PreviewStatus::Loading;
+        return result;
+    }
     if (result.status == PreviewStatus::Ready || result.status == PreviewStatus::Unavailable) {
         QMutexLocker lock(&cache.mutex);
         if (warm
@@ -393,8 +403,15 @@ public:
         start();
     }
 
+    void scrolling(QVThumbnailStrip *owner)
+    {
+        // A pending timer rechecks this deadline. No timer restart per pixel.
+        scrollUntil.insert(owner, elapsed.elapsed() + RawScrollIdleMs);
+    }
+
     void unsubscribe(QVThumbnailStrip *owner)
     {
+        scrollUntil.remove(owner);
         cancelWarm(owner);
         for (auto &job : jobs)
             job.subscribers.remove(owner);
@@ -442,7 +459,23 @@ private:
         qint64 retryAt = 0;
         int attempts = 0;
         bool triedBurst = false;
+        bool awaitingDevelopment = false;
     };
+
+    // Jobs can be shared. A stationary subscriber must not wait for
+    // another window to finish scrolling.
+    qint64 earliestIdle(const Job &job) const
+    {
+        qint64 deadline = std::numeric_limits<qint64>::max();
+        for (auto it = job.subscribers.cbegin(); it != job.subscribers.cend(); ++it)
+            deadline = qMin(deadline, scrollUntil.value(it.key()));
+        return deadline;
+    }
+
+    qint64 readyAt(const Job &job) const
+    {
+        return job.awaitingDevelopment ? earliestIdle(job) : job.retryAt;
+    }
 
     void prune()
     {
@@ -461,6 +494,9 @@ private:
     {
         if (QvAsync::isCanceled())
             return;
+        // Use a lower bound from before dispatch so a deadline crossed
+        // during dispatch still gets a wake-up.
+        const auto now = elapsed.elapsed();
         // Give waiting slow jobs priority after one quick job. Let quick jobs
         // fill the pool when no slow work is ready.
         while (fastRunning + slowRunning < 3) {
@@ -483,15 +519,16 @@ private:
             }
         }
 
-        const auto now = elapsed.elapsed();
         qint64 nextRetry = 0;
         for (const auto &job : std::as_const(jobs)) {
-            if (!job.running && !job.subscribers.isEmpty() && job.retryAt > now
-                && (!nextRetry || job.retryAt < nextRetry))
-                nextRetry = job.retryAt;
+            if (job.running || job.subscribers.isEmpty())
+                continue;
+            const auto deadline = readyAt(job);
+            if (deadline > now && (!nextRetry || deadline < nextRetry))
+                nextRetry = deadline;
         }
         if (nextRetry)
-            retryTimer.start(int(nextRetry - now));
+            retryTimer.start(qMax(0, int(nextRetry - elapsed.elapsed())));
         else
             retryTimer.stop();
     }
@@ -503,7 +540,7 @@ private:
         int priority = std::numeric_limits<int>::max();
         const auto now = elapsed.elapsed();
         for (auto it = jobs.begin(); it != jobs.end(); ++it) {
-            if (it->running || it->slow != slow || it->retryAt > now)
+            if (it->running || it->slow != slow || readyAt(*it) > now)
                 continue;
             if (extra
                 && (it->triedBurst || !it->source.snapshot.image.isNull()
@@ -523,8 +560,12 @@ private:
         if (extra)
             ++burstRunning;
         job->running = true;
+        job->awaitingDevelopment = false;
         job->triedBurst |= extra;
         const auto id = job->id;
+        const auto mode = extra            ? PreviewMode::Burst
+                : earliestIdle(*job) > now ? PreviewMode::Scrolling
+                                           : PreviewMode::Normal;
         auto completion = std::shared_ptr<Preview>(
                 new Preview, [this, id, slow, extra, relay = relay](Preview *p) {
                     std::unique_ptr<Preview> result(p);
@@ -534,7 +575,7 @@ private:
                 });
         return QvAsync::schedule(
                 [this, relay = relay, id, path = job->path, size = job->size, ticket = job->ticket,
-                 source = std::exchange(job->source, { }), cache = cache, slow, extra, completion] {
+                 source = std::exchange(job->source, { }), cache = cache, slow, mode, completion] {
                     const auto previous = QvAsync::setCurrentTicket(ticket);
                     const auto restore = qScopeGuard([&] { QvAsync::setCurrentTicket(previous); });
                     if (QvAsync::isCanceled())
@@ -550,8 +591,7 @@ private:
 #endif
                     emit relay->ready([this, id] { started(id); });
                     try {
-                        *completion = readPreview(path, size, *cache, slow, source,
-                                                  extra ? PreviewMode::Burst : PreviewMode::Normal);
+                        *completion = readPreview(path, size, *cache, slow, source, mode);
                     } catch (const std::bad_alloc &) {
                         completion->status = PreviewStatus::Limited;
                     }
@@ -607,6 +647,14 @@ private:
             if (!canceled)
                 subscribers = std::move(job->subscribers);
             jobs.erase(job);
+        } else if (preview.rawDeferred) {
+            // Keep the subscription, not a worker or a peak reservation.
+            // retain() prunes it if the cell leaves before the idle retry.
+            job->running = false;
+            job->slow = true;
+            job->awaitingDevelopment = true;
+            job->status = PreviewStatus::Loading;
+            subscribers = job->subscribers;
         } else if (extra) {
             // A rejected burst has not attempted the normal decoder yet.
             job->running = false;
@@ -630,6 +678,7 @@ private:
     QvAsync::Ticket warmTicket;
     QPointer<QVThumbnailStrip> warmOwner;
     QList<Job> jobs;
+    QHash<QVThumbnailStrip *, qint64> scrollUntil;
     QElapsedTimer elapsed;
     QTimer retryTimer;
     std::shared_ptr<PreviewCache> cache = std::make_shared<PreviewCache>();
@@ -1802,7 +1851,12 @@ void QVThumbnailStrip::requestPreviews()
                             && (preview.version.isEmpty() || bound->version.isEmpty()
                                 || bound->version == preview.version)
                             && preview.image.isNull();
-                    const auto status = mayReuseImage ? PreviewStatus::Ready : preview.status;
+                    // Progress cannot promote an interim image to Ready. If
+                    // all decoders fail, retain an existing same-version image.
+                    auto status = preview.status;
+                    if (mayReuseImage)
+                        status = preview.status == PreviewStatus::Unavailable ? PreviewStatus::Ready
+                                                                              : bound->status;
                     const auto version =
                             preview.version.isEmpty() ? bound->version : preview.version;
                     if (preview.status == PreviewStatus::Ready
@@ -2306,6 +2360,8 @@ void QVThumbnailStrip::scrollBy(const qreal slotDelta)
     dismissToolTip();
     finishTransition();
     pressedSlot = -1;
+    if (!frameStrip)
+        previewQueue().scrolling(this);
     const qreal previous = std::exchange(browsePosition, next);
     if (shiftVisibleCells(previous, next))
         scrollPreviewsPending = true;

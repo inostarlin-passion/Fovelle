@@ -2404,6 +2404,50 @@ void moveToFrameThumbnailBand(MainWindow &window, QVGraphicsView &view)
 }
 } // namespace
 
+void WindowBehaviorTests::testThumbnailRawScroll()
+{
+    using Status = QVThumbnailStrip::PreviewStatus;
+    ScopedOptionValues options({ { "windowresizemode", int(Qv::WindowResizeMode::Never) } });
+    ThumbnailWindow fixture(12);
+    const auto raw = fixture.dir.filePath("06-rotated.dng");
+    QVERIFY(writeOrientedFixtureDng(raw, 6));
+    qvApp->invalidateFolderListings();
+    fixture.view->thumbnailImageCore().refreshThumbnailListing();
+    const auto &listing = fixture.window.getCurrentFileDetails().folderFileInfoList;
+    QTRY_VERIFY(listing.indexOfPath(QFileInfo(raw)) > 0);
+    QTRY_VERIFY(fixture.strip->available());
+    QVERIFY(QTest::qWaitForWindowActive(&fixture.window, 3000));
+    fixture.strip->focusStrip();
+    QTRY_COMPARE(fixture.strip->opacity(), 1.0);
+    const auto cell = [&] { return thumbnailCell(fixture, raw); };
+    QVERIFY(cell().rect.isEmpty());
+
+    // Approach the fixture from the right across the folder boundary.
+    const auto pos = fixture.strip->panelRect().center();
+    const auto &cells = fixture.strip->cells();
+    const auto pitch = cells.at(1).rect.x() - cells.at(0).rect.x();
+    const int distance = listing.size() - listing.indexOfPath(QFileInfo(raw));
+    fixture.strip->trackpadScroll(pos, { distance * pitch, 0 }, Qt::ScrollBegin);
+    QTimer moving;
+    connect(&moving, &QTimer::timeout, &moving,
+            [&] { fixture.strip->trackpadScroll(pos, { 0.25, 0 }, Qt::ScrollUpdate); });
+    moving.start(25);
+    // This DNG has no camera preview. A versioned Loading result means
+    // the worker examined it without caching a miss or developing it.
+    QTRY_VERIFY_WITH_TIMEOUT(!cell().version.isEmpty(), 5000);
+    QTest::qWait(250);
+    QCOMPARE(cell().status, Status::Loading);
+    QVERIFY(cell().completedPreviewSize.isEmpty());
+    moving.stop();
+    fixture.strip->trackpadScroll(pos, { }, Qt::ScrollEnd);
+    QTRY_COMPARE_WITH_TIMEOUT(cell().status, Status::Ready, 10000);
+    const auto final = cell();
+    QCOMPARE(final.completedPreviewSize, final.requestedPreviewSize);
+    QCOMPARE(final.version, QVImageLoader::fileVersion(raw));
+    QCOMPARE(fixture.window.getCurrentFileDetails().fileInfo.absoluteFilePath(), fixture.first);
+    verifyRawThumbnailOrientation(fixture, raw, final.preview);
+}
+
 void WindowBehaviorTests::testThumbnailContinuousScroll()
 {
     ScopedOptionValues options({ { "loopfoldersenabled", false },
@@ -2441,24 +2485,46 @@ void WindowBehaviorTests::testThumbnailContinuousScroll()
     const auto &listing = details().folderFileInfoList;
     const int first = listing.indexOfPath(QFileInfo(start));
     const int last = listing.indexOfPath(QFileInfo(target));
-    QVERIFY(first >= 0 && last > first);
+    QVERIFY(first >= 0 && last >= 0 && first != last);
+    const int direction = last > first ? 1 : -1;
+    const int count = qAbs(last - first) * 8;
     QCOMPARE(fixture.strip->browseIndex(), qreal(first));
     const auto input = fixture.strip->panelRect().center();
     const auto &cells = fixture.strip->cells();
     const int pitch = qRound(cells.at(1).rect.x() - cells.at(0).rect.x());
     QVERIFY(pitch > 0 && pitch % 8 == 0);
-    QVERIFY(sendThumbnailWheel(fixture, input, { }, { }, Qt::ScrollBegin));
-
-    QEventLoop loop;
-    QTimer cadence;
-    cadence.setTimerType(Qt::PreciseTimer);
-    cadence.setInterval(8);
+    const bool measure =
+            local && qEnvironmentVariableIsSet("FOVELLE_THUMBNAIL_SCROLL_DISPLAY_PROBE");
+    std::unique_ptr<PerformanceDisplayProbe> probe;
+    if (measure) {
+        const auto panel = fixture.strip->panelRect();
+        probe = std::make_unique<PerformanceDisplayProbe>(
+                QRect(fixture.view->viewport()->mapToGlobal(panel.topLeft()), panel.size()));
+        QTRY_VERIFY_WITH_TIMEOUT(probe->available(), 3000);
+        QTest::qWait(150);
+    }
+    const auto initial = probe ? probe->changedFrameTimes().size() : 0;
+    const auto send = [&](int dx, Qt::ScrollPhase phase) {
+        if (local)
+            return sendScrollSample(fixture.view->viewport(), { qreal(dx), 0 }, phase, false, false,
+                                    true, input);
+        return sendThumbnailWheel(fixture, input, { dx, 0 }, { }, phase);
+    };
+    QVERIFY(send(0, Qt::ScrollBegin));
     QElapsedTimer timer;
     qint64 previous = 0, longest = 0;
     qreal slowestPosition = first;
     bool accepted = true, vectorReady = false;
     int steps = 0;
-    connect(&cadence, &QTimer::timeout, &loop, [&] {
+    qreal submitted = first;
+    QList<qint64> latencies;
+    fixture.strip->onStripSubmit = [&](bool) {
+        if (submitted != fixture.strip->browseIndex()) {
+            submitted = fixture.strip->browseIndex();
+            latencies.append(timer.nsecsElapsed() - previous);
+        }
+    };
+    const auto step = [&] {
         const auto now = timer.nsecsElapsed();
         const auto gap = now - std::exchange(previous, now);
         if (gap > longest) {
@@ -2467,19 +2533,62 @@ void WindowBehaviorTests::testThumbnailContinuousScroll()
         }
         if (!local)
             vectorReady |= !thumbnailCell(fixture, vectorPath).preview.isNull();
-        if (steps == (last - first) * 8) {
-            loop.quit();
-            return;
-        }
-        accepted &=
-                sendThumbnailWheel(fixture, input, QPoint(-pitch / 8, 0), { }, Qt::ScrollUpdate);
+        accepted &= send(-direction * pitch / 8, Qt::ScrollUpdate);
         ++steps;
-    });
+        accepted &= fixture.strip->browseIndex() == first + direction * steps / 8.0;
+    };
     timer.start();
-    cadence.start();
-    loop.exec();
-    cadence.stop();
-    QVERIFY(sendThumbnailWheel(fixture, input, { }, { }, Qt::ScrollEnd));
+    if (local) {
+        // Let the final update drain inside the display loop as well.
+        accepted &= PerformanceDisplayProbe::driveFrames(fixture.window.windowHandle()->winId(),
+                                                         count + 3, [&](int index, double) {
+                                                             if (index < count)
+                                                                 step();
+                                                         });
+    } else {
+        QEventLoop loop;
+        QTimer cadence;
+        cadence.setTimerType(Qt::PreciseTimer);
+        cadence.setInterval(8);
+        connect(&cadence, &QTimer::timeout, &loop, [&] {
+            if (steps == count)
+                loop.quit();
+            else
+                step();
+        });
+        cadence.start();
+        loop.exec();
+    }
+    accepted &= send(0, Qt::ScrollEnd);
+    if (local)
+        QTest::qWait(100);
+    fixture.strip->onStripSubmit = { };
+    if (local) {
+        std::sort(latencies.begin(), latencies.end());
+        const auto submits = latencies.size();
+        QVERIFY(submits > 0);
+        qInfo() << "Scroll submits" << submits << "p50/p99/max ms"
+                << latencies.at(submits / 2) / 1e6 << latencies.at(submits * 99 / 100) / 1e6
+                << latencies.last() / 1e6;
+        QCOMPARE(submitted, qreal(last));
+        if (probe) {
+            const auto changes = probe->changedFrameTimes().mid(initial);
+            const double hz = probe->maximumFramesPerSecond();
+            QVERIFY(hz > 0);
+            double maxGap = 0;
+            int misses = 0;
+            for (int i = 1; i < changes.size(); ++i) {
+                const auto gap = changes.at(i) - changes.at(i - 1);
+                maxGap = qMax(maxGap, gap);
+                misses += gap > 1.5 / hz;
+            }
+            qInfo() << "Scroll screen" << changes.size() << "gaps" << misses << "max ms"
+                    << maxGap * 1000;
+            QVERIFY(submits >= count * .99);
+            QVERIFY(changes.size() >= count * .98);
+            QVERIFY(maxGap < 2.5 / hz);
+        }
+    }
     qInfo() << "Continuous thumbnail scroll" << first << "to" << last << "steps" << steps
             << "max gap ms" << longest / 1e6 << "at" << slowestPosition;
     QVERIFY(accepted);
@@ -2489,6 +2598,26 @@ void WindowBehaviorTests::testThumbnailContinuousScroll()
     QTRY_COMPARE(thumbnailCell(fixture, target).tileOrdinal,
                  QStringLiteral("%1/%2").arg(last + 1).arg(listing.size()));
     verifyThumbnailCaption(thumbnailCell(fixture, target));
+    // Optional local witness for the idle replacement of an embedded preview.
+    const auto witness = qEnvironmentVariable("FOVELLE_SCROLL_VERIFY");
+    if (local && !witness.isEmpty()) {
+        using Status = QVThumbnailStrip::PreviewStatus;
+        const auto cell = [&] { return thumbnailCell(fixture, witness); };
+        QVERIFY(!cell().rect.isEmpty());
+        const auto provisional = cell().preview;
+        qInfo() << "Preview before idle" << provisional.size() << int(cell().status);
+        QTRY_COMPARE_WITH_TIMEOUT(cell().status, Status::Ready, 10000);
+        const auto final = cell();
+        QVERIFY(!final.preview.isNull());
+        QCOMPARE(final.version, QVImageLoader::fileVersion(witness));
+        QCOMPARE(final.completedPreviewSize, final.requestedPreviewSize);
+        QTRY_COMPARE(cell().tileSource, final.preview.cacheKey());
+        const auto hash = QCryptographicHash::hash(
+                QByteArrayView(reinterpret_cast<const char *>(final.preview.constBits()),
+                               final.preview.sizeInBytes()),
+                QCryptographicHash::Sha256);
+        qInfo() << "Settled preview" << final.preview.size() << hash.toHex();
+    }
     if (local)
         QVERIFY(longest < 50000000);
     else

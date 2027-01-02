@@ -696,6 +696,7 @@ private slots:
     void testThumbnailLoop();
     void testThumbnailHover();
     void testThumbnailOrdinals();
+    void testThumbnailRawScroll();
     void testThumbnailContinuousScroll();
     void testThumbnailFocusGeometry_data();
     void testThumbnailFocusGeometry();

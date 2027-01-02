@@ -43,8 +43,11 @@ struct NativeImageReadResult
 };
 
 bool thumbnailMayReadContent(const QString &path);
+// Passing rawDeferred requests only the embedded rendition when RAW
+// development would be needed. A true result flag requires an idle retry.
 QImage readThumbnail(const QString &path, int longestEdge, qint64 fileBytes, bool &allowQtFallback,
-                     bool &limited, quint64 workingBudget = std::numeric_limits<quint64>::max());
+                     bool &limited, quint64 workingBudget = std::numeric_limits<quint64>::max(),
+                     bool *rawDeferred = nullptr);
 QList<QByteArray> getAdditionalImageFormats();
 
 QList<QString> getAdditionalImageMimeTypes();
